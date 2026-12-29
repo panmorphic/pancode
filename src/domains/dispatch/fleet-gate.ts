@@ -1,11 +1,29 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { jsToolchainUnavailable } from "../../core/js-toolchain.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
-import { CODE_STEP_EXCERPT_MAX_BYTES } from "./code-step.js";
+import { collectedNoTests } from "../safety/index.js";
+import { CODE_STEP_CLEANUP_FAILURES, CODE_STEP_EXCERPT_MAX_BYTES, type runCodeStep } from "./code-step.js";
 import type { ReviewGateDecision } from "./gate-decisions.js";
 
-export function gateBaselineFailure(passed: boolean): "gate_not_discriminating" | null {
-	return passed ? "gate_not_discriminating" : null;
+/** Only the test's own failing exit proves it can discriminate; a failed runner proves nothing. */
+export function gateBaselineFailure({ launched, record, report, rawOutput }: Awaited<ReturnType<typeof runCodeStep>>) {
+	if (record.canceled) return "gate_baseline_canceled";
+	if (record.timedOut) return "gate_baseline_timed_out";
+	if (!launched || record.signal !== null) return "gate_baseline_unavailable";
+	if (report.passed) return "gate_not_discriminating";
+	// A shell or sandbox may have started even though the requested executable did not.
+	if (
+		record.exitCode <= 0 ||
+		record.exitCode === 126 ||
+		record.exitCode === 127 ||
+		(record.confinement === "sandboxed" && /^(?:bwrap|sandbox-exec):/mu.test(rawOutput)) ||
+		CODE_STEP_CLEANUP_FAILURES.some((failure) => rawOutput.includes(failure)) ||
+		jsToolchainUnavailable(record.argv, rawOutput, launched) !== null ||
+		collectedNoTests(record.argv, record.exitCode, rawOutput)
+	)
+		return "gate_baseline_unavailable";
+	return null;
 }
 
 /**

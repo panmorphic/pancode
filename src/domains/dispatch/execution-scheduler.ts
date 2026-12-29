@@ -172,7 +172,13 @@ export interface ExecutionSchedulerAdapter {
 		/** Aborted when the plan stops, including while nested work is launching. */
 		signal?: AbortSignal,
 		upstream?: ExecutionStepResult,
-	): Promise<{ assignmentId: string; result: Promise<ExecutionStepResult> }>;
+	): Promise<{
+		assignmentId: string;
+		/** Registration and start callbacks run only after the scheduler owns the assignment. */
+		result(): Promise<ExecutionStepResult>;
+		drainAfterFailure?(): Promise<void>;
+		finish?(): void;
+	}>;
 	/**
 	 * Execute a deterministic step. It takes no reservation because it holds no
 	 * worker capacity lease. Required only for plans that contain code steps.
@@ -858,22 +864,31 @@ export async function executePlan(
 		const id = handle.assignmentId;
 		owned.assignmentId = id;
 		const synthetic = id.startsWith("canceled-");
-		if (!synthetic) {
-			memberIds.add(id);
-			if (ledger) adapter.collectives?.bindRun(`${ledger.ledger}:${ledger.collective}`, id);
-		}
-		if (stopped) cancelOne(owned);
-		else if (editedCancelledSteps.has(step.id) || restartingSteps.has(step.id)) cancelOne(owned, LIVE_EDIT_CANCEL);
 		try {
-			const result = await handle.result;
+			if (!synthetic) {
+				memberIds.add(id);
+				if (ledger) adapter.collectives?.bindRun(`${ledger.ledger}:${ledger.collective}`, id);
+			}
+			if (stopped) cancelOne(owned);
+			else if (editedCancelledSteps.has(step.id) || restartingSteps.has(step.id)) cancelOne(owned, LIVE_EDIT_CANCEL);
+			const result = await handle.result();
 			if (!owned.canceled) return result;
 			canceledSteps.add(step.id);
 			return { ...result, succeeded: false, failureReason: result.failureReason ?? "execution plan cancelled this step" };
+		} catch (error) {
+			// Abort all peers before awaiting a shared batch or a worker whose registration failed.
+			fail(error);
+			await handle.drainAfterFailure?.();
+			throw error;
 		} finally {
-			if (!synthetic) {
-				await adapter.drainMember?.(id);
-				memberIds.delete(id);
-				adapter.collectives?.unbindRun(id);
+			try {
+				if (!synthetic) {
+					await adapter.drainMember?.(id);
+					memberIds.delete(id);
+					adapter.collectives?.unbindRun(id);
+				}
+			} finally {
+				handle.finish?.();
 			}
 		}
 	};

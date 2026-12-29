@@ -20,8 +20,13 @@ import {
 import { revisedStepRequest } from "./live-collectives.js";
 import type { RunResult } from "./types.js";
 
-type Dispatch = Pick<DispatchContract, "dispatch" | "abort" | "reservations" | "preview">;
+type Dispatch = Pick<DispatchContract, "dispatch" | "abort" | "reservations" | "preview" | "drainMember">;
 type Handle = Awaited<ReturnType<Dispatch["dispatch"]>>;
+type LaunchedMember<C> = {
+	runId: string;
+	finalPromise: Promise<unknown>;
+	register(): Promise<C>;
+};
 type ReservationMember = { memberId: string; resolution: DispatchPlanTaskResolution };
 type StepContext = {
 	step: ExecutionPlanAgentStep;
@@ -55,22 +60,20 @@ type PlanHooks<C> = Omit<
 	beforeDispatch?(context: StepContext, request: DispatchRequest): Promise<void>;
 	preparation?(context: StepContext, request: DispatchRequest): DispatchPreparationOptions;
 	observer?: DispatchAdmissionObserver | undefined;
-	launchBatchMember?(
-		request: DispatchRequest,
-		preparation: DispatchPreparationOptions,
-	): Promise<{ runId: string; completion: Promise<C> }>;
+	launchBatchMember?(request: DispatchRequest, preparation: DispatchPreparationOptions): Promise<LaunchedMember<C>>;
 	register(handle: Handle, request: DispatchRequest, step: ExecutionPlanAgentStep): Promise<C>;
-	onStarted?(step: ExecutionPlanAgentStep, request: DispatchRequest, runId: string): () => void;
+	onStarted?(step: ExecutionPlanAgentStep, request: DispatchRequest, runId: string): (() => void) | undefined;
+	onFinished?(runId: string): void;
 	onDispatchError?(context: StepContext, request: DispatchRequest, error: unknown): string;
 	complete(context: StepContext, completion: C, succeeded: boolean): Verdict | Promise<Verdict>;
-	alreadyCanceled?(): boolean;
+	cancelIfExpired?(runId: string): boolean;
 };
 
 function skippedStep(stepId: string, reason?: string) {
 	const assignmentId = `canceled-${stepId}`;
 	return {
 		assignmentId,
-		result: Promise.resolve({
+		result: async () => ({
 			stepId,
 			assignmentId,
 			terminalRunId: "",
@@ -179,40 +182,58 @@ export function launchDispatchPlan<C extends { receipt: RunResult }>(input: {
 			const request = owners.has(reservation.ownerId) ? { ...prepared, reservation } : prepared;
 			if (hooks.beforeDispatch) await hooks.beforeDispatch(context, request);
 			const preparation = hooks.preparation?.(context, request) ?? (signal ? { signal } : {});
-			let runId: string;
-			let completion: Promise<C>;
+			let member: LaunchedMember<C>;
 			try {
 				if (hooks.launchBatchMember) {
-					({ runId, completion } = await hooks.launchBatchMember(request, preparation));
+					member = await hooks.launchBatchMember(request, preparation);
 				} else {
 					const handle = await dispatch.dispatch(request, hooks.observer, preparation);
-					runId = handle.runId;
-					completion = hooks.register(handle, request, step);
+					member = {
+						runId: handle.runId,
+						finalPromise: handle.finalPromise,
+						register: () => hooks.register(handle, request, step),
+					};
 				}
 			} catch (error) {
 				if (!hooks.onDispatchError) throw error;
 				return skippedStep(step.id, hooks.onDispatchError(context, request, error));
 			}
-			const cleanup = hooks.onStarted?.(step, request, runId);
-			const result = completion.then(async (completed) => {
-				const { receipt } = completed;
-				const succeeded = receipt.exitCode === 0 && (receipt.outcome === undefined || receipt.outcome === "succeeded");
-				const verdict = await hooks.complete(context, completed, succeeded);
-				return {
-					stepId: step.id,
-					assignmentId: runId,
-					terminalRunId: receipt.runId,
-					runDigest: receipt.digest,
-					output: appendHostHandoffNotes(receipt),
-					integrityValid: true,
-					succeeded,
-					...verdict,
-				};
-			});
-			return { assignmentId: runId, result: cleanup ? result.finally(cleanup) : result };
+			const { runId } = member;
+			let completion: Promise<C> | undefined;
+			let cleanup: (() => void) | undefined;
+			return {
+				assignmentId: runId,
+				async result() {
+					completion = member.register();
+					cleanup = hooks.onStarted?.(step, request, runId);
+					const completed = await completion;
+					const { receipt } = completed;
+					const succeeded = receipt.exitCode === 0 && (receipt.outcome === undefined || receipt.outcome === "succeeded");
+					const verdict = await hooks.complete(context, completed, succeeded);
+					return {
+						stepId: step.id,
+						assignmentId: runId,
+						terminalRunId: receipt.runId,
+						runDigest: receipt.digest,
+						output: appendHostHandoffNotes(receipt),
+						integrityValid: true,
+						succeeded,
+						...verdict,
+					};
+				},
+				async drainAfterFailure() {
+					// Registration may have thrown before anyone observed the worker's own terminal promise.
+					await Promise.allSettled([member.finalPromise, completion]);
+					if (!hooks.drainMember) await dispatch.drainMember?.(runId);
+				},
+				finish() {
+					cleanup?.();
+					hooks.onFinished?.(runId);
+				},
+			};
 		},
 		cancel(id, reason) {
-			if (!hooks.alreadyCanceled?.() && !id.startsWith("canceled-")) dispatch.abort(id, reason);
+			if (!id.startsWith("canceled-") && !hooks.cancelIfExpired?.(id)) dispatch.abort(id, reason);
 		},
 		release(owner) {
 			if (owners.delete(owner)) dispatch.reservations?.release(owner);

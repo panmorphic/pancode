@@ -673,7 +673,8 @@ async function runFleetHoldingWorkspace(
 				fleetRoot: { id: fleetRootId, resumedFrom: input.resume?.record.id ?? null },
 				beforeDispatch: ({ step, signal }, request) => prepareFleetAgent(fleet, step, request, signal),
 				register: (handle, _request, step) => registerFleetAgent(fleet, step, handle),
-				complete: ({ step }, completion, succeeded) => completeFleetAgent(fleet, step, completion, succeeded),
+				complete: ({ step, signal }, completion, succeeded) =>
+					completeFleetAgent(fleet, step, completion, succeeded, signal),
 				runCode: (step, handoffs, signal, priorResults, runId) =>
 					runFleetCodeStep(fleet, step, handoffs, signal, priorResults, runId),
 				decideLoop: (decision) => decideFleetLoop(fleet, decision),
