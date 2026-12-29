@@ -270,7 +270,21 @@ interface KeptRowsRoot {
 	readonly keptRowCount: number;
 }
 
+/**
+ * Opts in to pixel motion for the scroll regions Pi emits around the fullscreen transcript (DECSTBM + SU/SD). It lives
+ * here because this file is in the SDK's bundled declarations, which must not reach the settings types of terminal-host.
+ */
+const PANTERM_SCROLL_MODE = 7702;
+
 export class InstrumentedTuiAltScreen extends ApplicationInputTuiAltScreen {
+	private smoothScroll = false;
+
+	setSmoothScroll(enabled: boolean): void {
+		if (this.smoothScroll === enabled) return;
+		this.smoothScroll = enabled;
+		if (!this.stopped) this.terminal.write(`\x1b[?${PANTERM_SCROLL_MODE}${enabled ? "h" : "l"}`);
+	}
+
 	private terminalSelectionUsers = 0;
 	private readonly capturesMouse: boolean;
 
@@ -340,11 +354,13 @@ export class InstrumentedTuiAltScreen extends ApplicationInputTuiAltScreen {
 
 	protected override afterTerminalStart(): void {
 		super.afterTerminalStart();
+		if (this.smoothScroll) this.terminal.write(`\x1b[?${PANTERM_SCROLL_MODE}h`);
 		// The conhost of Windows keeps a mouse request from the terminal until stdin is raw, and pi-tui asks before that.
 		if (process.platform === "win32" && this.capturesMouse) this.trackMouse();
 	}
 
 	protected override afterTerminalStop(options: TuiStopOptions): void {
+		if (this.smoothScroll) this.terminal.write(`\x1b[?${PANTERM_SCROLL_MODE}l`);
 		// The conhost of Windows dies, and the user's shell with it, when PanCode leaves the alternate screen after raw
 		// mode has ended, which is pi-tui's order. Left in raw mode it lives.
 		const { stdin } = process;

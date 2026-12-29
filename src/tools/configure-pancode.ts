@@ -102,6 +102,7 @@ const ELIGIBLE_PATHS: ReadonlySet<SettingsLeafPath> = new Set<SettingsLeafPath>(
 	"interface.mode",
 	"interface.frameRate",
 	"interface.smoothText",
+	"interface.smoothScroll",
 	"interface.fullscreenScrollbar",
 	"interface.desktopNotifications",
 	"interface.home",
