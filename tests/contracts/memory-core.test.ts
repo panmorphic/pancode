@@ -112,7 +112,16 @@ import { createBackgroundCallTracker } from "../../src/interactive/background-ca
 import { memoryRouteJson, redactForMemoryRoute } from "../../src/lib/secrets/memory-route.js";
 import { createRedactionTally, headForRedaction, redactSecretsText } from "../../src/lib/secrets/redact.js";
 import { RedactedStringProjection } from "../../src/lib/secrets/redaction.js";
+import { createOperatorMemory } from "../../src/session-control/operator-memory.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
+
+function deferred<T>() {
+	let resolve!: (value: T) => void;
+	const promise = new Promise<T>((done) => {
+		resolve = done;
+	});
+	return { promise, resolve };
+}
 
 function messageEntry(turnId: string, role: string, payload: unknown): SessionEntry {
 	return {
@@ -1517,14 +1526,6 @@ describe("memory session isolation", () => {
 		);
 	});
 
-	function deferred<T>() {
-		let resolve!: (value: T) => void;
-		const promise = new Promise<T>((done) => {
-			resolve = done;
-		});
-		return { promise, resolve };
-	}
-
 	const response: TaskMemoryModelResponse = {
 		text:
 			'<operations>[{"op":"save_knowledge","content":"Origin fact"}]</operations><context_for_action>[tm-k-1] Use origin fact</context_for_action>',
@@ -2238,6 +2239,51 @@ describe("memory forget primitive (M1)", () => {
 
 	afterEach(() => {
 		for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+	});
+
+	it("confirms the classified scope once and reports a late move after the first placement", async (t) => {
+		const { dataDir, repo } = setup();
+		const scopes: Array<string | undefined> = [];
+		const late = deferred<TaskMemoryModelResponse>();
+		const started = deferred<void>();
+		const moved = deferred<void>();
+		const verdict = { text: '{"scope":"global","kind":"preference"}' };
+		let slow = false;
+		const memory = createOperatorMemory({
+			session: undefined,
+			parentTurnId: () => null,
+			store: {
+				enabled: () => true,
+				dataDir: () => dataDir,
+				cwd: () => repo,
+				modelClient: () => ({
+					complete: async () => {
+						if (!slow) return verdict;
+						started.resolve();
+						return late.promise;
+					},
+				}),
+				bankEntries: () => [],
+				deleteBankEntry: () => undefined,
+				restoreBankEntry: () => false,
+			},
+			emit: ({ chip }) => {
+				scopes.push(chip?.scope);
+				if (slow && chip?.scope === "global") moved.resolve();
+			},
+		});
+		await memory.handleTyped("Remember that I prefer short replies.");
+		deepStrictEqual(scopes, ["global"]);
+		slow = true;
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		const capture = memory.handleTyped("Remember that I prefer small patches.");
+		await started.promise;
+		t.mock.timers.tick(3000);
+		await capture;
+		deepStrictEqual(scopes, ["global", "project"]);
+		late.resolve(verdict);
+		await moved.promise;
+		deepStrictEqual(scopes, ["global", "project", "global"]);
 	});
 
 	it("1. drop removes record, journals before image, blocks claim and text recapture, and operator restatement lifts it", async () => {
