@@ -1637,10 +1637,10 @@ index 0000000..847868a
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/menu.rs b/frontends/rioterm/src/renderer/island/panterm/menu.rs
 new file mode 100644
-index 0000000..d937728
+index 0000000..3513950
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/menu.rs
-@@ -0,0 +1,666 @@
+@@ -0,0 +1,668 @@
 +use super::*;
 +use crate::context::panterm::{PaneId, Placement};
 +use rio_window::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -1649,6 +1649,8 @@ index 0000000..d937728
 +use crate::sidebar_state::{Accent, IslandIcon, ProjectKey};
 +
 +pub(crate) enum SidebarAction {
++    NewSession,
++    NewIsland,
 +    Rename(String),
 +    Colors(String),
 +    Icons(String),
@@ -5911,7 +5913,7 @@ index 0000000..44507ac
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/sidebar.rs b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
 new file mode 100644
-index 0000000..2c55789
+index 0000000..a6efc1f
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
 @@ -0,0 +1,5284 @@
@@ -5978,7 +5980,7 @@ index 0000000..2c55789
 +pub(crate) enum SidebarTarget {
 +    None,
 +    ResizeGrip,
-+    CreateIsland,
++    New,
 +    ProjectAdd(ProjectKey),
 +    Row(SidebarRow),
 +}
@@ -6119,7 +6121,7 @@ index 0000000..2c55789
 +    }
 +}
 +
-+fn create_island_rect(width: f32) -> Rect {
++fn new_button_rect(width: f32) -> Rect {
 +    let right = width - padding(width);
 +    let x = right - if width < NARROW { 26.0 } else { 56.0 };
 +    Rect::new(
@@ -6255,7 +6257,7 @@ index 0000000..2c55789
 +enum SidebarHit<'a> {
 +    None,
 +    ResizeGrip,
-+    CreateIsland,
++    New,
 +    ProjectAdd(&'a str),
 +    Row(&'a SidebarRow),
 +}
@@ -6265,7 +6267,7 @@ index 0000000..2c55789
 +        match self {
 +            Self::None => SidebarTarget::None,
 +            Self::ResizeGrip => SidebarTarget::ResizeGrip,
-+            Self::CreateIsland => SidebarTarget::CreateIsland,
++            Self::New => SidebarTarget::New,
 +            Self::ProjectAdd(key) => SidebarTarget::ProjectAdd(key.to_owned()),
 +            Self::Row(row) => SidebarTarget::Row(row.clone()),
 +        }
@@ -6277,7 +6279,7 @@ index 0000000..2c55789
 +    #[default]
 +    None,
 +    ResizeGrip,
-+    CreateIsland,
++    New,
 +    ProjectAdd(ProjectKey),
 +    Island(String),
 +    Project(ProjectKey),
@@ -6291,7 +6293,7 @@ index 0000000..2c55789
 +        match (self, hit) {
 +            (Self::None, SidebarHit::None) => true,
 +            (Self::ResizeGrip, SidebarHit::ResizeGrip) => true,
-+            (Self::CreateIsland, SidebarHit::CreateIsland) => true,
++            (Self::New, SidebarHit::New) => true,
 +            (Self::ProjectAdd(a), SidebarHit::ProjectAdd(b)) => a == b,
 +            (Self::Island(a), SidebarHit::Row(Island { island_id: b, .. })) => a == b,
 +            (Self::Project(a), SidebarHit::Row(Project { project_key: b, .. })) => a == b,
@@ -6325,7 +6327,7 @@ index 0000000..2c55789
 +        match hit {
 +            SidebarHit::None => Self::None,
 +            SidebarHit::ResizeGrip => Self::ResizeGrip,
-+            SidebarHit::CreateIsland => Self::CreateIsland,
++            SidebarHit::New => Self::New,
 +            SidebarHit::ProjectAdd(key) => Self::ProjectAdd(key.to_owned()),
 +            SidebarHit::Row(row) => match row {
 +                Island { island_id, .. } => Self::Island(island_id.clone()),
@@ -6719,9 +6721,9 @@ index 0000000..2c55789
 +        if y < LIST_TOP {
 +            if !self.editing()
 +                && !self.is_moving_project_out()
-+                && create_island_rect(width).contains(x, y)
++                && new_button_rect(width).contains(x, y)
 +            {
-+                return SidebarHit::CreateIsland;
++                return SidebarHit::New;
 +            }
 +            return SidebarHit::None;
 +        }
@@ -7764,7 +7766,7 @@ index 0000000..2c55789
 +                );
 +            } else if !self.editing() {
 +                let title_font = HEADER_FONT;
-+                let create = create_island_rect(width);
++                let create = new_button_rect(width);
 +                let title_budget = create.x - padding(width) - 25.0;
 +                let title_key = FitKey::new(
 +                    font_gen,
@@ -8468,8 +8470,8 @@ index 0000000..2c55789
 +                );
 +            }
 +        } else {
-+            let create = create_island_rect(width);
-+            let create_hot = self.sidebar.hover == HoverTarget::CreateIsland;
++            let create = new_button_rect(width);
++            let create_hot = self.sidebar.hover == HoverTarget::New;
 +            if create_hot {
 +                sl.rounded_rect(
 +                    None,
@@ -10649,7 +10651,7 @@ index 0000000..2c55789
 +        let mut store = TestState::new(SidebarState::default(), 1);
 +        let mut sidebar = Sidebar::default();
 +        sidebar.editor = Some(IslandEdit::Create);
-+        sidebar.hover = HoverTarget::CreateIsland;
++        sidebar.hover = HoverTarget::New;
 +        let now = Instant::now();
 +
 +        // Compact first frame discovers keys in order, skips projection/layout, and clears transient state.
@@ -11732,10 +11734,10 @@ index 0000000..e0cf222
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/sidebar_input.rs b/frontends/rioterm/src/screen/panterm/sidebar_input.rs
 new file mode 100644
-index 0000000..566c3a1
+index 0000000..c7bd045
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/sidebar_input.rs
-@@ -0,0 +1,1398 @@
+@@ -0,0 +1,1411 @@
 +//! Sidebar input runs before pane and float hit testing. State-changing drops
 +//! resolve their stable IDs again at release, never a cached row index.
 +use super::*;
@@ -12275,8 +12277,8 @@ index 0000000..566c3a1
 +                        }
 +                        damage = Some(SidebarDamage::Overlay);
 +                    }
-+                    (MouseButton::Left, SidebarTarget::CreateIsland) => {
-+                        strip.edit_island(IslandEdit::Create, String::new());
++                    (MouseButton::Left, SidebarTarget::New) => {
++                        self.open_sidebar_new(width);
 +                        damage = Some(SidebarDamage::Overlay);
 +                    }
 +                    (MouseButton::Left, SidebarTarget::ProjectAdd(key)) => {
@@ -12334,6 +12336,13 @@ index 0000000..566c3a1
 +            }
 +            _ => return false,
 +        }
++    }
++
++    fn open_sidebar_new(&mut self, width: f32) {
++        let mut menu = Menu::new("New".into(), Some((width, ISLAND_HEIGHT)));
++        menu.add("New session", MenuAction::Sidebar(Action::NewSession));
++        menu.add("New island", MenuAction::Sidebar(Action::NewIsland));
++        self.open_strip_menu(menu, None);
 +    }
 +
 +    fn sidebar_click(&mut self, row: SidebarRow, clipboard: &mut Clipboard) {
@@ -12477,6 +12486,12 @@ index 0000000..566c3a1
 +        let scale = self.sugarloaf.scale_factor();
 +        let anchor = Some((self.mouse.x as f32 / scale, self.mouse.y as f32 / scale));
 +        match action {
++            Action::NewSession => self.request_new_tab(clipboard),
++            Action::NewIsland => {
++                if let Some(strip) = &mut self.renderer.island {
++                    strip.edit_island(IslandEdit::Create, String::new());
++                }
++            }
 +            Action::Rename(id) => {
 +                let name = sidebar_state::read(|s| s.island(&id).map(|i| i.name.clone()))
 +                    .ok_or("island removed")?;
@@ -12644,7 +12659,7 @@ index 0000000..566c3a1
 +    match target {
 +        SidebarTarget::ResizeGrip => CursorIcon::ColResize,
 +        SidebarTarget::None
-+        | SidebarTarget::CreateIsland
++        | SidebarTarget::New
 +        | SidebarTarget::ProjectAdd(_)
 +        | SidebarTarget::Row(_) => CursorIcon::Default,
 +    }
@@ -12925,7 +12940,7 @@ index 0000000..566c3a1
 +        );
 +        assert_eq!(hover_cursor(&SidebarTarget::None), CursorIcon::Default);
 +        assert_eq!(
-+            hover_cursor(&SidebarTarget::CreateIsland),
++            hover_cursor(&SidebarTarget::New),
 +            CursorIcon::Default
 +        );
 +        assert_eq!(
@@ -12933,11 +12948,11 @@ index 0000000..566c3a1
 +            CursorIcon::Default
 +        );
 +
-+        // First move onto + Island changes target -> Overlay redraw once.
++        // First move onto + New changes target -> Overlay redraw once.
 +        let add_a = (width - 44.0, ISLAND_HEIGHT + 18.0);
 +        assert!(matches!(
 +            strip.sidebar.hit_target(add_a.0, add_a.1, width),
-+            SidebarTarget::CreateIsland
++            SidebarTarget::New
 +        ));
 +        let changed = strip.sidebar.update_hover(Some(add_a), width, height);
 +        assert!(changed);
@@ -12950,7 +12965,7 @@ index 0000000..566c3a1
 +        ));
 +        assert!(strip.sidebar.take_damage().is_none());
 +
-+        // Motion within the same semantic target (+ Island) is quiet -> Unchanged.
++        // Motion within the same semantic target (+ New) is quiet -> Unchanged.
 +        let add_b = (width - 40.0, ISLAND_HEIGHT + 19.0);
 +        let changed = strip.sidebar.update_hover(Some(add_b), width, height);
 +        assert!(!changed);
@@ -13136,10 +13151,10 @@ index 0000000..566c3a1
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/strip.rs b/frontends/rioterm/src/screen/panterm/strip.rs
 new file mode 100644
-index 0000000..2fcc120
+index 0000000..70820af
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/strip.rs
-@@ -0,0 +1,861 @@
+@@ -0,0 +1,862 @@
 +use super::*;
 +use crate::context::panterm::{
 +    CloseChoice, FloatRect, PaneId, Placement, TabId, WindowOp,
@@ -13168,7 +13183,8 @@ index 0000000..2fcc120
 +        MenuAction::Dismiss
 +            | MenuAction::Edit(_)
 +            | MenuAction::Sidebar(
-+                SidebarAction::Rename(_)
++                SidebarAction::NewIsland
++                    | SidebarAction::Rename(_)
 +                    | SidebarAction::Colors(_)
 +                    | SidebarAction::Icons(_)
 +                    | SidebarAction::Destinations(_)
