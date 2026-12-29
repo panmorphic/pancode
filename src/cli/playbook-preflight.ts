@@ -17,7 +17,7 @@ import { isShadowAgent, normalizeAgentSpec, userOriginAudienceRefusal } from "..
 import type { ExecutionPlan } from "../domains/dispatch/execution-plan.js";
 import { gateAuthorContractKind, requestRunRole, withAttemptRole } from "../domains/dispatch/execution-role.js";
 import { compileFleetExecutionPlan } from "../domains/dispatch/fleet-plan.js";
-import { loadSkills } from "../domains/hub/skills/loader.js";
+import { loadSkills } from "../domains/skills/skills/loader.js";
 
 interface PlaybookPreflightResult {
 	playbook: Playbook;

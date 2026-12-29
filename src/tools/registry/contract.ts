@@ -35,7 +35,10 @@ import type { GitHookDriftGuard } from "../../domains/safety/hook-drift.js";
 import type { FlowRestrictionSet } from "../../domains/safety/information-flow.js";
 import type { SafetyJudgeSeat } from "../../domains/safety/safety-judge.js";
 import type { SessionCodeConsent } from "../../domains/safety/session-code-consent.js";
-import type { WorkspaceSnapshotOutcome, WorkspaceSnapshotRequest } from "../../domains/workspace-snapshots/store.js";
+import type {
+	WorkspaceSnapshotOutcome,
+	WorkspaceSnapshotRequest,
+} from "../../domains/session/workspace-snapshots/store.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import type { BackgroundWork } from "../background-work.js";
 import type { DispatchPlanView } from "../dispatch-plan.js";

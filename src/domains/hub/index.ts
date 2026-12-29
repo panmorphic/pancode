@@ -1,17 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-export {
-	type HubAuditState,
-	type HubCategory,
-	type HubComponentKind,
-	type HubDomain,
-	type HubLineage,
-	type HubLineageKind,
-	isHubAuditState,
-} from "../plugins/index.js";
-export type { ResourceDiagnostic } from "./collision.js";
-export type { HubContract, ResourceList } from "./contract.js";
 export { discoverHub } from "./hub.js";
 export {
 	applyHubAction,
@@ -51,47 +40,38 @@ export {
 	readHubInventory,
 } from "./hub-inventory.js";
 export { describeHubPair } from "./hub-pairing.js";
+export type {
+	HubAuditState,
+	HubCatalogEntry,
+	HubCategory,
+	HubComponentKind,
+	HubDomain,
+	HubEntryKind,
+	HubLineage,
+	HubLineageKind,
+	HubProvidedResource,
+	HubRequirementRef,
+	HubTier,
+} from "./hub-types.js";
 export {
-	expandPromptTemplateInput,
-	loadPromptTemplates,
-	type PromptTemplate,
-	type PromptTemplateExpansion,
-} from "./prompts/loader.js";
-export {
-	skillAuthoringDiagnostics,
-	skillVerification,
-} from "./skills/authoring-check.js";
-export { installedSkillNames, installedSkillPlugins } from "./skills/availability.js";
-export {
-	buildSkillCatalogView,
-	type SkillCatalogRowKind,
-} from "./skills/catalog-view.js";
-export {
-	defaultSkillRoots,
-	type LoadSkillsInput,
-	loadSkills,
-	mcpSkillToolSurface,
-	modelVisibleSkills,
-	parsePendingSkillRequests,
-	parseSkillCommand,
-	SKILL_SURFACE_CLEAR_ARG,
-	type Skill,
-	type SkillCatalogInvalidReason,
-	type SkillMcpOrigin,
-	skillCatalogValidity,
-	skillFileProblem,
-	suggestableSkills,
-} from "./skills/loader.js";
-export {
-	discoverMarketplaceSkills,
-	type HubEntryKind,
-	type HubRequirementRef,
-	installSkill,
-	knownSkillNames,
-	type MarketplaceSkill,
-} from "./skills/marketplace.js";
-export {
-	checkSkillDrift,
-	checkSkillDriftBatch,
-} from "./skills/provenance-pin.js";
-export { skillDisablesModelInvocation, skillMetadata } from "./skills/skill-metadata.js";
+	clipAtWord,
+	HUB_DOMAIN_LABELS,
+	HUB_DOMAINS,
+	HUB_ENTRY_KINDS,
+	HUB_INDEX_MAX_BYTES,
+	HUB_LINEAGE_KINDS,
+	HUB_LINEAGE_LABELS,
+	isHubAuditState,
+	isHubComponentKind,
+	isHubDomain,
+	isHubKind,
+} from "./hub-types.js";
+
+import { createSkillMarketplace } from "../skills/index.js";
+import * as hub from "./hub.js";
+
+export { installHubPlan, planHubInstall, resolveHubEntry } from "./hub.js";
+export const { discoverMarketplaceSkills, getMarketplaceSkills, knownSkillNames, installSkill } =
+	createSkillMarketplace(hub);
+export type { HubRowSource } from "./hub-types.js";
+export { type HubValidationResult, validateHubEntry } from "./hub-validation.js";

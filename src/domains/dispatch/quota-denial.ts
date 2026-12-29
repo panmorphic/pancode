@@ -10,9 +10,8 @@
  * read as unlimited either: it simply does not bind admission. Nothing here reads a file or the network.
  */
 
-import { quotaDenial, windowAppliesToModel } from "../quota/index.js";
-import { quotaReadingFromSnapshot } from "../quota/reading.js";
-import type { UsageSnapshot } from "../quota/types.js";
+import type { UsageSnapshot } from "../providers/index.js";
+import { quotaDenial, quotaReadingFromSnapshot, windowAppliesToModel } from "../providers/index.js";
 
 export interface FreshQuotaDenial {
 	providerId: string;

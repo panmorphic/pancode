@@ -271,4 +271,5 @@ export interface PluginSnapshot {
 	resourceRoots: Readonly<Record<PluginResourceKind, ReadonlyArray<PluginResourceRoot>>>;
 }
 
-import type { HubEntryKind, HubRequirementRef } from "./hub-types.js";
+import type { HubRequirementRef } from "../../core/hub-catalog.js";
+import type { HubEntryKind } from "../hub/index.js";

@@ -30,8 +30,6 @@ import type { WorktreeBootRecovery } from "../../domains/dispatch/boot-recovery.
 import type { DispatchContract } from "../../domains/dispatch/contract.js";
 import type { ExtensionsContract } from "../../domains/extensions/contract.js";
 import type { ExtensionRuntimeHookBridge } from "../../domains/extensions/runtime-hook-bridge.js";
-import type { HubContract } from "../../domains/hub/contract.js";
-import type { McpSubmitReader } from "../../domains/hub/submit-expansion.js";
 import type { InteropContract } from "../../domains/interop/contract.js";
 import type { GuardianStatePublisher } from "../../domains/memory/guardian-state.js";
 import type { MemoryRuntime } from "../../domains/memory/index.js";
@@ -50,6 +48,8 @@ import type { DecisionBoardStore } from "../../domains/session/decision-board.js
 import type { SessionEntry } from "../../domains/session/entries.js";
 import type { HandoffServiceDeps } from "../../domains/session/handoff-service.js";
 import type { TaskBoardStore } from "../../domains/session/task-board.js";
+import type { SkillsContract } from "../../domains/skills/contract.js";
+import type { McpSubmitReader } from "../../domains/skills/submit-expansion.js";
 import type { SystemOne } from "../../domains/system-one/types.js";
 import type { TelemetryContract, TelemetryRunReaderBinder } from "../../domains/telemetry/contract.js";
 import type { UserTasksStore } from "../../domains/user-tasks/store.js";
@@ -165,7 +165,7 @@ export interface BootSurfaceInput {
 	};
 	resolveBaselineAutonomy: () => AutonomyLevel;
 	resolveEffectiveAutonomy: () => AutonomyLevel;
-	resources: HubContract | undefined;
+	resources: SkillsContract | undefined;
 	result: LoadResult<DomainContractMap>;
 	routingGestures: SessionSettingsView["routingGestures"];
 	runContextInit: (

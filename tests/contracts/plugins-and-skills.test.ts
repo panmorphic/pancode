@@ -12,10 +12,10 @@ import { requestedHubLines } from "../../src/core/views/hub-card.js";
 import { pancodeCacheDir, pancodeCachePath, pancodeConfigDir, resetXdgCache } from "../../src/core/xdg.js";
 import { withFrontmatterCache, withFrontmatterCacheReadOnly } from "../../src/domains/agents/frontmatter-cache.js";
 import { applyHubAction, planHubAction } from "../../src/domains/hub/index.js";
-import { loadSkills } from "../../src/domains/hub/skills/loader.js";
 import { resolveMcpServers } from "../../src/domains/mcp/index.js";
 import { resolveEnvironmentApiKey } from "../../src/domains/providers/auth/api-key.js";
 import { createRuntimeRegistry } from "../../src/domains/providers/registry.js";
+import { loadSkills } from "../../src/domains/skills/skills/loader.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 it("hub --yes installs text without server or network trust; later grants follow only unchanged declarations", async (t) => {

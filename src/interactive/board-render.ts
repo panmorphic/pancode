@@ -8,7 +8,7 @@ import type { ColorDepth } from "../core/terminal-preferences.js";
 import { displayImageMimeType } from "../core/tool-result-images.js";
 import { type BoardRow, layoutBoardView } from "../core/views/board-layout.js";
 import type { BoardViewDocument } from "../core/views/board-view.js";
-import { notebookOutputImage } from "../domains/board-facts/index.js";
+import { notebookOutputImage } from "../domains/session/index.js";
 import { Image, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
 import { imageCellRows } from "../lib/image/cell-image.js";
 import { GLYPH, pancodeTheme } from "./theme/index.js";

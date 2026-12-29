@@ -26,8 +26,10 @@ export {
 	type McpPathArgumentAccess,
 	type McpServerDeclaration,
 	type McpServerEntryScript,
+	type McpServerScope,
 	type McpToolPathArguments,
 	mcpConfigPaths,
+	mcpServerDigest,
 	mcpServerFileArguments,
 	parseMcpConfigText,
 	pluginCredentialRoutes,
@@ -128,6 +130,7 @@ export {
 } from "./resources.js";
 export {
 	type McpAttestedSkill,
+	type McpRecordedSkill,
 	readMcpSkillCatalog,
 	writeMcpSkillCatalog,
 } from "./skill-catalog.js";

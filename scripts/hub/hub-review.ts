@@ -22,6 +22,7 @@ import { parse } from "yaml";
 import type { HubRevocation } from "../../src/core/hub-revocations.js";
 import { keepFrontmatterCacheInMemory } from "../../src/domains/agents/index.js";
 import { reviewExtensionEnvelope } from "../../src/domains/extensions/envelope-review.js";
+import type { HubDomain, HubLineage, HubRowSource, HubTier } from "../../src/domains/hub/hub-types.js";
 import { type HubValidationResult, validateHubEntry } from "../../src/domains/hub/hub-validation.js";
 import {
 	type FetchPluginCommitOptions,
@@ -29,7 +30,6 @@ import {
 	type PluginSource,
 	validateHubCatalog,
 } from "../../src/domains/plugins/catalog.js";
-import type { HubDomain, HubLineage, HubRowSource, HubTier } from "../../src/domains/plugins/hub-types.js";
 import {
 	authorizePublisherSource,
 	buildRegistryRow,

@@ -24,11 +24,18 @@ import {
 	resolveRecallByPath,
 } from "../../domains/context/working-set/recall.js";
 import type { BudgetEconomicsPort, RouteBreakerView } from "../../domains/dispatch/contract.js";
+import { discoverMarketplaceSkills } from "../../domains/hub/index.js";
+import { withPluginDiscoveryPass } from "../../domains/plugins/index.js";
+import { guidanceForSettings } from "../../domains/prompts/runtime-guidance.js";
+import { type RouteInventoryAgent, type RoutePlan, routeUnusableForInventory } from "../../domains/providers/index.js";
+import { estimateAgentMessageTokens } from "../../domains/session/context-accounting.js";
+import type { SessionEntryInput } from "../../domains/session/contract.js";
+import type { SessionEntry } from "../../domains/session/entries.js";
+import type { WorkspaceSnapshot } from "../../domains/session/workspace/index.js";
 import {
 	buildSkillCatalogView,
 	checkSkillDrift,
 	checkSkillDriftBatch,
-	discoverMarketplaceSkills,
 	installedSkillNames,
 	installedSkillPlugins,
 	type LoadSkillsInput,
@@ -39,14 +46,7 @@ import {
 	type SkillCatalogRowKind,
 	skillFileProblem,
 	skillVerification,
-} from "../../domains/hub/index.js";
-import { withPluginDiscoveryPass } from "../../domains/plugins/index.js";
-import { guidanceForSettings } from "../../domains/prompts/runtime-guidance.js";
-import { type RouteInventoryAgent, type RoutePlan, routeUnusableForInventory } from "../../domains/providers/index.js";
-import { estimateAgentMessageTokens } from "../../domains/session/context-accounting.js";
-import type { SessionEntryInput } from "../../domains/session/contract.js";
-import type { SessionEntry } from "../../domains/session/entries.js";
-import type { WorkspaceSnapshot } from "../../domains/session/workspace/index.js";
+} from "../../domains/skills/index.js";
 import type { BuiltinToolSurface } from "../builtin-tool-catalog.js";
 import {
 	commitObservationReservation,

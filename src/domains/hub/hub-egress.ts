@@ -14,7 +14,6 @@ import { readSettings, updateSettings } from "../../core/config.js";
 import { egressPresetOrigins } from "../../core/sandbox/egress/policy.js";
 import type { EgressPresetName } from "../../core/sandbox/types.js";
 import {
-	type HubRequirementRef,
 	packageNamespace as hubNamespace,
 	type InstalledPlugin,
 	listInstalledPlugins,
@@ -22,6 +21,7 @@ import {
 	recordPluginEgressPresetsAdded,
 } from "../plugins/index.js";
 import type { HubActionPlan, HubItemIdentity, HubPlanStep, HubStepOutcome, HubStepReview } from "./hub-actions.js";
+import type { HubRequirementRef } from "./hub-types.js";
 
 /** One built-in egress preset with the exact host:port origins it grants. */
 export interface HubEgressPresetEntry {

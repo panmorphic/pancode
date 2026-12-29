@@ -19,8 +19,6 @@ import type { DispatchContract, RouteBreakerView } from "../domains/dispatch/con
 import type { FleetRunLauncher } from "../domains/dispatch/fleet-run-launcher.js";
 import type { ExtensionsContract } from "../domains/extensions/index.js";
 import type { ExtensionRuntimeHookBridge } from "../domains/extensions/runtime-hook-bridge.js";
-import type { HubContract } from "../domains/hub/index.js";
-import { expandSubmitText, type McpSubmitReader, type SubmitExpansion } from "../domains/hub/submit-expansion.js";
 import type { InteropContract } from "../domains/interop/index.js";
 import type { TaskMemoryOperatorStatus, TurnReaderService } from "../domains/memory/index.js";
 import type { ProvidersContract, ThinkingLevel } from "../domains/providers/index.js";
@@ -31,6 +29,8 @@ import type { OperatorDecisionInput } from "../domains/session/decision-board.js
 import type { DecisionLedgerEntry } from "../domains/session/entries.js";
 import type { SessionContract, SessionEntry, TaskBoardSnapshot } from "../domains/session/index.js";
 import type { ShareArchiver } from "../domains/share/index.js";
+import type { SkillsContract } from "../domains/skills/index.js";
+import { expandSubmitText, type McpSubmitReader, type SubmitExpansion } from "../domains/skills/submit-expansion.js";
 import type { SystemOne } from "../domains/system-one/index.js";
 import type { TelemetryContract, TelemetryRunReaderBinder } from "../domains/telemetry/index.js";
 import type { UserTasksStore } from "../domains/user-tasks/store.js";
@@ -93,7 +93,7 @@ export interface InteractiveDeps {
 	yoloRefusal?: string | null;
 	/** The session was started at yolo and holds at default until the operator accepts it once (#407). */
 	yoloHeldAtBoot?: boolean;
-	resources?: HubContract;
+	resources?: SkillsContract;
 	extensions?: ExtensionsContract;
 	/** `/reload extensions` seam; the composition root supplies the coordinator. */
 	reloadExtensions?: SlashCommandContext["reloadExtensions"];
@@ -290,7 +290,7 @@ export interface InteractiveDeps {
 export type InteractiveSubmitExpansion = SubmitExpansion;
 export function expandInteractiveSubmitAsync(
 	text: string,
-	resources: HubContract | undefined,
+	resources: SkillsContract | undefined,
 	cwd = process.cwd(),
 	options: Partial<Parameters<typeof expandSubmitText>[3]> = {},
 ): Promise<SubmitExpansion> {

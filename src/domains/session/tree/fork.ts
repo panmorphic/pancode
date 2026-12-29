@@ -10,8 +10,8 @@ import {
 	sessionPaths,
 } from "../../../engine/session.js";
 import { liveSessionView } from "../../../lib/heartbeat/heartbeat.js";
-import { inheritBoardFacts } from "../../board-facts/index.js";
 import { seedForkCallJournal } from "../../telemetry/call-journal.js";
+import { inheritBoardFacts } from "../board-facts/index.js";
 import { collectSessionEntries } from "../compaction/session-entries.js";
 import type { SessionMeta } from "../contract.js";
 import {

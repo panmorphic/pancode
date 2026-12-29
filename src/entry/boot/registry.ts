@@ -30,16 +30,16 @@ import type { SessionContract } from "../../domains/session/contract.js";
 import { activeDecisionRefs, createDecisionBoardStore } from "../../domains/session/decision-board.js";
 import type { SessionEntry } from "../../domains/session/entries.js";
 import { forkParentSessionId } from "../../domains/session/fork-journal.js";
-import { foldDispatchSkillActivations } from "../../domains/session/skill-activation-recording.js";
-import { createTaskBoardStore } from "../../domains/session/task-board.js";
-import { createUserTasksStore } from "../../domains/user-tasks/store.js";
 import {
 	AFTER_REQUEST_MS,
 	createWorkspaceSnapshots,
 	pruneWorkspaceSnapshots,
 	type WorkspaceSnapshots,
 	workspaceSnapshotRepositoryPresent,
-} from "../../domains/workspace-snapshots/index.js";
+} from "../../domains/session/index.js";
+import { foldDispatchSkillActivations } from "../../domains/session/skill-activation-recording.js";
+import { createTaskBoardStore } from "../../domains/session/task-board.js";
+import { createUserTasksStore } from "../../domains/user-tasks/store.js";
 import type { createLoopGuardRegistration } from "../../engine/loop-guard.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import { cancelledAskUserResult } from "../../tools/ask-user.js";

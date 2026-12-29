@@ -39,12 +39,7 @@ import {
 import type { WorkerLedgerLink } from "../../src/domains/dispatch/worker-channel/ledger-pager.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispatch/worker-spawn.js";
 import { createExtensionRuntimeHookBridge } from "../../src/domains/extensions/runtime-hook-bridge.js";
-import { createResourcesLoader } from "../../src/domains/hub/loader.js";
-import {
-	expandPromptTemplateInput,
-	loadPromptTemplates,
-	promptTemplateBody,
-} from "../../src/domains/hub/prompts/loader.js";
+import { getMarketplaceSkills } from "../../src/domains/hub/index.js";
 import { createMiddlewareBundle } from "../../src/domains/middleware/extension.js";
 import type { MiddlewareHookInput } from "../../src/domains/middleware/index.js";
 import { installExtension, listInstalledExtensions, readServedPlugins } from "../../src/domains/plugins/index.js";
@@ -71,6 +66,12 @@ import {
 import { resolveRuntimeConnection, runtimeConnectionSnapshot } from "../../src/domains/providers/runtime-resolution.js";
 import litellmRuntime from "../../src/domains/providers/runtimes/protocol/litellm.js";
 import openAICompatRuntime from "../../src/domains/providers/runtimes/protocol/openai-compat.js";
+import { createResourcesLoader } from "../../src/domains/skills/loader.js";
+import {
+	expandPromptTemplateInput,
+	loadPromptTemplates,
+	promptTemplateBody,
+} from "../../src/domains/skills/prompts/loader.js";
 import { cleanupEngineSessionResources, streamSimple } from "../../src/engine/ai.js";
 import { engineStreamSimple } from "../../src/engine/api-registry.js";
 import { anthropicResponseStage } from "../../src/engine/apis/anthropic-response.js";
@@ -643,7 +644,7 @@ describe("model tier metadata", () => {
 				path.join(project, ".pancode", "prompts", "outline.md"),
 				"---\nvariants:\n  small: Outline $1 step by step.\n---\nOutline $1.\n",
 			);
-			const loader = createResourcesLoader({ cwd: project, modelTier: () => "small" });
+			const loader = createResourcesLoader(getMarketplaceSkills, { cwd: project, modelTier: () => "small" });
 			const viaLoader = loader.expandPromptTemplate("/outline intro", project);
 			ok(viaLoader.expanded);
 			strictEqual(viaLoader.text, "Outline intro step by step.");

@@ -13,11 +13,11 @@ import { ATTACH_CEILING } from "../../domains/attach/protocol.js";
 import { freeHostNotice } from "../../domains/dispatch/delivery-status.js";
 import { runUsageFromCallRecords } from "../../domains/dispatch/index.js";
 import { installedExtensionClaims } from "../../domains/extensions/index.js";
-import { expandSubmitReferences, submitDisplay } from "../../domains/hub/submit-expansion.js";
 import { saveTaskBankSnapshot } from "../../domains/memory/task-bank-store.js";
 import { unpricedRunRoutes } from "../../domains/providers/unpriced-routes.js";
 import { createRunCostCap, runCostCeilingUsd } from "../../domains/scheduling/budget.js";
 import { runHeadlessCompaction } from "../../domains/session/index.js";
+import { expandSubmitReferences, submitDisplay } from "../../domains/skills/submit-expansion.js";
 import { READ_MODEL_FOLD } from "../../domains/telemetry/index.js";
 import {
 	createCollectivesViewService,

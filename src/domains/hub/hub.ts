@@ -27,26 +27,24 @@ import {
 	fetchPluginSource,
 	githubOwnerOf,
 	HUB_PUBLISHER_PATTERN,
-	type PluginCatalogEntry,
-	parsePluginGithubSource,
-	pluginLocalPath,
-	readPluginCatalog,
-} from "../plugins/catalog.js";
-import type { HubCatalogEntry, HubComponentKind, HubRequirementRef } from "../plugins/hub-types.js";
-import {
 	type InstalledPlugin,
 	installPlugin,
 	listInstalledPackages,
 	loadManifestFromRoot,
+	type PluginCatalogEntry,
 	type PluginExpectedState,
 	type PluginInstallRecord,
 	type PluginMutationResult,
 	type PluginScope,
 	packageBaseDir,
+	parsePluginGithubSource,
 	pluginContentDigest,
+	pluginLocalPath,
+	readPluginCatalog,
 	readPluginInstallRecord,
 	readPluginInstallState,
 } from "../plugins/index.js";
+import { bareSkillRemedy, isBareSkillDirectory } from "../skills/index.js";
 import { hubEnvelopeDigest, hubMcpDigest } from "./hub-digests.js";
 import {
 	classifyHubOrigin,
@@ -57,8 +55,8 @@ import {
 	type OperatorHubCopy,
 } from "./hub-inventory.js";
 import { remoteIndexRows } from "./hub-trust.js";
+import type { HubCatalogEntry, HubComponentKind, HubRequirementRef } from "./hub-types.js";
 import { type HubValidationResult, validateHubEntry } from "./hub-validation.js";
-import { bareSkillRemedy, isBareSkillDirectory } from "./skills/bare-skill.js";
 
 export type HubEntry = HubCatalogEntry;
 

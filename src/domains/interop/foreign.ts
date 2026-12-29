@@ -16,9 +16,9 @@ import path from "node:path";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { isPluginId } from "../../core/plugin-id.js";
 import { isRecord } from "../../core/type-guards.js";
-import { nestedSkillDirectories } from "../hub/skills/bare-skill.js";
 import { isSemanticVersion, PLUGIN_EXTENSION_KEY, PLUGIN_SCHEMA } from "../plugins/index.js";
 import type { ForeignPluginFormat, PluginComponent } from "../plugins/types.js";
+import { nestedSkillDirectories } from "../skills/index.js";
 import { inventoryText } from "./inventory.js";
 import { type ProjectedResource, projectAgent, projectPrompt, projectSkill, safeName, tree } from "./projection.js";
 

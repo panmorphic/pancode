@@ -5,6 +5,16 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { expandHome } from "../../core/expand-home.js";
+import {
+	HUB_INDEX_MAX_BYTES,
+	HUB_LINEAGE_LIMITS,
+	HUB_PROVIDES_LIMITS,
+	HUB_TIERS,
+	type HubRequirementRef,
+	isHubAuditState,
+	isHubComponentKind,
+	isHubKind,
+} from "../../core/hub-catalog.js";
 import { type HubRevocation, parseHubRevocations } from "../../core/hub-revocations.js";
 import { gitVia } from "../../core/internal-git-run.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
@@ -12,25 +22,16 @@ import { parsePackagedYaml } from "../../core/packaged-yaml.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { isPluginId } from "../../core/plugin-id.js";
 import { runStagingCommandSync } from "../../core/safe-exec.js";
+import { HUB_DOMAINS, isHubDomain } from "../../core/views/hub-words.js";
+import type {
+	HubCatalogEntry,
+	HubDomain,
+	HubLineage,
+	HubProvidedResource,
+	HubRowSource,
+	HubTier,
+} from "../hub/index.js";
 import { isSemanticVersion } from "./compatibility.js";
-import {
-	HUB_DOMAINS,
-	HUB_INDEX_MAX_BYTES,
-	HUB_LINEAGE_LIMITS,
-	HUB_PROVIDES_LIMITS,
-	HUB_TIERS,
-	type HubCatalogEntry,
-	type HubDomain,
-	type HubLineage,
-	type HubProvidedResource,
-	type HubRequirementRef,
-	type HubRowSource,
-	type HubTier,
-	isHubAuditState,
-	isHubComponentKind,
-	isHubDomain,
-	isHubKind,
-} from "./hub-types.js";
 import { pluginContentDigest } from "./integrity.js";
 
 export type PluginCatalogEntry = HubCatalogEntry;

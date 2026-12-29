@@ -9,6 +9,7 @@ import {
 	type PancodeExtensionManifest,
 } from "@pancode/sdk/pack";
 import { sha256Hex } from "../../core/hash.js";
+import type { HubRequirementRef } from "../../core/hub-catalog.js";
 import { hubRevokedMessage, revokedHubDigests } from "../../core/hub-revocations.js";
 import { isPluginId } from "../../core/plugin-id.js";
 import { isRecord } from "../../core/type-guards.js";
@@ -20,11 +21,11 @@ import type {
 	InstalledExtension,
 	ServedPluginReader,
 } from "../extensions/types.js";
+import type { HubEntryKind } from "../hub/index.js";
 import { evaluatePancodeCompatibility } from "./compatibility.js";
 import { parsePluginManifest, readPluginManifest } from "./discovery.js";
 import { passDerived, passPluginCandidate, withPluginDiscoveryPass } from "./discovery-pass.js";
 import { loadManifestFromRoot } from "./extension-discovery.js";
-import type { HubEntryKind, HubRequirementRef } from "./hub-types.js";
 import {
 	assertPackageBase,
 	type InstallStateRead,

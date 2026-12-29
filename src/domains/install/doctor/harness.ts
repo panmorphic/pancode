@@ -9,8 +9,8 @@ import {
 	validateHarness,
 } from "../../agents/harness-validate.js";
 import { shadowedPlaybooks } from "../../agents/playbook.js";
-import { loadSkills } from "../../hub/index.js";
 import { ModelCatalogOverlays, resolveModelCatalogOverlayRoots } from "../../providers/catalog-overlays.js";
+import { loadSkills } from "../../skills/index.js";
 import { type DoctorFinding, foldDetail } from "../doctor.js";
 
 /**

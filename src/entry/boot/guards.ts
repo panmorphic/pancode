@@ -17,7 +17,11 @@ import { formatRegistrationConflict, writeMiddlewareDiagnosticToStderr } from ".
 import { createLocalClockReminderRegistration } from "../../domains/middleware/local-clock-reminder.js";
 import { createStaleBuildReminderRegistration } from "../../domains/middleware/stale-build-reminder.js";
 import { createTaskBoardReminderRegistration } from "../../domains/middleware/task-board-reminder.js";
-import { anthropicQuotaNotice, onAnthropicQuotaChange, watchCopilotStreamQuota } from "../../domains/quota/index.js";
+import {
+	anthropicQuotaNotice,
+	onAnthropicQuotaChange,
+	watchCopilotStreamQuota,
+} from "../../domains/providers/index.js";
 import type { SafetyContract } from "../../domains/safety/contract.js";
 import { protectedArtifactStateFromSessionEntries } from "../../domains/safety/protected-artifact-history.js";
 import type { ProtectedArtifactState } from "../../domains/safety/protected-artifacts.js";

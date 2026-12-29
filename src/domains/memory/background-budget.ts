@@ -23,9 +23,9 @@ import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
 import type { Fact } from "../../core/telemetry/fact.js";
 import type { EffectivePricing } from "../providers/catalog.js";
 import { calculatePricingCostUsd } from "../providers/catalog.js";
+import type { UsageSnapshot } from "../providers/index.js";
+import { primaryWindow, windowAtWarning } from "../providers/index.js";
 import type { RuntimeDescriptor } from "../providers/types/runtime-descriptor.js";
-import { primaryWindow, windowAtWarning } from "../quota/severity.js";
-import type { UsageSnapshot } from "../quota/types.js";
 import { sessionCeilingReached } from "../scheduling/budget.js";
 
 /**

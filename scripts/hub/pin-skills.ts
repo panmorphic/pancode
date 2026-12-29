@@ -24,9 +24,9 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import yaml from "yaml";
-import { SKILL_BODY_LINE_BUDGET } from "../../src/domains/hub/skills/authoring-check.js";
-import { normalizedSkillHash } from "../../src/domains/hub/skills/content-hash.js";
-import { metadataField, skillMetadata, skillTriggers } from "../../src/domains/hub/skills/skill-metadata.js";
+import { SKILL_BODY_LINE_BUDGET } from "../../src/domains/skills/skills/authoring-check.js";
+import { normalizedSkillHash } from "../../src/domains/skills/skills/content-hash.js";
+import { metadataField, skillMetadata, skillTriggers } from "../../src/domains/skills/skills/skill-metadata.js";
 import { toolSurfaceErrors } from "../hygiene/hub-spec.js";
 
 /** Top-level frontmatter every published catalog skill must carry (hub/_authoring/templates/skill/README.md). */

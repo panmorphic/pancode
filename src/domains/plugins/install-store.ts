@@ -11,6 +11,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, rmSync }
 import path from "node:path";
 import { writeDiagnostic } from "../../core/diagnostics.js";
 import { sha256Hex } from "../../core/hash.js";
+import { isHubKind, isHubRequirementRef } from "../../core/hub-catalog.js";
 import { readPublisher } from "../../core/package-publisher.js";
 import { isPluginId } from "../../core/plugin-id.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
@@ -19,8 +20,8 @@ import { EGRESS_PRESET_NAMES, type EgressPresetName } from "../../core/sandbox/t
 import { tryWithStateFileLockSync } from "../../core/state-file-lock.js";
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeConfigDir, pancodeConfigPath, pancodeStateDir, pancodeStatePath } from "../../core/xdg.js";
+import type { HubEntryKind } from "../hub/index.js";
 import { isExtensionId } from "./extension-discovery.js";
-import { type HubEntryKind, isHubKind, isHubRequirementRef } from "./hub-types.js";
 import { pluginContentDigest } from "./integrity.js";
 import { extensionBaseDir, packageBaseDir, pluginBaseDir } from "./paths.js";
 import { FOREIGN_PACKAGE_FORMATS, type PluginInstallRecord, type PluginScope } from "./types.js";

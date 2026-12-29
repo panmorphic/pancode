@@ -5,7 +5,7 @@ import { realpathSync } from "node:fs";
 import path from "node:path";
 import { pancodeProjectRoot } from "../../core/project-root.js";
 import { pancodeConfigPath, pancodeDataPath } from "../../core/xdg.js";
-import type { HubEntryKind } from "./hub-types.js";
+import type { HubEntryKind } from "../hub/index.js";
 import type { PluginScope } from "./types.js";
 
 function canonicalDir(dir: string): string {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { ToolNames } from "../../core/tool-names.js";
-import type { LoadSkillsInput } from "../../domains/hub/index.js";
+import type { LoadSkillsInput } from "../../domains/skills/index.js";
 import type { BuiltinToolSurface } from "../builtin-tool-catalog.js";
 import { runDocsScope } from "../context/index.js";
 import {

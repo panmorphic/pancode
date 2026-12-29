@@ -46,13 +46,12 @@ import { readConnectionModelSnapshot } from "../domains/providers/connection-mod
 import { isConnectionEligibleRuntime } from "../domains/providers/eligibility.js";
 import { endpointCapacityFor, resolveEndpointCapacities } from "../domains/providers/endpoint-capacity.js";
 import { readDiscoveredEndpointSlots } from "../domains/providers/endpoint-slots-store.js";
-import type { ConnectionDescriptor, RuntimeDescriptor } from "../domains/providers/index.js";
+import type { ConnectionDescriptor, QuotaReading, RuntimeDescriptor } from "../domains/providers/index.js";
+import { DEFAULT_QUOTA_CACHE_TTL_MS } from "../domains/providers/quota/cache.js";
+import { quotaReadingFromSnapshot, readingAccount } from "../domains/providers/quota/reading.js";
+import { quotaProviderIdForRuntime } from "../domains/providers/quota/registry.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import { registerBuiltinRuntimes } from "../domains/providers/runtimes/builtins.js";
-import { DEFAULT_QUOTA_CACHE_TTL_MS } from "../domains/quota/cache.js";
-import type { QuotaReading } from "../domains/quota/index.js";
-import { quotaReadingFromSnapshot, readingAccount } from "../domains/quota/reading.js";
-import { quotaProviderIdForRuntime } from "../domains/quota/registry.js";
 import {
 	createLocalCapacitySampler,
 	observeHostCapacityFacts,

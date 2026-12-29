@@ -25,7 +25,7 @@ import {
 import { BLIND_RUNS_NOTE, blindRuns } from "../domains/agentives/index.js";
 import { openRunRegistry } from "../domains/dispatch/state.js";
 import type { VerifiedOutcomeCount } from "../domains/evidence/verified-outcomes.js";
-import { createQuotaSummaryFeed } from "../domains/quota/summary-feed.js";
+import { createQuotaSummaryFeed } from "../domains/providers/quota/summary-feed.js";
 import type { RecallTelemetry, SessionEntry } from "../domains/session/index.js";
 import { foldRecallTelemetry, formatRecallTelemetry, hasRecallTelemetry } from "../domains/session/index.js";
 import type { GitChanges } from "../domains/session/workspace/git-probe.js";

@@ -4,18 +4,30 @@
 import { codexAccountScope } from "../../core/codex-account.js";
 import { mainRoute } from "../../core/route-layers.js";
 import { resolveAuthConnection, resolveRuntimeAuthConnection } from "../providers/auth/index.js";
-import type { ConnectionDescriptor, ProvidersContract, RuntimeDescriptor } from "../providers/index.js";
-import { createQuotaCache, DEFAULT_QUOTA_CACHE_TTL_MS, type QuotaCache } from "../quota/cache.js";
-import { credentialFingerprint, windowAppliesToModel, windowAtWarning } from "../quota/index.js";
-import { observedAnthropicQuota, observedCodexQuota, STREAM_QUOTA_TTL_MS } from "../quota/observed.js";
-import { buildQuotaProviders, quotaProviderIdForRuntime } from "../quota/registry.js";
+import type {
+	ConnectionDescriptor,
+	ProvidersContract,
+	QuotaProvider,
+	RuntimeDescriptor,
+	UsageSnapshot,
+} from "../providers/index.js";
 import {
+	buildQuotaProviders,
 	type CacheEntry,
+	createQuotaCache,
+	credentialFingerprint,
+	DEFAULT_QUOTA_CACHE_TTL_MS,
+	observedAnthropicQuota,
+	observedCodexQuota,
+	type QuotaCache,
+	quotaProviderIdForRuntime,
 	quotaSharedStatePath,
 	readSharedQuotaState,
 	type SharedQuotaState,
-} from "../quota/shared-state.js";
-import type { QuotaProvider, UsageSnapshot } from "../quota/types.js";
+	STREAM_QUOTA_TTL_MS,
+	windowAppliesToModel,
+	windowAtWarning,
+} from "../providers/index.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { ROUTE_QUOTA_POLL_WAIT_MS } from "./bundle-support.js";
 import type { BudgetPoolView } from "./contract.js";

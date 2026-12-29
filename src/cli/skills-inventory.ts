@@ -5,18 +5,16 @@ import { isSameOrDescendant } from "../core/path-containment.js";
 /** Skill admission report: human table by default (`--all` adds unmanaged/inactive); `--json` emits the bounded v1 snapshot. */
 
 import { listOperatorCopies } from "../domains/hub/hub-inventory.js";
+import { type HubAuditState, inactiveCopyRemedy, isHubAuditState } from "../domains/hub/index.js";
 import {
 	defaultSkillRoots,
-	type HubAuditState,
-	inactiveCopyRemedy,
-	isHubAuditState,
 	loadSkills,
 	modelVisibleSkills,
 	type ResourceDiagnostic,
 	type Skill,
 	type SkillCatalogInvalidReason,
 	skillCatalogValidity,
-} from "../domains/hub/index.js";
+} from "../domains/skills/index.js";
 import { readCommand } from "./lib/flags.js";
 import { leafSpec } from "./lib/help.js";
 import { formatSkillTable } from "./skills.js";

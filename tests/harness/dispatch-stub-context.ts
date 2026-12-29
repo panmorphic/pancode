@@ -18,7 +18,6 @@ import type { AgentRecipe } from "../../src/domains/agents/recipe.js";
 import { loadRecipesFromDir } from "../../src/domains/agents/registry.js";
 import { type AgentSpec, normalizeAgentSpec } from "../../src/domains/agents/spec.js";
 import type { ConfigContract } from "../../src/domains/config/contract.js";
-import { loadSkills } from "../../src/domains/hub/skills/loader.js";
 import { createMiddlewareBundle } from "../../src/domains/middleware/module.js";
 import type { ConnectionStatus, ProvidersContract, RuntimeDescriptor } from "../../src/domains/providers/index.js";
 import { EMPTY_CAPABILITIES } from "../../src/domains/providers/index.js";
@@ -26,6 +25,7 @@ import type { ConnectionDescriptor } from "../../src/domains/providers/types/con
 import type { SafetyContract } from "../../src/domains/safety/contract.js";
 import { isSubset, READONLY_SCOPE, WORKSPACE_SCOPE } from "../../src/domains/safety/scope.js";
 import type { SchedulingContract } from "../../src/domains/scheduling/contract.js";
+import { loadSkills } from "../../src/domains/skills/skills/loader.js";
 
 export interface DispatchStubOptions {
 	settings?: typeof DEFAULT_SETTINGS;

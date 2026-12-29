@@ -74,18 +74,17 @@ import {
 	readHubTrustState,
 	refreshRemoteIndex,
 } from "../domains/hub/hub-trust.js";
+import type { HubComponentKind, HubEntryKind, HubProvidedResource } from "../domains/hub/hub-types.js";
 import { type HubValidationResult, validateHubEntry } from "../domains/hub/hub-validation.js";
-import { delistedHubCopyNotice } from "../domains/hub/index.js";
-import { bareSkillRemedy, isBareSkillDirectory, packageBareSkill } from "../domains/hub/skills/bare-skill.js";
-import { knownSkillNames } from "../domains/hub/skills/marketplace.js";
+import { delistedHubCopyNotice, knownSkillNames } from "../domains/hub/index.js";
 import { HUB_VERIFIED_LICENSES, pluginLocalPath } from "../domains/plugins/catalog.js";
-import type { HubComponentKind, HubEntryKind, HubProvidedResource } from "../domains/plugins/hub-types.js";
 import {
 	installStateKey,
 	listInstalledPackages,
 	loadManifestFromRoot,
 	type PluginScope,
 } from "../domains/plugins/index.js";
+import { bareSkillRemedy, isBareSkillDirectory, packageBareSkill } from "../domains/skills/skills/bare-skill.js";
 import { formatColumns, printError, printOk } from "./argv.js";
 import { didYouMean } from "./lib/did-you-mean.js";
 import { readCommand } from "./lib/flags.js";

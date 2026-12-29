@@ -7,7 +7,7 @@ import { renderEffectivePromptContext } from "../../domains/context/index.js";
 import { selectProjectPreload } from "../../domains/context/preload.js";
 import { summarizeTrustStatus } from "../../domains/evidence/index.js";
 import { resolveModelRuntimeCapabilitiesForProviders } from "../../domains/providers/index.js";
-import { createQuotaSummaryFeed } from "../../domains/quota/summary-feed.js";
+import { createQuotaSummaryFeed } from "../../domains/providers/quota/summary-feed.js";
 import type { TUI } from "../../engine/tui.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
 import { readWorkerRunResultFacts } from "../../session-control/worker-run-results.js";

@@ -38,10 +38,6 @@ import {
 	turnScopeGuidance,
 	workerTurnConstraints,
 } from "../../src/core/turn-constraints.js";
-import type { HubContract } from "../../src/domains/hub/contract.js";
-import { expandPromptTemplateInput, loadPromptTemplates } from "../../src/domains/hub/prompts/loader.js";
-import { mcpSkillToolSurface } from "../../src/domains/hub/skills/loader.js";
-import { expandSubmitText } from "../../src/domains/hub/submit-expansion.js";
 import { createMiddlewareBundle } from "../../src/domains/middleware/extension.js";
 import type {
 	MiddlewareContract,
@@ -67,6 +63,10 @@ import type {
 } from "../../src/domains/scheduling/job-types.js";
 import type { SessionContract, TurnInput } from "../../src/domains/session/contract.js";
 import type { SessionEntry } from "../../src/domains/session/entries.js";
+import type { SkillsContract } from "../../src/domains/skills/contract.js";
+import { expandPromptTemplateInput, loadPromptTemplates } from "../../src/domains/skills/prompts/loader.js";
+import { mcpSkillToolSurface } from "../../src/domains/skills/skills/loader.js";
+import { expandSubmitText } from "../../src/domains/skills/submit-expansion.js";
 import { createLoopGuardRegistration } from "../../src/engine/loop-guard.js";
 import type { AgentEvent, AgentMessage } from "../../src/engine/types.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
@@ -126,7 +126,7 @@ function loadTemplates(dir: string, files: Record<string, string>) {
 	const resources = {
 		parsePendingSkillRequests: (text: string) => ({ text, pendingSkillRequests: [] }),
 		expandPromptTemplate: (text: string) => expandPromptTemplateInput(text, loaded),
-	} as unknown as HubContract;
+	} as unknown as SkillsContract;
 	return { byName, resources };
 }
 function memoryStore(): JobStore {

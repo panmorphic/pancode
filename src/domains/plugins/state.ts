@@ -17,11 +17,11 @@ import type { EgressPresetName } from "../../core/sandbox/types.js";
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
 import type { ExtensionInstallOptions, ExtensionInstallResult, ExtensionModelAssignment } from "../extensions/types.js";
+import type { HubEntryKind } from "../hub/index.js";
 import { evaluatePancodeCompatibility } from "./compatibility.js";
 import { readPluginManifest } from "./discovery.js";
 import { outsidePluginDiscoveryPass } from "./discovery-pass.js";
 import { isExtensionId, loadManifestFromRoot } from "./extension-discovery.js";
-import type { HubEntryKind } from "./hub-types.js";
 import {
 	assertPackageBase,
 	assertUnchangedInstallState,

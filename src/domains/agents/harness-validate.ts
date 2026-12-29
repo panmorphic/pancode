@@ -19,8 +19,8 @@ import {
 import { isRecord } from "../../core/type-guards.js";
 import { captureProjectSurface } from "../../core/workspace-trust.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
-import type { Skill, SkillList } from "../hub/skills/loader.js";
 import { mcpSkillReferenceServer } from "../mcp/skills.js";
+import type { Skill, SkillList } from "../skills/index.js";
 import { parseFrontmatter } from "./frontmatter.js";
 import { resolvePluginReferences } from "./plugin-references.js";
 import type { AgentRecipe } from "./recipe.js";

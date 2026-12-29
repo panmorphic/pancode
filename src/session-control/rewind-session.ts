@@ -7,11 +7,7 @@ import { readFleetRootRecord } from "../domains/dispatch/fleet-root-record.js";
 import { sessionAncestorIds } from "../domains/dispatch/ownership.js";
 import { listFleetRuns, readLedgerSnapshot } from "../domains/dispatch/state.js";
 import { forkParentSessionId } from "../domains/session/fork-journal.js";
-import {
-	createWorkspaceSnapshots,
-	type WorkspaceSnapshots,
-	type WriteSpan,
-} from "../domains/workspace-snapshots/index.js";
+import { createWorkspaceSnapshots, type WorkspaceSnapshots, type WriteSpan } from "../domains/session/index.js";
 
 export interface RewindSession {
 	readonly stateDir: string;

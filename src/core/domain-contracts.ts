@@ -12,7 +12,6 @@ import type { ConfigContract } from "../domains/config/contract.js";
 import type { ContextContract } from "../domains/context/contract.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import type { ExtensionsContract } from "../domains/extensions/contract.js";
-import type { HubContract } from "../domains/hub/contract.js";
 import type { InteropContract } from "../domains/interop/contract.js";
 import type { MemoryContract } from "../domains/memory/contract.js";
 import type { MiddlewareContract } from "../domains/middleware/contract.js";
@@ -21,6 +20,7 @@ import type { ProvidersContract } from "../domains/providers/contract.js";
 import type { SafetyContract } from "../domains/safety/contract.js";
 import type { SchedulingContract } from "../domains/scheduling/contract.js";
 import type { SessionContract } from "../domains/session/contract.js";
+import type { SkillsContract } from "../domains/skills/contract.js";
 import type { TelemetryContract } from "../domains/telemetry/contract.js";
 
 export interface DomainContractMap {
@@ -29,7 +29,6 @@ export interface DomainContractMap {
 	context: ContextContract;
 	dispatch: DispatchContract;
 	extensions: ExtensionsContract;
-	hub: HubContract;
 	interop: InteropContract;
 	/** Declared inline by the composition root around its `MemoryRuntime`. */
 	memory: MemoryContract;
@@ -41,6 +40,7 @@ export interface DomainContractMap {
 	safety: SafetyContract;
 	scheduling: SchedulingContract;
 	session: SessionContract;
+	skills: SkillsContract;
 	telemetry: TelemetryContract;
 }
 
@@ -51,7 +51,7 @@ export type DomainName = keyof DomainContractMap;
  * duplicate-free subsequence of this one, and rule25c in `tests/boundaries/check-boundaries.ts` reads this array: a
  * domain value-imports another only when that one comes earlier here. A domain may read an earlier domain's contract
  * while it starts. A lookup of a later domain is legal only inside a closure that runs after boot, as config's read
- * of agents, hub's of providers and prompts' of scheduling do. Agents starts before prompts because the compiled
+ * of agents and prompts' of scheduling do. Agents starts before prompts because the compiled
  * session prompt carries the fleet roster. Telemetry listens to the dispatch bus channels without reading dispatch's
  * contract, which lets scheduling sit between them.
  */
@@ -61,12 +61,12 @@ export const DOMAIN_START_ORDER: readonly DomainName[] = [
 	"plugins",
 	"extensions",
 	"agents",
-	"hub",
 	"providers",
 	"telemetry",
 	"session",
 	"context",
 	"middleware",
+	"skills",
 	"interop",
 	"prompts",
 	"scheduling",

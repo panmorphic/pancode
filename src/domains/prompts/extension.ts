@@ -39,7 +39,6 @@ import {
 	selectProjectPreload,
 } from "../context/index.js";
 import { discoverHub, readHubInventory } from "../hub/index.js";
-import { suggestableSkills } from "../hub/skills/loader.js";
 import { loadMcpServerConfig } from "../mcp/config.js";
 import { withPluginDiscoveryPass } from "../plugins/index.js";
 import { loadValidationContract } from "../safety/index.js";
@@ -47,6 +46,7 @@ import { parseRigorOverride, rigorResolution } from "../safety/rigor.js";
 import type { SchedulingContract } from "../scheduling/contract.js";
 import { latestPriorSession } from "../session/history.js";
 import { probeWorkspaceAsync, WORKSPACE_PROBE_REUSE_MS, type WorkspaceSnapshot } from "../session/workspace/index.js";
+import { suggestableSkills } from "../skills/index.js";
 import {
 	compile,
 	compileWorker,
@@ -171,7 +171,7 @@ export function createPromptsBundle(
 	function captureSkills(cwd: string): SkillCatalogs {
 		const snapshot: SkillCatalogs = { skills: [], explicitSkills: [] };
 		try {
-			const list = context.getContract("hub")?.skills(cwd);
+			const list = context.getContract("skills")?.skills(cwd);
 			if (list) {
 				// Explicit CLI `--skill` paths ride a per-invocation tail catalog so resuming with or without `--skill`
 				// keeps compiled `context.catalogs` byte-identical, even when an explicit skill overrides an ambient one.

@@ -48,6 +48,27 @@ import type { ProvidersContract } from "../../src/domains/providers/index.js";
 import { listProviderSupportEntries } from "../../src/domains/providers/index.js";
 import { ProvidersDomainModule } from "../../src/domains/providers/module.js";
 import { loadPluginRuntimes } from "../../src/domains/providers/plugins.js";
+import { createAntigravityQuotaProvider } from "../../src/domains/providers/quota/antigravity-provider.js";
+import { createQuotaCache } from "../../src/domains/providers/quota/cache.js";
+import { createClaudeCodeQuotaProvider } from "../../src/domains/providers/quota/claude-code-provider.js";
+import { createCodexQuotaProvider } from "../../src/domains/providers/quota/codex-provider.js";
+import {
+	COPILOT_QUOTA_PROVIDER_ID,
+	createCopilotQuotaProvider,
+	mapCopilotQuotaEntries,
+} from "../../src/domains/providers/quota/copilot-provider.js";
+import {
+	isQuotaExhausted,
+	noteAnthropicStreamQuota,
+	observedAnthropicQuota,
+} from "../../src/domains/providers/quota/index.js";
+import { localQuotaSnapshot } from "../../src/domains/providers/quota/presentation.js";
+import { journalPolledQuota, quotaReadingFromSnapshot } from "../../src/domains/providers/quota/reading.js";
+import { quotaProviderIdForRuntime } from "../../src/domains/providers/quota/registry.js";
+import { createQuotaService } from "../../src/domains/providers/quota/service.js";
+import { quotaSharedStatePath } from "../../src/domains/providers/quota/shared-state.js";
+import { createQuotaSummaryFeed } from "../../src/domains/providers/quota/summary-feed.js";
+import type { QuotaProvider, UsageSnapshot } from "../../src/domains/providers/quota/types.js";
 import { createRuntimeRegistry, getRuntimeRegistry } from "../../src/domains/providers/registry.js";
 import { registerBuiltinRuntimes } from "../../src/domains/providers/runtimes/builtins.js";
 import claudeCodeRuntime from "../../src/domains/providers/runtimes/claude/claude-code.js";
@@ -66,23 +87,6 @@ import { EMPTY_CAPABILITIES } from "../../src/domains/providers/types/capability
 import type { ConnectionDescriptor } from "../../src/domains/providers/types/connection-descriptor.js";
 import { extractLocalModelQuirks } from "../../src/domains/providers/types/local-model-quirks.js";
 import type { RuntimeDescriptor } from "../../src/domains/providers/types/runtime-descriptor.js";
-import { createAntigravityQuotaProvider } from "../../src/domains/quota/antigravity-provider.js";
-import { createQuotaCache } from "../../src/domains/quota/cache.js";
-import { createClaudeCodeQuotaProvider } from "../../src/domains/quota/claude-code-provider.js";
-import { createCodexQuotaProvider } from "../../src/domains/quota/codex-provider.js";
-import {
-	COPILOT_QUOTA_PROVIDER_ID,
-	createCopilotQuotaProvider,
-	mapCopilotQuotaEntries,
-} from "../../src/domains/quota/copilot-provider.js";
-import { isQuotaExhausted, noteAnthropicStreamQuota, observedAnthropicQuota } from "../../src/domains/quota/index.js";
-import { localQuotaSnapshot } from "../../src/domains/quota/presentation.js";
-import { journalPolledQuota, quotaReadingFromSnapshot } from "../../src/domains/quota/reading.js";
-import { quotaProviderIdForRuntime } from "../../src/domains/quota/registry.js";
-import { createQuotaService } from "../../src/domains/quota/service.js";
-import { quotaSharedStatePath } from "../../src/domains/quota/shared-state.js";
-import { createQuotaSummaryFeed } from "../../src/domains/quota/summary-feed.js";
-import type { QuotaProvider, UsageSnapshot } from "../../src/domains/quota/types.js";
 import type { CustomEntry } from "../../src/domains/session/entries.js";
 import { callSettlementFromMessage } from "../../src/domains/telemetry/call-facts.js";
 import { openCallJournal } from "../../src/domains/telemetry/call-journal.js";

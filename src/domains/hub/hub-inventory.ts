@@ -13,11 +13,35 @@ import { isPluginId } from "../../core/plugin-id.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
 import { hubDomainLabel, hubLineageLabel } from "../../core/views/hub-words.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
-import { listPlaybooks, playbookPromptVariables } from "../agents/playbook.js";
-import type { AgentRecipe } from "../agents/recipe.js";
-import { type AgentRecipeDiagnostic, discoverAgentRecipes } from "../agents/registry.js";
-import type { AgentAudience } from "../agents/spec.js";
-import { bundledHubIndexPath, bundledPluginCatalog, parsePluginGithubSource } from "../plugins/catalog.js";
+import type { AgentAudience, AgentRecipe } from "../agents/index.js";
+import {
+	type AgentRecipeDiagnostic,
+	discoverAgentRecipes,
+	listPlaybooks,
+	playbookPromptVariables,
+} from "../agents/index.js";
+import type { ForeignPluginFormat, InstalledPlugin, PluginInstallRecord, PluginScope } from "../plugins/index.js";
+import {
+	assertPackageBase,
+	bundledHubIndexPath,
+	bundledPluginCatalog,
+	packageNamespace as hubNamespace,
+	installStateKey,
+	isSemanticVersion,
+	listInstalledPackages,
+	packageBaseDir,
+	parseInstallStateKey,
+	parsePluginGithubSource,
+	readPluginInstallRecord,
+	readPluginInstallState,
+	readPluginManifest,
+	readServedPlugins,
+	satisfiesSemVerRange,
+	withPluginDiscoveryPass,
+} from "../plugins/index.js";
+import type { ResourceDiagnostic } from "../skills/index.js";
+import { loadPromptTemplates, loadSkills, type PromptTemplate, type Skill } from "../skills/index.js";
+import { discoverHub } from "./hub.js";
 import type {
 	HubCatalogEntry,
 	HubComponentKind,
@@ -28,32 +52,9 @@ import type {
 	HubProvidedResource,
 	HubRequirementRef,
 	HubTier,
-} from "../plugins/index.js";
-import {
-	assertPackageBase,
-	clipAtWord,
-	type HubCategory,
-	packageNamespace as hubNamespace,
-	installStateKey,
-	isHubComponentKind,
-	isHubKind,
-	isSemanticVersion,
-	listInstalledPackages,
-	packageBaseDir,
-	parseInstallStateKey,
-	readPluginInstallRecord,
-	readPluginInstallState,
-	readPluginManifest,
-	readServedPlugins,
-	satisfiesSemVerRange,
-	withPluginDiscoveryPass,
-} from "../plugins/index.js";
-import type { ForeignPluginFormat, InstalledPlugin, PluginInstallRecord, PluginScope } from "../plugins/types.js";
-import type { ResourceDiagnostic } from "./collision.js";
-import { discoverHub } from "./hub.js";
+} from "./hub-types.js";
+import { clipAtWord, type HubCategory, isHubComponentKind, isHubKind } from "./hub-types.js";
 import { type HubValidationPrerequisite, validateHubEntry } from "./hub-validation.js";
-import { loadPromptTemplates, type PromptTemplate } from "./prompts/loader.js";
-import { loadSkills, type Skill } from "./skills/loader.js";
 
 /**
  * One body-free projection of three separate facts: catalog packages (install

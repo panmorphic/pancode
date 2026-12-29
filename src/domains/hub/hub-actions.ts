@@ -33,7 +33,7 @@ import {
 	reviewExtensionEnvelope,
 	syncExtensionBinaries,
 } from "../extensions/index.js";
-import type { HubImportApplyResult, HubImportPlan } from "../interop/import.js";
+import type { HubImportApplyResult, HubImportPlan } from "../interop/index.js";
 import {
 	inspectPluginMcpTrust,
 	isPinnedCorePlugin,
@@ -46,16 +46,9 @@ import {
 import {
 	changePluginState,
 	extensionProgramDigest,
-	type HubCatalogEntry,
-	type HubComponentKind,
-	type HubEntryKind,
-	type HubRequirementRef,
-	type HubTier,
 	packageNamespace as hubNamespace,
 	type InstalledPlugin,
 	installStateKey,
-	isHubComponentKind,
-	isHubKind,
 	listInstalledPackages,
 	listInstalledPlugins,
 	loadManifestFromRoot,
@@ -101,6 +94,15 @@ import {
 } from "./hub-egress.js";
 import { type HubCopyState, hubCopyState, installedCopiesNamed, readHubInventory } from "./hub-inventory.js";
 import { type HubPair, readHubPairs } from "./hub-pairing.js";
+import {
+	type HubCatalogEntry,
+	type HubComponentKind,
+	type HubEntryKind,
+	type HubRequirementRef,
+	type HubTier,
+	isHubComponentKind,
+	isHubKind,
+} from "./hub-types.js";
 import { validateHubEntry } from "./hub-validation.js";
 
 export const HUB_OPERATIONS = ["install", "update", "allow", "enable", "disable", "remove"] as const;

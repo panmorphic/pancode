@@ -16,8 +16,17 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { parse } from "yaml";
 import { hubEnvelopeDigest, hubMcpDigest } from "../../src/domains/hub/hub-digests.js";
+import {
+	clipAtWord,
+	HUB_PROVIDES_LIMITS,
+	type HubDomain,
+	type HubLineage,
+	type HubProvidedResource,
+	type HubRowSource,
+	type HubTier,
+	isHubComponentKind,
+} from "../../src/domains/hub/hub-types.js";
 import { type HubValidationResult, validateHubEntry } from "../../src/domains/hub/hub-validation.js";
-import { skillMetadata, skillTriggers } from "../../src/domains/hub/skills/skill-metadata.js";
 import {
 	canonicalHubRepo,
 	type FetchPluginCommitOptions,
@@ -28,17 +37,8 @@ import {
 	type PluginSource,
 	validateHubCatalog,
 } from "../../src/domains/plugins/catalog.js";
-import {
-	clipAtWord,
-	HUB_PROVIDES_LIMITS,
-	type HubDomain,
-	type HubLineage,
-	type HubProvidedResource,
-	type HubRowSource,
-	type HubTier,
-	isHubComponentKind,
-} from "../../src/domains/plugins/hub-types.js";
 import { loadManifestFromRoot } from "../../src/domains/plugins/index.js";
+import { skillMetadata, skillTriggers } from "../../src/domains/skills/skills/skill-metadata.js";
 
 export type RegistryRow = Record<string, unknown> & { kind: string; name: string };
 

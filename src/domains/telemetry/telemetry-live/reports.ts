@@ -10,8 +10,12 @@ import type { Fact } from "../../../core/telemetry/fact.js";
 import { telemetryProducerHealth } from "../../../core/telemetry/producer.js";
 import { renderFact } from "../../../core/telemetry/render.js";
 import type { QuotaAccess, QuotaQualification } from "../../../core/telemetry/schemas.js";
-import { observedQuotaReadings, STREAM_QUOTA_TTL_MS } from "../../quota/observed.js";
-import { quotaReadingFingerprint, quotaReadingFromSnapshot } from "../../quota/reading.js";
+import {
+	observedQuotaReadings,
+	quotaReadingFingerprint,
+	quotaReadingFromSnapshot,
+	STREAM_QUOTA_TTL_MS,
+} from "../../providers/index.js";
 import { openCallJournalHealth } from "../call-journal.js";
 import { TELEMETRY_FOLD_VERSION } from "../folds.js";
 import type { AccountQuota } from "../read-model-quota.js";

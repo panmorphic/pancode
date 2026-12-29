@@ -15,7 +15,7 @@ import {
 	readingIsOfLogin,
 } from "../../src/domains/dispatch/capacity-check.js";
 import { observeCapacityUse } from "../../src/domains/dispatch/capacity-lease.js";
-import type { QuotaReading } from "../../src/domains/quota/index.js";
+import type { QuotaReading } from "../../src/domains/providers/quota/index.js";
 
 const NOW = Date.parse("2026-12-21T12:00:00.000Z");
 const at = (msAgo: number): string => new Date(NOW - msAgo).toISOString();

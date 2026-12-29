@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ProjectTrustCardModel } from "../cli/project-trust-card.js";
 import { promptRefs } from "../domains/extensions/operator-commands.js";
-import type { HubContract } from "../domains/hub/index.js";
+import type { SkillsContract } from "../domains/skills/index.js";
 import type { TUI } from "../engine/tui.js";
 import { promptSourceLabel } from "../session-control/prompt-source-label.js";
 import type { HubBrowseRequest, SlashCommandContext } from "../session-control/slash-command-types.js";
@@ -25,7 +25,7 @@ interface OverlayResourceOpenersDeps {
 	keybindings: PancodeKeybindingManager;
 	editor: Pick<PancodeEditor, "setText">;
 	getSlashContext: () => SlashCommandContext;
-	resources?: Pick<HubContract, "skills">;
+	resources?: Pick<SkillsContract, "skills">;
 	closeOverlay: () => void;
 	commandHidden?: (command: string) => boolean;
 }

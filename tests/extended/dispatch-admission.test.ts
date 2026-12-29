@@ -94,11 +94,11 @@ import {
 	type ProvidersContract,
 	type RuntimeDescriptor,
 } from "../../src/domains/providers/index.js";
+import { quotaSharedStatePath } from "../../src/domains/providers/quota/shared-state.js";
+import { credentialFingerprint } from "../../src/domains/providers/quota/types.js";
 import claudeCodeRuntime from "../../src/domains/providers/runtimes/claude/claude-code.js";
 import anthropic from "../../src/domains/providers/runtimes/cloud/anthropic.js";
 import copilotSdkRuntime from "../../src/domains/providers/runtimes/copilot/copilot-sdk.js";
-import { quotaSharedStatePath } from "../../src/domains/quota/shared-state.js";
-import { credentialFingerprint } from "../../src/domains/quota/types.js";
 import { isSubset, READONLY_SCOPE, WORKSPACE_SCOPE } from "../../src/domains/safety/scope.js";
 import { createSchedulingBundle } from "../../src/domains/scheduling/extension.js";
 import { validateEngineToolArguments } from "../../src/engine/ai.js";

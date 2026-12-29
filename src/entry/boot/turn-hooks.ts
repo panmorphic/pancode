@@ -10,7 +10,6 @@ import type { getTerminationCoordinator } from "../../core/termination.js";
 import { setToolEnvBoardFacts } from "../../core/tool-env-controls.js";
 import { ToolNames } from "../../core/tool-names.js";
 import type { AgentsContract } from "../../domains/agents/contract.js";
-import { createBoardFactsRegistration, factsDirectory } from "../../domains/board-facts/index.js";
 import {
 	createClaimCaptureRegistration,
 	createClaimsDeliveryRegistrations,
@@ -46,7 +45,11 @@ import { parseRigorOverride, resolveRigor, sessionChangesTree } from "../../doma
 import { createRunGitHelpersRelay } from "../../domains/safety/observed-checks.js";
 import type { SessionContract } from "../../domains/session/contract.js";
 import type { SessionEntry } from "../../domains/session/entries.js";
-import { protectedArtifactEntriesForCurrentSession } from "../../domains/session/index.js";
+import {
+	createBoardFactsRegistration,
+	factsDirectory,
+	protectedArtifactEntriesForCurrentSession,
+} from "../../domains/session/index.js";
 import { focusTask, type TaskBoardStore } from "../../domains/session/task-board.js";
 import type { TelemetryContract } from "../../domains/telemetry/contract.js";
 import { activeUserTaskAcceptance } from "../../domains/user-tasks/active-acceptance.js";

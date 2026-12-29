@@ -424,7 +424,7 @@ export async function runDoctorModelChecks(
 		import("../../providers/plugins.js"),
 		import("../../providers/index.js"),
 		import("../../agents/index.js"),
-		import("../../hub/index.js"),
+		import("../../skills/index.js"),
 	]);
 	const modelListed = (model: string, listed: readonly string[], runtimeId: string): boolean =>
 		runtimeId === "ollama" ? ollamaModelIds(model).some((alias) => listed.includes(alias)) : listed.includes(model);

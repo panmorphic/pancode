@@ -18,7 +18,7 @@ import {
 	routedAgents,
 } from "../../../../../src/domains/agents/index.js";
 import { createMeasuredRouteOrderer } from "../../../../../src/domains/dispatch/index.js";
-import { loadSkills } from "../../../../../src/domains/hub/skills/loader.js";
+import { loadSkills } from "../../../../../src/domains/skills/skills/loader.js";
 import { planRoutes, routeTableOptions } from "../../../../../src/domains/providers/index.js";
 import { getRuntimeRegistry } from "../../../../../src/domains/providers/registry.js";
 import { registerBuiltinRuntimes } from "../../../../../src/domains/providers/runtimes/builtins.js";

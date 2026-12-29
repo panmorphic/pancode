@@ -9,6 +9,7 @@ export {
 	readSessionEntriesForId,
 } from "./archive-readers.js";
 export { sessionRemovalRefusal } from "./at-rest.js";
+export * from "./board-facts/index.js";
 export {
 	codeReadSkeletons,
 	type SerializeConversationOptions,
@@ -117,3 +118,4 @@ export { renderTranscriptMarkdown } from "./transcript-export.js";
 export { activePath, extendsSnapshot, filterEntriesToActivePath, findLastEntry } from "./tree/active-path.js";
 export { readTreeBundle } from "./tree/manager.js";
 export type { SessionUsageDefaults } from "./usage.js";
+export * from "./workspace-snapshots/index.js";

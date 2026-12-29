@@ -8,7 +8,7 @@
  * admission as three separate facts.
  */
 import path from "node:path";
-import { type HubValidationResult, validateHubEntry } from "../hub/hub-validation.js";
+import { type HubValidationResult, validateHubEntry } from "../hub/index.js";
 import { fetchPluginSource, parsePluginGithubSource, pluginLocalPath } from "../plugins/catalog.js";
 import { listInstalledPlugins, pluginBaseDir } from "../plugins/index.js";
 import type { ForeignPluginFormat, PluginOrigin } from "../plugins/types.js";

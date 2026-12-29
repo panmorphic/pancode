@@ -9,7 +9,7 @@
  */
 
 import { formatElapsed } from "../../core/format-time.js";
-import { type QuotaReading, quotaDenial, windowAppliesToModel } from "../quota/index.js";
+import { type QuotaReading, quotaDenial, windowAppliesToModel } from "../providers/index.js";
 
 type CapacityVerdict = "fits" | "blocked" | "unknown";
 
