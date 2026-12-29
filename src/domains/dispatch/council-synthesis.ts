@@ -16,6 +16,7 @@ import { readPiMonoVersion } from "../../engine/pi-mono-names.js";
 import { COUNCIL_SEAT_NOT_RUN_WORDS, type CouncilReport, isCouncilSeatNotRun } from "../agents/index.js";
 import { type BriefingNotice, type BriefingPart, type BuiltBriefing, buildBriefing } from "../context/index.js";
 import { telemetryRunDirectory } from "../telemetry/index.js";
+import type { DispatchRequest } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import type { collectReproducibilityMetadata } from "./reproducibility.js";
 import { defaultRoutingIntent } from "./routing-intent.js";
@@ -236,11 +237,16 @@ interface CouncilSeat {
 }
 
 export function buildCouncilSeatBriefing(
-	judge: boolean,
+	recipient: Pick<DispatchRequest, "gate" | "plannedHost" | "host" | "hosts">,
 	synthesis: "none" | "judge" | "vote",
 	originalBriefing: string | undefined,
 	peers: readonly CouncilSeat[],
 ): BuiltBriefing {
+	const judge = recipient.gate?.role === "synthesis";
+	// Result objects live on the coordinator, even when the peer that wrote the answer ran elsewhere.
+	const local = recipient.plannedHost
+		? recipient.plannedHost.kind === "local"
+		: (recipient.host ?? "local") === "local" && !recipient.hosts?.some((id) => id !== "local");
 	const parts: BriefingPart[] = judge
 		? []
 		: [{ kind: "framing", lead: synthesis === "vote" ? COUNCIL_FRAMING : `${COUNCIL_FRAMING} ${COUNCIL_PROSE}` }];
@@ -259,7 +265,7 @@ export function buildCouncilSeatBriefing(
 			parts.push({ kind: "evidence", lead: `${lead} Reason: `, body: cause });
 		} else {
 			const notice: BriefingNotice = (o, t) => {
-				const path = ev.path();
+				const path = local ? ev.path() : null;
 				return path
 					? `\n[pancode: ${o} of ${t} bytes omitted from this excerpt; read output.text in ${path} for the whole answer]\n`
 					: clipNotice(o, t);

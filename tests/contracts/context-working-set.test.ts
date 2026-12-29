@@ -50,6 +50,11 @@ import {
 import { selectSuperseded } from "../../src/domains/context/working-set/superseded.js";
 import { selectVisibleEntries } from "../../src/domains/context/working-set/visible.js";
 import type { DispatchContract, DispatchRequest } from "../../src/domains/dispatch/contract.js";
+import {
+	buildCouncilSeatBriefing,
+	COUNCIL_BRIEFING_MAX_BYTES,
+	councilAnswerFields,
+} from "../../src/domains/dispatch/council-synthesis.js";
 import type { RunResultDraft } from "../../src/domains/dispatch/types.js";
 import type { MiddlewareToolChoiceControl } from "../../src/domains/middleware/tool-choice-control.js";
 import type { ProvidersContract } from "../../src/domains/providers/contract.js";
@@ -815,6 +820,40 @@ describe("context fold witnesses", () => {
 	});
 
 	describe("W10 (F10 -> CF-10): the council peer briefing", () => {
+		it("gives remote members and judges the full excerpt budget without a coordinator path", () => {
+			const peer = (label: string, raw: string) => ({
+				label,
+				round: 1,
+				down: undefined,
+				answer: {
+					runId: `run-${label}`,
+					raw,
+					fields: councilAnswerFields(raw),
+					failure: null,
+					detail: null,
+					path: () => "/coordinator/runs/answer.json",
+				},
+			});
+			const peers = [peer("short", "Keep this answer intact."), peer("long", "x".repeat(12_000))];
+			const omitted = (text: string) => Number(/\[pancode: (\d+) of 12000 bytes omitted/.exec(text)?.[1]);
+			for (const role of ["member", "synthesis"] as const) {
+				const gate = { role, group: "council-test", cycle: 2 };
+				const remote = buildCouncilSeatBriefing(
+					{ gate, plannedHost: { id: "blade", kind: "ssh", host: "blade.invalid" } },
+					"judge",
+					undefined,
+					peers,
+				);
+				const local = buildCouncilSeatBriefing({ gate, host: "local" }, "judge", undefined, peers);
+				ok(remote.bytes <= COUNCIL_BRIEFING_MAX_BYTES);
+				match(remote.text, /\[short\] Keep this answer intact\./);
+				match(remote.text, /\[pancode: \d+ of 12000 bytes omitted from this excerpt\]/);
+				doesNotMatch(remote.text, /coordinator|read output\.text/);
+				match(local.text, /read output\.text in \/coordinator\/runs\/answer\.json/);
+				ok(omitted(remote.text) < omitted(local.text), "the bytes saved on the path go to the answer");
+			}
+		});
+
 		it("five seats, an oversized original briefing, multibyte answers and a failed seat: every peer is labeled", {
 			timeout: 30_000,
 		}, async (t) => {

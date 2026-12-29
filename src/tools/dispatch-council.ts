@@ -186,14 +186,13 @@ function createCouncilRuntime(
 			return down.has(seat.label);
 		},
 		prepareStep(step, req) {
-			const judge = req.gate?.role === "synthesis";
 			const seat = byStep.get(step.id);
-			if (!seat && !judge) throw new Error(`Unknown council step ${step.id}`);
+			if (!seat && req.gate?.role !== "synthesis") throw new Error(`Unknown council step ${step.id}`);
 			if (seat && down.has(seat.label)) return null;
 			const srcRound = seat ? seat.round - 1 : rounds;
 			const peers = roundSeats(srcRound).filter((s) => s.label !== seat?.label);
 			const subjects = peers.flatMap(({ answer }) => (answer ? [gateRuns.subjectRef(answer.receipt)] : []));
-			const built = cs.buildCouncilSeatBriefing(judge, synthesis, briefing, peers);
+			const built = cs.buildCouncilSeatBriefing(req, synthesis, briefing, peers);
 			briefings.set(step.id, built);
 			return { ...req, ...RO, briefing: built.text, ...(req.gate && srcRound ? { gate: { ...req.gate, subjects } } : {}) };
 		},
