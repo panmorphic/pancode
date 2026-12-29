@@ -39,14 +39,30 @@ import { landedMergeText } from "./workspace-mutation.js";
 
 export type RunResultContract = "pass" | "fail" | "not-reached" | "unmeasured";
 
-/** Result kinds whose parsed envelopes have a dedicated transcript presentation. */
-export type RunPresentedResultContract =
-	| "debugger-report"
-	| "verifier-report"
-	| "review-verdict"
-	| "research-report"
-	| "world-knowledge-report"
-	| "scout-report";
+/** ACP and the evidence DTO expose a fixed vocabulary, independent of transcript presentation. */
+const WIRE_RESULT_CONTRACTS = [
+	"debugger-report",
+	"verifier-report",
+	"review-verdict",
+	"research-report",
+	"world-knowledge-report",
+	"scout-report",
+] as const;
+
+const PRESENTED_RESULT_CONTRACTS = [
+	...WIRE_RESULT_CONTRACTS,
+	"mutation-report",
+	"artifact-report",
+	"council-ballot",
+	"judge-verdict",
+	"provenance-report",
+	"oracle-report",
+] as const;
+export type RunPresentedResultContract = (typeof PRESENTED_RESULT_CONTRACTS)[number];
+
+function wireContractKind(kind: RunPresentedResultContract | undefined) {
+	return WIRE_RESULT_CONTRACTS.find((wire) => wire === kind) ?? null;
+}
 
 /**
  * Terminal facts a finished run reports. Every unit is optional and reported
@@ -128,15 +144,6 @@ export interface RunResultFacts extends RunResultSummary {
 function factValue(fact: Fact<number>): number | undefined {
 	return fact.kind === "measured" || fact.kind === "estimated" ? fact.value : undefined;
 }
-
-const PRESENTED_RESULT_CONTRACTS: ReadonlyArray<RunPresentedResultContract> = [
-	"debugger-report",
-	"verifier-report",
-	"review-verdict",
-	"research-report",
-	"world-knowledge-report",
-	"scout-report",
-];
 
 /** The kind sits inside the validator source id, which the settled record carries. */
 function contractKindOf(sourceId: string | undefined): RunPresentedResultContract | undefined {
@@ -542,7 +549,7 @@ interface RunResultWireFacts {
 	runId: string;
 	outcome: string | null;
 	contract: RunResultContract | null;
-	contractKind: RunPresentedResultContract | null;
+	contractKind: (typeof WIRE_RESULT_CONTRACTS)[number] | null;
 	trust: string | null;
 	validation: string | null;
 	tokens: number | null;
@@ -575,7 +582,7 @@ export function runResultWireFacts(runId: string, facts: RunResultFacts | null):
 		runId: runId,
 		outcome: facts.outcome,
 		contract: facts.contract ?? null,
-		contractKind: facts.contractKind ?? null,
+		contractKind: wireContractKind(facts.contractKind),
 		trust: facts.trust ? trustStateWord("artifactIntegrity", facts.trust.artifactIntegrity.state) : null,
 		validation:
 			facts.reviewFindings !== undefined
@@ -654,7 +661,7 @@ function sealedChecks(run: SettledRun): Sealed {
 				? null
 				: contract === null || contract === undefined
 					? "unmeasured"
-					: { ...contract, kind: contractKindOf(contract.sourceId) ?? null },
+					: { ...contract, kind: wireContractKind(contractKindOf(contract.sourceId)) },
 		responseSchema: settled.quality ? { ...settled.quality.responseSchema } : null,
 		validationGrounding: settled.validationGrounding ? cloneValidationGrounding(settled.validationGrounding) : null,
 	};

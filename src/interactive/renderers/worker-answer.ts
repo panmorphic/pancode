@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { AssistantProseProjection, sanitizeAssistantProse } from "../../core/assistant-prose.js";
+import { parseCompletionDeclaration } from "../../core/completion.js";
+import { jsonObject } from "../../core/json-payload.js";
 import { isRecord } from "../../core/type-guards.js";
 import { COUNCIL_SEAT_NOT_RUN_WORDS, type CouncilReport, isCouncilSeatNotRun } from "../../domains/agents/index.js";
+import { sealedReportAnswer } from "../../domains/dispatch/report-words.js";
+import { isStructuredAnswerText } from "../../domains/telemetry/worker-progress.js";
 import { sanitizeMultilineDisplayText } from "../../lib/call-target/call-target.js";
 import { RedactedStringProjection, redactStreamingSecretString } from "../../lib/secrets/redaction.js";
 import { GLYPH } from "../theme/index.js";
@@ -186,16 +190,30 @@ function scoutReport(value: Record<string, unknown>): PresentedContractAnswer | 
  * `changed nothing` line for a card whose facts row already says so; a list of
  * changed paths always stays. Null when the object is not that shape.
  */
-export function mutationReportLines(
+function mutationReportLines(
 	value: Record<string, unknown>,
 	commitOn: string | null | undefined,
-	withNothingChanged = true,
+	kind: string | undefined,
+	withNothingChanged: boolean,
 ): string[] | null {
-	if (!isStringArray(value.mutatedPaths) || !Array.isArray(value.validations)) return null;
+	const completion = parseCompletionDeclaration(value.completion);
+	// Only a conforming builder report can omit both lists. Missing paths do not mean "changed nothing".
+	const builder = completion.ok && (kind === "mutation-report" || kind === "artifact-report");
+	const paths = value.mutatedPaths;
+	const validations = value.validations;
+	if ((!builder || paths !== undefined) && !isStringArray(paths)) return null;
+	if ((!builder || validations !== undefined) && !Array.isArray(validations)) return null;
 	const lines: string[] = [];
-	if (value.mutatedPaths.length > 0) lines.push(`changed ${value.mutatedPaths.join(", ")}`);
-	else if (withNothingChanged) lines.push("changed nothing");
-	for (const validation of value.validations) {
+	if (builder) {
+		const { state, limitations, remaining, unverified } = completion.completion;
+		if (state !== "done" || !reportString(value.summary)) lines.push(state.replaceAll("_", " "));
+		for (const { what, why } of limitations) lines.push(`${what} (${why.replaceAll("_", " ")})`);
+		for (const item of remaining ?? []) lines.push(`remaining: ${item}`);
+		for (const item of unverified) lines.push(`unverified: ${item}`);
+	}
+	if (paths?.length) lines.push(`changed ${paths.join(", ")}`);
+	else if (paths !== undefined && withNothingChanged) lines.push("changed nothing");
+	for (const validation of validations ?? []) {
 		if (typeof validation !== "object" || validation === null) continue;
 		const check = validation as Record<string, unknown>;
 		const name = `${typeof check.name === "string" ? check.name : "validation"}${check.baseline === true ? " (baseline before the change)" : ""}`;
@@ -204,7 +222,8 @@ export function mutationReportLines(
 			typeof check.evidence === "string" && check.evidence.trim().length > 0 ? `: ${check.evidence.trim()}` : "";
 		lines.push(`${glyph} ${name}${evidence}`);
 	}
-	if (typeof value.summary === "string" && value.summary.trim().length > 0) lines.push(value.summary.trim());
+	const summary = sealedReportAnswer("", { kind: "mutation-report", data: value }, { changed: false });
+	if (summary.trim()) lines.push(...summary.trim().split("\n"));
 	if (typeof value.commitMessage === "string" && value.commitMessage.trim().length > 0) {
 		// The message is the worker's proposal. A worktree run commits it on the
 		// task branch; a run in the current tree commits nothing (race-Q4-t2-b).
@@ -242,28 +261,19 @@ export function exactWorkerAnswerObject(text: string): Record<string, unknown> |
 	const trimmed = text.trim();
 	const fenced = /^```[A-Za-z0-9_-]*[^\S\r\n]*\r?\n([\s\S]*?)\r?\n```$/u.exec(trimmed);
 	const source = fenced?.[1] ?? trimmed;
-	try {
-		const value: unknown = JSON.parse(source);
-		return isRecord(value) ? value : null;
-	} catch {
-		return null;
-	}
+	return source.trimStart().startsWith("{") ? jsonObject(source) : null;
 }
 
 /** Receipt identity and conformance are facts supplied by the caller, never inferred here. */
-export function presentWorkerContractAnswer(
+function presentWorkerContractAnswer(
 	text: string,
-	contract: { kind: string; conformance: string } | undefined,
-	complete: boolean,
-	settled: boolean,
+	value: Record<string, unknown>,
+	kind: string,
 ): PresentedContractAnswer | null {
-	if (!settled || !complete || contract?.conformance !== "pass") return null;
-	const value = exactWorkerAnswerObject(text);
-	if (value === null) return null;
 	// Match complete JSON strings before numbers, so escaped property names
 	// and digits inside strings cannot bypass or confuse the token check.
 	// Conservatively keep raw Scout source if any number cannot round-trip.
-	if (contract.kind === "scout-report") {
+	if (kind === "scout-report") {
 		for (const match of text.matchAll(/"(?:[^"\\]|\\[\s\S])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/gu)) {
 			const token = match[0];
 			if (token.startsWith('"')) continue;
@@ -271,7 +281,7 @@ export function presentWorkerContractAnswer(
 		}
 	}
 	let answer: PresentedContractAnswer | null;
-	switch (contract.kind) {
+	switch (kind) {
 		case "debugger-report":
 			answer = debuggerReport(value);
 			break;
@@ -286,8 +296,18 @@ export function presentWorkerContractAnswer(
 			answer = worldKnowledgeReport(value);
 			break;
 		case "scout-report":
-			answer = scoutReport(value);
+			answer = scoutReport(value) ?? firstFindingClaim(value);
 			break;
+		case "judge-verdict":
+		case "council-ballot":
+			answer = ballotAnswer(value);
+			break;
+		case "oracle-report":
+		case "provenance-report": {
+			const words = sealedReportAnswer("", { kind, data: value });
+			answer = words ? { lines: words.split("\n") } : null;
+			break;
+		}
 		default:
 			return null;
 	}
@@ -306,15 +326,33 @@ export function presentWorkerContractAnswer(
 export function presentSettledWorkerAnswer(
 	text: string,
 	contract: { kind: string; conformance: string } | undefined,
-	sealVerified: boolean,
-	complete: boolean,
-	commit?: CommitPlacement,
+	options: {
+		sealVerified: boolean;
+		complete: boolean;
+		commit?: CommitPlacement | undefined;
+		withNothingChanged?: boolean;
+		object?: Record<string, unknown> | null;
+	},
 ): PresentedContractAnswer | null {
-	const presented = presentWorkerContractAnswer(text, contract, complete, true);
-	if (presented !== null || !complete || !sealVerified) return presented;
-	const value = exactWorkerAnswerObject(text);
-	const lines = value === null ? null : mutationReportLines(value, commit === undefined ? null : commit.branch);
+	if (!options.complete) return null;
+	const value = options.object === undefined ? exactWorkerAnswerObject(text) : options.object;
+	if (value === null) return null;
+	const kind = contract?.conformance === "pass" ? contract.kind : undefined;
+	const presented = kind === undefined ? null : presentWorkerContractAnswer(text, value, kind);
+	if (presented !== null || !options.sealVerified) return presented;
+	const lines = mutationReportLines(
+		value,
+		options.commit === undefined ? null : options.commit.branch,
+		kind,
+		options.withNothingChanged ?? true,
+	);
 	return lines === null ? null : { lines };
+}
+
+/** A partial report is not prose or evidence. The original tokens stay intact in the record and export. */
+export function workerPreviewLines(text: string, runId: string, settled: boolean): string[] {
+	if (!isStructuredAnswerText(text)) return text.split("\n");
+	return settled ? [`/views dispatch:${runId}`] : [];
 }
 
 /**
@@ -330,14 +368,11 @@ function isCodeFenceLine(line: string): boolean {
  * A council collects typed reports, so its raw text is JSON the operator was never meant to read.
  */
 export function councilAnswerGist(answer: string): string {
-	const typed = councilMemberAnswerLines(answer);
+	const object = exactWorkerAnswerObject(answer);
+	const typed = object && councilMemberAnswerLines(object);
 	const first = typed?.find((line) => line.trim().length > 0 && !line.startsWith("  "));
-	// An object of no known report shape still reads as what it says, on one line, not as its opening brace.
-	const object = first === undefined ? exactWorkerAnswerObject(answer) : null;
 	const prose =
-		object !== null
-			? JSON.stringify(object)
-			: answer.split("\n").find((row) => row.trim().length > 0 && !isCodeFenceLine(row));
+		object === null ? answer.split("\n").find((row) => row.trim().length > 0 && !isCodeFenceLine(row)) : null;
 	// One row of plain text: a prose answer's heading and bold marks would show as raw `#` and `**`.
 	const line = (first ?? prose ?? "")
 		.replace(/^(?:-|#{1,6})\s*/u, "")
@@ -350,9 +385,7 @@ export function councilAnswerGist(answer: string): string {
  * A council member's typed answer as readable lines, or null when it is not one. A member card shows these in place of
  * the JSON the member returned, even when the run's record could not be verified for the full presenter.
  */
-export function councilMemberAnswerLines(answer: string): string[] | null {
-	const value = exactWorkerAnswerObject(answer);
-	if (value === null) return null;
+export function councilMemberAnswerLines(value: Record<string, unknown>): string[] | null {
 	const typed =
 		researchReport(value) ??
 		worldKnowledgeReport(value) ??

@@ -69,11 +69,11 @@ import {
 	councilSynthesisHeadline,
 	councilSynthesisLines,
 	exactWorkerAnswerObject,
-	mutationReportLines,
 	type PresentedContractAnswer,
 	presentCouncilReport,
-	presentWorkerContractAnswer,
+	presentSettledWorkerAnswer,
 	WorkerAnswerProjection,
+	workerPreviewLines,
 } from "./worker-answer.js";
 
 const theme = pancodeTheme();
@@ -92,6 +92,35 @@ type WorkerEntryState = StreamWorkerEntryState & {
 
 const workerTextCache = new WeakMap<StreamWorkerEntryState, Map<string, { source: string; text: string }>>();
 const workerAnswers = new WeakMap<StreamWorkerEntryState, WorkerAnswerProjection>();
+const parsedAnswers = new WeakMap<
+	StreamWorkerEntryState,
+	{ text: string; object?: Record<string, unknown> | null; council?: ReturnType<typeof parseCouncilReport> }
+>();
+
+/** The name, status, facts and answer read the same settled text; a retry can replace it on the same block. */
+function parsedAnswer(entry: WorkerEntryState) {
+	const owner = entry.cacheOwner ?? entry;
+	let parsed = parsedAnswers.get(owner);
+	if (parsed?.text !== entry.text) {
+		parsed = { text: entry.text };
+		parsedAnswers.set(owner, parsed);
+	}
+	return parsed;
+}
+
+function answerObject(entry: WorkerEntryState): Record<string, unknown> | null {
+	if (entry.droppedLines !== 0 || (entry.progress?.droppedBytes ?? 0) !== 0) return null;
+	const parsed = parsedAnswer(entry);
+	if (parsed.object === undefined) parsed.object = exactWorkerAnswerObject(entry.text);
+	return parsed.object;
+}
+
+function synthesisReport(entry: WorkerEntryState) {
+	if (!isSynthesis(entry) || isPending(entry)) return null;
+	const parsed = parsedAnswer(entry);
+	if (parsed.council === undefined) parsed.council = parseCouncilReport(entry.text);
+	return parsed.council;
+}
 
 /** A clipped row's redaction marker can outgrow what it replaced, and the TUI throws on a row past the terminal's width. */
 function redactedRow(row: string, width: number): string {
@@ -280,9 +309,8 @@ function answersByDesign(entry: WorkerEntryState): boolean {
 function councilUnanswered(entry: WorkerEntryState): number {
 	if (!isSynthesis(entry) || entry.result?.outcome !== "succeeded") return 0;
 	return (
-		parseCouncilReport(entry.text)?.members.filter(
-			(member) => member.failed !== undefined && !isCouncilSeatNotRun(member),
-		).length ?? 0
+		synthesisReport(entry)?.members.filter((member) => member.failed !== undefined && !isCouncilSeatNotRun(member))
+			.length ?? 0
 	);
 }
 
@@ -328,68 +356,43 @@ function railLines(text: string, token: SemanticRole, width: number): string[] {
 	return cardRows(text, width, token === "error", token);
 }
 
-function presentedContractAnswer(entry: WorkerEntryState): PresentedContractAnswer | null {
-	if (entry.result?.trust?.artifactIntegrity.state !== "verified") return null;
-	// A council's synthesis seals the whole council as one report; the card reads it as answers, not as JSON.
-	if (entry.council?.label === COUNCIL_SYNTHESIS_LABEL && !isPending(entry)) {
-		const report = parseCouncilReport(entry.text);
+function presentedContractAnswer(
+	entry: WorkerEntryState,
+	changeOnFacts = false,
+	synthesisOnly = false,
+): PresentedContractAnswer | null {
+	if (entry.pending || isPending(entry) || entry.droppedLines !== 0 || (entry.progress?.droppedBytes ?? 0) !== 0)
+		return null;
+	const verified = entry.result?.trust?.artifactIntegrity.state === "verified";
+	// A settled council synthesis renders its judge/vote text directly rather than raw report JSON (#86).
+	const report = synthesisReport(entry);
+	if (report !== null) {
 		// A council that only collected has no answer of its own, and each member's answer is on its row just above.
-		if (report !== null && report.synthesis.kind === "none") return { lines: [], footer: councilCollectedWords(report) };
-		if (report !== null) return presentCouncilReport(report);
+		if (report.synthesis.kind === "none")
+			return { lines: [], ...(verified ? { footer: councilCollectedWords(report) } : {}) };
+		const lines = synthesisOnly ? councilSynthesisLines(report) : presentCouncilReport(report).lines;
+		return {
+			lines: lines.flatMap((line) => line.split("\n")),
+			...(verified ? { footer: `synthesis by ${report.synthesis.kind}` } : {}),
+		};
 	}
+	const object = answerObject(entry);
+	if (object === null) return null;
 	const kind = entry.result?.contractKind;
 	const conformance = entry.result?.contract;
-	return presentWorkerContractAnswer(
-		entry.text,
-		kind && conformance ? { kind, conformance } : undefined,
-		entry.droppedLines === 0 && (entry.progress?.droppedBytes ?? 0) === 0,
-		!entry.pending && !isPending(entry),
-	);
-}
-
-/**
- * The body's source lines. A structured answer (a result-contract JSON object)
- * uses its result identity for a readable preview. Unknown objects retain
- * their original numeric source tokens instead of being parsed and reserialized.
- * Truncated text is not one object and passes through as the prose it is. A mutation report leaves out
- * `changed nothing` when the facts row above it already says so.
- */
-function bodySourceLines(entry: WorkerEntryState, changeOnFacts: boolean, synthesisOnly = false): string[] {
-	// A settled council synthesis renders its judge/vote text directly rather than raw report JSON (#86).
-	if (isSynthesis(entry) && !entry.pending && !isPending(entry) && entry.droppedLines === 0) {
-		const report = parseCouncilReport(entry.text);
-		if (report !== null) {
-			if (report.synthesis.kind === "none") return [];
-			const lines = synthesisOnly ? councilSynthesisLines(report) : presentCouncilReport(report).lines;
-			return lines.flatMap((line) => line.split("\n"));
-		}
+	if (verified) {
+		const answer = presentSettledWorkerAnswer(entry.text, kind && conformance ? { kind, conformance } : undefined, {
+			sealVerified: verified,
+			complete: true,
+			commit: commitPlacementOf(entry.result ?? {}),
+			withNothingChanged: !changeOnFacts,
+			object,
+		});
+		if (answer !== null) return answer;
 	}
 	// A settled council member's answer reads as words even when its record is unverified; the row says so.
-	if (
-		entry.council !== undefined &&
-		!isSynthesis(entry) &&
-		!entry.pending &&
-		!isPending(entry) &&
-		entry.droppedLines === 0
-	) {
-		const lines = presentedContractAnswer(entry)?.lines ?? councilMemberAnswerLines(entry.text);
-		if (lines !== null) return lines;
-	}
-	if (
-		entry.pending ||
-		entry.result?.trust?.artifactIntegrity.state !== "verified" ||
-		entry.droppedLines !== 0 ||
-		(entry.progress?.droppedBytes ?? 0) !== 0
-	)
-		return answerText(entry, entry.pending ? stripDeadToolCallMarkup(entry.text) : entry.text).split("\n");
-	const structured = entry.droppedLines === 0 ? exactWorkerAnswerObject(entry.text) : null;
-	if (structured === null) return answerText(entry, entry.text).split("\n");
-	const presented = presentedContractAnswer(entry);
-	if (presented !== null) return presented.lines;
-	return (
-		mutationReportLines(structured, commitPlacementOf(entry.result ?? {}).branch, !changeOnFacts) ??
-		answerText(entry, entry.text).split("\n")
-	);
+	const lines = entry.council !== undefined && !isSynthesis(entry) ? councilMemberAnswerLines(object) : null;
+	return lines === null ? null : { lines };
 }
 
 /** Tool names only, coalesced onto one line. Arguments never cross into the transcript. */
@@ -554,7 +557,7 @@ function workerName(entry: WorkerEntryState): string {
 
 /** The council's own row goes by the council's size once its report says how many seats ran. */
 function synthesisName(entry: WorkerEntryState): string {
-	const report = isPending(entry) ? null : parseCouncilReport(entry.text);
+	const report = synthesisReport(entry);
 	const word = councilWord(entry.council?.group ?? "");
 	return report !== null && councilSeatsRan(report) > 0 ? `${word} of ${councilSeatsRan(report)}` : word;
 }
@@ -585,7 +588,7 @@ function identityWidthOf(entries: ReadonlyArray<WorkerEntryState>): number {
  * the council's own row gives its sealed result and the run `/fleet share` takes.
  */
 function taskText(entry: WorkerEntryState): string | undefined {
-	const report = isSynthesis(entry) && !isPending(entry) ? parseCouncilReport(entry.text) : null;
+	const report = synthesisReport(entry);
 	const source =
 		report !== null
 			? `${councilSynthesisHeadline(report)}${SEPARATOR}run ${entry.runId}`
@@ -668,8 +671,7 @@ function approvalFacts(entry: WorkerEntryState, nowMs: number): RunApprovalFacts
  * passing row still counts, so the check fact can name whose word it is.
  */
 function reportedPassingCheck(entry: WorkerEntryState): string | null {
-	const structured = entry.droppedLines === 0 ? exactWorkerAnswerObject(entry.text) : null;
-	const validations = structured?.validations;
+	const validations = answerObject(entry)?.validations;
 	if (!Array.isArray(validations)) return null;
 	for (const check of validations) {
 		if (typeof check !== "object" || check === null || check.passed !== true) continue;
@@ -813,8 +815,7 @@ function recordWord(result: WorkerRunResultSummary | undefined): string {
 function changeWords(entry: WorkerEntryState): string | null {
 	const result = entry.result;
 	if (result === undefined || result.outcome === "canceled") return null;
-	const structured = entry.droppedLines === 0 ? exactWorkerAnswerObject(entry.text) : null;
-	const reported = structured?.mutatedPaths;
+	const reported = answerObject(entry)?.mutatedPaths;
 	const count =
 		result.changedPaths?.length ??
 		result.placement?.changedPaths?.length ??
@@ -938,7 +939,7 @@ interface CardContext {
 /** Rail line naming each member's `/views dispatch:<runId>` command so the operator can open any answer (#86). */
 function councilMemberOpenLines(entry: WorkerEntryState, width: number): string[] {
 	if (!isSynthesis(entry) || isPending(entry)) return [];
-	const report = parseCouncilReport(entry.text);
+	const report = synthesisReport(entry);
 	if (report === null) return [];
 	const items = report.members
 		.filter((member) => !isCouncilSeatNotRun(member) && member.runId.length > 0)
@@ -1001,11 +1002,15 @@ function workerCardRows(entry: WorkerEntryState, ctx: CardContext): string[] {
 			: synthesisBody && !detailed
 				? Math.max(budget(policy.workerRows), CHECKPOINT_PREVIEW_ROWS)
 				: budget(policy.workerRows);
+	const presented =
+		!pending && (!rowOnly || detailed || synthesisBody)
+			? presentedContractAnswer(entry, facts.length > 0, synthesisBody && !detailed)
+			: null;
 	const answer = answerRows
 		? foldRows(
 				(inspect
 					? answerText(entry, pending ? stripDeadToolCallMarkup(entry.text) : entry.text).split("\n")
-					: bodySourceLines(entry, facts.length > 0, synthesisBody && !detailed)
+					: (presented?.lines ?? workerPreviewLines(answerText(entry, entry.text), entry.runId, !pending))
 				).flatMap((line) => railLines(redactSecretString(line), needsInput ? "warning" : "assistantProse", width)),
 				answerLimit,
 				width,
@@ -1016,7 +1021,6 @@ function workerCardRows(entry: WorkerEntryState, ctx: CardContext): string[] {
 	const trail =
 		!rowOnly && !pending && (inspect || policy.runTrail > 0) ? trailRows(entry, budget(policy.runTrail), width) : [];
 	const tools = !rowOnly && !pending && detailed && trail.length === 0 ? toolLine(entry, width) : null;
-	const presented = !pending && (!rowOnly || detailed) ? presentedContractAnswer(entry)?.footer : undefined;
 	const rows = [
 		paintRunCells(layout.cells, agentPaint),
 		...(layout.continuation === null ? [] : [paintRunCells(layout.continuation)]),
@@ -1033,7 +1037,7 @@ function workerCardRows(entry: WorkerEntryState, ctx: CardContext): string[] {
 		...(!outcomes && entry.result?.mergeDetail ? railLines(entry.result.mergeDetail, "success", width) : []),
 		...keptWorktreeLines(entry, width),
 		...(entry.result?.hostNotice ? railLines(entry.result.hostNotice, "success", width) : []),
-		...(presented ? railLines(presented, "body", width) : []),
+		...(presented?.footer && (!rowOnly || detailed) ? railLines(presented.footer, "body", width) : []),
 		...(entry.result?.abandonedDetail ? railLines(entry.result.abandonedDetail, "warning", width) : []),
 		...(entry.result?.resultUnavailable ? railLines("result unavailable", "warning", width) : []),
 		...(!outcomes && entry.droppedLines

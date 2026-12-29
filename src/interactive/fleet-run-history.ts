@@ -52,13 +52,11 @@ export function recordedRunAnswerLines(runId: string, text: string, stateDir = p
 			? { kind: facts.contractKind, conformance: facts.contract }
 			: undefined;
 	const verified = facts?.trust?.artifactIntegrity.state === "verified";
-	const presented = presentSettledWorkerAnswer(
-		text,
-		contract,
-		verified,
-		true,
-		facts ? commitPlacementOf(facts) : undefined,
-	);
+	const presented = presentSettledWorkerAnswer(text, contract, {
+		sealVerified: verified,
+		complete: true,
+		commit: facts ? commitPlacementOf(facts) : undefined,
+	});
 	return presented && [...(presented.footer ? [presented.footer] : []), ...presented.lines].map(sanitizeCallTargetText);
 }
 

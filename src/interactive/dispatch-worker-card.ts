@@ -52,7 +52,7 @@ import {
 } from "./dispatch-row-model.js";
 import type { RouteFirstOutput } from "./footer/silence-note.js";
 import { cutRowWithEllipsis } from "./overlay-frame.js";
-import { liveWorkerAnswerText, presentSettledWorkerAnswer } from "./renderers/worker-answer.js";
+import { liveWorkerAnswerText, presentSettledWorkerAnswer, workerPreviewLines } from "./renderers/worker-answer.js";
 import type { PancodeTheme } from "./theme/index.js";
 import { animationStep, dotSep, formatConnectionLabel, GLYPH, pancodeTheme } from "./theme/index.js";
 import { fitIdentityLabel } from "./theme/labels.js";
@@ -139,17 +139,15 @@ function progressAnswerLines(
 	const railWidth = Math.max(1, contentWidth - gutter - 2);
 	const complete = progress.droppedLines === 0 && progress.droppedBytes === 0;
 	const presented = progress.settled
-		? presentSettledWorkerAnswer(
-				progress.tailText,
-				run.resultContract,
-				run.trust?.axes.artifactIntegrity === "verified",
+		? presentSettledWorkerAnswer(progress.tailText, run.resultContract, {
+				sealVerified: run.trust?.axes.artifactIntegrity === "verified",
 				complete,
-				run.commitPlacement,
-			)
+				commit: run.commitPlacement,
+			})
 		: null;
 	const source = presented
 		? [...(presented.footer ? [presented.footer] : []), ...presented.lines]
-		: liveWorkerAnswerText(progress.tailText, progress.completed === true).split("\n");
+		: workerPreviewLines(liveWorkerAnswerText(progress.tailText, progress.completed === true), runId, progress.settled);
 	const wrapped: string[] = [];
 	for (const line of source) {
 		for (const row of wrapTextWithAnsi(sanitizeCallTargetText(line), railWidth)) wrapped.push(row);
