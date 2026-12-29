@@ -43,6 +43,20 @@ export const dispatchPathRepairs = new WeakMap<DispatchRequest, string[]>();
  */
 const COUNCIL_DEFAULT_AGENT_ID = "scout";
 
+/** A seat pin replaces the batch default for preview and for a run without a resolved plan. */
+export function withCouncilMemberRoute(
+	base: DispatchRequest,
+	member: DispatchCouncilSettings["members"][number],
+): DispatchRequest {
+	if (member.host === undefined && member.route === undefined) return base;
+	const { routeFree: _free, ...request } = base;
+	return {
+		...request,
+		...(member.route !== undefined ? { route: member.route } : {}),
+		...(member.host !== undefined ? { host: member.host, hosts: [member.host] } : {}),
+	};
+}
+
 /**
  * The persona a council member runs under. A voter on a recipe whose result is
  * a scout report votes under the coordinator's bounded voter prompt rather than

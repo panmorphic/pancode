@@ -43,6 +43,7 @@ import {
 	stringArg,
 	taskForbidsWritesRefusal,
 	timeoutMsArg,
+	withCouncilMemberRoute,
 } from "../dispatch-arguments.js";
 import {
 	admitCollectiveAddition,
@@ -79,6 +80,7 @@ import {
 	COMPETE_SINGLE_TASK_MESSAGE,
 	competeSelectFromArgs,
 	competeSettingsFromArgs,
+	councilRemoteHostMessage,
 	councilSettingsFromArgs,
 	REVIEW_SINGLE_TASK_MESSAGE,
 	reviewSettingsFromArgs,
@@ -247,7 +249,7 @@ function resolveCouncilBatchTasks(input: {
 		for (const [index, member] of council.members.entries()) {
 			if (downSeats.some((seat) => seat.label === member.label)) continue;
 			const memberRequest: DispatchRequest = {
-				...base,
+				...withCouncilMemberRoute(base, member),
 				...(member.agent !== undefined ? { agentId: member.agent } : {}),
 				executionRole: "seat",
 				readOnly: true,
@@ -264,7 +266,6 @@ function resolveCouncilBatchTasks(input: {
 							resultContractOverride: councilBallotContract(base.task),
 						}
 					: {}),
-				...(member.route !== undefined ? { route: member.route } : {}),
 				gate: { role: "member", group: "plan-preview", cycle: round },
 			};
 			let task: ResolvedPlanTask;
@@ -277,7 +278,10 @@ function resolveCouncilBatchTasks(input: {
 				continue;
 			}
 			if (task.host !== "local" || task.hostKind !== "local") {
-				return { ok: false, rejected: shapeRejection(args, `council_member_remote_host: ${member.label}`) };
+				return {
+					ok: false,
+					rejected: shapeRejection(args, councilRemoteHostMessage(`members[${index}].host (${member.label})`, task.host)),
+				};
 			}
 			task.council = {
 				label: member.label,
@@ -310,7 +314,7 @@ function resolveCouncilBatchTasks(input: {
 		};
 		const judgeTask = resolveTask(judgeRequest, "synthesis", 1);
 		if (judgeTask.host !== "local" || judgeTask.hostKind !== "local") {
-			return { ok: false, rejected: shapeRejection(args, "council_member_remote_host: judge") };
+			return { ok: false, rejected: shapeRejection(args, councilRemoteHostMessage("judge.host", judgeTask.host)) };
 		}
 		judgeTask.council = {
 			label: "synthesis",
