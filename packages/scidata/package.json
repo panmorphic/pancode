@@ -1,6 +1,6 @@
 {
 	"name": "@pancode/scidata",
-	"version": "0.9.20",
+	"version": "0.9.21-dev",
 	"private": true,
 	"description": "The scientific data library behind PanCode's data tools.",
 	"type": "module",
