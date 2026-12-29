@@ -938,8 +938,9 @@ export function renderEntryLines(
 				width,
 			),
 		});
-	const contentWidth = Math.max(1, width - PROSE_GUTTER_WIDTH);
 	const wordsWidth = readingWidth(width, copyMarks);
+	// Prose, code, tables and errors share the space between the gutter and the right margin.
+	const contentWidth = Math.max(1, wordsWidth - PROSE_GUTTER_WIDTH);
 	// One model answered the whole turn, so its shell rows need not each name it;
 	// after a failover the row says which of the turn's models asked for it.
 	const nameRequester = (entry.models?.length ?? 0) > 1;
@@ -1146,10 +1147,9 @@ export function renderEntryLines(
 			flushReasoning();
 			blocks.push(block);
 		} else {
-			const errorWidth = Math.max(1, wordsWidth - PROSE_GUTTER_WIDTH);
-			let rendered = renderErrorSegmentLines(seg, errorWidth, unboundedToolBodies);
+			let rendered = renderErrorSegmentLines(seg, contentWidth, unboundedToolBodies);
 			if (!unboundedToolBodies) {
-				rendered = previewRows(rendered, previewBudget(detail.errorRows, terminalRows), errorWidth);
+				rendered = previewRows(rendered, previewBudget(detail.errorRows, terminalRows), contentWidth);
 			}
 			if (rendered.length === 0) continue;
 			flushReasoning();

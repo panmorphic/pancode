@@ -6,13 +6,11 @@
 import { parseSlashCommand } from "../../session-control/slash-commands.js";
 import { parseEditorBashCommand } from "../editor-bash.js";
 
-/**
- * A draft whose Enter is not a message: PanCode runs it, wherever a turn is. `text` is what Enter submits
- * (`getTextForSubmit`): a pasted `!` stays a prompt.
- */
-export function draftOperator(text: string): "command" | "shell" | null {
+/** `text` is what Enter submits (`getTextForSubmit`): a pasted `!` stays a prompt. */
+export function draftOperator(text: string, promptRoute?: (name: string) => "prompt" | "follow-up" | "command") {
 	if (parseEditorBashCommand(text)) return "shell";
 	if (!text.startsWith("/")) return null;
-	const kind = parseSlashCommand(text).kind;
-	return kind === "unknown" || kind === "empty" ? null : "command";
+	const command = parseSlashCommand(text);
+	if (command.kind === "unknown-command" && promptRoute) return promptRoute(command.token);
+	return command.kind === "unknown" || command.kind === "empty" ? null : "command";
 }

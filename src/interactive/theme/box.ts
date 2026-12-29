@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { terminalBackground } from "../../core/terminal-background.js";
+import { asciiOnly } from "../../core/terminal-preferences.js";
 import { mixRgb } from "../../core/theme-contrast.js";
-import { leadingCopyMark, rgbColor, styleText } from "../../engine/tui.js";
+import { leadingCopyMark, rgbColor, styleText, visibleWidth } from "../../engine/tui.js";
 import { GLYPH } from "./glyphs.js";
 import { EMPTY_PROMPT_INK, type PancodeTheme, roleRgb, SGR_BOLD, SGR_RESET } from "./tokens.js";
 
@@ -48,10 +49,27 @@ export function boxInk(theme: PancodeTheme): BoxInk {
 	};
 }
 
+/** Resume the ramp at its physical column, even when words interrupt both ends of the rule. */
+export function cutRule(line: BoxInk["line"], width: number, left: string, share = 1, tail = 0, right = ""): string {
+	const { laneRule: heavy, meterHalf: stop, meterEmpty: thin } = GLYPH;
+	const start = asciiOnly() ? heavy : "╺";
+	const at = left ? 5 + visibleWidth(left) : 0;
+	const cells = width - at - 1 - tail;
+	if (cells < 1) return left && right ? cutRule(line, width, left) : line(heavy.repeat(width));
+	const fill = share > 0 && share < 1 ? heavy.repeat(Math.round((cells - 1) * share)) + stop : "";
+	const track = (left ? start : heavy) + fill.padEnd(cells + (right ? 0 : tail), share >= 1 ? heavy : thin);
+	const lead = left ? `${line(heavy + heavy + stop, 0, width)} ${left} ` : "";
+	if (!right) return lead + line(track, at, width);
+	const end = start + heavy.repeat(tail - visibleWidth(right) - 4);
+	return `${lead}${line(track + stop, at, width)} ${right} ${line(end, width - end.length, width)}`;
+}
+
 /** The input box: the first two cells of a row are free, and the mark stands in the first row's. */
-export function drawBox(rows: readonly string[], width: number, ink: BoxInk): string[] {
+export function drawBox(rows: readonly string[], width: number, ink: BoxInk, enter = "", right = ""): string[] {
 	const rule = ink.line(GLYPH.laneRule.repeat(width));
+	const left = enter && `${ink.mark(GLYPH.enterKey)} ${enter}`;
+	const top = left || right ? cutRule(ink.line, width, left, 1, right ? visibleWidth(right) + 6 : 0, right) : rule;
 	const [first = "", ...rest] = rows;
 	const lead = leadingCopyMark(first)?.length ?? 0;
-	return [rule, `${first.slice(0, lead)}${ink.mark(GLYPH.user)} ${first.slice(lead + 2)}`, ...rest, rule];
+	return [top, `${first.slice(0, lead)}${ink.mark(GLYPH.user)} ${first.slice(lead + 2)}`, ...rest, rule];
 }

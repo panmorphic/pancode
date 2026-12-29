@@ -302,6 +302,7 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 		isApprovalSteerFocused: () => editorChrome.isApprovalSteerFocused?.() ?? false,
 		getApprovalSteerTarget: () => editorChrome.getApprovalSteerTarget?.() ?? null,
 		getTurnPhase: () => editorChrome.getTurnPhase?.() ?? null,
+		getLoop: () => editorChrome.getLoop?.() ?? null,
 		getDraftOperator: (text) => editorChrome.getDraftOperator?.(text) ?? null,
 		getSteerRecipient: (token) => editorChrome.getSteerRecipient?.(token) ?? null,
 	};

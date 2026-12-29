@@ -40,6 +40,7 @@ import {
 } from "./editor-completion.js";
 import { parseEditorSteerMention, steerDraftToken } from "./editor-steer.js";
 import { type FileView, lastFileViewTop, loadFileView, renderFileView } from "./file-viewer.js";
+import { focusedComponent } from "./keyboard-owner.js";
 import { centeredWindow, fitHintEntries, type HintEntry } from "./overlay-frame.js";
 import type { EditorChrome, EditorSuggestionChrome } from "./pancode-editor-model.js";
 import {
@@ -52,15 +53,38 @@ import {
 	renderEmptyPrompt,
 	withoutFakeCursor,
 } from "./pancode-editor-model.js";
+import type { LoopWords } from "./renderers/loop-rail.js";
 import type { SlashCompletionItem } from "./slash-autocomplete.js";
-import { boxInk, drawBox } from "./theme/box.js";
+import { type BoxInk, boxInk, cutRule, drawBox } from "./theme/box.js";
 import type { PancodeTheme } from "./theme/index.js";
 import { edgeRow, editorTheme, fitPathLabel, GLYPH, onRaisedTheme, padAnsi, pancodeTheme } from "./theme/index.js";
-import { skinEpoch } from "./theme/tokens.js";
+import { LOOP_INK, skinEpoch } from "./theme/tokens.js";
 import { createMenuPainter } from "./theme/yolo-surface.js";
 
 /** Fewest rows the `@` viewer takes before the list gives up rows to it. */
 const FILE_VIEW_MIN_ROWS = 6;
+
+function loopRule(loop: LoopWords, width: number, line: BoxInk["line"]): string {
+	const { state, count, share, more, detail } = loop;
+	const theme = pancodeTheme();
+	const tint = (text: string) => theme.paint(text, LOOP_INK[state]);
+	const mark = state === "failing" ? "!" : state === "paused" ? GLYPH.phaseBlocked : GLYPH.loop;
+	const runsOnly = share === null && more && mark === GLYPH.loop && (theme.truecolor || theme.depth === "256");
+	const facts = (runsOnly ? "" : `${tint(state.padEnd(7))}  `) + theme.fg("body", count + more);
+	// Reserve the same cut for "next HH:MM" and faults so pausing never moves the progress boundary.
+	const tail = Math.max(10, detail.length) + 6;
+	const room = width - 8 - visibleWidth(facts) - tail;
+	if (room < 3) {
+		const brief = `${state} ${count}`;
+		const text = [`${brief}${more} ${detail}`, `${brief} ${detail}`, brief, state].find((form) => form.length <= width);
+		return padAnsi(tint(text ?? state), width);
+	}
+	const nameRoom = room - 2 - Math.floor(width / 4);
+	const name = nameRoom > 0 ? truncateToWidth(loop.name, nameRoom, GLYPH.ellipsis) : "";
+	const left = `${tint(mark)} ${name ? `${theme.fg("body", name)}  ` : ""}${facts}`;
+	const right = detail && (state === "failing" ? tint(detail) : theme.fg("body", detail));
+	return cutRule(line, width, left, share ?? 1, tail, right);
+}
 
 function sanitizeDictationText(text: string): string {
 	// Strip terminal escape sequences and ASCII control bytes before rail painting or composer insertion.
@@ -74,7 +98,7 @@ function sanitizeDictationText(text: string): string {
 
 export class PancodeEditor extends Editor {
 	private pastedBangOffsets = new Set<number>();
-	private pasteExpansion: { revision: number; visible: string; text: string } | null = null;
+	private pasteExpansion: { revision: number; visible: string; text: string; lines: number } | null = null;
 	private bracketedPasteActive = false;
 	private revision = 0;
 	private renderedSkinEpoch = skinEpoch();
@@ -213,7 +237,7 @@ export class PancodeEditor extends Editor {
 			!this.bracketedPasteActive &&
 			this.voicePreview === null &&
 			dockTop(this.dockHost) === null &&
-			composerMode(this.chrome, false) === "MESSAGE"
+			composerMode(this.chrome) === "MESSAGE"
 		);
 	}
 
@@ -268,7 +292,7 @@ export class PancodeEditor extends Editor {
 	steerTarget(
 		text = this.getTextForSubmit(),
 		operator = this.boardSteer && this.chrome.getDraftOperator?.(text),
-	): { agentId: string; live: boolean; queued: boolean } | null {
+	): { agentId: string; live: boolean; queued: boolean; runId?: string } | null {
 		if (this.boardSteer !== null) {
 			// A slash command or shell line runs as itself, so it never reads as addressed.
 			if (operator) return null;
@@ -278,7 +302,7 @@ export class PancodeEditor extends Editor {
 		const token = steerDraftToken(text);
 		if (token === null) return null;
 		const recipient = this.chrome.getSteerRecipient?.(token) ?? null;
-		return recipient !== null ? { agentId: recipient.agentId, live: true, queued: recipient.queued } : null;
+		return recipient && { ...recipient, live: true };
 	}
 
 	/** The line a submit hands on: a board-addressed draft gets its address back, and anything else passes untouched. */
@@ -372,10 +396,7 @@ export class PancodeEditor extends Editor {
 		}
 		if (this.parkedDraft !== null)
 			return `draft kept ${GLYPH.sep} back after this ${/^[/!]/u.test(this.getText()) ? "command" : "message"}`;
-		if (!this.restoredDraft) return "";
-		// Enter queues during a run, and the footer already says so.
-		const enter = this.chrome.getTurnPhase?.()?.kind === "streaming" ? "" : ` ${GLYPH.sep} Enter sends`;
-		return `restored${enter} ${GLYPH.sep} / keeps it aside`;
+		return this.restoredDraft ? `restored ${GLYPH.sep} / keeps it aside` : "";
 	}
 
 	override applyEdit(operation: Parameters<Editor["applyEdit"]>[0]): void {
@@ -424,6 +445,7 @@ export class PancodeEditor extends Editor {
 			tui,
 			{
 				...editorTheme(pancodeTheme()),
+				borderColor: () => "",
 				selectionStyle: (text) => pancodeTheme().style("onSelection", text, { bg: "selectionBadge" }),
 			},
 			{ autocompleteMaxVisible: PancodeEditor.suggestionListRows(tui), paddingX: PancodeEditor.DOCK_GUTTER },
@@ -568,15 +590,6 @@ export class PancodeEditor extends Editor {
 	/** Two-column gutter on each side of a docked body, the grid the chat and both edges share. */
 	private static readonly DOCK_GUTTER = 2;
 
-	// The box draws its own two rules, and a long draft scrolls inside them without a word.
-	protected override renderTopBorder(): string {
-		return "";
-	}
-
-	protected override renderBottomBorder(): string {
-		return "";
-	}
-
 	protected override formatVisualLine(
 		line: string,
 		info: { logicalLine: number; chunkIndex: number; isContinuation: boolean; tight: boolean; paddingX: number },
@@ -587,54 +600,44 @@ export class PancodeEditor extends Editor {
 		return `${copyMark(kind, info.paddingX)}${line}`;
 	}
 
-	private readFrame() {
+	private readFrame(width: number, ownsEnter: boolean) {
 		const text = this.getText();
 		const submitted = this.getTextForSubmit(text);
+		const count = this.pasteExpansion?.lines ?? this.getLines().length;
 		const draftOp = this.chrome.getDraftOperator?.(submitted) ?? null;
-		const target = this.steerTarget(submitted, draftOp);
-		const willSteer = submitted.length > 0 && !draftOp && (target !== null || !parseEditorSteerMention(submitted));
-		const mode = composerMode(this.chrome, willSteer);
-		const steer = mode === "CONFIRM" ? null : target;
-		return { text, submitted, mode, steer, draftOp };
+		const mode = composerMode(this.chrome);
+		const steer = mode === "CONFIRM" ? null : this.steerTarget(submitted, draftOp);
+		const shell = draftOp === "shell" ? (submitted.startsWith("!!") ? "private" : "shared") : null;
+		const frame = { text, count, mode, steer, shell, enter: "" };
+		if (!ownsEnter || mode === "CONFIRM" || shell || draftOp === "command") return frame;
+		// A bare @name is chat; an exact run id without guidance stays in the editor.
+		if (steer?.runId && submitted === `@${steer.runId}`) return frame;
+		const short = width <= 80;
+		if ((this.boardSteer && !draftOp) || parseEditorSteerMention(submitted)) {
+			if (submitted && steer?.live && !steer.queued) frame.enter = `send to ${steer.agentId}`;
+		} else if (mode === "PREPARING" || mode === "COMPACTING")
+			frame.enter = short ? "hold" : "hold until preparation ends";
+		else if (mode === "STREAMING") {
+			if (draftOp === "follow-up") frame.enter = short ? "follow up" : "follow up after this run";
+			else frame.enter = short ? "steer" : "steer this run";
+		}
+		return frame;
 	}
 
-	/**
-	 * The last row of an open list, or the row over a draft that is no ordinary message: what it is, then the keys that
-	 * work on it. Null when the footer's keys say it all.
-	 */
 	private draftKeys(width: number, completing: boolean, frame: ReturnType<PancodeEditor["readFrame"]>): string | null {
-		const { submitted, steer, draftOp } = frame;
+		const { steer, text } = frame;
 		const theme = pancodeTheme();
-		const shell = draftOp === "shell" && !completing ? (submitted.startsWith("!!") ? "private" : "shared") : null;
-		const lead = steer
-			? !steer.live
-				? `${steer.agentId} ended`
-				: steer.queued
-					? `${steer.agentId} is queued`
-					: `to ${steer.agentId}`
-			: shell !== null
-				? `${shell} shell`
-				: this.draftNote(width);
-		const entries: readonly HintEntry[] = steer
-			? [
-					// Sending is what a typed steer is for, so a narrow row keeps it before it keeps the way out.
-					...(steer.live && !steer.queued
-						? [{ key: "Enter", verb: `send to ${steer.agentId}`, short: "send", critical: true }]
-						: []),
-					// A bare `cancel` beside a worker's name reads as stopping the worker, so the short form says back.
-					{ key: "Esc", verb: "cancel steer, keep text", short: "back" },
-				]
-			: completing
-				? this.suggestionKeys(frame.text)
-				: shell !== null
-					? [
-							{ key: "Enter", verb: "runs it", short: "runs", critical: true },
-							{
-								key: shell === "shared" ? "Panos" : "Output",
-								verb: shell === "shared" ? "sees the output" : "stays with you",
-							},
-						]
-					: [];
+		const shell = completing ? null : frame.shell;
+		let lead: string;
+		if (!steer) lead = shell ? `${shell} shell` : this.draftNote(width);
+		else if (!steer.live) lead = `${steer.agentId} ended`;
+		else if (steer.queued) lead = `${steer.agentId} is queued`;
+		else lead = `to ${steer.agentId}`;
+		let entries: readonly HintEntry[] = [];
+		if (completing) entries = this.suggestionKeys(text);
+		else if (steer) entries = [{ key: "Esc", verb: "cancel steer, keep text", short: "back" }];
+		else if (shell === "shared") entries = [{ key: "Panos", verb: "sees the output" }];
+		else if (shell === "private") entries = [{ key: "Output", verb: "stays with you" }];
 		if (!lead && entries.length === 0) return null;
 		const tone = steer && (!steer.live || steer.queued) ? "warning" : "draftState";
 		const room = Math.max(1, width - PancodeEditor.DOCK_GUTTER * 2);
@@ -727,8 +730,8 @@ export class PancodeEditor extends Editor {
 	}
 
 	/**
-	 * A decision over the input box, on the columns of the chat's own words: a thin rule, the card, and as its last row
-	 * the keys it does not show itself. The box's upper rule closes it.
+	 * A decision above the input box uses the chat's gutter and right margin. A thin rule opens the card,
+	 * followed by the card body and any keys it omits. The box's upper rule closes it.
 	 */
 	private renderCard(entry: DockEntry, width: number, inputRows: number): string[] {
 		const theme = pancodeTheme();
@@ -1012,8 +1015,9 @@ export class PancodeEditor extends Editor {
 			this.dockRows = page.length;
 			return page;
 		}
-		const frame = this.readFrame();
-		const { text, mode, steer } = frame;
+		const focus = focusedComponent(this.dockHost);
+		const frame = this.readFrame(width, docked === null && !completing && (!focus || focus === this));
+		const { text, count, mode, steer, enter } = frame;
 		const room = Math.max(1, width - PancodeEditor.DOCK_GUTTER * 2);
 		const ghost =
 			docked === null &&
@@ -1026,29 +1030,30 @@ export class PancodeEditor extends Editor {
 		const visibleGhost = ghost !== null && canFitGhostSuggestion(ghost, room) ? ghost : null;
 		this.renderedGhostVisible = visibleGhost !== null;
 		const keys = docked === null ? this.draftKeys(width, completing, frame) : null;
+		const loop = this.chrome.getLoop?.();
 		let surfaceKey: string | null = null;
 		if (docked === null && !completing) {
-			const cursor = this.getCursor();
-			const selection = this.getSelection();
 			surfaceKey = JSON.stringify([
 				width,
 				skinEpoch(),
 				mode,
 				steer,
+				enter,
+				count,
 				this.dockHost.terminal?.rows,
 				this.revision,
 				this.focused,
-				cursor,
+				this.getCursor(),
 				this.getScrollOffset(),
-				selection,
+				this.getSelection(),
 				keys,
+				loop,
 				visibleGhost,
 			]);
-			if (this.surfaceCache?.key === surfaceKey) {
-				return this.surfaceCache.lines;
-			}
+			if (this.surfaceCache?.key === surfaceKey) return this.surfaceCache.lines;
 		}
-		const ink = boxInk(pancodeTheme());
+		const theme = pancodeTheme();
+		const ink = boxInk(theme);
 		this.setAutocompleteMaxVisible(PancodeEditor.suggestionListRows(this.dockHost));
 		const list = this.syncSuggestionArming() ? undefined : this.suggestionEngine().autocompleteList;
 		const keptIndex = list?.selectedIndex;
@@ -1060,9 +1065,11 @@ export class PancodeEditor extends Editor {
 		} finally {
 			if (list !== undefined && keptIndex !== undefined) list.selectedIndex = keptIndex;
 		}
-		const border = lines.indexOf("", 1);
-		if (border < 1) return lines;
-		let drafted = lines.slice(1, border);
+		const { scrollOffset, totalVisualLines, visibleLineCount: rows } = this.getViewportMetrics();
+		const most = docked?.keepComposer ? APPROVAL_DRAFT_ROWS : this.fileViewOpen ? 2 : MAX_DRAFT_ROWS;
+		const cursor = rows > most ? lines.findIndex((line) => line.includes(FAKE_CURSOR_START)) - 1 : 0;
+		const [start, end] = centeredWindow(rows, cursor, most);
+		let drafted = lines.slice(1 + start, 1 + end);
 		const steerFocused = docked !== null && this.chrome.isApprovalSteerFocused?.() === true;
 		if (text.length === 0 && drafted[0] !== undefined) {
 			const asker = this.chrome.getApprovalSteerTarget?.();
@@ -1078,15 +1085,18 @@ export class PancodeEditor extends Editor {
 			const words = visibleGhost === null ? prompt : ghostSuggestionText(visibleGhost);
 			drafted[0] = renderEmptyPrompt(drafted[0], room, words, ink.dim);
 		}
-		const most = docked?.keepComposer ? APPROVAL_DRAFT_ROWS : this.fileViewOpen ? 2 : MAX_DRAFT_ROWS;
-		if (drafted.length > most) {
-			const cursor = drafted.findIndex((line) => line.includes(FAKE_CURSOR_START));
-			const [start, end] = centeredWindow(drafted.length, Math.max(0, cursor), most);
-			drafted = drafted.slice(start, end);
+		let right = "";
+		if (count > 1) {
+			const above = scrollOffset + start;
+			const below = totalVisualLines - scrollOffset - end;
+			const arrows = [above && `${GLYPH.up}${above}`, below && `${GLYPH.down}${below}`].filter(Boolean).join(" ");
+			right = theme.fg("body", width <= 80 ? String(count) : `${count} lines`);
+			if (arrows) right += `  ${theme.style("wordmarkCode", arrows, { bold: true })}`;
 		}
 		// One cursor on the screen: the surface above the box holds the keyboard.
 		if (docked !== null && !steerFocused) drafted = drafted.map(withoutFakeCursor);
-		const box = drawBox(drafted, width, ink);
+		const box = drawBox(drafted, width, ink, enter && theme.fg("body", enter), right);
+		if (loop) box[box.length - 1] = loopRule(loop, width, ink.line);
 		if (docked !== null) {
 			const above = docked.card
 				? this.renderCard(docked, width, box.length)
@@ -1097,7 +1107,7 @@ export class PancodeEditor extends Editor {
 			return [...this.paintMenu(above, width), ...box];
 		}
 		const over = keys === null ? [] : [keys];
-		const menu = completing ? this.renderSuggestions(lines.slice(border + 1), box.length + over.length, width) : [];
+		const menu = completing ? this.renderSuggestions(lines.slice(rows + 2), box.length + over.length, width) : [];
 		const shown = [...this.paintMenu([...menu, ...over], width), ...box];
 		if (surfaceKey !== null) this.surfaceCache = { key: surfaceKey, lines: shown };
 		return shown;
@@ -1110,12 +1120,10 @@ export class PancodeEditor extends Editor {
 	getTextForSubmit(visible = this.getText()): string {
 		// The composer reads this on every paint. Expand an opaque
 		// marker only once per edit, including a paste with the same visible size.
-		if (!visible.includes("[paste #")) {
-			if (this.pasteExpansion !== null) {
-				this.pasteExpansion = null;
-			}
-		} else if (this.pasteExpansion?.revision !== this.revision || this.pasteExpansion.visible !== visible) {
-			this.pasteExpansion = { revision: this.revision, visible, text: this.getExpandedText() };
+		if (!visible.includes("[paste #")) this.pasteExpansion = null;
+		else if (this.pasteExpansion?.revision !== this.revision || this.pasteExpansion.visible !== visible) {
+			const text = this.getExpandedText();
+			this.pasteExpansion = { revision: this.revision, visible, text, lines: text.split("\n").length };
 		}
 		return guardPastedEditorOperator((this.pasteExpansion?.text ?? visible).trim(), visible, this.pastedBangOffsets);
 	}

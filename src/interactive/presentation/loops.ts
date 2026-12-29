@@ -5,7 +5,7 @@
 
 import type { JobRecord } from "../../core/job-types.js";
 import { jobIsComplete } from "../../domains/scheduling/job-model.js";
-import { compareLoopPriority } from "../renderers/loop-rail.js";
+import { compareLoopPriority, loopWords } from "../renderers/loop-rail.js";
 import type { PresentationScope } from "./scope.js";
 
 export function createPresentationLoops(
@@ -14,10 +14,10 @@ export function createPresentationLoops(
 	const { deps, requestRender, sessionId } = scope;
 	let loopSessionId = sessionId();
 	const loopJobs = new Map<string, JobRecord>();
+	let words: ReturnType<typeof loopWords> = null;
 	const updateLoopSnapshot = (): void => {
-		// Failed first, then firing, waiting and paused; the bottom rail and the deck read the same order.
-		const now = Date.now();
-		scope.loopSnapshot = [...loopJobs.values()].sort((left, right) => compareLoopPriority(left, right, now));
+		scope.loopSnapshot = [...loopJobs.values()].sort(compareLoopPriority);
+		words = loopWords(scope.loopSnapshot);
 	};
 	const resetLoopJobs = (): void => {
 		loopSessionId = sessionId();
@@ -38,6 +38,7 @@ export function createPresentationLoops(
 		requestRender();
 	});
 	return {
+		getLoop: () => words,
 		resetLoopJobs,
 		unsubscribeLoops,
 	};

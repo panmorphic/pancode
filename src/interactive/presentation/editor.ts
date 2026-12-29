@@ -20,7 +20,8 @@ export function createPresentationEditor(scope: PresentationScope) {
 		...(deps.isApprovalSteerFocused ? { isApprovalSteerFocused: deps.isApprovalSteerFocused } : {}),
 		...(deps.getApprovalSteerTarget ? { getApprovalSteerTarget: deps.getApprovalSteerTarget } : {}),
 		getTurnPhase: () => deps.chat.turnPhase(),
-		getDraftOperator: draftOperator,
+		getLoop: scope.loopsStage.getLoop,
+		getDraftOperator: (text) => draftOperator(text, scope.autocompleteStage.promptRoute),
 		getSteerRecipient: (token) => {
 			try {
 				const running = deps.dispatch.snapshot().running.map((run) => ({
@@ -29,7 +30,7 @@ export function createPresentationEditor(scope: PresentationScope) {
 					...(run.outcomePhase === "queued" ? { queued: true } : {}),
 				}));
 				const resolved = resolveSteerTarget(token, running);
-				return resolved.kind === "match" ? { agentId: resolved.run.agentId, queued: resolved.run.queued === true } : null;
+				return resolved.kind === "match" ? { ...resolved.run, queued: resolved.run.queued === true } : null;
 			} catch {
 				// The rail repaints every frame; an unreadable fleet just leaves it unlabelled.
 				return null;
