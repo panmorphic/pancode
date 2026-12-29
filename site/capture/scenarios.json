@@ -2596,10 +2596,14 @@
 		},
 		{
 			"id": "city-switch",
-			"summary": "Explain the missing last page and open the model list",
+			"summary": "Explain the missing last page with Qwen 4 35B A3B, then switch to Muse-Glimmer 1.5 30B",
 			"city": {},
 			"repo": "bookshelf-api",
 			"live": true,
+			"model": "qwen4-35b-a3b",
+			"coderModel": "muse-glimmer-1.5-30b",
+			"memoryModel": "qwen4-35b-a3b",
+			"modelSource": "Qwen 4 35B A3B for the explanation, then Muse-Glimmer 1.5 30B via /model (local AI)",
 			"steps": [
 				{ "wait": "Ask Panos", "pause": 0.8 },
 				{
@@ -2612,22 +2616,26 @@
 						{ "wait": "✓ Done\\s·", "timeout": 120, "pause": 1 },
 						{ "type": "/model", "keys": ["Enter"] },
 						{ "wait": "Models", "pause": 0.6, "keys": ["Tab"] },
-						{ "wait": "Models[\\s\\S]*qwen3\\.8-27b" }
+						{ "type": "muse-glimmer-1.5-30b" },
+						{ "wait": "Models[\\s\\S]*muse-glimmer-1\\.5-30b" }
 					]
-				}
+				},
+				{ "keys": ["Enter"] },
+				{ "gone": "Models" }
 			]
 		},
 		{
 			"id": "city-checks",
-			"summary": "Select the next model in the same session, fix pagination and run the test check",
+			"summary": "Fix pagination with Muse-Glimmer 1.5 30B in the same session and run the test check",
 			"city": { "after": "city-switch" },
 			"repo": "bookshelf-api",
 			"live": true,
-			"modelSource": "Qwen 4 35B for the explanation, then Qwen 3.8 27B for the fix via /model (local AI)",
+			"model": "qwen4-35b-a3b",
+			"coderModel": "muse-glimmer-1.5-30b",
+			"memoryModel": "qwen4-35b-a3b",
+			"modelSource": "Qwen 4 35B A3B for the explanation, then Muse-Glimmer 1.5 30B for the fix via /model (local AI)",
 			"steps": [
-				{ "type": "qwen3.8-27b", "pause": 0.5, "keys": ["Enter"] },
-				{ "gone": "Models" },
-				{ "wait": "qwen3\\.8-27b", "pause": 0.6 },
+				{ "wait": "muse-glimmer-1\\.5-30b", "pause": 0.6 },
 				{
 					"shot": "checks",
 					"film": [
@@ -2781,12 +2789,15 @@
 		},
 		{
 			"id": "city-arena",
-			"summary": "Compare three models on pagination, vote for A and show the named coders and branch",
+			"summary": "Compare Qwen 4 35B A3B and Muse-Glimmer 1.5 30B on pagination, vote for A and reveal both coders and the branch",
 			"city": {},
 			"repo": "bookshelf-api",
 			"window": { "height": 580 },
 			"live": true,
-			"modelSource": "Arena with Qwen 4 35B, Qwen 3.8 27B and Gemma 4 26B on local AI",
+			"model": "qwen4-35b-a3b",
+			"coderModel": "muse-glimmer-1.5-30b",
+			"memoryModel": "qwen4-35b-a3b",
+			"modelSource": "Arena with Qwen 4 35B A3B and Muse-Glimmer 1.5 30B on local AI",
 			"settings": [
 				"interface: { mode: fullscreen, home: off, outputDetail: compact }",
 				"safety: { sandboxUnconfinedLocalWorkers: true }"
@@ -2797,26 +2808,31 @@
 					"shot": "arena",
 					"film": [
 						{
-							"type": "/arena \"GET /books never returns the last page. Fix src/paginate.ts and add a test.\" --coder local/qwen4-35b --coder local/qwen3.8-27b --coder local/gemma-4-26b --pick vote",
+							"type": "/arena \"GET /books never returns the last page. Fix src/paginate.ts and add a test.\" --coder local/qwen4-35b-a3b --coder local/muse-glimmer-1.5-30b --pick vote",
 							"keys": ["Enter"]
 						},
 						{ "pause": 1, "type": "/arena", "keys": ["Enter"] },
 						{ "wait": "Arenas and climbs[\\s\\S]*waits for your vote", "timeout": 600 },
 						{ "keys": ["a"] },
 						{ "wait": "Press a again", "pause": 1, "keys": ["a"] },
-						{ "wait": "finished[\\s\\S]*A won[\\s\\S]*git merge pancode/arena", "pause": 2 }
+						{ "wait": "finished[\\s\\S]*local/qwen4-35b-a3b" },
+						{ "wait": "finished[\\s\\S]*local/muse-glimmer-1\\.5-30b" },
+						{ "wait": "finished[\\s\\S]*A won[\\s\\S]*git merge[\\s\\S]*pancode/arena", "pause": 2 }
 					]
 				}
 			]
 		},
 		{
 			"id": "city-climb",
-			"summary": "Minimize book field reads over three rounds, with the test gate and a branch to merge",
+			"summary": "Minimize book field reads with Muse-Glimmer 1.5 30B over three rounds, with the test gate and a branch to merge",
 			"city": { "tall": true, "wall": { "name": "climbed-t", "crop": "1120x468+520+422", "size": "1000x418" } },
 			"repo": "bookshelf-api",
 			"fixture": "bookshelf-api-climb",
 			"live": true,
-			"modelSource": "Qwen 3.8 27B on the local coder route",
+			"model": "qwen4-35b-a3b",
+			"coderModel": "muse-glimmer-1.5-30b",
+			"memoryModel": "qwen4-35b-a3b",
+			"modelSource": "Qwen 4 35B A3B for chat and Muse-Glimmer 1.5 30B on the local coder route",
 			"settings": [
 				"interface: { mode: fullscreen, home: off, outputDetail: compact }",
 				"safety: { sandboxUnconfinedLocalWorkers: true }"
@@ -2832,7 +2848,7 @@
 						},
 						{ "pause": 1, "type": "/climb", "keys": ["Enter"] },
 						{ "wait": "Arenas and climbs[\\s\\S]*finished[\\s\\S]*3 of 3 played", "timeout": 1200 },
-						{ "wait": "git merge pancode/climb", "pause": 3 }
+						{ "wait": "git merge[\\s\\S]*pancode/climb", "pause": 3 }
 					]
 				}
 			]

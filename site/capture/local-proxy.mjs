@@ -24,6 +24,14 @@ export const LOCAL_MODELS = {
 		label: "Gemma 4 26B",
 		contextWindow: 131072,
 	},
+	"qwen4-35b-a3b": {
+		label: "Qwen 4 35B A3B",
+		contextWindow: 1048576,
+	},
+	"muse-glimmer-1.5-30b": {
+		label: "Muse-Glimmer 1.5 30B",
+		contextWindow: 1048576,
+	},
 };
 
 function readModelMap(mapPath) {
