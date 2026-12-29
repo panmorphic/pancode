@@ -52,7 +52,7 @@ function toRequest(
 	const displayLine = items
 		.map((i) => i.displayLine)
 		.filter(Boolean)
-		.join(machine?.kind === "mail" ? "\n" : " · ");
+		.join("\n");
 	const origins = [...new Set(items.map((i) => i.origin).filter(Boolean))];
 	const origin = origins.length === 1 ? (origins[0] ?? "wake") : origins.join(" + ") || "wake";
 	const announcedWork = items.flatMap((i) => i.announcedWork ?? []);

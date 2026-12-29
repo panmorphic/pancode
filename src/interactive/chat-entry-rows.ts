@@ -587,18 +587,23 @@ export function renderUserLines(
 	if (origin?.startsWith("job ")) return renderLoopRow(text, chatWidth, marks);
 	const width = readingWidth(chatWidth, marks);
 	const waitingMail = origin === MAIL_HOST_ORIGIN && text.endsWith(" until this turn ends");
-	if (waitingMail || (origin && /(?:^| \+ )(?:mail from |\d+ agent mails\b)/u.test(origin))) {
+	if (waitingMail || (origin && /(?:^| \+ )(?:background work\b|mail from |\d+ agent mails\b)/u.test(origin))) {
 		const theme = pancodeTheme();
+		const heading = (kind: string, id: string) =>
+			`${dimText(`${GLYPH.subProcess} ${kind}`)} ${theme.verb("delegate", id)}`;
 		return sanitizeMultilineDisplayText(text)
 			.text.split("\n")
 			.flatMap((line) => {
 				const body = line.startsWith(PROSE_GUTTER);
 				const indent = body ? PROSE_GUTTER + PROSE_GUTTER : PROSE_GUTTER;
-				const words = line.startsWith("Mail from ")
-					? `${dimText(`${GLYPH.subProcess} Mail from`)} ${theme.verb("delegate", line.slice("Mail from ".length))}`
-					: body
-						? line.slice(PROSE_GUTTER_WIDTH)
-						: line;
+				let words = body ? line.slice(PROSE_GUTTER_WIDTH) : line;
+				if (line.startsWith("Mail from ")) words = heading("Mail from", line.slice("Mail from ".length));
+				else if (!body)
+					words = line.replace(
+						/^(Batch|Command) (\S+) finished(.*)$/u,
+						(_, kind, id, counts: string) =>
+							`${heading(kind, id)} finished${counts.replace(/\b\d+ failed\b/u, (s) => theme.fg("error", s))}`,
+					);
 				return renderUserPromptBodyLines(words, indent, indent.length, Math.max(1, width - indent.length), false, marks);
 			});
 	}
