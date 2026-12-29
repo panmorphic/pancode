@@ -112,6 +112,9 @@ export type ToolClass =
 /** A call's arguments as the row composer sees them: always an object. */
 type ToolRowArgs = Readonly<Record<string, unknown>>;
 
+/** A non-file write uses edit ink and breaks a read run without changing the row's facts. */
+type ToolVerbs = readonly [running: string, settled: string, verbClass?: "mutate"];
+
 /**
  * How one tool's action row reads. The renderer composes every row from this
  * and from the call's structured result; it never branches on a tool name.
@@ -119,16 +122,13 @@ type ToolRowArgs = Readonly<Record<string, unknown>>;
 interface ToolRowSpec {
 	class: ToolClass;
 	/** Progressive and past tense of the action, for a running and a settled row. */
-	verbs: readonly [running: string, settled: string];
+	verbs: ToolVerbs;
 	/**
 	 * Verbs that depend on the call's arguments: a monitor that cancels, a fetch
 	 * that posts, a monitor call that waits. `details` is the settled result's,
 	 * null while the call runs. Null keeps `verbs`.
 	 */
-	verbsFor?: (
-		args: ToolRowArgs,
-		details: Readonly<Record<string, unknown>> | null,
-	) => readonly [running: string, settled: string] | null;
+	verbsFor?: (args: ToolRowArgs, details: Readonly<Record<string, unknown>> | null) => ToolVerbs | null;
 	/**
 	 * The row's object, from the arguments: a path, a command, a pattern, a
 	 * host and path. `code` renders in backticks; `url` is shortened to its host
@@ -366,15 +366,15 @@ const DATA_VERBS: Readonly<Record<string, readonly [string, string]>> = {
 	stats: ["summarizing", "summarized"],
 };
 
-const STORE_VERBS: Readonly<Record<string, readonly [string, string]>> = {
+const STORE_VERBS: Readonly<Record<string, ToolVerbs>> = {
 	tags: ["listing tags", "listed tags"],
-	create: ["creating", "created"],
+	create: ["creating", "created", "mutate"],
 	list: ["listing", "listed"],
 	stat: ["checking", "checked"],
 	get: ["getting", "got"],
-	put: ["putting", "put"],
-	note: ["noting", "noted"],
-	remove: ["removing", "removed"],
+	put: ["putting", "put", "mutate"],
+	note: ["noting", "noted", "mutate"],
+	remove: ["removing", "removed", "mutate"],
 };
 
 const MONITOR_VERBS: Readonly<Record<string, readonly [string, string]>> = {
@@ -456,7 +456,7 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 	},
 	[ToolNames.MemoryNote]: {
 		class: "observe",
-		verbs: ["noting", "noted"],
+		verbs: ["noting", "noted", "mutate"],
 		object: shared(ToolNames.MemoryNote),
 		consumes: ["note", "command", "path", "applies_when"],
 	},
@@ -467,8 +467,8 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 			const op = argText(args, "op");
 			if (op === "list") return ["listing scratchpad", "listed scratchpad"];
 			if (op === "get") return ["reading scratchpad", "read scratchpad"];
-			if (op === "set") return ["updating scratchpad", "updated scratchpad"];
-			if (op === "retire") return ["retiring scratchpad", "retired scratchpad"];
+			if (op === "set") return ["updating scratchpad", "updated scratchpad", "mutate"];
+			if (op === "retire") return ["retiring scratchpad", "retired scratchpad", "mutate"];
 			return null;
 		},
 		object: (args) => code(argText(args, "key") ?? argText(args, "id")),

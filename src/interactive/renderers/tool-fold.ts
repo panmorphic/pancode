@@ -75,6 +75,7 @@ export function toolFoldFamily(wire: ToolExecutionFinished): ToolFoldFamily | nu
 		return null;
 	if (isTruncatedResult(call) || offloadPathOf(call) !== null || skillLoadFacts(call) !== null) return null;
 	const row = resolveRow(call);
+	if (row.spec.verbs[2] === "mutate") return null;
 	// Board housekeeping on one task: seven `dropped task tN` rows with their notes took 21 rows between two answers.
 	if (row.toolName === ToolNames.Tasks) {
 		const first = singleTaskOp(row.args);

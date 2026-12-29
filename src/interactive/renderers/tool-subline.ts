@@ -579,7 +579,7 @@ export function sublineParts(
 			: waiting && !preserveClassMark
 				? `${theme.fg("attention", GLYPH.phaseBlocked)} `
 				: settledLeadMark(row.spec.class, status, row.toolName, !preserveClassMark && !cardOutcome);
-	const action = `${verbText(theme, row.spec.class, verb)}${object.length > 0 ? " " : ""}`;
+	const action = `${verbText(theme, row.spec.verbs[2] ?? row.spec.class, verb)}${object.length > 0 ? " " : ""}`;
 	const head = `${mark}${actor}${action}${object}${requestedBy}${scope}${answer}${resource}`;
 	const provenance = meta.policy === undefined || meta.policy.runSubRows > 0;
 	const ledger = finished === null ? null : ledgerTail(finished, row, provenance, !meta.omitMeasurements);

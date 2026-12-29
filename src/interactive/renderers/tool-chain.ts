@@ -86,7 +86,7 @@ function settledStepLine(step: ToolExecutionFinished, width: number, unresolved 
 	const glyph = settledLeadMark(row.spec.class, status, step.toolName);
 	const name =
 		row.externalLabel === null
-			? verbText(theme, row.spec.class, sanitizeCallTargetText(step.toolName))
+			? verbText(theme, row.spec.verbs[2] ?? row.spec.class, sanitizeCallTargetText(step.toolName))
 			: rowObject(row, step, stepObjectWidth(width));
 	const object = row.externalLabel === null ? rowObject(row, step, stepObjectWidth(width)) : "";
 	const scopeText = row.spec.scope?.(row.args, row.context) ?? null;
