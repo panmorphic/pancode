@@ -95,6 +95,8 @@ const NO_OUTPUT_TARGET: CheckOutputReader = Object.assign(() => () => false, {
 
 /** What a bash command's own text says about the check it runs. */
 interface ShellCheckReading {
+	/** The first step, only when the host recovered its exit status from the following echo. */
+	echoedCheck(): { name: string; identity: string };
 	/** Separately attributable commands, read only for an already settled success. */
 	passedMembers(): { name: string; identity: string }[];
 	/**
@@ -384,6 +386,11 @@ function shellCheckReading(
 	let outsideCwd: boolean | undefined;
 	let outsideLockedEnv: boolean | undefined;
 	return {
+		echoedCheck() {
+			const tokens = readCommand(command).checkSteps[0]?.tokens;
+			const first = command.slice(tokens?.[0]?.start, tokens?.at(-1)?.end);
+			return { name: observedCheckName(first, base, cwd), identity: observedCheckIdentity(first, base, cwd) };
+		},
 		passedMembers() {
 			if (base !== cwd || !/&&|[;\n]/u.test(command) || !this.failureAttributable) return [];
 			const list = statusList();
