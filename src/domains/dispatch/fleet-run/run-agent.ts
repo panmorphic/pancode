@@ -211,6 +211,7 @@ export async function completeFleetAgent(
 	step: ExecutionPlanAgentStep,
 	{ receipt, assignmentId, waveIndex }: { receipt: RunResult; assignmentId: string; waveIndex: number },
 	succeeded: boolean,
+	signal = fleet.input.signal,
 ) {
 	const { receiptsByStep, input, workspaceRoot, fleetRootId, announceSettled, notice } = fleet;
 	if (step.scope === "workspace") {
@@ -236,7 +237,10 @@ export async function completeFleetAgent(
 		}
 		gatePathHash = sha256Hex(gateBytes);
 		const command = input.commands?.commands.get(step.gate.commandId);
-		if (gateBytes.length === 0 || command === undefined) {
+		if (signal?.aborted) {
+			stepSucceeded = false;
+			failureReason = "gate_baseline_canceled";
+		} else if (gateBytes.length === 0 || command === undefined) {
 			stepSucceeded = false;
 			failureReason = gateBytes.length === 0 ? "gate_path_missing" : "gate_command_missing";
 		} else {
@@ -247,9 +251,10 @@ export async function completeFleetAgent(
 				workspaceRoot,
 				artifactDir: codeStepDir(fleetRootId),
 				substitutions: { path: step.gate.path },
+				...(signal ? { signal } : {}),
 				...(shellSandbox !== undefined ? { shellSandbox } : {}),
 			});
-			const baselineFailure = gateBaselineFailure(baseline.report.passed);
+			const baselineFailure = signal?.aborted ? "gate_baseline_canceled" : gateBaselineFailure(baseline);
 			if (baselineFailure !== null) {
 				stepSucceeded = false;
 				failureReason = baselineFailure;

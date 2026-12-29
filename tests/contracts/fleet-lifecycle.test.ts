@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
@@ -14,7 +14,8 @@ import {
 	openPeerCollective,
 	readCollective,
 } from "../../src/domains/agentives/index.js";
-import { compileExecutionPlan } from "../../src/domains/dispatch/execution-plan.js";
+import type { PlaybookCommand } from "../../src/domains/agents/playbook-commands.js";
+import { compileExecutionPlan, type ExecutionPlanAgentStep } from "../../src/domains/dispatch/execution-plan.js";
 import { readFleetResult, writeFleetRootRecord } from "../../src/domains/dispatch/fleet-root-record.js";
 import { executeFleetRun } from "../../src/domains/dispatch/fleet-run.js";
 import { launchDispatchPlan } from "../../src/domains/dispatch/launch-dispatch-plan.js";
@@ -38,6 +39,113 @@ function orphanRoot(rootId: string, pid = 2_147_483_647): void {
 }
 
 describe("fleet lifecycle boundary", () => {
+	it("requires a real red gate baseline and cancels the command before launch or while it runs", async (t) => {
+		const home = await isolatePancodeEnvForTest(t);
+		const workspaceRoot = join(home.dir, "project");
+		mkdirSync(workspaceRoot, { recursive: true });
+		writeFileSync(join(workspaceRoot, "gate.txt"), "gate");
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		settings.safety.sandbox = "off";
+		const ctx = dispatchStubContext({ settings });
+		const agents = ctx.getContract("agents");
+		ok(agents);
+		const bundle = makeDispatchBundle(ctx, {
+			spawnWorker: () => ({
+				pid: null,
+				promise: Promise.resolve({ exitCode: 0, signal: null }),
+				heartbeatAt: { current: Date.now(), monotonic: 0 },
+				events: (async function* () {
+					yield* observedReadEvents("gate.txt");
+					yield { type: "message_end", message: { role: "assistant", stopReason: "stop", content: "gate.txt" } };
+				})(),
+				abort() {},
+			}),
+		});
+		const commands = new Map<string, PlaybookCommand>();
+		const gate = (id: string, argv: string[], timeoutMs = 5000): ExecutionPlanAgentStep => {
+			commands.set(id, { id, argv, timeoutMs, cwd: "", env: [], description: id });
+			return {
+				kind: "agent",
+				id,
+				task: id,
+				agentId: "coder",
+				executionRole: "explorer",
+				scope: "readonly",
+				expectedResultContract: "text-report",
+				requestedAuthority: "read-only",
+				approvedAuthority: "read-only",
+				dependencies: [],
+				gate: { commandId: id, path: "gate.txt" },
+			};
+		};
+		const run = (steps: ExecutionPlanAgentStep[], stop?: AbortController, stopAfterReceipt = false) =>
+			executeFleetRun({
+				plan: compileExecutionPlan({ topology: "fleet", rootTask: "gate", maxWorkers: 2, onFailure: "continue", steps }),
+				workspaceRoot,
+				fleetRootId: newRunId(),
+				playbookName: "gate",
+				commands: { commands, version: 1, path: join(workspaceRoot, "commands.yaml") },
+				attributionEnabled: false,
+				settings,
+				agents,
+				...(stop ? { signal: stop.signal } : {}),
+				dispatch: {
+					...bundle.contract,
+					async waitForMember(id) {
+						const member = await bundle.contract.waitForMember?.(id);
+						ok(member);
+						if (stopAfterReceipt) stop?.abort();
+						return member;
+					},
+				},
+			});
+		await bundle.extension.start();
+		try {
+			const { result } = await run([
+				gate("missing", [join(workspaceRoot, "no-such-executable")]),
+				gate("timeout", [process.execPath, "-e", "setInterval(() => {}, 1000)"], 50),
+				gate("green", [process.execPath, "-e", "process.exit(0)"]),
+				gate("red", [process.execPath, "-e", "process.exit(1)"]),
+				{ ...gate("blocked", [process.execPath, "-e", "process.exit(1)"]), dependencies: ["missing"] },
+			]);
+			strictEqual(result.results.get("missing")?.failureReason, "gate_baseline_unavailable");
+			strictEqual(result.results.get("timeout")?.failureReason, "gate_baseline_timed_out");
+			strictEqual(result.results.get("green")?.failureReason, "gate_not_discriminating");
+			strictEqual(result.results.get("red")?.succeeded, true);
+			deepStrictEqual(result.skipped, ["blocked"]);
+
+			const marker = join(workspaceRoot, "started");
+			const mark = `require('node:fs').writeFileSync('started', 'yes')`;
+			const before = await run([gate("before", [process.execPath, "-e", mark])], new AbortController(), true);
+			strictEqual(before.result.results.get("before")?.failureReason, "gate_baseline_canceled");
+			strictEqual(existsSync(marker), false);
+
+			const stop = new AbortController();
+			const timer = setInterval(() => {
+				if (existsSync(marker)) stop.abort();
+			}, 10);
+			try {
+				const after = await run(
+					[
+						gate("after", [
+							process.execPath,
+							"-e",
+							`${mark}; setTimeout(() => require('node:fs').writeFileSync('finished', 'yes'), 2000)`,
+						]),
+					],
+					stop,
+				);
+				strictEqual(after.result.results.get("after")?.failureReason, "gate_baseline_canceled");
+				strictEqual(existsSync(marker), true);
+				strictEqual(existsSync(join(workspaceRoot, "finished")), false);
+			} finally {
+				clearInterval(timer);
+			}
+		} finally {
+			await bundle.extension.stop?.();
+		}
+	});
+
 	it("aborts and drains a dispatched worker before releasing its plan when registration or startup throws", async (t) => {
 		await isolatePancodeEnvForTest(t);
 		const plan = compileExecutionPlan({
