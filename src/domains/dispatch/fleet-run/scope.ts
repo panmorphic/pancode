@@ -21,9 +21,6 @@ import type { FleetRootTelemetry } from "../run-telemetry.js";
 import type { FleetRunRecord } from "../state.js";
 import type { RunResult } from "../types.js";
 
-/** Owner id for a plan with no model runs; it holds nothing to release. */
-export const NO_WORKER_RESERVATION = "fleet-no-worker-reservation";
-
 export function assertApprovedStepRoute(
 	approvedRoutes: ExecuteFleetRunInput["approvedRoutes"],
 	stepId: string,
@@ -105,7 +102,6 @@ export interface FleetRunScope {
 	) => Promise<RunResult>;
 	readonly refuseCanceledAdmission: () => void;
 	readonly replayed: ReadonlyMap<string, ExecutionStepResult>;
-	readonly reserved: (ownerId: string) => { ownerId: string };
 	readonly rootJournalPath: string;
 	readonly rootTelemetry: FleetRootTelemetry;
 	readonly stepDispatched: (event: FleetRunStepEvent) => void;
