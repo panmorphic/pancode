@@ -286,10 +286,19 @@ index 2055770769d5b2eb53078118194d32693a655f4f..5a8412bb9ef04f8eea4f8717846d11f6
                  if glyph.atlas == CellText::ATLAS_COLOR {
                      blit_color(
 diff --git a/sugarloaf/src/grid/mod.rs b/sugarloaf/src/grid/mod.rs
-index c418657b034870c668dfec24ef7bd7fbd9b0d374..e94ad953611230003a521d78e929f2c87a82fab1 100644
+index c418657b034870c668dfec24ef7bd7fbd9b0d374..1cad9a7db8c11bc1e1ad8ff78fc72f1df27ec7aa 100644
 --- a/sugarloaf/src/grid/mod.rs
 +++ b/sugarloaf/src/grid/mod.rs
-@@ -34,6 +34,33 @@ use crate::context::{Context, ContextType};
+@@ -22,6 +22,8 @@
+ pub mod atlas;
+ pub mod cell;
+ pub mod cpu;
++#[cfg(any(target_os = "linux", feature = "wgpu"))]
++mod upload;
+ #[cfg(target_os = "macos")]
+ pub mod metal;
+ #[cfg(target_os = "linux")]
+@@ -34,6 +36,33 @@ use crate::context::{Context, ContextType};
  pub use atlas::{AtlasSlot, GlyphKey, RasterizedGlyph};
  pub use cell::{CellBg, CellText, GridUniforms};
 
@@ -323,7 +332,7 @@ index c418657b034870c668dfec24ef7bd7fbd9b0d374..e94ad953611230003a521d78e929f2c8
  /// Backend-dispatching grid renderer. One of these lives per terminal
  /// panel; it owns the per-panel cell buffers and submits grid draw
  /// calls to the sugarloaf context's encoder / render pass.
-@@ -287,9 +314,10 @@ impl GridRenderer {
+@@ -287,9 +316,10 @@ impl GridRenderer {
          buf_w: u32,
          buf_h: u32,
          uniforms: &GridUniforms,
@@ -335,7 +344,7 @@ index c418657b034870c668dfec24ef7bd7fbd9b0d374..e94ad953611230003a521d78e929f2c8
          }
      }
 
-@@ -300,9 +328,10 @@ impl GridRenderer {
+@@ -300,9 +330,10 @@ impl GridRenderer {
          buf_w: u32,
          buf_h: u32,
          uniforms: &GridUniforms,
@@ -347,14 +356,218 @@ index c418657b034870c668dfec24ef7bd7fbd9b0d374..e94ad953611230003a521d78e929f2c8
          }
      }
 
+diff --git a/sugarloaf/src/grid/upload.rs b/sugarloaf/src/grid/upload.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..a8f9674cda5ceb9f466519d2362aa27c17f65cee
+--- /dev/null
++++ b/sugarloaf/src/grid/upload.rs
+@@ -0,0 +1,194 @@
++use super::{scroll_cpu_rows, CellBg, CellText};
++use std::ops::Range;
++
++/// Each buffer keeps its own damage until its frame slot is writable again.
++pub(super) struct UploadRows<const N: usize> {
++    pub cols: u32,
++    pub rows: u32,
++    pub bg: Vec<CellBg>,
++    pub fg: Vec<Vec<CellText>>,
++    pub bg_dirty: [Range<usize>; N],
++    pub fg_dirty: [TextDamage; N],
++}
++
++#[derive(Default)]
++pub(super) struct TextDamage {
++    rows: Range<usize>,
++    block: bool,
++    tail: bool,
++}
++
++impl TextDamage {
++    pub fn full(slots: usize) -> Self {
++        Self {
++            rows: 0..slots,
++            ..Self::default()
++        }
++    }
++
++    pub fn is_empty(&self) -> bool {
++        self.rows.is_empty() && !self.block && !self.tail
++    }
++
++    // Cursor slots flank the text. Joining them to a simultaneous row
++    // edit would upload everything between the cursor and that row.
++    pub fn spans(&self, slots: usize) -> impl Iterator<Item = Range<usize>> {
++        let block = self.block && !self.rows.contains(&0);
++        let tail = self.tail && !self.rows.contains(&(slots - 1));
++        [
++            0..usize::from(block),
++            self.rows.clone(),
++            slots - usize::from(tail)..slots,
++        ]
++        .into_iter()
++        .filter(|r| !r.is_empty())
++    }
++}
++
++fn include(range: &mut Range<usize>, added: Range<usize>) {
++    if range.is_empty() {
++        *range = added;
++    } else {
++        range.start = range.start.min(added.start);
++        range.end = range.end.max(added.end);
++    }
++}
++
++impl<const N: usize> UploadRows<N> {
++    pub fn new(cols: u32, rows: u32) -> Self {
++        let cells = cols as usize * rows as usize;
++        // The cursor can draw before or after all text.
++        let slots = rows as usize + 2;
++        Self {
++            cols,
++            rows,
++            bg: vec![CellBg::TRANSPARENT; cells],
++            fg: vec![Vec::new(); slots],
++            bg_dirty: std::array::from_fn(|_| 0..cells),
++            fg_dirty: std::array::from_fn(|_| TextDamage::full(slots)),
++        }
++    }
++
++    pub fn invalidate(&mut self) {
++        self.bg_dirty.fill(0..self.bg.len());
++        self.fg_dirty.fill_with(|| TextDamage::full(self.fg.len()));
++    }
++
++    fn write_text(&mut self, index: usize, text: &[CellText]) {
++        // Glyphs are packed, not one instance per column. A change in
++        // length shifts every following row, even if its text is clean.
++        let end = if self.fg[index].len() == text.len() {
++            index + 1
++        } else {
++            self.fg.len()
++        };
++        self.fg[index].clear();
++        self.fg[index].extend_from_slice(text);
++        for dirty in &mut self.fg_dirty {
++            include(&mut dirty.rows, index..end);
++        }
++    }
++
++    pub fn write_row(&mut self, row: u32, bg: &[CellBg], fg: &[CellText]) {
++        if row >= self.rows {
++            return;
++        }
++        self.write_text(row as usize + 1, fg);
++        let cols = self.cols as usize;
++        let start = row as usize * cols;
++        let len = cols.min(bg.len());
++        self.bg[start..start + len].copy_from_slice(&bg[..len]);
++        self.bg[start + len..start + cols].fill(CellBg::TRANSPARENT);
++        for dirty in &mut self.bg_dirty {
++            include(dirty, start..start + cols);
++        }
++    }
++
++    pub fn set_cursor(&mut self, block: &[CellText], non_block: &[CellText]) {
++        for (index, cells) in [(0, block), (self.fg.len() - 1, non_block)] {
++            if self.fg[index].len() != cells.len() {
++                self.write_text(index, cells);
++            } else if self.fg[index] != cells {
++                self.fg[index].copy_from_slice(cells);
++                for dirty in &mut self.fg_dirty {
++                    if index == 0 {
++                        dirty.block = true;
++                    } else {
++                        dirty.tail = true;
++                    }
++                }
++            }
++        }
++    }
++
++    pub fn scroll(&mut self, start: u32, end: u32, delta: i32) -> bool {
++        let moved = scroll_cpu_rows(
++            &mut self.bg,
++            &mut self.fg,
++            self.cols,
++            self.rows,
++            start,
++            end,
++            delta,
++        );
++        if moved && delta != 0 {
++            // Rotation preserves the total packed length of this region.
++            let (start, end, cols) = (start as usize, end as usize, self.cols as usize);
++            for dirty in &mut self.bg_dirty {
++                include(dirty, start * cols..end * cols);
++            }
++            for dirty in &mut self.fg_dirty {
++                include(&mut dirty.rows, start + 1..end + 1);
++            }
++        }
++        moved
++    }
++
++    pub fn glyph_count(&self, rows: Range<usize>) -> usize {
++        self.fg[rows].iter().map(Vec::len).sum()
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn edits_and_scroll_accumulate_until_each_slot_is_consumed() {
++        let mut cells = UploadRows::<2>::new(8, 6);
++        let glyph = CellText::default();
++        cells.write_row(1, &[], &[glyph]);
++        cells.write_row(4, &[], &[glyph]);
++        cells.bg_dirty.fill(0..0);
++        cells.fg_dirty.fill_with(TextDamage::default);
++        cells.write_row(1, &[], &[glyph]);
++        assert_eq!(std::mem::take(&mut cells.fg_dirty[0]).rows, 2..3);
++        assert_eq!(std::mem::take(&mut cells.bg_dirty[0]), 8..16);
++        assert!(cells.scroll(3, 5, 1));
++        assert_eq!(
++            cells.fg_dirty.each_ref().map(|d| d.rows.clone()),
++            [4..6, 2..6]
++        );
++        assert_eq!(cells.bg_dirty, [24..40, 8..40]);
++        cells.write_row(3, &[], &[]);
++        assert_eq!(
++            cells.fg_dirty.each_ref().map(|d| d.rows.clone()),
++            [4..8, 2..8]
++        );
++        cells.set_cursor(&[glyph], &[]);
++        assert_eq!(
++            cells.fg_dirty.each_ref().map(|d| d.rows.clone()),
++            [0..8, 0..8]
++        );
++        cells.fg_dirty.fill_with(TextDamage::default);
++        cells.write_row(1, &[], &[glyph]);
++        cells.set_cursor(
++            &[CellText {
++                grid_pos: [4, 1],
++                ..glyph
++            }],
++            &[],
++        );
++        assert!(cells.fg_dirty[0].spans(8).eq([0..1, 2..3]));
++    }
++}
 diff --git a/sugarloaf/src/grid/vulkan.rs b/sugarloaf/src/grid/vulkan.rs
-index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..960cffcdc30f8ccbae947258ae7c7237a705ee10 100644
+index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..d324d7f46db602aab1db771bc595232609a3292e 100644
 --- a/sugarloaf/src/grid/vulkan.rs
 +++ b/sugarloaf/src/grid/vulkan.rs
-@@ -28,16 +28,14 @@ const TEXT_FRAG_SPV: &[u8] =
- /// Metal layout so the CPU emit code is byte-identical.
- const CURSOR_ROW_SLOTS: usize = 2;
+@@ -24,20 +24,14 @@ const TEXT_VERT_SPV: &[u8] =
+ const TEXT_FRAG_SPV: &[u8] =
+     include_bytes!(concat!(env!("OUT_DIR"), "/grid_text.frag.spv"));
 
+-/// Extra slots appended to `fg_rows` for cursor glyphs. Mirrors the
+-/// Metal layout so the CPU emit code is byte-identical.
+-const CURSOR_ROW_SLOTS: usize = 2;
+-
 -/// Per-page atlas side. 2048² @ R8 = 4 MiB; @ RGBA8 = 16 MiB. Pages
 +/// Per-page atlas side. 512² @ R8 = 256 KiB; @ RGBA8 = 1 MiB. Pages
  /// are never resized at runtime; this is the side every page is
@@ -373,7 +586,7 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..960cffcdc30f8ccbae947258ae7c7237
 
  /// One pending glyph upload — `bytes` were copied at insert time, so
  /// the rasterizer's buffer can be reused immediately. Drained by
-@@ -124,8 +122,6 @@ pub struct VulkanGlyphAtlas {
+@@ -124,8 +118,6 @@ pub struct VulkanGlyphAtlas {
      sampler: vk::Sampler,
      descriptor_pool: vk::DescriptorPool,
      descriptor_set_layout: vk::DescriptorSetLayout,
@@ -382,7 +595,7 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..960cffcdc30f8ccbae947258ae7c7237
  }
 
  impl VulkanGlyphAtlas {
-@@ -142,7 +138,6 @@ impl VulkanGlyphAtlas {
+@@ -142,7 +134,6 @@ impl VulkanGlyphAtlas {
              descriptor_pool,
              descriptor_set_layout,
              sampler,
@@ -390,7 +603,7 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..960cffcdc30f8ccbae947258ae7c7237
          )
      }
 
-@@ -159,7 +154,6 @@ impl VulkanGlyphAtlas {
+@@ -159,7 +150,6 @@ impl VulkanGlyphAtlas {
              descriptor_pool,
              descriptor_set_layout,
              sampler,
@@ -398,7 +611,7 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..960cffcdc30f8ccbae947258ae7c7237
          )
      }
 
-@@ -171,37 +165,18 @@ impl VulkanGlyphAtlas {
+@@ -171,37 +161,18 @@ impl VulkanGlyphAtlas {
          descriptor_pool: vk::DescriptorPool,
          descriptor_set_layout: vk::DescriptorSetLayout,
          sampler: vk::Sampler,
@@ -438,7 +651,7 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..960cffcdc30f8ccbae947258ae7c7237
          }
      }
 
-@@ -346,13 +321,14 @@ impl VulkanGlyphAtlas {
+@@ -346,13 +317,14 @@ impl VulkanGlyphAtlas {
          }
 
          // No existing page fit — append a new one (within the cap).
@@ -456,7 +669,7 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..960cffcdc30f8ccbae947258ae7c7237
              self.format,
              self.descriptor_pool,
              self.descriptor_set_layout,
-@@ -393,50 +369,21 @@ impl VulkanGlyphAtlas {
+@@ -393,50 +365,21 @@ impl VulkanGlyphAtlas {
      }
  }
 
@@ -513,7 +726,7 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..960cffcdc30f8ccbae947258ae7c7237
      let descriptor_set =
          allocate_one_descriptor_set(&shared.raw, descriptor_pool, descriptor_set_layout);
      update_page_descriptor_set(&shared.raw, descriptor_set, &image, sampler);
-@@ -445,7 +392,7 @@ fn make_page(
+@@ -445,7 +388,7 @@ fn make_page(
          image,
          allocator: AtlasAllocator::new(ATLAS_PAGE_SIZE, ATLAS_PAGE_SIZE),
          pending: Vec::new(),
@@ -522,7 +735,7 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..960cffcdc30f8ccbae947258ae7c7237
          descriptor_set,
      }
  }
-@@ -523,57 +470,6 @@ fn allocate_atlas_page_image(shared: &Arc<VkShared>, format: vk::Format) -> Vulk
+@@ -523,57 +466,6 @@ fn allocate_atlas_page_image(shared: &Arc<VkShared>, format: vk::Format) -> Vulk
      }
  }
 
@@ -580,7 +793,7 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..960cffcdc30f8ccbae947258ae7c7237
  /// Write a page's combined-image-sampler binding (=0) to point at
  /// `image` + `sampler`. Called exactly once when the page is created;
  /// the set is brand new at that point, so the write has no in-flight
-@@ -598,6 +494,125 @@ fn update_page_descriptor_set(
+@@ -598,6 +490,125 @@ fn update_page_descriptor_set(
      unsafe { device.update_descriptor_sets(&[write], &[]) };
  }
 
@@ -706,8 +919,18 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..960cffcdc30f8ccbae947258ae7c7237
  pub struct VulkanGridRenderer {
      /// Shared device handle. Cloned from `VulkanContext` at
      /// construction so this renderer's `Drop` can call `destroy_*` on
-@@ -619,11 +634,12 @@ pub struct VulkanGridRenderer {
+@@ -610,45 +621,25 @@ pub struct VulkanGridRenderer {
+     /// without needing a `&VulkanContext` borrow.
+     shared: Arc<VkShared>,
 
+-    cols: u32,
+-    rows: u32,
+-
++    cells: super::upload::UploadRows<FRAMES_IN_FLIGHT>,
+     bg_buffers: [VulkanBuffer; FRAMES_IN_FLIGHT],
+-    bg_dirty: [bool; FRAMES_IN_FLIGHT],
+-    bg_cpu: Vec<CellBg>,
+-
      uniform_buffers: [VulkanBuffer; FRAMES_IN_FLIGHT],
 
 +    /// Layouts, pipelines and the sampler, shared by every grid on
@@ -720,10 +943,16 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..960cffcdc30f8ccbae947258ae7c7237
 -    bg_pipeline_layout: vk::PipelineLayout,
 -    bg_pipeline: vk::Pipeline,
 
-     fg_rows: Vec<Vec<CellText>>,
-     fg_staging: Vec<CellText>,
-@@ -637,18 +653,10 @@ pub struct VulkanGridRenderer {
-     /// by `render_text` to emit one draw per bucket.
+-    fg_rows: Vec<Vec<CellText>>,
+-    fg_staging: Vec<CellText>,
+     fg_buffers: [Option<VulkanBuffer>; FRAMES_IN_FLIGHT],
+     fg_capacity: [usize; FRAMES_IN_FLIGHT],
+-    fg_live_count: [u32; FRAMES_IN_FLIGHT],
+-    fg_dirty: [bool; FRAMES_IN_FLIGHT],
+-    /// Per-slot bucket layout describing the ranges of cells in
+-    /// `fg_buffers[slot]` that share an `(atlas_kind, page)` —
+-    /// rebuilt whenever `fg_dirty[slot]` triggers a re-upload, walked
+-    /// by `render_text` to emit one draw per bucket.
      fg_buckets: [Vec<TextBucket>; FRAMES_IN_FLIGHT],
 
 -    text_uniform_descriptor_set_layout: vk::DescriptorSetLayout,
@@ -741,7 +970,7 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..960cffcdc30f8ccbae947258ae7c7237
 
      pub atlas_grayscale: VulkanGlyphAtlas,
      pub atlas_color: VulkanGlyphAtlas,
-@@ -669,12 +677,12 @@ impl VulkanGridRenderer {
+@@ -669,12 +660,12 @@ impl VulkanGridRenderer {
              )
          });
 
@@ -756,7 +985,7 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..960cffcdc30f8ccbae947258ae7c7237
          );
          for slot in 0..FRAMES_IN_FLIGHT {
              update_bg_descriptor_set(
-@@ -684,30 +692,16 @@ impl VulkanGridRenderer {
+@@ -684,30 +675,16 @@ impl VulkanGridRenderer {
                  &bg_buffers[slot],
              );
          }
@@ -789,7 +1018,7 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..960cffcdc30f8ccbae947258ae7c7237
          );
          for slot in 0..FRAMES_IN_FLIGHT {
              update_text_uniform_descriptor_set(
-@@ -720,36 +714,14 @@ impl VulkanGridRenderer {
+@@ -720,66 +697,29 @@ impl VulkanGridRenderer {
          let atlas_grayscale = VulkanGlyphAtlas::new_grayscale(
              ctx,
              text_descriptor_pool,
@@ -829,10 +1058,15 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..960cffcdc30f8ccbae947258ae7c7237
 +            pipelines.sampler,
          );
 
-         let bg_len = (cols as usize) * (rows as usize);
-@@ -761,11 +733,9 @@ impl VulkanGridRenderer {
-             bg_dirty: [true; FRAMES_IN_FLIGHT],
-             bg_cpu: vec![CellBg::TRANSPARENT; bg_len],
+-        let bg_len = (cols as usize) * (rows as usize);
+         Self {
+             shared,
+-            cols,
+-            rows,
++            cells: super::upload::UploadRows::new(cols, rows),
+             bg_buffers,
+-            bg_dirty: [true; FRAMES_IN_FLIGHT],
+-            bg_cpu: vec![CellBg::TRANSPARENT; bg_len],
              uniform_buffers,
 +            pipelines,
              bg_descriptor_pool,
@@ -840,12 +1074,12 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..960cffcdc30f8ccbae947258ae7c7237
              bg_descriptor_sets,
 -            bg_pipeline_layout,
 -            bg_pipeline,
-             fg_rows: init_fg_rows(rows),
-             fg_staging: Vec::new(),
+-            fg_rows: init_fg_rows(rows),
+-            fg_staging: Vec::new(),
              fg_buffers: std::array::from_fn(|_| None),
-@@ -773,13 +743,8 @@ impl VulkanGridRenderer {
-             fg_live_count: [0; FRAMES_IN_FLIGHT],
-             fg_dirty: [true; FRAMES_IN_FLIGHT],
+             fg_capacity: [0; FRAMES_IN_FLIGHT],
+-            fg_live_count: [0; FRAMES_IN_FLIGHT],
+-            fg_dirty: [true; FRAMES_IN_FLIGHT],
              fg_buckets: std::array::from_fn(|_| Vec::new()),
 -            text_uniform_descriptor_set_layout,
 -            text_atlas_descriptor_set_layout,
@@ -857,7 +1091,177 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..960cffcdc30f8ccbae947258ae7c7237
              atlas_grayscale,
              atlas_color,
              needs_full_rebuild: true,
-@@ -1026,12 +991,12 @@ impl VulkanGridRenderer {
+@@ -802,17 +742,15 @@ impl VulkanGridRenderer {
+     }
+
+     pub fn resize(&mut self, cols: u32, rows: u32) {
+-        if cols == self.cols && rows == self.rows {
++        if cols == self.cells.cols && rows == self.cells.rows {
+             return;
+         }
+         unsafe {
+             let _ = self.shared.device_wait_idle();
+         }
+
+-        self.cols = cols;
+-        self.rows = rows;
+-        let bg_len = (cols as usize) * (rows as usize);
+-        self.bg_cpu = vec![CellBg::TRANSPARENT; bg_len];
++        self.cells = super::upload::UploadRows::new(cols, rows);
++        let bg_len = self.cells.bg.len();
+
+         // Reallocate bg buffers via the cached `Arc<VkShared>` and
+         // re-wire descriptor sets to the new buffer handles.
+@@ -833,94 +771,23 @@ impl VulkanGridRenderer {
+                 &self.bg_buffers[slot],
+             );
+         }
+-        self.bg_dirty = [true; FRAMES_IN_FLIGHT];
+-
+-        // Reset fg state — emit loop will re-populate after resize.
+-        self.fg_rows = init_fg_rows(rows);
+-        self.fg_dirty = [true; FRAMES_IN_FLIGHT];
+-        self.fg_live_count = [0; FRAMES_IN_FLIGHT];
+         self.needs_full_rebuild = true;
+     }
+
+     pub fn write_row(&mut self, row: u32, bg: &[CellBg], fg: &[CellText]) {
+-        // FG: stash in CPU per-row vec, mark all slots dirty.
+-        let idx = (row as usize) + 1;
+-        if let Some(slot) = self.fg_rows.get_mut(idx) {
+-            slot.clear();
+-            slot.extend_from_slice(fg);
+-            self.fg_dirty = [true; FRAMES_IN_FLIGHT];
+-        }
+-
+-        if row >= self.rows {
+-            return;
+-        }
+-        let row_start = (row as usize) * (self.cols as usize);
+-        let row_len = (self.cols as usize).min(bg.len());
+-        self.bg_cpu[row_start..row_start + row_len].copy_from_slice(&bg[..row_len]);
+-        for slot in &mut self.bg_cpu[row_start + row_len..row_start + self.cols as usize]
+-        {
+-            *slot = CellBg::TRANSPARENT;
+-        }
+-        self.bg_dirty = [true; FRAMES_IN_FLIGHT];
++        self.cells.write_row(row, bg, fg);
+     }
+
+     pub fn scroll_rows(&mut self, start: u32, end: u32, delta: i32) -> bool {
+-        let moved = super::scroll_cpu_rows(
+-            &mut self.bg_cpu,
+-            &mut self.fg_rows,
+-            self.cols,
+-            self.rows,
+-            start,
+-            end,
+-            delta,
+-        );
+-        if moved && delta != 0 {
+-            self.bg_dirty = [true; FRAMES_IN_FLIGHT];
+-            self.fg_dirty = [true; FRAMES_IN_FLIGHT];
+-        }
+-        moved
++        self.cells.scroll(start, end, delta)
+     }
+
+     pub fn clear_row(&mut self, row: u32) {
+-        let idx = (row as usize) + 1;
+-        if let Some(slot) = self.fg_rows.get_mut(idx) {
+-            if !slot.is_empty() {
+-                self.fg_dirty = [true; FRAMES_IN_FLIGHT];
+-            }
+-            slot.clear();
+-        }
+-        if row >= self.rows {
+-            return;
+-        }
+-        let row_start = (row as usize) * (self.cols as usize);
+-        for slot in &mut self.bg_cpu[row_start..row_start + self.cols as usize] {
+-            *slot = CellBg::TRANSPARENT;
+-        }
+-        self.bg_dirty = [true; FRAMES_IN_FLIGHT];
++        self.write_row(row, &[], &[]);
+     }
+
+     pub fn set_cursor(&mut self, block: &[CellText], non_block: &[CellText]) {
+-        let mut changed = false;
+-        if let Some(slot) = self.fg_rows.first_mut() {
+-            if slot.as_slice() != block {
+-                slot.clear();
+-                slot.extend_from_slice(block);
+-                changed = true;
+-            }
+-        }
+-        let last = self.fg_rows.len().saturating_sub(1);
+-        if last > 0 {
+-            if let Some(slot) = self.fg_rows.get_mut(last) {
+-                if slot.as_slice() != non_block {
+-                    slot.clear();
+-                    slot.extend_from_slice(non_block);
+-                    changed = true;
+-                }
+-            }
+-        }
+-        if changed {
+-            self.fg_dirty = [true; FRAMES_IN_FLIGHT];
+-        }
++        self.cells.set_cursor(block, non_block);
+     }
+
+     #[inline]
+@@ -939,8 +806,7 @@ impl VulkanGridRenderer {
+         self.atlas_grayscale.clear();
+         self.atlas_color.clear();
+         self.needs_full_rebuild = true;
+-        self.fg_dirty = [true; FRAMES_IN_FLIGHT];
+-        self.bg_dirty = [true; FRAMES_IN_FLIGHT];
++        self.cells.invalidate();
+     }
+
+     /// The atlas's own `insert` walks existing pages and appends a
+@@ -956,7 +822,7 @@ impl VulkanGridRenderer {
+         }
+         self.atlas_grayscale.clear();
+         self.needs_full_rebuild = true;
+-        self.fg_dirty = [true; FRAMES_IN_FLIGHT];
++        self.cells.invalidate();
+         self.atlas_grayscale.insert(key, glyph)
+     }
+
+@@ -970,7 +836,7 @@ impl VulkanGridRenderer {
+         }
+         self.atlas_color.clear();
+         self.needs_full_rebuild = true;
+-        self.fg_dirty = [true; FRAMES_IN_FLIGHT];
++        self.cells.invalidate();
+         self.atlas_color.insert(key, glyph)
+     }
+
+@@ -1006,16 +872,16 @@ impl VulkanGridRenderer {
+         debug_assert!(frame_slot < FRAMES_IN_FLIGHT);
+         let slot = frame_slot;
+
+-        if self.bg_dirty[slot] {
++        let dirty = std::mem::take(&mut self.cells.bg_dirty[slot]);
++        if !dirty.is_empty() {
+             unsafe {
+                 let dst = self.bg_buffers[slot].as_mut_ptr() as *mut CellBg;
+                 std::ptr::copy_nonoverlapping(
+-                    self.bg_cpu.as_ptr(),
+-                    dst,
+-                    self.bg_cpu.len(),
++                    self.cells.bg[dirty.clone()].as_ptr(),
++                    dst.add(dirty.start),
++                    dirty.len(),
+                 );
+             }
+-            self.bg_dirty[slot] = false;
+         }
+         unsafe {
+             let dst = self.uniform_buffers[slot].as_mut_ptr() as *mut GridUniforms;
+@@ -1026,12 +892,12 @@ impl VulkanGridRenderer {
              self.shared.cmd_bind_pipeline(
                  cmd,
                  vk::PipelineBindPoint::GRAPHICS,
@@ -872,7 +1276,165 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..960cffcdc30f8ccbae947258ae7c7237
                  0,
                  &[self.bg_descriptor_sets[slot]],
                  &[],
-@@ -1114,13 +1079,13 @@ impl VulkanGridRenderer {
+@@ -1040,10 +906,91 @@ impl VulkanGridRenderer {
+         }
+     }
+
+-    /// Record the cell-text pass into `cmd`. One instanced quad per
+-    /// `CellText`. Lazily flushes per-row CPU vecs into the per-slot
+-    /// fg buffer only when `fg_dirty[slot]` — no concat + memcpy on
+-    /// Noop/CursorOnly damage frames.
++    fn upload_text(&mut self, ctx: &VulkanContext, slot: usize) {
++        let mut dirty = std::mem::take(&mut self.cells.fg_dirty[slot]);
++        if dirty.is_empty() {
++            return;
++        }
++        let buckets = &mut self.fg_buckets[slot];
++        let all = 0..self.cells.fg.len();
++        let needed = self.cells.glyph_count(all.clone());
++        if needed == 0 {
++            buckets.clear();
++            return;
++        }
++        if needed > self.fg_capacity[slot] {
++            let capacity = needed.next_power_of_two().max(64);
++            self.fg_buffers[slot] = Some(ctx.allocate_host_visible_buffer(
++                (capacity * size_of::<CellText>()) as u64,
++                vk::BufferUsageFlags::VERTEX_BUFFER,
++            ));
++            self.fg_capacity[slot] = capacity;
++            dirty = super::upload::TextDamage::full(all.end);
++        }
++        let buf = self.fg_buffers[slot].as_ref().unwrap();
++        // acquire_frame waited for this slot. The allocation holds at least
++        // `needed` instances, but a fresh mapping is not initialized.
++        let dst = unsafe {
++            std::slice::from_raw_parts_mut(
++                buf.as_mut_ptr().cast::<std::mem::MaybeUninit<CellText>>(),
++                needed,
++            )
++        };
++        if buckets.iter().all(|b| b.kind == 0 && b.page == 0)
++            && dirty
++                .spans(all.end)
++                .flat_map(|rows| &self.cells.fg[rows])
++                .flatten()
++                .all(|c| c.atlas == 0 && c.page == 0)
++        {
++            for rows in dirty.spans(all.end) {
++                let mut offset = self.cells.glyph_count(0..rows.start);
++                for row in &self.cells.fg[rows] {
++                    dst[offset..offset + row.len()].write_copy_of_slice(row);
++                    offset += row.len();
++                }
++            }
++            buckets.clear();
++            buckets.push(TextBucket {
++                kind: 0,
++                page: 0,
++                start: 0,
++                count: needed as u32,
++            });
++            return;
++        }
++
++        // Mixed pages change the packed offsets of other rows. Repack in
++        // first-seen order (including overlapping decorations and cursors).
++        let index = |kind: u8, page: u8| kind as usize * MAX_PAGES + page as usize;
++        let mut counts = [0u32; MAX_PAGES * 2];
++        buckets.clear();
++        for cell in self.cells.fg.iter().flatten() {
++            let count = &mut counts[index(cell.atlas, cell.page)];
++            if *count == 0 {
++                buckets.push(TextBucket {
++                    kind: cell.atlas,
++                    page: cell.page,
++                    start: 0,
++                    count: 0,
++                });
++            }
++            *count += 1;
++        }
++        let mut start = 0;
++        for bucket in buckets {
++            bucket.start = start;
++            bucket.count =
++                std::mem::replace(&mut counts[index(bucket.kind, bucket.page)], start);
++            start += bucket.count;
++        }
++        for cell in self.cells.fg.iter().flatten() {
++            let next = &mut counts[index(cell.atlas, cell.page)];
++            dst[*next as usize].write(*cell);
++            *next += 1;
++        }
++    }
++
+     pub fn render_text(
+         &mut self,
+         ctx: &VulkanContext,
+@@ -1054,59 +1001,8 @@ impl VulkanGridRenderer {
+         debug_assert!(frame_slot < FRAMES_IN_FLIGHT);
+         let slot = frame_slot;
+
+-        if self.fg_dirty[slot] {
+-            // Bucket cells by (atlas_kind, page) before uploading.
+-            // Each `cmd_draw` binds exactly one page's descriptor set
+-            // + one kind, so cells with different `(kind, page)` go
+-            // into separate ranges of the same vertex buffer.
+-            // Typical session: ≤ 4 buckets (2 kinds × 1–2 pages), so
+-            // the linear-search bucketing here is cheap.
+-            self.fg_staging.clear();
+-            self.fg_buckets[slot].clear();
+-            let mut scratch: Vec<((u8, u8), Vec<CellText>)> = Vec::with_capacity(4);
+-            for row in &self.fg_rows {
+-                for cell in row {
+-                    let key = (cell.atlas, cell.page);
+-                    match scratch.iter_mut().find(|(k, _)| *k == key) {
+-                        Some(b) => b.1.push(*cell),
+-                        None => scratch.push((key, vec![*cell])),
+-                    }
+-                }
+-            }
+-            for ((kind, page), cells) in scratch.into_iter() {
+-                let start = self.fg_staging.len() as u32;
+-                let count = cells.len() as u32;
+-                self.fg_staging.extend_from_slice(&cells);
+-                self.fg_buckets[slot].push(TextBucket {
+-                    kind,
+-                    page,
+-                    start,
+-                    count,
+-                });
+-            }
+-            let needed = self.fg_staging.len();
+-
+-            if needed > self.fg_capacity[slot] {
+-                let new_cap = needed.next_power_of_two().max(64);
+-                self.fg_buffers[slot] = Some(ctx.allocate_host_visible_buffer(
+-                    (new_cap * std::mem::size_of::<CellText>()) as u64,
+-                    vk::BufferUsageFlags::VERTEX_BUFFER,
+-                ));
+-                self.fg_capacity[slot] = new_cap;
+-            }
+-
+-            if needed > 0 {
+-                let buf = self.fg_buffers[slot].as_ref().unwrap();
+-                unsafe {
+-                    let dst = buf.as_mut_ptr() as *mut CellText;
+-                    std::ptr::copy_nonoverlapping(self.fg_staging.as_ptr(), dst, needed);
+-                }
+-            }
+-            self.fg_live_count[slot] = needed as u32;
+-            self.fg_dirty[slot] = false;
+-        }
+-
+-        if self.fg_live_count[slot] == 0 {
++        self.upload_text(ctx, slot);
++        if self.fg_buckets[slot].is_empty() {
+             return;
+         }
+
+@@ -1114,13 +1010,13 @@ impl VulkanGridRenderer {
              self.shared.cmd_bind_pipeline(
                  cmd,
                  vk::PipelineBindPoint::GRAPHICS,
@@ -888,7 +1450,7 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..960cffcdc30f8ccbae947258ae7c7237
                  0,
                  &[self.text_uniform_descriptor_sets[slot]],
                  &[],
-@@ -1141,7 +1106,7 @@ impl VulkanGridRenderer {
+@@ -1141,7 +1037,7 @@ impl VulkanGridRenderer {
                  self.shared.cmd_bind_descriptor_sets(
                      cmd,
                      vk::PipelineBindPoint::GRAPHICS,
@@ -897,7 +1459,7 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..960cffcdc30f8ccbae947258ae7c7237
                      1,
                      &[set],
                      &[],
-@@ -1153,7 +1118,7 @@ impl VulkanGridRenderer {
+@@ -1153,7 +1049,7 @@ impl VulkanGridRenderer {
                  };
                  self.shared.cmd_push_constants(
                      cmd,
@@ -906,7 +1468,7 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..960cffcdc30f8ccbae947258ae7c7237
                      vk::ShaderStageFlags::FRAGMENT,
                      0,
                      &is_color.to_ne_bytes(),
-@@ -1268,29 +1233,12 @@ impl Drop for VulkanGridRenderer {
+@@ -1268,29 +1164,12 @@ impl Drop for VulkanGridRenderer {
              // underlying device alive across this whole Drop —
              // `vkDestroyDevice` runs only after every clone is gone.
              let _ = self.shared.device_wait_idle();
@@ -938,11 +1500,25 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..960cffcdc30f8ccbae947258ae7c7237
          }
      }
  }
+@@ -1304,13 +1183,6 @@ fn alloc_bg_buffer(ctx: &VulkanContext, cols: u32, rows: u32) -> VulkanBuffer {
+     ctx.allocate_host_visible_buffer(size, vk::BufferUsageFlags::STORAGE_BUFFER)
+ }
+
+-#[inline]
+-fn init_fg_rows(rows: u32) -> Vec<Vec<CellText>> {
+-    (0..(rows as usize + CURSOR_ROW_SLOTS))
+-        .map(|_| Vec::new())
+-        .collect()
+-}
+-
+ #[inline]
+ fn color_subresource_range() -> vk::ImageSubresourceRange {
+     vk::ImageSubresourceRange::default()
 diff --git a/sugarloaf/src/grid/webgpu.rs b/sugarloaf/src/grid/webgpu.rs
-index eddcaba94095b4df3581756f3f94deeca483bfd3..44c36db31f4ef31b8848d75120620cc1cf599cce 100644
+index eddcaba94095b4df3581756f3f94deeca483bfd3..b1135e9b79b18af856d67969233789de7f06cbb2 100644
 --- a/sugarloaf/src/grid/webgpu.rs
 +++ b/sugarloaf/src/grid/webgpu.rs
-@@ -10,15 +10,62 @@
+@@ -10,15 +10,61 @@
  //! `CellText`, grayscale glyph atlas, instanced quad draws.
 
  use rustc_hash::FxHashMap;
@@ -954,7 +1530,7 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..44c36db31f4ef31b8848d75120620cc1
  use crate::renderer::image_cache::atlas::AtlasAllocator;
 
 -const FRAMES_IN_FLIGHT: usize = 3;
- const CURSOR_ROW_SLOTS: usize = 2;
+-const CURSOR_ROW_SLOTS: usize = 2;
 -const ATLAS_SIZE: u32 = 2048;
 +const ATLAS_MAX_SIZE: u16 = 2048;
 +
@@ -1007,7 +1583,7 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..44c36db31f4ef31b8848d75120620cc1
 
  pub struct WgpuGlyphAtlas {
      texture: wgpu::Texture,
-@@ -27,6 +74,7 @@ pub struct WgpuGlyphAtlas {
+@@ -27,6 +73,7 @@ pub struct WgpuGlyphAtlas {
      slots: FxHashMap<GlyphKey, AtlasSlot>,
      queue: wgpu::Queue,
      bytes_per_pixel: u32,
@@ -1015,7 +1591,7 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..44c36db31f4ef31b8848d75120620cc1
  }
 
  impl WgpuGlyphAtlas {
-@@ -36,6 +84,7 @@ impl WgpuGlyphAtlas {
+@@ -36,6 +83,7 @@ impl WgpuGlyphAtlas {
              queue,
              wgpu::TextureFormat::R8Unorm,
              1,
@@ -1023,7 +1599,7 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..44c36db31f4ef31b8848d75120620cc1
              "grid.atlas_grayscale",
          )
      }
-@@ -46,6 +95,7 @@ impl WgpuGlyphAtlas {
+@@ -46,6 +94,7 @@ impl WgpuGlyphAtlas {
              queue,
              wgpu::TextureFormat::Rgba8Unorm,
              4,
@@ -1031,7 +1607,7 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..44c36db31f4ef31b8848d75120620cc1
              "grid.atlas_color",
          )
      }
-@@ -55,31 +105,65 @@ impl WgpuGlyphAtlas {
+@@ -55,31 +104,65 @@ impl WgpuGlyphAtlas {
          queue: wgpu::Queue,
          format: wgpu::TextureFormat,
          bytes_per_pixel: u32,
@@ -1110,34 +1686,37 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..44c36db31f4ef31b8848d75120620cc1
      }
 
      #[inline]
-@@ -162,15 +246,15 @@ pub struct WgpuGridRenderer {
-     cols: u32,
-     rows: u32,
+@@ -159,46 +242,19 @@ pub struct WgpuGridRenderer {
+     device: wgpu::Device,
+     queue: wgpu::Queue,
 
+-    cols: u32,
+-    rows: u32,
+-
 -    bg_cpu: [Vec<CellBg>; FRAMES_IN_FLIGHT],
 -    bg_buffers: [wgpu::Buffer; FRAMES_IN_FLIGHT],
-+    bg_cpu: Vec<CellBg>,
-+    bg_buffer: wgpu::Buffer,
-
-     fg_rows: Vec<Vec<CellText>>,
+-
+-    fg_rows: Vec<Vec<CellText>>,
 -    fg_buffers: [wgpu::Buffer; FRAMES_IN_FLIGHT],
 -    fg_capacity: [usize; FRAMES_IN_FLIGHT],
-+    fg_buffer: wgpu::Buffer,
-+    fg_capacity: usize,
-     fg_staging: Vec<CellText>,
+-    fg_staging: Vec<CellText>,
++    cells: super::upload::UploadRows<1>,
++    bg_buffer: wgpu::Buffer,
 
 -    /// GPU-resident instance count in `fg_buffers[0]` from the last
-+    /// GPU-resident instance count in `fg_buffer` from the last
-     /// flush. Reused on Noop/CursorOnly frames to skip the concat
-     /// and `write_buffer` call. Same pattern as `MetalGridRenderer`.
+-    /// flush. Reused on Noop/CursorOnly frames to skip the concat
+-    /// and `write_buffer` call. Same pattern as `MetalGridRenderer`.
++    fg_buffer: wgpu::Buffer,
++    fg_capacity: usize,
      fg_live_count: u32,
-@@ -179,26 +263,12 @@ pub struct WgpuGridRenderer {
-     /// `bg_cpu` changed since the last `write_buffer`.
-     bg_dirty: bool,
-
+-    /// Any row-level write since the last flush.
+-    fg_dirty: bool,
+-    /// `bg_cpu` changed since the last `write_buffer`.
+-    bg_dirty: bool,
+-
 -    #[allow(dead_code)]
 -    frame: usize,
--
+
      uniform_buffer: wgpu::Buffer,
 
 -    // bg pipeline
@@ -1159,13 +1738,12 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..44c36db31f4ef31b8848d75120620cc1
 
      atlas_grayscale: WgpuGlyphAtlas,
      atlas_color: WgpuGlyphAtlas,
-@@ -214,12 +284,11 @@ impl WgpuGridRenderer {
+@@ -214,12 +270,10 @@ impl WgpuGridRenderer {
          let queue = ctx.queue.clone();
 
          let bg_len = (cols as usize) * (rows as usize);
 -        let bg_cpu = std::array::from_fn(|_| vec![CellBg::TRANSPARENT; bg_len]);
 -        let bg_buffers = std::array::from_fn(|_| alloc_bg_buffer(&device, cols, rows));
-+        let bg_cpu = vec![CellBg::TRANSPARENT; bg_len];
 +        let bg_buffer = alloc_bg_buffer(&device, cols, rows);
 
          let initial_fg_capacity = bg_len.max(1);
@@ -1175,7 +1753,7 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..44c36db31f4ef31b8848d75120620cc1
 
          let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
              label: Some("grid.uniforms"),
-@@ -228,67 +297,47 @@ impl WgpuGridRenderer {
+@@ -228,67 +282,41 @@ impl WgpuGridRenderer {
              mapped_at_creation: false,
          });
 
@@ -1228,20 +1806,21 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..44c36db31f4ef31b8848d75120620cc1
          Self {
              device,
              queue,
-             cols,
-             rows,
-             bg_cpu,
+-            cols,
+-            rows,
+-            bg_cpu,
 -            bg_buffers,
-+            bg_buffer,
-             fg_rows: init_fg_rows(rows),
+-            fg_rows: init_fg_rows(rows),
 -            fg_buffers,
 -            fg_capacity: [initial_fg_capacity; FRAMES_IN_FLIGHT],
+-            fg_staging: Vec::new(),
++            cells: super::upload::UploadRows::new(cols, rows),
++            bg_buffer,
 +            fg_buffer,
 +            fg_capacity: initial_fg_capacity,
-             fg_staging: Vec::new(),
              fg_live_count: 0,
-             fg_dirty: true,
-             bg_dirty: true,
+-            fg_dirty: true,
+-            bg_dirty: true,
 -            frame: 0,
              uniform_buffer,
 -            bg_bind_group_layout,
@@ -1256,16 +1835,24 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..44c36db31f4ef31b8848d75120620cc1
              atlas_grayscale,
              atlas_color,
              needs_full_rebuild: true,
-@@ -317,23 +366,21 @@ impl WgpuGridRenderer {
-         self.cols = cols;
-         self.rows = rows;
-         let bg_len = (cols as usize) * (rows as usize);
+@@ -311,111 +339,39 @@ impl WgpuGridRenderer {
+     }
+
+     pub fn resize(&mut self, cols: u32, rows: u32) {
+-        if cols == self.cols && rows == self.rows {
++        if cols == self.cells.cols && rows == self.cells.rows {
+             return;
+         }
+-        self.cols = cols;
+-        self.rows = rows;
+-        let bg_len = (cols as usize) * (rows as usize);
 -        self.bg_cpu = std::array::from_fn(|_| vec![CellBg::TRANSPARENT; bg_len]);
 -        self.bg_buffers =
 -            std::array::from_fn(|_| alloc_bg_buffer(&self.device, cols, rows));
-+        self.bg_cpu = vec![CellBg::TRANSPARENT; bg_len];
+-        self.fg_rows = init_fg_rows(rows);
++        self.cells = super::upload::UploadRows::new(cols, rows);
++        let bg_len = self.cells.bg.len();
 +        self.bg_buffer = alloc_bg_buffer(&self.device, cols, rows);
-         self.fg_rows = init_fg_rows(rows);
          let initial_fg_capacity = bg_len.max(1);
 -        self.fg_buffers =
 -            std::array::from_fn(|_| alloc_fg_buffer(&self.device, initial_fg_capacity));
@@ -1273,8 +1860,8 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..44c36db31f4ef31b8848d75120620cc1
 +        self.fg_buffer = alloc_fg_buffer(&self.device, initial_fg_capacity);
 +        self.fg_capacity = initial_fg_capacity;
          self.needs_full_rebuild = true;
-         self.fg_dirty = true;
-         self.bg_dirty = true;
+-        self.fg_dirty = true;
+-        self.bg_dirty = true;
          self.fg_live_count = 0;
          self.bg_bind_group = create_bg_bind_group(
              &self.device,
@@ -1286,35 +1873,99 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..44c36db31f4ef31b8848d75120620cc1
          );
      }
 
-@@ -350,7 +397,7 @@ impl WgpuGridRenderer {
-         }
-         let row_start = (row as usize) * (self.cols as usize);
-         let row_len = (self.cols as usize).min(bg.len());
+     pub fn write_row(&mut self, row: u32, bg: &[CellBg], fg: &[CellText]) {
+-        let idx = (row as usize) + 1;
+-        if let Some(slot) = self.fg_rows.get_mut(idx) {
+-            slot.clear();
+-            slot.extend_from_slice(fg);
+-            self.fg_dirty = true;
+-        }
+-
+-        if row >= self.rows {
+-            return;
+-        }
+-        let row_start = (row as usize) * (self.cols as usize);
+-        let row_len = (self.cols as usize).min(bg.len());
 -        let cpu = &mut self.bg_cpu[0];
-+        let cpu = &mut self.bg_cpu;
-         cpu[row_start..row_start + row_len].copy_from_slice(&bg[..row_len]);
-         for slot in &mut cpu[row_start + row_len..row_start + self.cols as usize] {
-             *slot = CellBg::TRANSPARENT;
-@@ -360,7 +407,7 @@ impl WgpuGridRenderer {
+-        cpu[row_start..row_start + row_len].copy_from_slice(&bg[..row_len]);
+-        for slot in &mut cpu[row_start + row_len..row_start + self.cols as usize] {
+-            *slot = CellBg::TRANSPARENT;
+-        }
+-        self.bg_dirty = true;
++        self.cells.write_row(row, bg, fg);
+     }
 
      pub fn scroll_rows(&mut self, start: u32, end: u32, delta: i32) -> bool {
-         let moved = super::scroll_cpu_rows(
+-        let moved = super::scroll_cpu_rows(
 -            &mut self.bg_cpu[0],
-+            &mut self.bg_cpu,
-             &mut self.fg_rows,
-             self.cols,
-             self.rows,
-@@ -387,7 +434,7 @@ impl WgpuGridRenderer {
-             return;
-         }
-         let row_start = (row as usize) * (self.cols as usize);
+-            &mut self.fg_rows,
+-            self.cols,
+-            self.rows,
+-            start,
+-            end,
+-            delta,
+-        );
+-        if moved && delta != 0 {
+-            self.bg_dirty = true;
+-            self.fg_dirty = true;
+-        }
+-        moved
++        self.cells.scroll(start, end, delta)
+     }
+
+     pub fn clear_row(&mut self, row: u32) {
+-        let idx = (row as usize) + 1;
+-        if let Some(slot) = self.fg_rows.get_mut(idx) {
+-            if !slot.is_empty() {
+-                self.fg_dirty = true;
+-            }
+-            slot.clear();
+-        }
+-        if row >= self.rows {
+-            return;
+-        }
+-        let row_start = (row as usize) * (self.cols as usize);
 -        let cpu = &mut self.bg_cpu[0];
-+        let cpu = &mut self.bg_cpu;
-         for slot in &mut cpu[row_start..row_start + self.cols as usize] {
-             *slot = CellBg::TRANSPARENT;
-         }
-@@ -436,20 +483,12 @@ impl WgpuGridRenderer {
-         self.bg_dirty = true;
+-        for slot in &mut cpu[row_start..row_start + self.cols as usize] {
+-            *slot = CellBg::TRANSPARENT;
+-        }
+-        self.bg_dirty = true;
++        self.write_row(row, &[], &[]);
+     }
+
+     pub fn set_cursor(&mut self, block: &[CellText], non_block: &[CellText]) {
+-        let mut changed = false;
+-        if let Some(slot) = self.fg_rows.first_mut() {
+-            if slot.as_slice() != block {
+-                slot.clear();
+-                slot.extend_from_slice(block);
+-                changed = true;
+-            }
+-        }
+-        let last = self.fg_rows.len().saturating_sub(1);
+-        if last > 0 {
+-            if let Some(slot) = self.fg_rows.get_mut(last) {
+-                if slot.as_slice() != non_block {
+-                    slot.clear();
+-                    slot.extend_from_slice(non_block);
+-                    changed = true;
+-                }
+-            }
+-        }
+-        if changed {
+-            self.fg_dirty = true;
+-        }
++        self.cells.set_cursor(block, non_block);
+     }
+
+     pub fn lookup_glyph(&self, key: GlyphKey) -> Option<AtlasSlot> {
+@@ -432,24 +388,15 @@ impl WgpuGridRenderer {
+         self.atlas_grayscale.clear();
+         self.atlas_color.clear();
+         self.needs_full_rebuild = true;
+-        self.fg_dirty = true;
+-        self.bg_dirty = true;
++        self.cells.invalidate();
      }
 
 -    /// The wgpu atlas is fixed-size (no grow yet), so on atlas-full
@@ -1335,7 +1986,7 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..44c36db31f4ef31b8848d75120620cc1
      }
 
      pub fn insert_glyph_color(
-@@ -457,13 +496,45 @@ impl WgpuGridRenderer {
+@@ -457,13 +404,45 @@ impl WgpuGridRenderer {
          key: GlyphKey,
          glyph: RasterizedGlyph<'_>,
      ) -> Option<AtlasSlot> {
@@ -1370,7 +2021,7 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..44c36db31f4ef31b8848d75120620cc1
 +            if !atlas.grow(&self.device) {
 +                atlas.clear();
 +                self.needs_full_rebuild = true;
-+                self.fg_dirty = true;
++                self.cells.invalidate();
 +                break atlas.insert(key, glyph);
 +            }
 +            grew = true;
@@ -1387,17 +2038,22 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..44c36db31f4ef31b8848d75120620cc1
      }
 
      /// Record the cell-bg pass. Uploads the uniform buffer (cheap; the
-@@ -481,20 +552,20 @@ impl WgpuGridRenderer {
+@@ -479,46 +458,51 @@ impl WgpuGridRenderer {
+         self.queue
+             .write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(uniforms));
 
-         if self.bg_dirty {
+-        if self.bg_dirty {
++        let dirty = std::mem::take(&mut self.cells.bg_dirty[0]);
++        if !dirty.is_empty() {
              self.queue.write_buffer(
 -                &self.bg_buffers[0],
-+                &self.bg_buffer,
-                 0,
+-                0,
 -                bytemuck::cast_slice(&self.bg_cpu[0]),
-+                bytemuck::cast_slice(&self.bg_cpu),
++                &self.bg_buffer,
++                (dirty.start * size_of::<CellBg>()) as u64,
++                bytemuck::cast_slice(&self.cells.bg[dirty]),
              );
-             self.bg_dirty = false;
+-            self.bg_dirty = false;
          }
 
 -        render_pass.set_pipeline(&self.bg_pipeline);
@@ -1406,31 +2062,60 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..44c36db31f4ef31b8848d75120620cc1
          render_pass.draw(0..3, 0..1);
      }
 
-     /// Record the cell-text pass. Lazily flushes per-row CPU vecs to
+-    /// Record the cell-text pass. Lazily flushes per-row CPU vecs to
 -    /// `fg_buffers[0]` only when `fg_dirty` — saves ~(rows × cols ×
-+    /// `fg_buffer` only when `fg_dirty` — saves ~(rows × cols ×
-     /// 32 B) of memcpy on Noop/CursorOnly damage frames.
+-    /// 32 B) of memcpy on Noop/CursorOnly damage frames.
      pub fn render_text(
          &mut self,
-@@ -507,13 +578,13 @@ impl WgpuGridRenderer {
-                 self.fg_staging.extend_from_slice(row);
+         render_pass: &mut wgpu::RenderPass<'_>,
+         _uniforms: &GridUniforms,
+     ) {
+-        if self.fg_dirty {
+-            self.fg_staging.clear();
+-            for row in &self.fg_rows {
+-                self.fg_staging.extend_from_slice(row);
++        let mut dirty = std::mem::take(&mut self.cells.fg_dirty[0]);
++        if !dirty.is_empty() {
++            let all = 0..self.cells.fg.len();
++            let needed = self.cells.glyph_count(all.clone());
++            if needed > self.fg_capacity {
++                self.fg_capacity = needed.next_power_of_two();
++                self.fg_buffer = alloc_fg_buffer(&self.device, self.fg_capacity);
++                dirty = super::upload::TextDamage::full(all.end);
              }
-
+-
 -            if self.fg_staging.len() > self.fg_capacity[0] {
-+            if self.fg_staging.len() > self.fg_capacity {
-                 let new_cap = self.fg_staging.len().next_power_of_two();
+-                let new_cap = self.fg_staging.len().next_power_of_two();
 -                self.fg_buffers[0] = alloc_fg_buffer(&self.device, new_cap);
 -                self.fg_capacity[0] = new_cap;
-+                self.fg_buffer = alloc_fg_buffer(&self.device, new_cap);
-+                self.fg_capacity = new_cap;
++            for dirty in dirty.spans(all.end) {
++                let start = self.cells.glyph_count(0..dirty.start) * size_of::<CellText>();
++                let bytes = self.cells.glyph_count(dirty.clone()) * size_of::<CellText>();
++                if let Some(size) = wgpu::BufferSize::new(bytes as u64) {
++                    let mut dst = self
++                        .queue
++                        .write_buffer_with(&self.fg_buffer, start as u64, size)
++                        .expect("grid staging buffer");
++                    let mut offset = 0;
++                    for row in &self.cells.fg[dirty] {
++                        let data = bytemuck::cast_slice(row);
++                        dst.slice(offset..offset + data.len()).copy_from_slice(data);
++                        offset += data.len();
++                    }
++                }
              }
-             self.queue.write_buffer(
+-            self.queue.write_buffer(
 -                &self.fg_buffers[0],
-+                &self.fg_buffer,
-                 0,
-                 bytemuck::cast_slice(&self.fg_staging),
-             );
-@@ -526,10 +597,10 @@ impl WgpuGridRenderer {
+-                0,
+-                bytemuck::cast_slice(&self.fg_staging),
+-            );
+-            self.fg_live_count = self.fg_staging.len() as u32;
+-            self.fg_dirty = false;
++            self.fg_live_count = needed as u32;
+         }
+
+         let instance_count = self.fg_live_count as usize;
+@@ -526,10 +510,10 @@ impl WgpuGridRenderer {
              return;
          }
 
@@ -1443,6 +2128,19 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..44c36db31f4ef31b8848d75120620cc1
          render_pass.draw(0..4, 0..instance_count as u32);
      }
  }
+@@ -561,12 +545,6 @@ fn alloc_fg_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
+     })
+ }
+
+-fn init_fg_rows(rows: u32) -> Vec<Vec<CellText>> {
+-    (0..(rows as usize + CURSOR_ROW_SLOTS))
+-        .map(|_| Vec::new())
+-        .collect()
+-}
+-
+ fn create_bg_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+         label: Some("grid.bg_bgl"),
 diff --git a/sugarloaf/src/renderer/batch.rs b/sugarloaf/src/renderer/batch.rs
 index 584bfb935e220f4c9750a918373e207e8345960a..ccdd93b0607e272231ed133ec98c1339f4d90d2f 100644
 --- a/sugarloaf/src/renderer/batch.rs
