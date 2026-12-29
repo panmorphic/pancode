@@ -19,6 +19,8 @@ import { isSameOrDescendant } from "../../core/path-containment.js";
 interface PluginContentDigestOptions {
 	/** Root-relative regular files whose exact hashed bytes should be returned. */
 	capture?: ReadonlyArray<string>;
+	/** Optional root-relative POSIX path predicate for entries to omit from the hash. */
+	exclude?: (relativePath: string) => boolean;
 }
 
 interface PluginContentDigestResult {
@@ -224,6 +226,8 @@ export function pluginContentDigestWithCapture(
 	const requested = new Set((options.capture ?? []).map((entry) => entry.replaceAll(path.sep, "/")));
 	const captured = new Map<string, Buffer>();
 	const visit = (absolutePath: string, relativePath: string, parentCanonicalDir: string): void => {
+		const key = relativePath.replaceAll(path.sep, "/");
+		if (key !== "" && options.exclude?.(key)) return;
 		const stat = lstatSync(absolutePath);
 		if (stat.isSymbolicLink()) {
 			if (relativePath === "") {
@@ -252,7 +256,6 @@ export function pluginContentDigestWithCapture(
 			}
 			const payload = readStableRegularFile(absolutePath, stat);
 			digestFrame(hash, "file", relativePath, payload);
-			const key = relativePath.replaceAll(path.sep, "/");
 			if (requested.has(key)) captured.set(key, payload);
 			return;
 		}
@@ -264,4 +267,40 @@ export function pluginContentDigestWithCapture(
 
 export function pluginContentDigest(root: string): string {
 	return pluginContentDigestWithCapture(root).digest;
+}
+
+const ROOT_TEXT_FILE = /^(?:README|CHANGELOG|LICENSE|NOTICE)(?:\.[^/]+)?$/iu;
+const EXT_MANIFEST_FILE = /^pancode-extension\.(?:yaml|yml|json)$/u;
+
+/**
+ * Digest of an extension's executable files (everything except root doc files,
+ * `docs/*.md`, and the manifest file itself whose runtime fields are hashed
+ * separately). Changing code invalidates approval; editing docs/description alone does not.
+ */
+export function extensionFilesDigest(root: string): string {
+	return pluginContentDigestWithCapture(root, {
+		exclude: (rel) => ROOT_TEXT_FILE.test(rel) || EXT_MANIFEST_FILE.test(rel) || /^docs\/.*\.md$/iu.test(rel),
+	}).digest;
+}
+
+/**
+ * Digest of a plugin's MCP declaration and non-text files. Excludes declared text
+ * resource folders (unless an MCP server references them) and root docs, so a
+ * text-only skill/agent/prompt/playbook update keeps unchanged server trust.
+ */
+export function pluginServerFilesDigest(
+	root: string,
+	resourceDirs: ReadonlyArray<string>,
+	referencedText?: string,
+): string {
+	const excludedDirs = resourceDirs
+		.map((dir) => dir.replaceAll("\\", "/").replace(/^\.\//u, "").replace(/\/+$/u, ""))
+		.filter((dir) => dir.length > 0 && !(referencedText && referencedText.includes(dir)));
+	return pluginContentDigestWithCapture(root, {
+		exclude: (rel) =>
+			rel === "plugin.json" ||
+			rel === "SKILL.md" ||
+			ROOT_TEXT_FILE.test(rel) ||
+			excludedDirs.some((dir) => rel === dir || rel.startsWith(`${dir}/`)),
+	}).digest;
 }

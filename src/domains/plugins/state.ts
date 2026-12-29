@@ -43,6 +43,7 @@ import {
 } from "./install-store.js";
 import { pluginContentDigest } from "./integrity.js";
 import {
+	extensionProgramDigest,
 	listInstalledPackages,
 	listInstalledPlugins,
 	newlyBrokenDependents,
@@ -51,6 +52,7 @@ import {
 } from "./listing.js";
 import { extensionBaseDir, packageBaseDir, pluginBaseDir, pluginDataDir } from "./paths.js";
 import type {
+	PackageLineApprovals,
 	PluginDiagnostic,
 	PluginDiagnosticCode,
 	PluginExpectedCopy,
@@ -419,9 +421,23 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 						: (options.trust ?? previous?.trust ?? "trusted");
 			const recordedSource = options.source ?? origin.source;
 			const requiredBy = isExtension ? undefined : (options.requiredBy ?? previous?.requiredBy);
-			// The staged manifest is the one whose bytes were just digested, so the envelope recorded is the one installed.
+			// The staged manifest is the one whose bytes were just digested, so approvals bind what was installed.
 			// An assigned model stays while the package still asks for one: each call checks its route again.
 			const assignedServices = staged.extension?.runtimeV2?.services?.model ? previous?.services : undefined;
+			const programDigest = isExtension ? extensionProgramDigest(target, staged.extension) : undefined;
+			const explicit = options.approvals;
+			const approveProgram = isExtension && programDigest !== undefined && (explicit ? explicit.program === true : true);
+			const wantsNet = staged.extension?.runtimeV2?.permissions.net === true;
+			const wantsModel =
+				staged.extension?.runtimeV2?.services?.model !== undefined ||
+				staged.extension?.runtimeV2?.services?.embedding === true;
+			const allow: PackageLineApprovals = {
+				...(approveProgram ? { program: programDigest } : {}),
+				...(wantsNet && (explicit ? explicit.network === true : true) ? { network: true as const } : {}),
+				...(wantsModel && (explicit ? explicit.model === true : true) ? { model: true as const } : {}),
+				...(!isExtension && explicit?.credentials === true ? { credentials: true as const } : {}),
+			};
+			const approvedEnvelope = approveProgram ? envelope : undefined;
 			state.installed[stateKey] = {
 				kind,
 				// Unchanged content keeps its date, so a no-op update keeps the trust of the plugin's servers.
@@ -431,7 +447,8 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 				contentDigest: digest,
 				trust,
 				publisher,
-				...(envelope ? { envelopeDigest: envelope } : {}),
+				...(approvedEnvelope ? { envelopeDigest: approvedEnvelope } : {}),
+				...(Object.keys(allow).length > 0 ? { allow } : {}),
 				...(assignedServices ? { services: assignedServices } : {}),
 				...(requiredBy?.length ? { requiredBy } : {}),
 				...(!isExtension && previous?.egressPresetsAdded?.length
@@ -446,7 +463,7 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 				id,
 				version ?? null,
 				digest,
-				envelope ?? null,
+				approvedEnvelope ?? null,
 				scope,
 				recordedSource,
 				options.lifecycle,
@@ -595,6 +612,58 @@ export function assignExtensionModel(
 			true,
 		);
 		return { diagnostics: [] };
+	});
+}
+
+/**
+ * Record per-line capability approvals on an already-installed copy after verifying
+ * that its files on disk still match its recorded contentDigest.
+ */
+export function recordPackageLineApprovals(
+	id: string,
+	kind: HubEntryKind,
+	scope: PluginScope,
+	grant: { program?: boolean; network?: boolean; model?: boolean; credentials?: boolean },
+	cwd = process.cwd(),
+): { contentDigest: string; envelopeDigest?: string } {
+	const key = installStateKey(id, kind);
+	const root = path.join(packageBaseDir(kind, scope, cwd), id);
+	return withPluginScopeLock(scope, cwd, () => {
+		let out: { contentDigest: string; envelopeDigest?: string } = { contentDigest: "" };
+		mutateRecord(
+			scope,
+			cwd,
+			key,
+			kind,
+			(record) => {
+				if (pluginContentDigest(root) !== record.contentDigest)
+					throw new Error(`${kind}:${id} files changed on disk since install; inspect drift before allowing`);
+				const allow: PackageLineApprovals = { ...(record.allow ?? {}) };
+				let envelopeDigest = record.envelopeDigest;
+				if (kind === "extension") {
+					const { extension, envelope } = readPackageManifest(root);
+					if (grant.program) {
+						const programDigest = extensionProgramDigest(root, extension);
+						if (!programDigest) throw new Error(`extension:${id} declares no program to allow`);
+						allow.program = programDigest;
+						envelopeDigest = envelope;
+					}
+					if (grant.network && extension?.runtimeV2?.permissions.net) allow.network = true;
+					if (grant.model && (extension?.runtimeV2?.services?.model || extension?.runtimeV2?.services?.embedding))
+						allow.model = true;
+				} else if (grant.credentials) {
+					allow.credentials = true;
+				}
+				out = { contentDigest: record.contentDigest, ...(envelopeDigest ? { envelopeDigest } : {}) };
+				return {
+					...record,
+					...(envelopeDigest ? { envelopeDigest } : {}),
+					...(Object.keys(allow).length > 0 ? { allow } : {}),
+				};
+			},
+			true,
+		);
+		return out;
 	});
 }
 

@@ -77,7 +77,15 @@ export type HubOrigin =
  * nothing about whether every component inside parsed or is trusted; that is the
  * resource row's availability.
  */
-export type HubCopyState = "loadable" | "disabled" | "shadowed" | "invalid" | "incompatible" | "damaged" | "untrusted";
+export type HubCopyState =
+	| "loadable"
+	| "disabled"
+	| "shadowed"
+	| "invalid"
+	| "incompatible"
+	| "damaged"
+	| "untrusted"
+	| "pending";
 
 /** A newer catalog version, same version whose pinned bytes moved, or a newer bundled copy beside a local/imported copy. */
 export interface HubCopyUpdate {
@@ -438,6 +446,8 @@ export function hubCopyState(plugin: InstalledPlugin): HubCopyState {
 	if (!plugin.enabled) return "disabled";
 	// A project copy awaiting workspace trust is blocked, not shadowed by another copy.
 	if (plugin.trustBlocked) return "untrusted";
+	// An installed extension whose program line was refused stays on disk without running.
+	if (plugin.extension?.consentPending) return "pending";
 	if (!plugin.effective) return "shadowed";
 	return "invalid";
 }
@@ -633,6 +643,7 @@ const INACTIVE_COPY_STATES: ReadonlySet<HubCopyState> = new Set([
 	"incompatible",
 	"disabled",
 	"untrusted",
+	"pending",
 ]);
 
 /**
@@ -655,6 +666,8 @@ export function inactiveCopyRemedy(copy: Pick<HubCopy, "ref" | "scope" | "state"
 			return copy.ref.startsWith("extension:")
 				? "approve with /trust in a session, or pancode config trust plugins and then /reload"
 				: "approve with /trust in a session, or pancode config trust plugins and then /reload hub";
+		case "pending":
+			return `program is off; allow with pancode hub allow ${copy.ref} program --${copy.scope}`;
 		default:
 			return `inspect with pancode hub inspect ${copy.ref} --${copy.scope}`;
 	}

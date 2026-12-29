@@ -35,7 +35,7 @@ import {
 	pluginStatePath,
 	readPluginInstallState,
 } from "./install-store.js";
-import { pluginContentDigest, pluginContentDigestWithCapture } from "./integrity.js";
+import { extensionFilesDigest, pluginContentDigest, pluginContentDigestWithCapture } from "./integrity.js";
 import { extensionBaseDir, pluginBaseDir } from "./paths.js";
 import type {
 	InstalledPlugin,
@@ -205,38 +205,46 @@ function recordRefusal(
 	);
 }
 
+/**
+ * Digest binding an extension's program approval to both its capability envelope
+ * and its executable files. Undefined when the extension carries no program.
+ */
+export function extensionProgramDigest(root: string, manifest?: PancodeExtensionManifest): string | undefined {
+	const loaded = manifest ?? loadManifestFromRoot(root).manifest;
+	if (!loaded) return undefined;
+	if (!loaded.runtimeV2 && !loaded.capabilities && !lexists(path.join(root, "hooks.yaml"))) return undefined;
+	const envelope = loaded.runtimeV2 ? envelopeDigestOf(capabilityEnvelope(loaded.runtimeV2, loaded.plugin)) : null;
+	return sha256Hex(
+		JSON.stringify({
+			envelope,
+			entrypoint: loaded.runtimeV2?.entrypoint ?? null,
+			config: loaded.runtimeV2?.config ?? null,
+			capabilities: loaded.capabilities ?? null,
+			plugin: loaded.plugin ?? null,
+			files: extensionFilesDigest(root),
+		}),
+	);
+}
+
 function verifyExtensionContent(
 	root: string,
 	manifestPath: string,
 	extension: PancodeExtensionManifest | undefined,
 	saved: PluginInstallRecord,
-	id: string,
 	diagnostics: PluginDiagnostic[],
-): { verified: boolean; observedDigest?: string; manifestDigest?: string; captured?: ReadonlyMap<string, Buffer> } {
+): {
+	verified: boolean;
+	consentPending?: true;
+	observedDigest?: string;
+	manifestDigest?: string;
+	captured?: ReadonlyMap<string, Buffer>;
+} {
 	const manifestName = path.basename(manifestPath);
 	try {
 		const result = pluginContentDigestWithCapture(root, {
 			capture: [...(manifestPath !== root ? [manifestName] : []), "hooks.yaml"],
 		});
-		let verified = result.digest === saved.contentDigest;
-		if (verified && extension?.runtimeV2) {
-			// Consent is to the envelope. Identical bytes always yield one envelope, so a
-			// mismatch means the record was edited or the reviewed envelope no longer
-			// describes this package; either way the operator has not approved what would load.
-			const current = envelopeDigestOf(capabilityEnvelope(extension.runtimeV2, extension.plugin));
-			if (saved.envelopeDigest !== current) {
-				verified = false;
-				diagnostics.push(
-					errDiag(
-						saved.envelopeDigest
-							? `installed extension capability envelope differs from the one recorded at install (recorded ${saved.envelopeDigest}, current ${current}); reinstall to review it`
-							: `extension ${id} has no recorded capability envelope; reinstall to review what it may do`,
-						root,
-					),
-				);
-			}
-		}
-		if (!verified) {
+		if (result.digest !== saved.contentDigest) {
 			diagnostics.push(
 				errDiag(
 					`installed extension content drift detected (expected ${saved.contentDigest}, observed ${result.digest})`,
@@ -245,9 +253,20 @@ function verifyExtensionContent(
 			);
 			return { verified: false, observedDigest: result.digest };
 		}
+		// Disk integrity is verified separately from program consent: refusing the
+		// program leaves a valid installed copy on disk that does not load until allowed.
+		let consentPending: true | undefined;
+		const currentProgram = extensionProgramDigest(root, extension);
+		if (currentProgram !== undefined) {
+			const envelopeOk =
+				!extension?.runtimeV2 ||
+				saved.envelopeDigest === envelopeDigestOf(capabilityEnvelope(extension.runtimeV2, extension.plugin));
+			if (!envelopeOk || saved.allow?.program !== currentProgram) consentPending = true;
+		}
 		const bytes = manifestPath !== root ? result.captured.get(manifestName) : undefined;
 		return {
 			verified: true,
+			...(consentPending ? { consentPending } : {}),
 			observedDigest: result.digest,
 			captured: result.captured,
 			...(bytes ? { manifestDigest: sha256Hex(bytes) } : {}),
@@ -344,15 +363,17 @@ function scanScope(
 		let manifestDigest = pluginCandidate?.manifestDigest;
 		let captured: ReadonlyMap<string, Buffer> | undefined;
 		let contentVerified = false;
+		let consentPending: true | undefined;
 		if (read.status !== "valid" || !saved)
 			diagnostics.push(recordRefusal(read, stateKey, namespace, id, stateFile, rootPath));
 		else if (isExtension) {
 			({
 				verified: contentVerified,
+				consentPending,
 				observedDigest,
 				manifestDigest,
 				captured,
-			} = verifyExtensionContent(rootPath, manifestPath, extension, saved, id, diagnostics));
+			} = verifyExtensionContent(rootPath, manifestPath, extension, saved, diagnostics));
 		} else if (observedDigest !== saved.contentDigest)
 			diagnostics.push(
 				errDiag(
@@ -402,8 +423,14 @@ function scanScope(
 			diagnostics,
 		};
 		if (isExtension) {
+			const wantsNet = extension?.runtimeV2?.permissions.net === true;
+			const wantsModel =
+				extension?.runtimeV2?.services?.model !== undefined || extension?.runtimeV2?.services?.embedding === true;
 			const entry: InstalledExtension = {
 				...baseItem,
+				...(consentPending ? { consentPending } : {}),
+				...(wantsNet && saved?.allow?.network !== true ? { networkDenied: true as const } : {}),
+				...(wantsModel && saved?.allow?.model !== true ? { modelDenied: true as const } : {}),
 				...(extension?.capabilities ? { capabilities: extension.capabilities } : {}),
 				...(extension?.runtimeV2 ? { runtimeV2: extension.runtimeV2 } : {}),
 				...(extension?.plugin ? { plugin: extension.plugin } : {}),

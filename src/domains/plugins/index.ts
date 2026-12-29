@@ -51,9 +51,10 @@ export {
 	readPluginInstallState,
 	reportInvalidInstallRecordsAsRows,
 } from "./install-store.js";
-export { pluginContentDigest, pluginContentDigestWithCapture } from "./integrity.js";
+export { pluginContentDigest, pluginContentDigestWithCapture, pluginServerFilesDigest } from "./integrity.js";
 export {
 	type ExtensionSessionOverlay,
+	extensionProgramDigest,
 	type InstalledExtensionRecord,
 	listExtensionEntries,
 	listExtensionRecords,
@@ -89,6 +90,7 @@ export {
 	observePluginCopy,
 	PluginWriterRefusal,
 	readPluginInstallRecord,
+	recordPackageLineApprovals,
 	recordPluginEgressPresetsAdded,
 	removePlugin,
 	repairPluginInstallRecords,

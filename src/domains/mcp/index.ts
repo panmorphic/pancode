@@ -18,10 +18,12 @@ export {
 	type McpToolListing,
 } from "./client.js";
 export {
+	loadPluginMcpFile,
 	MCP_CONFIG_CAPS,
 	MCP_CONFIG_VERSION,
 	type McpConfigLoadResult,
 	type McpPathArgumentAccess,
+	type McpServerDeclaration,
 	type McpServerEntryScript,
 	type McpToolPathArguments,
 	mcpConfigPaths,
@@ -165,6 +167,7 @@ export {
 	canonicalProjectRoot,
 	currentMcpSkillApproval,
 	currentMcpSurfaceApproval,
+	inspectPluginMcpTrust,
 	judgeMcpSkillApproval,
 	MCP_TRUST_ACTION_CLASSES,
 	type McpSkillApprovalStatus,
@@ -176,5 +179,6 @@ export {
 	revokeMcpSkill,
 	revokeMcpUserTrust,
 	trustMcpServer,
+	trustPluginMcpServers,
 	untrustMcpServer,
 } from "./trust.js";

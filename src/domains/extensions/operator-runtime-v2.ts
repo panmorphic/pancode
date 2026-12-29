@@ -200,7 +200,10 @@ function isApiV2(entry: InstalledExtension): entry is ApiV2Extension {
 /** Why a listed package is not running, from its own flags, with the command that changes it. */
 function inactiveReason(entry: InstalledExtension): string | undefined {
 	if (entry.muted) return `muted for this session; /extensions unmute ${entry.id} restores it`;
-	if (entry.consentPending) return "waiting for your approval of its capability envelope; /extensions dev asks again";
+	if (entry.consentPending)
+		return entry.scope === "dev"
+			? "waiting for your approval of its capability envelope; /extensions dev asks again"
+			: `program is off; allow with pancode hub allow extension:${entry.id} program --${entry.scope}`;
 	if (entry.overriddenBy) return `shadowed by the ${entry.overriddenBy} copy`;
 	// A trusted surface can still block one record, so name the record rather than the surface.
 	if (entry.trustBlocked)
@@ -456,7 +459,7 @@ export class OperatorExtensionRuntimeV2 {
 		const created: { process?: ExtensionRuntimeProcessV2 } = {};
 		let reportedState = "";
 		const services = this.options.services;
-		const embed = services?.embed ?? this.options.embed;
+		const embed = entry.modelDenied ? undefined : (services?.embed ?? this.options.embed);
 		const binding: ExtensionServiceBinding = {
 			extensionId: entry.id,
 			scope: entry.scope,
@@ -465,7 +468,7 @@ export class OperatorExtensionRuntimeV2 {
 			declaration: entry.runtimeV2,
 			readOnly: () => this.options.readOnly?.() === true,
 		};
-		const complete = entry.runtimeV2.services?.model ? services?.complete : undefined;
+		const complete = !entry.modelDenied && entry.runtimeV2.services?.model ? services?.complete : undefined;
 		const blobs = entry.runtimeV2.services?.store ? services?.blobs : undefined;
 		const binaries = entry.runtimeV2.binaries ?? [];
 		// Read when each call arrives: a runtime started for a writable turn serves read-only turns too.
@@ -500,6 +503,7 @@ export class OperatorExtensionRuntimeV2 {
 				: {}),
 			...(unixSockets !== undefined ? { unixSockets } : {}),
 			sandboxMode,
+			...(entry.networkDenied ? { networkDenied: true } : {}),
 			...(this.options.readOnly?.() === true ? { readOnly: true } : {}),
 			...(prepareWriteRoots ? { prepareWriteRoots: true } : {}),
 			onUnhandled: (error) => {
