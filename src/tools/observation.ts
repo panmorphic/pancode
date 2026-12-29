@@ -11,6 +11,7 @@ import { byteLength } from "../core/truncate-utf8.js";
 import { OBSERVATION_WIDTH_SCALE_CEILING } from "../core/turn-budget-width.js";
 import { INSTRUCTION_SHAPED_NOTE } from "../core/untrusted-content.js";
 import { createSafetyPolicyEngine } from "../domains/safety/policy-engine.js";
+import { IMAGE_CHAR_ESTIMATE } from "../domains/session/context-accounting.js";
 import type { ImageContent } from "../engine/types.js";
 import type { ObservationPoolEvent, ToolInvokeOptions } from "./registry/contract.js";
 import { chainWarningRelocated, offloadPointer, writeToolOffload } from "./result-shaping.js";
@@ -700,8 +701,7 @@ export function shrinkPendingObservationHold(result: ToolResult, maxTextBytes?: 
 	const images = result.kind === "ok" ? (result.images ?? []) : [];
 	const textBytes = byteLength(toolResultContextText(result));
 	const boundedTextBytes = maxTextBytes === undefined ? textBytes : Math.min(textBytes, Math.max(0, maxTextBytes));
-	const shapedBytes =
-		mixed?.withheld === true ? 0 : boundedTextBytes + images.reduce((bytes, image) => bytes + byteLength(image.data), 0);
+	const shapedBytes = mixed?.withheld === true ? 0 : boundedTextBytes + images.length * IMAGE_CHAR_ESTIMATE;
 	const targetHold = Math.min(reservation.callCapBytes, shapedBytes);
 	const delta = reservation.callCapBytes - targetHold;
 	if (delta <= 0) return;
@@ -826,6 +826,7 @@ function settleSingleObservationCharge(
 	deliveredBytes?: number,
 	retainedImagesOverride?: number,
 	forcedTruncated?: boolean,
+	poolChargeOverride?: number,
 ): void {
 	const rawObservation = result.details?.observation;
 	if (rawObservation === null || typeof rawObservation !== "object") return;
@@ -835,9 +836,16 @@ function settleSingleObservationCharge(
 	const mixed = mixedMediaCeilings.get(observation);
 	const images = result.kind === "ok" ? (result.images ?? []) : [];
 	const survivingImageCount = retainedImagesOverride ?? images.length;
-	const measuredBytes =
-		byteLength(toolResultContextText(result)) + images.reduce((bytes, image) => bytes + byteLength(image.data), 0);
-	const delivered = deliveredBytes ?? measuredBytes;
+	const textBytes = byteLength(toolResultContextText(result));
+	const imageBytes = images.reduce((bytes, image) => bytes + byteLength(image.data), 0);
+	const delivered = deliveredBytes ?? textBytes + imageBytes;
+	const measuredPoolBytes =
+		deliveredBytes === 0
+			? 0
+			: deliveredBytes !== undefined
+				? Math.max(0, deliveredBytes - imageBytes) + survivingImageCount * IMAGE_CHAR_ESTIMATE
+				: textBytes + survivingImageCount * IMAGE_CHAR_ESTIMATE;
+	const poolCharge = mixed?.withheld === true ? 0 : (poolChargeOverride ?? measuredPoolBytes);
 	const resultSize =
 		result.details?.resultSize !== null && typeof result.details?.resultSize === "object"
 			? (result.details.resultSize as Record<string, unknown>)
@@ -870,11 +878,10 @@ function settleSingleObservationCharge(
 	if (pending.reservation.key === null) {
 		if (pending.deferred) {
 			pending.deferred = false;
-			pending.chargedBytes = mixed?.withheld === true ? 0 : delivered;
+			pending.chargedBytes = poolCharge;
 		}
 		return;
 	}
-	const poolCharge = mixed?.withheld === true ? 0 : delivered;
 	if (pending.deferred) {
 		pending.deferred = false;
 		pending.chargedBytes = poolCharge;
@@ -917,7 +924,7 @@ export function settleObservationCharge(result: ToolResult, deliveredBytes?: num
 		const record = chainObservationSteps.get(chainResults);
 		if (record !== undefined) {
 			if (deliveredBytes === 0) {
-				for (const step of record.steps) settleSingleObservationCharge(step.result, 0, 0, true);
+				for (const step of record.steps) settleSingleObservationCharge(step.result, 0, 0, true, 0);
 				return;
 			}
 			const survivingImages = new Set<ImageContent>(result.kind === "ok" ? (result.images ?? []) : []);
@@ -944,7 +951,13 @@ export function settleObservationCharge(result: ToolResult, deliveredBytes?: num
 					retainedImageBytes += byteLength(image.data);
 					retainedImageCount += 1;
 				}
-				settleSingleObservationCharge(step.result, stepTextBytes + retainedImageBytes, retainedImageCount, stepTruncated);
+				settleSingleObservationCharge(
+					step.result,
+					stepTextBytes + retainedImageBytes,
+					retainedImageCount,
+					stepTruncated,
+					stepTextBytes + retainedImageCount * IMAGE_CHAR_ESTIMATE,
+				);
 			}
 			return;
 		}
@@ -1258,11 +1271,12 @@ export function finalizeObservation(input: ObservationInput): ToolResult {
 	if ((input.withheldPaths ?? 0) > 0 && format === "text")
 		output += `\n\n[${input.withheldPaths} protected paths withheld by zero-access policy]`;
 	const initialImages = input.images?.length ?? 0;
-	const shownBytes =
-		byteLength(output) + (input.images ?? []).reduce((bytes, image) => bytes + byteLength(image.data), 0);
+	const textBytes = byteLength(output);
+	const shownBytes = textBytes + (input.images ?? []).reduce((bytes, image) => bytes + byteLength(image.data), 0);
+	const poolBytes = textBytes + initialImages * IMAGE_CHAR_ESTIMATE;
 	const deferred = input.deferSettlement === true;
 	if (!deferred) {
-		recordSpentBytes(input.reservation, shownBytes);
+		recordSpentBytes(input.reservation, poolBytes);
 		reportPoolDelivery(input.reservation);
 	}
 	const budget = budgetDetails(input.reservation);
@@ -1284,7 +1298,7 @@ export function finalizeObservation(input: ObservationInput): ToolResult {
 		...(offloadPath !== null ? { offloadPath } : {}),
 		...(budget !== null ? { budget } : {}),
 	};
-	trackCharge(observation, input.reservation, deferred ? 0 : shownBytes, deferred, initialImages, shownBytes);
+	trackCharge(observation, input.reservation, deferred ? 0 : poolBytes, deferred, initialImages, shownBytes);
 	return {
 		kind: "ok",
 		output,
