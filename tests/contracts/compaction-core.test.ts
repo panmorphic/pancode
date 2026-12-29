@@ -2809,7 +2809,8 @@ describe("compact tool results", () => {
 			const run = bundle.contract.listRuns()[0];
 			ok(run);
 			ok(compactOut.includes(REPORT_TAIL));
-			match(compactOut, new RegExp(`- ${run.id} agent=coder exit=0`));
+			const placement = `agent=coder on this machine, ${run.connectionId}/${run.wireModelId}`;
+			ok(compactOut.includes(`- ${run.id} ${placement} exit=0`), compactOut);
 			match(compactOut, /^ {2}worker (claims|output)/mu);
 			match(compactOut, /trust="sealed; no validation observed/u);
 			match(compactOut, /runs read-only: its intent\.write_roots: \[\] declares no writes/u);
@@ -2817,7 +2818,11 @@ describe("compact tool results", () => {
 			ok(!/budget_recipe_policy=|project_context=|trust_status=|route_decision=/u.test(compactOut), compactOut);
 
 			const record = ok_(await monitor.run({ action: "record", target: run.id }, {}));
-			ok(record.startsWith("answer (final,") && record.includes(REPORT_TAIL) && record.includes("\n\nrun record:\n{"));
+			ok(
+				record.startsWith(`${placement}\nanswer (final,`) &&
+					record.includes(REPORT_TAIL) &&
+					record.includes("\n\nrun record:\n{"),
+			);
 
 			const full = ok_(
 				await dispatch.run({ agent: "coder", task: "Explain the stencils.", intent, max_output_bytes: 20_000 }, {}),

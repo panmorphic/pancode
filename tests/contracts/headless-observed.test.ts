@@ -418,7 +418,7 @@ test("headless delivery needs a checked merge of the sealed commit or a later me
 		strictEqual((await run([failed, lintWorker], [check, lint])).code, 0);
 		const asked = await worker("asked", "merge_withheld", "result.js", {
 			kind: "requested",
-			names: ["node --test", "npm test (full suite) — intentionally not run"],
+			names: ["test", "node --test", "npm test (full suite) — intentionally not run"],
 		});
 		strictEqual((await run([asked], [check])).code, 0, "the declared package script runs node --test");
 		strictEqual((await run([asked], [lint])).code, 1);

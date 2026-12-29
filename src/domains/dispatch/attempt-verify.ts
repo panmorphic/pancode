@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { accessSync, existsSync, constants as fsConstants } from "node:fs";
-import { delimiter, join, relative, resolve as resolvePath } from "node:path";
+import { delimiter, join, resolve as resolvePath } from "node:path";
 import { callFactsIn } from "../../core/call-fact.js";
 import {
 	HOST_VERIFICATION_EVENT,
@@ -32,17 +32,23 @@ import {
 	snapshotCheckoutSince,
 } from "./checkout-changes.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
-import { compareHostVerificationBase, hostVerificationRejection, runHostVerification } from "./host-verification.js";
+import {
+	compareHostVerificationBase,
+	hostVerificationRejection,
+	runHostVerification,
+	verificationBase,
+} from "./host-verification.js";
 import { checkedTree } from "./host-verification-memo.js";
 import { failsTheSameOnBase, unavailableHostChecks } from "./host-verification-note.js";
 import { runResolvedCheck } from "./host-verification-runner.js";
-import { type ResolvedCheck, taskChangedPaths } from "./host-verification-scope.js";
+import { comparableTestTree, nodeTestCommand, type ResolvedCheck } from "./host-verification-scope.js";
 import {
 	boundedCheck,
 	compromisedCause,
 	mergeGateVerdict,
 	preservesPartialResult,
 	removedTestCases,
+	requestedCheckCommand,
 	taskRequestsTestRemoval,
 } from "./merge-gate.js";
 import { receiptAssurance } from "./run-settlement.js";
@@ -179,13 +185,16 @@ async function runRefusedPackageChecks(
 }
 
 /** Only replay plain test invocations with stable, named failure output. No wrappers, fail-fast or plugin flags (#77). */
-function replayArgv(command: string): string[] | null {
+function workerTestArgv(command: string): string[] | null {
 	// Workers often switch pytest's cache off; both host runs get a private one, so the flag changes nothing here.
-	const argv = shellLikeArgv(command.replace(/ -p no:cacheprovider(?= |$)/gu, ""), { rejectComments: true });
+	const cleaned = command.replace(/ -p no:cacheprovider(?= |$)/gu, "");
+	const argv = shellLikeArgv(cleaned, { rejectComments: true });
 	if (argv instanceof Error) return null;
+	if (nodeTestCommand(argv)) return cleaned === command ? argv : null;
 	const moduleFlag = argv[1] === "-B" ? 2 : 1;
 	const module = /^python3?$/u.test(argv[0] ?? "") && argv[moduleFlag] === "-m";
 	const [runner, ...args] = module ? argv.slice(moduleFlag + 1) : argv;
+	if (cleaned !== command && runner !== "pytest") return null;
 	if (runner !== "pytest" && !(runner === "unittest" && module)) return null;
 	if (args.some((arg) => !/^(?:-[qv]|discover|[\w.][\w./-]*\.py)$/u.test(arg) || arg.split("/").includes("..")))
 		return null;
@@ -193,39 +202,47 @@ function replayArgv(command: string): string[] | null {
 	return runner === "pytest" ? [...argv, "-o", "cache_dir=/tmp/pytest-cache"] : argv;
 }
 
-/** Confirm a worker's standing reds from two independent, sandboxed host executions, never from its output. */
-export async function confirmWorkerFailures(
+/** One host execution per command, whether requested, reported red, or observed red under several receipt keys. */
+export async function confirmWorkerChecks(
 	rt: DispatchRuntime,
 	attempt: FinalizingAttempt,
 	failures: ReadonlyMap<string, string>,
-): Promise<ReadonlyMap<string, string>> {
-	const confirmed = new Map<string, string>();
-	if (failures.size === 0) return confirmed;
-	const { lifecycle, req, checkoutBaseline, envelope, placed } = attempt;
-	if (placed.kind !== "local" || lifecycle.runtimeKind !== "http" || req.expect === "red" || req.readOnly || req.council)
-		return confirmed;
-	const worktree =
-		req.taskWorktree ??
-		req.candidateWorktree ??
-		(checkoutBaseline?.cleanHead
-			? { path: checkoutBaseline.root, root: checkoutBaseline.root, base: checkoutBaseline.cleanHead }
-			: undefined);
-	if (!worktree || sandboxAvailability().backend !== "bwrap") return confirmed;
+	requested: readonly string[],
+) {
+	const baselineFailures = new Map<string, string>();
+	const answered = new Set<string>();
+	const result = { baselineFailures, answered };
+	if (failures.size === 0 && !requested.length) return result;
+	const { lifecycle, req, checkoutBaseline, envelope, remoteReturn, remoteImport } = attempt;
+	if (lifecycle.runtimeKind !== "http" || req.expect === "red" || lifecycle.readOnly || req.council) return result;
+	// Independent SSH trees are judged only after import into the local task checkout, never on a partial return.
+	if (remoteReturn && (!remoteImport || remoteImport.unaccountedWork || remoteImport.applyPhase === "held"))
+		return result;
+	const worktree = verificationBase(req, checkoutBaseline);
+	if (!worktree || sandboxAvailability().backend !== "bwrap") return result;
+	const tests = new Map<string, { argv: string[]; command: string; reds: string[]; requests: string[] }>();
+	const add = (name: string, command: string, kind: "reds" | "requests") => {
+		const argv = workerTestArgv(command);
+		if (!argv) return;
+		const key = JSON.stringify(argv);
+		let test = tests.get(key);
+		if (!test) {
+			if (rt.core.safety.evaluate({ tool: ToolNames.Bash, args: { command } }).kind !== "allow") return;
+			test = { argv, command, reds: [], requests: [] };
+			tests.set(key, test);
+		}
+		test[kind].push(name);
+	};
+	for (const [name, command] of failures) add(name, command, "reds");
+	for (const name of requested) {
+		const command = requestedCheckCommand(name, lifecycle.cwd);
+		if (command) add(name, command, "requests");
+	}
+	if (!tests.size) return result;
 	const { cwd } = lifecycle;
 	const sandbox = hostVerificationSandbox(lifecycle.settings, worktree);
-	if (!sandbox) return confirmed;
-	const changed = taskChangedPaths(worktree, true);
-	if (
-		!changed?.length ||
-		changed.some(
-			(file) =>
-				isTestFilePath(relative(worktree.path, file)) ||
-				/\/(?:test[^/]*\.py|conftest\.py|\.?pytest\.(?:ini|toml)|pyproject\.toml|setup\.cfg|tox\.ini|(?:pytest|unittest)(?:\.py|\/.+))$/u.test(
-					file,
-				),
-		)
-	)
-		return confirmed;
+	if (!sandbox) return result;
+	if (!comparableTestTree(worktree)) return result;
 	const { signal } = rt.control.cancellationFor(rt.control.controlRootOf(envelope.id));
 	// The network stays as declared checks have it. The base replay is always offline, so a test that needs the network
 	// differs there and stays red; offline on both sides, one connection error would hide what the change broke.
@@ -235,10 +252,8 @@ export async function confirmWorkerFailures(
 		writableRoots: [],
 	};
 	let index = 0;
-	for (const [name, command] of failures) {
+	for (const { argv, command, reds, requests } of tests.values()) {
 		if (signal.aborted) break;
-		const argv = replayArgv(command);
-		if (!argv || rt.core.safety.evaluate({ tool: ToolNames.Bash, args: { command } }).kind !== "allow") continue;
 		const resolvedCheck: ResolvedCheck = {
 			check: `worker-red-${index + 1}`,
 			argv,
@@ -256,21 +271,29 @@ export async function confirmWorkerFailures(
 				signal,
 				shellSandbox,
 			});
-			if (!completeOutput || check.notRun || !check.tree || signal.aborted) continue;
+			if (completeOutput === undefined || check.notRun || !check.tree || signal.aborted) continue;
+			if (check.exitCode === 0) {
+				if (!/^(?:#|ℹ) tests 0\s*$/mu.test(completeOutput)) for (const name of requests) answered.add(name);
+				continue;
+			}
 			await compareHostVerificationBase({
 				verification: { status: "rejected", checks: [check] },
 				testOutputs: new Map([[check.check, completeOutput]]),
-				request: { candidateWorktree: worktree, resolvedVerification: [resolvedCheck] },
+				request: { ...req, resolvedVerification: [resolvedCheck] },
+				checkoutBaseline,
 				...(sandbox.homeReads ? { homeReads: sandbox.homeReads } : {}),
 				signal,
 			});
-			if (!signal.aborted && failsTheSameOnBase(check) && check.tree.fingerprint === checkedTree(cwd)?.tree.fingerprint)
-				confirmed.set(name, command);
+			if (!signal.aborted && failsTheSameOnBase(check) && check.tree.fingerprint === checkedTree(cwd)?.tree.fingerprint) {
+				for (const name of reds) baselineFailures.set(name, command);
+				for (const name of requests) answered.add(name);
+				if (!reds.length) baselineFailures.set(command, command);
+			}
 		} catch (error) {
 			reportDispatchDiagnostic(`compare worker check for ${envelope.id}`, error);
 		}
 	}
-	return confirmed;
+	return result;
 }
 
 export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: FinalizingAttempt, settling: GradedSettlement) {
@@ -399,6 +422,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	if (hostVerification !== undefined) {
 		await compareHostVerificationBase({
 			verification: hostVerification,
+			checkoutBaseline,
 			signal,
 			request,
 			slot: hostVerificationSlot,
@@ -438,7 +462,9 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	}
 	const { baselineFailures } = observedRunEffects;
 	if (baselineFailures?.size)
-		detailNotes.push(`already failing before the change: ${[...baselineFailures.values()].map(boundedCheck).join("; ")}`);
+		detailNotes.push(
+			`already failing before the change: ${[...new Set(baselineFailures.values())].map(boundedCheck).join("; ")}`,
+		);
 	// The detail the operator reads so far: the graded words, then the notes beside them.
 	const notedDetail = (): string | null => [graded.detail, ...detailNotes].filter(Boolean).join("; ") || null;
 	// Assurance is the one value the merge gate, the exit code and a parent's finish contract read (4.8).
@@ -522,6 +548,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 					notRunChecks: observedRunEffects.notRunChecks,
 					checkOutcomes: observedRunEffects.checkOutcomes,
 					...(baselineFailures ? { baselineFailures } : {}),
+					...(settling.answeredChecks ? { answeredChecks: settling.answeredChecks } : {}),
 					...(hostVerification !== undefined ? { hostVerification } : {}),
 					...(expectedRed ? { expectedRed: true } : {}),
 					contract: appliedResultContract,

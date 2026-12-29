@@ -15,6 +15,7 @@ import {
 	type LiveGraphRewireTask,
 	liveEditApproval,
 } from "../domains/dispatch/live-collectives.js";
+import { runPlacement } from "../domains/dispatch/report-words.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import { graphToolSurface } from "./graph-surface.js";
@@ -288,15 +289,16 @@ export function createGraphTool(deps: GraphToolDeps): BuiltinToolSurface {
 			if (!target) return err("missing target (collective id or member run id)");
 			const caller = options?.sessionId ?? deps.dispatch.owner?.().sessionId ?? null;
 			const registry = deps.dispatch.collectives;
-			const resolved = editableCollective(
-				registry,
-				registry?.get(target) ? { collective: target } : { runId: target },
-				caller,
-			);
+			const collective = registry?.get(target);
+			const resolved = editableCollective(registry, collective ? { collective: target } : { runId: target }, caller);
 			if (!resolved.ok) return err(resolved.reason);
-			return action === "admit_proposal" || action === "refuse_proposal"
-				? decideProposal(deps, action, args, resolved.handle, options)
-				: applyEditAction(deps, action, args, resolved.handle, options);
+			const result =
+				action === "admit_proposal" || action === "refuse_proposal"
+					? await decideProposal(deps, action, args, resolved.handle, options)
+					: await applyEditAction(deps, action, args, resolved.handle, options);
+			if (collective || result.kind !== "ok") return result;
+			const member = deps.dispatch.getRun(target);
+			return member ? { ...result, output: `${result.output}\nTarget run ${member.id} ${runPlacement(member)}` } : result;
 		},
 	};
 }

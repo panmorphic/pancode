@@ -5,6 +5,7 @@ import { calculateCost } from "@earendil-works/pi-ai";
 import { classifyReasoningOutcome } from "../core/reasoning-outcome.js";
 import type { CallUsage } from "../core/token-split.js";
 import { normalizeCallUsage, tokenUsageCounts } from "../core/token-split.js";
+import { createRepetitionCheck, streamedBlocks } from "../lib/turn-control/repetition.js";
 import type { PinnedInputTokens } from "./apis/output-budget.js";
 import { remainingContextMaxTokens } from "./apis/output-budget.js";
 import { RESPONSE_DEADLINE } from "./response-deadline.js";
@@ -22,6 +23,7 @@ export function workerResponseStage(
 		responseSeconds: number;
 		round: number;
 		onLimit: (code: WorkerResponseLimitCode, detail: string) => void;
+		onRepetition: (reason: string) => void;
 	},
 	monotonicNow: () => number = () => performance.now(),
 ): RelayStage {
@@ -35,6 +37,9 @@ export function workerResponseStage(
 	let observedStreamReasoningTokens = 0;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let deadline = Number.POSITIVE_INFINITY;
+	const check = createRepetitionCheck();
+	const text = streamedBlocks("text");
+	const thinking = streamedBlocks("thinking");
 
 	const outputLimitDetail = (message?: AssistantMessage): string => {
 		// The same pinned input count admission sized, so a fitted request's label names the window it ran into.
@@ -193,6 +198,25 @@ export function workerResponseStage(
 			if (monotonicNow() >= deadline) {
 				expire();
 				return null;
+			}
+			if (event.type === "text_delta" || event.type === "thinking_delta") {
+				const reasoning = event.type === "thinking_delta";
+				const streamed = (reasoning ? thinking : text)(event.partial, event.contentIndex);
+				const hit = check(streamed, reasoning, event.delta);
+				if (hit?.kind === "repeating") {
+					// Stop just this provider call. Pi must still deliver the prefix to normal result validation and repair;
+					// neither a partial tool call nor private reasoning is part of the worker's answer.
+					const answer = (reasoning ? text(event.partial, undefined) : streamed.slice(0, hit.start)).trimEnd();
+					const message: AssistantMessage = {
+						...structuredClone(event.partial),
+						content: answer ? [{ type: "text", text: answer }] : [],
+						stopReason: "stop",
+					};
+					settleUsage(message);
+					limits.onRepetition("the model repeated itself");
+					ctl.settle(message);
+					return null;
+				}
 			}
 			if (event.type === "done" || event.type === "error") {
 				const terminalMessage = event.type === "done" ? event.message : event.error;

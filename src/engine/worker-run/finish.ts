@@ -169,9 +169,11 @@ export async function finishWorkerRun(scope: WorkerRunScope): Promise<WorkerRunR
 			const stopped = lastAssistant?.stopReason === "aborted" || lastAssistant?.stopReason === "error";
 			const cause = stopped ? (scope.workerStopCause ?? abortReasonCause(lastAssistant) ?? "unrecorded") : undefined;
 			const why = cause ? `, cause=${cause}${lastAssistant?.errorMessage ? `: ${lastAssistant.errorMessage}` : ""}` : "";
-			const detail = fallbackOnly
-				? "worker synthesis reply held only tool-call markup after the tool-call lockout, so no final answer was delivered"
-				: `worker loop ended without a final assistant output (last role=${messages.at(-1)?.role ?? "none"}, stopReason=${lastAssistant?.stopReason ?? "none"}${why})`;
+			const detail =
+				scope.repetitionReason ??
+				(fallbackOnly
+					? "worker synthesis reply held only tool-call markup after the tool-call lockout, so no final answer was delivered"
+					: `worker loop ended without a final assistant output (last role=${messages.at(-1)?.role ?? "none"}, stopReason=${lastAssistant?.stopReason ?? "none"}${why})`);
 			// A parent's stop (an operator cancel, a signal, a closed owner) is the outcome its host seals; the answer it
 			// cut off is its consequence, not a second cause (fleet finding 11).
 			if (cause !== "parent_cancel")

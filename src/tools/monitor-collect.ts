@@ -17,7 +17,7 @@ import type { DispatchContract } from "../domains/dispatch/contract.js";
 import type { DetachedBatchRun } from "../domains/dispatch/detached-batches.js";
 import { ANSWER_BUDGET_BYTES, BATCH_RESULT_BYTES } from "../domains/dispatch/handback.js";
 import type { DispatchOwnership } from "../domains/dispatch/ownership.js";
-import { runResultWord } from "../domains/dispatch/report-words.js";
+import { runPlacement, runResultWord } from "../domains/dispatch/report-words.js";
 import { UNVERIFIABLE_RUN_VERIFICATION } from "../domains/dispatch/run-findings.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 import type { CanonicalTrustStatus } from "../domains/evidence/trust-status.js";
@@ -147,7 +147,7 @@ function collectRunLine(row: CollectedRunRow, dispatch: DispatchContract): strin
 			: "";
 	const lines = [
 		run
-			? `- ${run.id} agent=${run.agentId} state=${row.state === "partial" ? PARTIAL_WORK_LABEL : row.state}${assignment} host=${run.host?.id ?? "local"} exit=${run.exitCode ?? "n/a"} tokens=${renderFactField(run.spend.totalTokens)} cost=${renderPricing(run.spend.pricing)}${recordRef}${run.outcomeDetail ? ` detail=${run.outcomeDetail}` : ""}`
+			? `- ${run.id} ${runPlacement(ev.run?.facts ?? run)} state=${row.state === "partial" ? PARTIAL_WORK_LABEL : row.state}${assignment} exit=${run.exitCode ?? "n/a"} tokens=${renderFactField(run.spend.totalTokens)} cost=${renderPricing(run.spend.pricing)}${recordRef}${run.outcomeDetail ? ` detail=${run.outcomeDetail}` : ""}`
 			: `- ${row.runId} agent=${row.agentId} state=missing${assignment} (ledger row pruned; its run journal may still exist)`,
 		...(ev.run
 			? compactEvidenceLabels(runEvidenceLabels(ev.run, ev.integrity, dispatch.agentTraits?.bind(dispatch))).map(
@@ -574,7 +574,8 @@ export async function collectRuns(
 		const lines = [
 			`collect pending: ${reasons.join(", ")} for ${scope}`,
 			...pending.map(
-				(r) => `- ${r.assignmentId ?? r.runId} agent=${r.agentId} state=${r.assignmentStatus ?? runResultWord(r.run)}`,
+				(r) =>
+					`- ${r.assignmentId ?? r.runId} ${r.run ? runPlacement(r.run) : "placement unavailable"} state=${r.assignmentStatus ?? runResultWord(r.run)}`,
 			),
 			...(collectiveRef && openProposals.length
 				? ["", ...pendingProposalLines(collectiveRef.collective, openProposals)]

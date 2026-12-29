@@ -488,16 +488,23 @@ export function planHubAction(request: HubActionRequest): HubActionPlan {
 	const id = randomBytes(8).toString("hex");
 	const diagnostics: string[] = [];
 	const steps: HubPlanStep[] = [];
-	const discoveryOptions = { cwd, ...(request.catalog ? { catalog: request.catalog } : {}) };
+	const discoveryOptions = { cwd, ...(request.catalog !== undefined ? { catalog: request.catalog } : {}) };
+	const selectedCatalog = request.catalog !== undefined ? discoverHub(discoveryOptions).entries : undefined;
+	const selected = selectedCatalog
+		? resolveHubEntry(request.ref, { ...discoveryOptions, entries: selectedCatalog, catalogOnly: true })
+		: undefined;
 	const entries = listInstalledPackages(cwd, { all: true });
 	try {
 		if (request.operation === "install") {
 			const scope = request.scope ?? "user";
-			const entry = resolveHubEntry(request.ref, {
-				...discoveryOptions,
-				...(request.catalogOnly ? { catalogOnly: true } : {}),
-			});
-			const catalog = discoverHub(discoveryOptions).entries;
+			const catalog = selectedCatalog ?? discoverHub(discoveryOptions).entries;
+			const entry =
+				selected ??
+				resolveHubEntry(request.ref, {
+					...discoveryOptions,
+					entries: catalog,
+					...(request.catalogOnly ? { catalogOnly: true } : {}),
+				});
 			let status: ReturnType<typeof classifyHubRequirements> = { ordered: [], satisfied: [], unsatisfied: [] };
 			let refusal: string | undefined;
 			try {
@@ -571,7 +578,7 @@ export function planHubAction(request: HubActionRequest): HubActionPlan {
 			}
 		} else {
 			const scoped = request.scope ? entries.filter((item) => item.scope === request.scope) : entries;
-			const copy = installedCopiesNamed(scoped, request.ref)[0];
+			const copy = installedCopiesNamed(scoped, selected ? hubEntryRef(selected) : request.ref)[0];
 			if (!copy) throw new Error(`not installed: ${request.ref}`);
 			const identity = identityOf(copy.kind ?? "plugin", copy.id, copy.scope);
 			const requires = copy.manifest?.pancode.requires ?? [];
@@ -583,12 +590,15 @@ export function planHubAction(request: HubActionRequest): HubActionPlan {
 				let stagedPlan: HubInstallPlan | undefined;
 				let refusal: string | undefined;
 				try {
-					stagedPlan = planHubUpdate(copy, {
-						cwd,
-						scope: identity.scope,
-						force: request.force ?? false,
-						...(request.catalog ? { catalog: request.catalog } : {}),
-					});
+					stagedPlan = planHubUpdate(
+						copy,
+						{
+							...discoveryOptions,
+							scope: identity.scope,
+							force: request.force ?? false,
+						},
+						selectedCatalog,
+					);
 				} catch (error) {
 					refusal = error instanceof Error ? error.message : String(error);
 				}
@@ -688,7 +698,7 @@ export function planHubAction(request: HubActionRequest): HubActionPlan {
 				});
 			}
 		}
-		const reviews = reviewSteps(id, cwd, steps, entries, request.catalog, diagnostics);
+		const reviews = reviewSteps(id, cwd, steps, entries, selectedCatalog, diagnostics);
 		const egress = planHubEgress({ cwd, steps, reviews, installed: entries, diagnostics });
 		if (egress?.action === "remove") {
 			const revokeStep = steps.find(
@@ -1080,13 +1090,13 @@ function reviewSteps(
 	cwd: string,
 	steps: ReadonlyArray<HubPlanStep>,
 	installed: ReadonlyArray<InstalledPlugin>,
-	catalog: string | undefined,
+	catalog: readonly HubCatalogEntry[] | undefined,
 	diagnostics: string[],
 ): HubStepReview[] {
 	let pairs: ReturnType<typeof readHubPairs> | undefined;
 	if (steps.some((step) => step.identity.kind === "plugin" || step.identity.kind === "extension")) {
 		try {
-			pairs = readHubPairs({ cwd, ...(catalog ? { catalog } : {}) });
+			pairs = readHubPairs(catalog ?? discoverHub({ cwd }).entries, installed);
 		} catch (error) {
 			diagnostics.push(
 				`plugin and extension pairing unavailable: ${error instanceof Error ? error.message : String(error)}`,

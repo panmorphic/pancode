@@ -104,7 +104,8 @@ ${hubLeaves.map((leaf) => `  pancode ${leaf.usage}`).join("\n")}
 
 Discovery: search browses the catalog (no query lists all; --kind selects
   skill|plugin|extension; --domain, --lineage, and --provides filter by domain,
-  provenance, or provided component; --from or --user|--project skips refresh).
+  provenance, or provided component; --user|--project skips search refresh).
+  --from reads only the named index, without refresh or fallback.
   list shows installed copies only (--all includes shadowed copies; never fetches).
   inspect prints contents, domain, lineage, partner, and review facts offline.
 Lifecycle: install and register default to user scope; other changes target the
@@ -453,7 +454,7 @@ async function runLifecycleStep(
 		ref,
 		cwd: options.cwd,
 		...(scope ? { scope } : {}),
-		...(options.catalog ? { catalog: options.catalog } : {}),
+		...(options.catalog !== undefined ? { catalog: options.catalog } : {}),
 		force: parsed.force,
 	});
 	if (!parsed.json) printStepReviews(plan);
@@ -589,12 +590,16 @@ async function updateEveryCopy(
 		...(parsed.scope ? { scope: parsed.scope } : {}),
 		all: true,
 		catalogByRef: catalog.byRef,
+		namedCatalog: options.catalog !== undefined,
 	});
 	const copies = allCopies.filter((copy) => copy.update && copy.update.reason !== "behind-bundled");
-	const delisted = allCopies.flatMap((copy) => {
-		const message = delistedHubCopyNotice(copy, copy.record, catalog.entries);
-		return message ? [{ ref: copy.ref, scope: copy.scope, message }] : [];
-	});
+	const delisted =
+		options.catalog !== undefined
+			? []
+			: allCopies.flatMap((copy) => {
+					const message = delistedHubCopyNotice(copy, copy.record, catalog.entries);
+					return message ? [{ ref: copy.ref, scope: copy.scope, message }] : [];
+				});
 	const outdated = copies.filter((copy) => copy.kind !== "extension");
 	const extensions = copies.filter((copy) => copy.kind === "extension");
 	const results: Array<{
@@ -719,6 +724,7 @@ function runHubList(parsed: Parsed, options: HubCommandOptions, emit: (value: un
 		...(parsed.scope ? { scope: parsed.scope } : {}),
 		all: parsed.all,
 		catalogByRef: catalog.byRef,
+		namedCatalog: options.catalog !== undefined,
 	});
 	if (parsed.json) {
 		emit({ copies: copies.map(({ entry: _p, record: _r, ...wire }) => wire), diagnostics: catalog.diagnostics });
@@ -844,7 +850,7 @@ function runHubInspect(
 		["format", format],
 	];
 	const local = pluginLocalPath(ref, options.cwd);
-	if (existsSync(local)) {
+	if (options.catalog === undefined && existsSync(local)) {
 		const v = validateHubEntry(local, { cwd: options.cwd });
 		const m = v.manifest;
 		const isExt = m?.pancode.kind === "extension";
@@ -881,12 +887,17 @@ function runHubInspect(
 		);
 	}
 	const catalog = readCommandCatalog(options);
-	const allCopies = listOperatorCopies({ cwd: options.cwd, all: true, catalogByRef: catalog.byRef });
+	const allCopies = listOperatorCopies({
+		cwd: options.cwd,
+		all: true,
+		catalogByRef: catalog.byRef,
+		namedCatalog: options.catalog !== undefined,
+	});
 	const allEntries = allCopies.map((c) => c.entry);
-	const matched = installedCopiesNamed(
-		parsed.scope ? allEntries.filter((p) => p.scope === parsed.scope) : allEntries,
-		ref,
-	)[0];
+	const matched =
+		options.catalog !== undefined
+			? undefined
+			: installedCopiesNamed(parsed.scope ? allEntries.filter((p) => p.scope === parsed.scope) : allEntries, ref)[0];
 	const installed = matched ? allCopies.find((c) => c.entry === matched) : undefined;
 	if (installed) {
 		const catalogEntry = catalog.byRef.get(installed.ref);
@@ -1174,8 +1185,13 @@ async function executeHubCommand(
 				path.isAbsolute(installTarget) ||
 				/^(?:\.\.?[\\/]|~\/)/u.test(installTarget));
 		const explicitCatalog = parsed.from ?? discoveryOptions.catalog;
-		const localOnlySearch = parsed.command === "search" && (parsed.scope !== undefined || explicitCatalog !== undefined);
-		if (["install", "update", "search"].includes(parsed.command) && !localInstall && !localOnlySearch) {
+		const localOnlySearch = parsed.command === "search" && parsed.scope !== undefined;
+		if (
+			explicitCatalog === undefined &&
+			["install", "update", "search"].includes(parsed.command) &&
+			!localInstall &&
+			!localOnlySearch
+		) {
 			// A refusal leaves the kept index in place; the command continues from it.
 			const note = await autoRefreshRemoteIndex().catch((err: unknown) =>
 				err instanceof Error ? err.message : String(err),
@@ -1185,7 +1201,7 @@ async function executeHubCommand(
 		const options: HubCommandOptions = {
 			cwd: process.cwd(),
 			...(parsed.scope ? { scope: parsed.scope } : {}),
-			...(explicitCatalog ? { catalog: explicitCatalog } : {}),
+			...(explicitCatalog !== undefined ? { catalog: explicitCatalog } : {}),
 		};
 		if (parsed.command === "components") return runHubComponents(parsed, options, emit);
 		if (parsed.command === "list") {

@@ -6,10 +6,46 @@ import { gitExecFileSync } from "../../core/internal-git-run.js";
 import { jsPackageManagerOf } from "../../core/js-toolchain.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { CMD_LINE_MAX, win32Program } from "../../core/self-update.js";
+import { isTestFilePath } from "../../core/test-paths.js";
+import { isVerificationScriptName, isWriteCapableScriptName } from "../../core/verification-scripts.js";
 import type { DispatchRequest } from "./contract.js";
 import { taskWorktreeManifestsChanged } from "./worktree/task-worktree-dependencies.js";
 
 export type ResolvedCheck = NonNullable<DispatchRequest["resolvedVerification"]>[number];
+
+/** A plain invocation, never a narrowed script, arbitrary package command, or runner with injected flags. */
+export function nodeTestCommand(argv: readonly string[]): boolean {
+	const [program, verb, script] = argv;
+	if (program === "node") return verb === "--test" && argv.length === 2;
+	if (program !== "npm" && program !== "pnpm" && program !== "yarn") return false;
+	if (verb === "test") return argv.length === 2;
+	return (
+		verb === "run" &&
+		argv.length === 3 &&
+		!!script &&
+		/^[\w:.-]+$/u.test(script) &&
+		isVerificationScriptName(script) &&
+		!isWriteCapableScriptName(script)
+	);
+}
+
+export function comparableTestTree(worktree: { path: string; base: string }): boolean {
+	const changed = taskChangedPaths(worktree, true);
+	if (!changed?.length || taskWorktreeManifestsChanged(worktree)) return false;
+	return !changed.some((file) => {
+		const path = relative(worktree.path, file).replaceAll("\\", "/");
+		return (
+			isTestFilePath(path) ||
+			/(?:^|\/)(?:test[^/]*\.py|conftest\.py|\.?pytest\.(?:ini|toml)|pyproject\.toml|setup\.cfg|tox\.ini|(?:pytest|unittest)(?:\.py|\/.+))$/u.test(
+				path,
+			) ||
+			/(?:^|\/)(?:tests?|__tests__|specs?|__snapshots__)\//iu.test(path) ||
+			/(?:^|\/)(?:(?:test(?:[-_][^/]*)?|[^/]+[-_]test)\.[cm]?js|.*\.snap|(?:jest|vitest|mocha|playwright|vite|node(?:\.test)?)\.config\.[^/]+|\.mocharc[^/]*|tsconfig[^/]*\.json|\.yarnrc[^/]*|\.npmrc|package(?:-lock)?\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|\.pancode\/verifiers\.yaml)$/iu.test(
+				path,
+			)
+		);
+	});
+}
 
 /**
  * Per-task scoping of lint and format checks.
@@ -110,7 +146,7 @@ export function lintScriptFollowUpChecks(check: ResolvedCheck): ResolvedCheck[] 
 }
 
 /** Absolute paths of the files a task worktree changed against its base, or null when Git cannot say. */
-export function taskChangedPaths(worktree: { path: string; base: string }, includeDeleted = false): string[] | null {
+function taskChangedPaths(worktree: { path: string; base: string }, includeDeleted = false): string[] | null {
 	const git = (args: string[]) =>
 		gitExecFileSync(["-C", worktree.path, ...args], {
 			encoding: "utf8",

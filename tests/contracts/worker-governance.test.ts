@@ -17,6 +17,8 @@ import type { AddressInfo } from "node:net";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, it, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { DomainContext, DomainContractMap, DomainName } from "../../src/core/domain-loader.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import type { ForeignApprovalChangedPayload } from "../../src/core/telemetry/live-events.js";
@@ -40,6 +42,7 @@ import {
 } from "../../src/domains/dispatch/grant-broker.js";
 import { writeGrantAnswerRecord } from "../../src/domains/dispatch/run-directory-records.js";
 import { scoutReadWorkspace } from "../../src/domains/dispatch/scout-workspace.js";
+import { spawnWorkerProcess } from "../../src/domains/dispatch/worker-spawn.js";
 import { taskWorktreeManifestsChanged } from "../../src/domains/dispatch/worktree/task-worktree-dependencies.js";
 import { evaluateWriteRootGrant } from "../../src/domains/dispatch/write-root-requests.js";
 import litellm from "../../src/domains/providers/runtimes/protocol/litellm.js";
@@ -75,7 +78,20 @@ import { closeServer, readRequestBody } from "../harness/openai-compat-fixture.j
 import { fixtureEnvelope } from "../harness/receipt.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
-type Round = Array<{ name: string; arguments: string }> | { text: string } | { status: number; error: string };
+type Round =
+	| Array<{ name: string; arguments: string }>
+	| { text: string }
+	| { repeat: string; prefix?: string; thinking?: boolean }
+	| { status: number; error: string };
+
+function installFixtureSdk(dir: string, source: string): void {
+	const sdkDir = join(dir, "sdk", "node_modules", "@anthropic-ai", "claude-agent-sdk");
+	mkdirSync(sdkDir, { recursive: true });
+	writeFileSync(join(dir, "sdk", "package.json"), "{}");
+	writeFileSync(join(sdkDir, "package.json"), JSON.stringify({ type: "module", exports: "./index.js" }));
+	writeFileSync(join(sdkDir, "index.js"), source);
+	process.env.PANCODE_CLAUDE_SDK_DIR = join(dir, "sdk");
+}
 
 /** A scripted OpenAI-compatible model: request n gets round n (the last repeats) and every request body is recorded. */
 async function startScriptedModel(rounds: Round[], onBody: (body: unknown) => void = () => {}) {
@@ -90,6 +106,20 @@ async function startScriptedModel(rounds: Round[], onBody: (body: unknown) => vo
 			res.end(JSON.stringify({ error: { message: round.error, type: "invalid_request_error" } }));
 			return;
 		}
+		res.setHeader("content-type", "text/event-stream");
+		if ("repeat" in round) {
+			const send = (delta: Record<string, string>) =>
+				res.write(`data: ${JSON.stringify({ model: "fixture", choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`);
+			send({ role: "assistant", content: round.prefix ?? "" });
+			// No terminal event: only a client abort should close this response. Bound a broken test as well.
+			const timer = setInterval(() => send({ [round.thinking ? "reasoning_content" : "content"]: round.repeat }), 5);
+			const limit = setTimeout(() => res.destroy(), 5_000);
+			res.once("close", () => {
+				clearInterval(timer);
+				clearTimeout(limit);
+			});
+			return;
+		}
 		const calls = Array.isArray(round);
 		const delta = calls
 			? {
@@ -102,7 +132,6 @@ async function startScriptedModel(rounds: Round[], onBody: (body: unknown) => vo
 					})),
 				}
 			: { role: "assistant", content: round.text };
-		res.setHeader("content-type", "text/event-stream");
 		res.end(
 			`data: ${JSON.stringify({ model: "fixture", choices: [{ index: 0, delta, finish_reason: calls ? "tool_calls" : "stop" }] })}\n\ndata: [DONE]\n\n`,
 		);
@@ -1461,12 +1490,7 @@ describe("worker refusal limit", () => {
 	describe("Claude SDK worker execute refusals", () => {
 		it("counts refusals toward the same limit, and fail still ends at the first", { timeout: 30_000 }, async () => {
 			const env = await isolatePancodeEnv("pancode-sdk-refusal-");
-			const sdkDir = join(env.dir, "sdk", "node_modules", "@anthropic-ai", "claude-agent-sdk");
-			mkdirSync(sdkDir, { recursive: true });
-			writeFileSync(join(env.dir, "sdk", "package.json"), "{}");
-			writeFileSync(join(sdkDir, "package.json"), JSON.stringify({ type: "module", exports: "./index.js" }));
-			writeFileSync(join(sdkDir, "index.js"), FAKE_SDK);
-			process.env.PANCODE_CLAUDE_SDK_DIR = join(env.dir, "sdk");
+			installFixtureSdk(env.dir, FAKE_SDK);
 			const run = async (commands: string[], onPermission: "deny" | "fail") => {
 				const script = { commands, verdicts: [] as Array<{ interrupt?: boolean; message?: string }> };
 				(globalThis as { __pancodeFakeClaudeSdk?: unknown }).__pancodeFakeClaudeSdk = script;
@@ -1591,6 +1615,241 @@ describe("worker result contract enforcement", () => {
 	const lastToolText = (body: Body | undefined) =>
 		JSON.stringify(body?.messages.filter((m) => m.role === "tool").at(-1));
 
+	const submit = (data: unknown) => ({ name: "pancode_submit_result", arguments: JSON.stringify(data) });
+	const validSubmission = submit({
+		completion: { state: "done", limitations: [], unverified: [] },
+		summary: "Inspected plan.md.",
+	});
+
+	async function runBuilder(replies: Round[]) {
+		const env = await isolatePancodeEnv("pancode-builder-handoff-");
+		const previousCwd = process.cwd();
+		const bodies: Body[] = [];
+		const events: Array<AgentEvent | PancodeWorkerEvent> = [];
+		const model = await startScriptedModel(replies, (body) => bodies.push(body as Body));
+		try {
+			process.chdir(env.dir);
+			writeFileSync("plan.md", "No changes needed.\n");
+			const worker = startWorkerRun(
+				{
+					...model.input,
+					agentId: "coder",
+					systemPrompt: "Inspect the plan.",
+					task: "Read plan.md and change it only if needed.",
+					allowedTools: ["read", "write"],
+					budget: { mode: "advisory", toolCalls: 12, synthesis: true, hardCap: 20 },
+					cwd: env.dir,
+					helperResult: true,
+					resultContract: { kind: "mutation-report" },
+				},
+				(event) => events.push(event),
+			);
+			const result = await worker.promise;
+			return { result, bodies, events, wrote: existsSync("sibling.txt") };
+		} finally {
+			await model.close();
+			process.chdir(previousCwd);
+			env.restore();
+		}
+	}
+
+	test("one valid mutation handoff ends work without another model request", async () => {
+		const { result, bodies, events } = await runBuilder([read, [validSubmission]]);
+		strictEqual(result.exitCode, 0);
+		strictEqual(bodies.length, 2);
+		deepStrictEqual(bodies[1]?.tools, bodies[0]?.tools);
+		strictEqual(events.filter((event) => event.type === "pancode_helper_result").length, 1);
+	});
+
+	test("a refused work submission returns the actual reason and leaves tools and repair budget available", async () => {
+		const { result, bodies, events } = await runBuilder([
+			read,
+			[
+				submit({
+					completion: { state: "done", limitations: [], unverified: [] },
+					mutatedPaths: ["missing.ts"],
+				}),
+			],
+			read,
+			[validSubmission],
+		]);
+		strictEqual(result.exitCode, 0);
+		strictEqual(bodies.length, 4);
+		match(lastToolText(bodies[2]), /never wrote.*missing\.ts/u);
+		deepStrictEqual(bodies[2]?.tools, bodies[0]?.tools);
+		deepStrictEqual(
+			events.flatMap((e) => (e.type === "pancode_repair_rounds_started" ? [e.payload.started] : [])),
+			[0],
+		);
+	});
+
+	test("a mixed or duplicate mutation handoff accepts no result and runs no sibling", async () => {
+		const write = { name: "write", arguments: JSON.stringify({ path: "sibling.txt", content: "not allowed" }) };
+		for (const batch of [
+			[write, validSubmission],
+			[validSubmission, validSubmission],
+		]) {
+			const { bodies, events, wrote } = await runBuilder([read, batch, [validSubmission]]);
+			strictEqual(wrote, false);
+			strictEqual(bodies.length, 3);
+			ok(events.some((e) => e.type === "pancode_helper_result_rejected" && e.payload.reason.includes("alone")));
+			strictEqual(events.filter((e) => e.type === "pancode_helper_result").length, 1);
+		}
+	});
+
+	const passedTest = {
+		text: JSON.stringify({
+			verdict: "pass",
+			checks: [{ name: "baseline run of registered check `test` (pre-fix state)", passed: true, evidence: "npm test" }],
+		}),
+	};
+	const verifyTest = [{ name: "verify", arguments: JSON.stringify({ check: "test" }) }];
+
+	test("Claude SDK check repairs leave the verify bridge open and share the one result return", {
+		timeout: 30_000,
+	}, async () => {
+		const env = await isolatePancodeEnv("pancode-sdk-check-repair-");
+		const previousCwd = process.cwd();
+		try {
+			process.chdir(env.dir);
+			writeFileSync("package.json", JSON.stringify({ scripts: { test: `node -e "process.exit(0)"` } }));
+			installFixtureSdk(
+				env.dir,
+				`
+export function createSdkMcpServer({ tools }) { return { tools }; }
+export function query({ options, prompt }) {
+  const run = (async function* () {
+    let round = 0;
+    for await (const turn of prompt) {
+      if (round++ > 0) {
+        if (!JSON.stringify(turn).includes("no matching check")) throw new Error("missing check feedback");
+        const args = { check: "test" };
+        const pre = await options.hooks.PreToolUse[0].hooks[0]({
+          hook_event_name: "PreToolUse", tool_name: "mcp__pancode__verify", tool_input: args, tool_use_id: "verify-1"
+        });
+        if (pre.hookSpecificOutput.permissionDecision !== "allow") throw new Error(JSON.stringify(pre));
+        const verify = options.mcpServers.pancode.tools.find(tool => tool.name === "verify");
+        const checked = await verify.handler(args, { _meta: { "claudecode/toolUseId": "verify-1" } });
+        if (checked.isError) throw new Error(JSON.stringify(checked));
+      }
+      yield { type: "result", subtype: "success", is_error: false, result: ${JSON.stringify(passedTest.text)}, usage: {} };
+    }
+  })();
+  run.close = () => {};
+  return run;
+}`,
+			);
+			const events: Array<AgentEvent | PancodeWorkerEvent> = [];
+			const worker = startClaudeSdkWorkerRun(
+				{
+					agentId: "reviewer",
+					systemPrompt: "Review the plan.",
+					task: "Review the registered test.",
+					connection: { id: "claude", runtime: "claude-sdk" },
+					wireModelId: "claude-sonnet-5-5",
+					apiKey: "fixture",
+					thinkingLevel: "off",
+					allowedTools: ["verify"],
+					noSkills: true,
+					cwd: env.dir,
+					onPermission: "deny",
+					resultContract: { kind: "review-verdict" },
+					budget: { mode: "advisory", toolCalls: 12, hardCap: 20, synthesis: true },
+				} as unknown as WorkerRunInput,
+				(event) => events.push(event),
+			);
+			const result = await worker.promise;
+			strictEqual(result.exitCode, 0, JSON.stringify(result.messages));
+			deepStrictEqual(
+				events.flatMap((event) => (event.type === "pancode_repair_rounds_started" ? [event.payload.started] : [])),
+				[1],
+			);
+			ok(
+				events.some(
+					(event) =>
+						event.type === "pancode_tool_finish" &&
+						event.payload.fact?.check?.settled &&
+						event.payload.fact.outcome === "passed",
+				),
+			);
+		} finally {
+			process.chdir(previousCwd);
+			env.restore();
+		}
+	});
+
+	/** Drive both the worker's one return round and the host's independent final-tree grade. */
+	async function dispatchReview(replies: Round[], testExit = 0) {
+		const env = await isolatePancodeEnv("pancode-review-check-");
+		const bodies: Body[] = [];
+		const model = await startScriptedModel(replies, (body) => bodies.push(body as Body));
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		settings.connections = [{ ...model.input.connection, defaultModel: "fixture" }];
+		settings.routes.reviewer = "fixture/fixture";
+		const entry = fileURLToPath(new URL("../../dist/worker/entry.js", import.meta.url));
+		const bundle = makeDispatchBundle(dispatchStubContext({ settings, runtime: litellm }), {
+			spawnWorker: (spec, options) => spawnWorkerProcess(process.execPath, [entry], spec, options),
+		});
+		try {
+			writeFileSync(join(env.dir, "plan.md"), "Every claim maps to a paragraph.\n");
+			writeFileSync(
+				join(env.dir, "package.json"),
+				JSON.stringify({ scripts: { test: `node -e "process.exit(${testExit})"` } }),
+			);
+			await bundle.extension.start();
+			const handle = await bundle.contract.dispatch({
+				agentId: "reviewer",
+				task: "Read plan.md and review the registered test.",
+				cwd: env.dir,
+				readOnly: true,
+				executionRole: "checker",
+				requestOrigin: "internal",
+				resultContractOverride: { kind: "review-verdict" },
+			});
+			return { receipt: await handle.finalPromise, bodies };
+		} finally {
+			await bundle.extension.stop?.();
+			await model.close();
+			env.restore();
+		}
+	}
+
+	test("a missing check can run in the worker's repair round", { timeout: 30_000 }, async () => {
+		const { bodies, receipt } = await dispatchReview([read, passedTest, verifyTest, passedTest]);
+		strictEqual(receipt.outcome, "succeeded", receipt.outcomeDetail ?? "");
+		strictEqual(bodies.length, 4);
+		match(JSON.stringify(bodies[2]?.messages), /no matching check on the final tree/);
+		deepStrictEqual(bodies[2]?.tools, bodies[0]?.tools);
+		strictEqual(receipt.validationGrounding?.grounded, 1);
+	});
+
+	test("the reviewer can withdraw a check it never ran and report only its inspection", {
+		timeout: 30_000,
+	}, async () => {
+		const { bodies, receipt } = await dispatchReview([read, passedTest, { text: REPORT }]);
+		strictEqual(bodies.length, 3);
+		strictEqual(receipt.outcome, "succeeded", receipt.outcomeDetail ?? "");
+		deepStrictEqual(JSON.parse(receipt.output?.text ?? ""), JSON.parse(REPORT));
+	});
+
+	test("repeating an unsupported pass still fails host grading after exactly one repair", {
+		timeout: 30_000,
+	}, async () => {
+		const { bodies, receipt } = await dispatchReview([read, passedTest, passedTest]);
+		strictEqual(bodies.length, 3);
+		strictEqual(receipt.outcomeCode, "obligation_unmet");
+		strictEqual(receipt.output?.text, passedTest.text);
+	});
+
+	test("a failed check is named as failed in the repair and the sealed refusal", { timeout: 30_000 }, async () => {
+		const { bodies, receipt } = await dispatchReview([read, verifyTest, passedTest, passedTest], 1);
+		strictEqual(bodies.length, 4);
+		match(JSON.stringify(bodies[3]?.messages), /ran here and failed/);
+		strictEqual(receipt.outcomeCode, "obligation_unmet");
+		match(receipt.outcomeDetail ?? "", /ran and failed/);
+		doesNotMatch(receipt.outcomeDetail ?? "", /executed no command|never executed/);
+	});
+
 	test("a prose answer is repaired in a final-only round bound to the contract's schema", {
 		timeout: 15_000,
 	}, async () => {
@@ -1669,6 +1928,50 @@ describe("worker result contract enforcement", () => {
 		const outcome = outcomes.at(-1) as { payload?: { outcomeCode?: string; detail?: string } } | undefined;
 		strictEqual(outcome?.payload?.outcomeCode, "worker_final_output_missing");
 		ok(outcome?.payload?.detail?.includes("only tool-call markup"), outcome?.payload?.detail);
+	});
+
+	const repeat = "No further action remains. The task is complete: all requested changes and checks are finished.\n";
+
+	test("a valid result before endless prose settles in the same worker repair round", { timeout: 15_000 }, async () => {
+		const { result, bodies, events } = await runReviewer(
+			[read, { text: MARKDOWN_REVIEW }, { prefix: `${REPORT}\n\n`, repeat }],
+			"json-schema",
+		);
+		strictEqual(result.exitCode, 0);
+		strictEqual(bodies.length, 3);
+		const last = result.messages.at(-1);
+		ok(last?.role === "assistant");
+		deepStrictEqual(last.content, [{ type: "text", text: REPORT }]);
+		const streamed = events.filter(
+			(event) => event.type === "message_update" && event.assistantMessageEvent.type === "text_delta",
+		);
+		ok(streamed.length > 1 && streamed.length * repeat.length <= 12_000, `${streamed.length} text deltas`);
+	});
+
+	test("repetition without a result uses the ordinary repair once, then explains the stop", {
+		timeout: 15_000,
+	}, async () => {
+		const { result, bodies, events } = await runReviewer([read, { repeat, thinking: true }, { repeat }], "none");
+		strictEqual(result.exitCode, 1);
+		strictEqual(bodies.length, 3);
+		match(JSON.stringify(bodies.at(-1)), /the model repeated itself/u);
+		const outcome = events.find((event) => event.type === "pancode_run_outcome");
+		ok(outcome?.type === "pancode_run_outcome");
+		strictEqual(outcome.payload.outcomeCode, "result_contract_exhausted");
+		match(outcome.payload.detail ?? "", /the model repeated itself/u);
+	});
+
+	test("a worker keeps the entire table and diff when similar lines differ", async () => {
+		const text = Array.from(
+			{ length: 140 },
+			(_, i) =>
+				`| request ${i} | worker ${i % 8} finished its checks in ${i * 17} ms |\n+export const result_${i} = inspect(${i});`,
+		).join("\n");
+		const { result } = await runReviewer([{ text }], "none", { toolCalls: 18, hardCap: 150, contract: false });
+		strictEqual(result.exitCode, 0);
+		const last = result.messages.at(-1);
+		ok(last?.role === "assistant");
+		strictEqual(last.content[0]?.type === "text" && last.content[0].text, text);
 	});
 });
 

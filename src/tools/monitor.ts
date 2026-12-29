@@ -33,7 +33,7 @@ import {
 	dispatchOwnership,
 	owningSessionPhrase,
 } from "../domains/dispatch/ownership.js";
-import { runResultWord } from "../domains/dispatch/report-words.js";
+import { runPlacement, runResultWord } from "../domains/dispatch/report-words.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { summarizeTrustStatus, trustStateWord } from "../domains/evidence/trust-projection.js";
 import { inspectRunTrustStatus } from "../domains/evidence/trust-status.js";
@@ -102,7 +102,7 @@ function subscribeDispatch(dispatch: DispatchContract, batchId?: string): (wake:
 
 function runLine(run: RunEnvelope): string {
 	const state = runResultWord(run);
-	return `- ${run.id} agent=${run.agentId} state=${state} host=${run.host?.id ?? "local"} started=${run.startedAt} tokens=${renderFactField(run.spend.totalTokens)}`;
+	return `- ${run.id} ${runPlacement(run)} state=${state} started=${run.startedAt} tokens=${renderFactField(run.spend.totalTokens)}`;
 }
 
 function ownershipFor(deps: MonitorToolDeps, options: ToolInvokeOptions | undefined): DispatchOwnership {
@@ -183,9 +183,8 @@ function runStatus(deps: MonitorToolDeps, runId: string, ownership: DispatchOwne
 					`attempts: ${assignment.attempts.join(", ") || "none finalized"}`,
 				]
 			: []),
-		`run ${run.id} (${run.agentId})`,
+		`run ${run.id} ${runPlacement(run)} runtime=${run.runtimeKind}${reroutes}`,
 		`state: ${state === "partial" ? PARTIAL_WORK_LABEL : state}${run.outcomeDetail ? ` detail=${run.outcomeDetail}` : ""}`,
-		`connection=${run.connectionId} model=${run.wireModelId} runtime=${run.runtimeKind} host=${run.host?.id ?? "local"}${reroutes}`,
 		`started=${run.startedAt} ended=${run.endedAt ?? "n/a"} exit=${run.exitCode ?? "n/a"}`,
 		`tokens=${renderFactField(run.spend.totalTokens)} cost=${renderPricing(run.spend.pricing)}`,
 		...(council
@@ -253,7 +252,7 @@ function runPeek(deps: MonitorToolDeps, runId: string, ownership: DispatchOwners
 		if (!run) return err(`unknown run '${runId}'`);
 		return {
 			kind: "ok",
-			output: `No buffered events for run ${runId} in this process. Use action="record" for the settled run record or action="status" for run state.`,
+			output: `No buffered events for run ${runId} ${runPlacement(run)} in this process. Use action="record" for the settled run record or action="status" for run state.`,
 			details: { mode: "peek", runId, eventCount: 0 },
 		};
 	}
@@ -264,7 +263,7 @@ function runPeek(deps: MonitorToolDeps, runId: string, ownership: DispatchOwners
 		body = rendered.slice(++dropped).join("\n");
 	return {
 		kind: "ok",
-		output: `recent events for run ${runId} (${tail.agentId}), newest last${dropped > 0 ? `, ${dropped} older omitted` : ""}:\n${body}`,
+		output: `recent events for run ${runId} ${run ? runPlacement(run) : "placement unavailable"}, newest last${dropped > 0 ? `, ${dropped} older omitted` : ""}:\n${body}`,
 		details: { mode: "peek", runId, eventCount: tail.entries.length, omitted: dropped },
 	};
 }
@@ -320,7 +319,7 @@ function runTools(deps: MonitorToolDeps, runId: string, ownership: DispatchOwner
 	const shown = callLines.length > TOOLS_MAX_CALL_LINES ? callLines.slice(-TOOLS_MAX_CALL_LINES) : callLines;
 	const omitted = callLines.length - shown.length;
 	const lines = [
-		`tool calls for run ${resolvedRunId} (${run.agentId}):`,
+		`tool calls for run ${resolvedRunId} ${runPlacement(run)}:`,
 		...(shown.length
 			? [
 					`executed calls from this process's event buffer (newest last, ${shown.length} of ${callLines.length}${omitted ? `, ${omitted} older omitted` : ""}):`,
@@ -406,7 +405,7 @@ function runAnswer(
 	const chunk = buf.subarray(start, end).toString("utf8");
 	const hasMore = end < total;
 	const parts = [
-		`answer bytes ${start}-${end} of ${total}`,
+		`answer bytes ${start}-${end} of ${total} · ${runPlacement(settled.settled)}`,
 		...(chunk ? [chunk] : []),
 		...(answer.truncated ? [`[stored truncated; the run's full text was ${answer.bytes} bytes]`] : []),
 		...(hasMore ? [`more remains: monitor(action="answer", target=${JSON.stringify(runId)}, offset=${end})`] : []),
@@ -448,10 +447,11 @@ function runRecord(deps: MonitorToolDeps, runId: string, ownership: DispatchOwne
 				? { ...result, value: { ...result.value, output: { ...answer, text: "[the answer above]" } } }
 				: result,
 	};
-	const recordBytes = Math.max(2048, RECORD_MAX_BYTES - Buffer.byteLength(answerSection, "utf8"));
+	const placement = `${runPlacement(verified ? settled.settled : settled.run)}\n`;
+	const recordBytes = Math.max(2048, RECORD_MAX_BYTES - Buffer.byteLength(answerSection + placement, "utf8"));
 	return {
 		kind: "ok",
-		output: `${answerSection}${truncateUtf8(JSON.stringify(shown, null, 2), recordBytes, `\n[run record truncated; action="record" shows the first ${recordBytes} bytes]`)}`,
+		output: `${placement}${answerSection}${truncateUtf8(JSON.stringify(shown, null, 2), recordBytes, `\n[run record truncated; action="record" shows the first ${recordBytes} bytes]`)}`,
 		details: {
 			mode: "record",
 			runId,
@@ -504,7 +504,7 @@ async function runWait(
 		return {
 			kind: "ok",
 			output: [
-				`wait stopped after ${stop.waitedMs}ms: run ${runId} is waiting for your permission decision and keeps running.`,
+				`wait stopped after ${stop.waitedMs}ms: run ${runId} ${runPlacement(run)} is waiting for your permission decision and keeps running.`,
 				...awaiting.flatMap(grantRequestLines),
 			].join("\n"),
 			details: {
@@ -523,7 +523,7 @@ async function runWait(
 			waitSliceMs !== undefined
 				? `${label} ${runId} is still ${state} after ${stop.waitedMs}ms. Waiting yielded at the ${waitSliceMs}ms cache-TTL wait slice to keep the provider prompt cache warm; it keeps running normally. Continue waiting with monitor(action="wait", target=${JSON.stringify(runId)}). Only monitor(action="cancel", target=${JSON.stringify(runId)}) if the result is no longer needed: canceling discards its work.`
 				: `wait timed out after ${timeoutMs}ms: ${label} ${runId} is still ${state} and keeps running normally. Wait again or collect later. Only monitor(action="cancel", target=${JSON.stringify(runId)}) if the result is no longer needed: canceling discards its work.`;
-		return waitYieldResult("wait", stop, "", { mode: "wait", runId, state }, note);
+		return waitYieldResult("wait", stop, runPlacement(run), { mode: "wait", runId, state }, note);
 	}
 	const status = runStatus(deps, runId, ownership);
 	if (status.kind !== "ok") return status;
@@ -632,9 +632,10 @@ function guideRun(deps: MonitorToolDeps, runId: string, message: string): ToolRe
 			details: { action: "guide", runId, refusal: { kind: "run_not_active" } },
 		};
 	}
+	const run = deps.dispatch.getRun(runId);
 	return {
 		kind: "ok",
-		output: `guidance queued for run ${runId} (${message.length} chars); the worker sees it as a user message at its next turn boundary.`,
+		output: `guidance queued for run ${runId}${run ? ` ${runPlacement(run)}` : ""} (${message.length} chars); the worker sees it as a user message at its next turn boundary.`,
 		details: { action: "guide", runId, chars: message.length },
 	};
 }
@@ -653,12 +654,12 @@ function cancelRun(deps: MonitorToolDeps, runId: string): ToolResult {
 	return assignmentId
 		? {
 				kind: "ok",
-				output: `cancellation signalled for assignment ${assignmentId}; its current attempt will finalize and no future attempt will start.`,
+				output: `cancellation signalled for assignment ${assignmentId}${run ? ` ${runPlacement(run)}` : ""}; its current attempt will finalize and no future attempt will start.`,
 				details: { action: "cancel", runId: assignmentId, assignmentId },
 			}
 		: {
 				kind: "ok",
-				output: `cancellation signalled for run ${runId}; the run finalizes with outcome=canceled and its run record notes the cancellation.`,
+				output: `cancellation signalled for run ${runId}${run ? ` ${runPlacement(run)}` : ""}; the run finalizes with outcome=canceled and its run record notes the cancellation.`,
 				details: { action: "cancel", runId },
 			};
 }
@@ -859,15 +860,13 @@ async function handlePlanTarget(
 		record?.board ?? (liveCol ? { ledger: liveCol.ledgerId, collective: liveCol.collectiveId } : null),
 	);
 	if (!record && !view) return err(`unknown plan '${batchId}'`);
-	const runState = (id: string, fallback: string) => {
-		const { run, assignment } = resolveMonitorRun(deps.dispatch, id, fallback);
-		return assignment?.status === "running" ? "running" : runResultWord(run);
-	};
 	const lines = [
 		`plan ${batchId}${record?.collectedAt ? " (collected)" : ""}:`,
-		...(record?.runs ?? []).map(
-			(e) => `- ${e.assignmentId} agent=${e.agentId} state=${runState(e.assignmentId, e.runId)}`,
-		),
+		...(record?.runs ?? []).map((e) => {
+			const { run, assignment } = resolveMonitorRun(deps.dispatch, e.assignmentId, e.runId);
+			const state = assignment?.status === "running" ? "running" : runResultWord(run);
+			return `- ${e.assignmentId} ${run ? runPlacement(run) : "placement unavailable"} state=${state}`;
+		}),
 		...(view?.tasks ?? []).map((t) => `- task ${t.id} rev=${t.rev} state=${t.state}`),
 		...(view && !view.close ? pendingProposalLines(view.id, pendingGraphProposals(view)) : []),
 	];

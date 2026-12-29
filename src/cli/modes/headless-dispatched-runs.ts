@@ -10,9 +10,9 @@ import type { WithheldChecks } from "../../core/telemetry/run-schemas.js";
 import { sleep } from "../../core/timers.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { runRecordEnded } from "../../core/views/run-lifecycle.js";
-import { reportedCheckCommand, settledByObservedPass } from "../../domains/agents/result-contract-builder-report.js";
+import { settledByObservedPass } from "../../domains/agents/result-contract-builder-report.js";
 import type { DispatchContract } from "../../domains/dispatch/contract.js";
-import { withoutLandCardClause } from "../../domains/dispatch/merge-gate.js";
+import { requestedCheckCommand, withoutLandCardClause } from "../../domains/dispatch/merge-gate.js";
 import { type RunCallUsage, runUsageFromCallRecords } from "../../domains/dispatch/run-call-usage.js";
 import { verifyCheckIdentity } from "../../domains/dispatch/run-findings.js";
 import type { RunEnvelope, RunOutcome } from "../../domains/dispatch/types.js";
@@ -295,11 +295,12 @@ function postMergeChecks(stats: HeadlessMainAgentRunStats, launched: ReadonlyMap
 	return (checks: WithheldChecks) =>
 		checks.names.every((name) => {
 			if (checks.kind === "failed") return settledByObservedPass(name, outcomes);
-			// A worker may annotate its request, e.g. "npm test (full suite) — intentionally not run ...".
-			const requested = name.split(/\s+[—–]\s+/u, 1)[0]?.trim() ?? "";
-			if (settledByObservedPass(requested, outcomes)) return true;
+			if (settledByObservedPass(name, outcomes)) return true;
+			const requested = requestedCheckCommand(name, cwd);
+			if (!requested) return false;
+			if (requested !== name && settledByObservedPass(requested, outcomes)) return true;
 			if (!scripts.size) return false;
-			const segments = shellAndSegments(reportedCheckCommand(requested));
+			const segments = shellAndSegments(requested);
 			if (!segments) return false;
 			manifest ??= parsePackageJson(join(cwd, "package.json"), cwd);
 			if (!manifest.ok) return false;

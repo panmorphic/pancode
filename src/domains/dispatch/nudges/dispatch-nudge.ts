@@ -21,7 +21,7 @@ import { refusedCallsWords } from "../failure-headline.js";
 import { fleetRootResultNotSavedMessage } from "../fleet-root-record.js";
 import type { FleetRunLauncher } from "../fleet-run-launcher.js";
 import { dispatchOwnerOf, dispatchOwnership } from "../ownership.js";
-import { runResultWord } from "../report-words.js";
+import { runPlacement, runResultWord } from "../report-words.js";
 import { readRunResultFacts } from "../run-result-facts.js";
 import { dispatchMutatedParentWorkspace } from "../workspace-mutation.js";
 
@@ -350,6 +350,7 @@ export interface DetachedBatchNudgeView {
 	total: number;
 	terminal: number;
 	terminalOutcomes?: Readonly<DetachedTerminalOutcomeCounts>;
+	placements?: readonly string[];
 	/** Present when a fleet root finished, but persisting its durable result failed. */
 	resultNotSaved?: string;
 }
@@ -398,17 +399,24 @@ export function openDetachedBatchViews(
 	return owned.map((record) => {
 		let terminal = 0;
 		const terminalOutcomes: DetachedTerminalOutcomeCounts = {};
+		const placements: string[] = [];
 		for (const run of record.runs) {
 			const assignment = dispatch.assignments?.getStored(run.assignmentId) ?? null;
-			if (assignment?.status === "running") continue;
 			const row = dispatch.getRun(assignment?.terminalRunId ?? run.runId);
-			if (row !== null && !runRecordEnded(row)) continue;
+			if (row) placements.push(`${row.id} ${runPlacement(row)}`);
+			if (assignment?.status === "running" || (row !== null && !runRecordEnded(row))) continue;
 			terminal += 1;
 			const outcome = runResultWord(row);
 			terminalOutcomes[outcome] = (terminalOutcomes[outcome] ?? 0) + 1;
 		}
 		const livePending = record.pendingTasks && dispatch.collectives?.get(record.id) ? record.pendingTasks : 0;
-		return { id: record.id, total: Math.max(record.runs.length, terminal + livePending), terminal, terminalOutcomes };
+		return {
+			id: record.id,
+			total: Math.max(record.runs.length, terminal + livePending),
+			terminal,
+			terminalOutcomes,
+			placements,
+		};
 	});
 }
 
@@ -451,7 +459,7 @@ interface CollectedElsewhereView {
 	 */
 	runs: ReadonlyArray<{
 		runId: string;
-		agentId: string;
+		placement: string;
 		outcome: string;
 		toolCalls?: number;
 		refusedCalls?: number;
@@ -483,7 +491,7 @@ export function batchesCollectedElsewhere(
 			const facts = row === null ? null : readRunResultFacts(runId);
 			return {
 				runId,
-				agentId: run.agentId,
+				placement: row ? runPlacement(row) : "placement unavailable",
 				outcome,
 				...(facts?.toolCalls !== undefined ? { toolCalls: facts.toolCalls } : {}),
 				...(facts?.refusedCalls !== undefined ? { refusedCalls: facts.refusedCalls } : {}),
@@ -503,7 +511,7 @@ function collectedRunOutcome(run: CollectedElsewhereView["runs"][number]): strin
 }
 
 export function collectedElsewhereLine(view: CollectedElsewhereView): string {
-	const runs = view.runs.map((run) => `run ${run.runId} (${run.agentId}) ${collectedRunOutcome(run)}`).join(", ");
+	const runs = view.runs.map((run) => `run ${run.runId} ${run.placement} ${collectedRunOutcome(run)}`).join("; ");
 	return (
 		`- batch ${view.id} was collected by session ${view.collectedBy}: ${runs || "no runs"}. ` +
 		`It is settled, not running in the background; its results went to that session. ` +
@@ -535,7 +543,7 @@ function settledBatchNotice(view: DetachedBatchNudgeView): string {
 	const runs = view.id.startsWith("sh-")
 		? "1 command"
 		: `${view.total} run(s)${outcomes.length > 0 ? `: ${outcomes.join(", ")}` : ""}`;
-	return `[PanCode] Background item ${view.id} finished (${runs}). Its results are not in your context yet: ${collectCall(view.id)} returns them.`;
+	return `[PanCode] Background item ${view.id} finished (${runs})${view.placements?.length ? `: ${view.placements.join("; ")}` : ""}. Its results are not in your context yet: ${collectCall(view.id)} returns them.`;
 }
 
 export function createDetachedDispatchNudgeRegistration(

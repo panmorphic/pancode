@@ -978,9 +978,9 @@ export { parseHubIndexRows };
 export function readPluginCatalog(
 	file: string,
 	diagnostics: string[],
-	options: HubCatalogReadOptions = {},
+	options: HubCatalogReadOptions & { required?: boolean } = {},
 ): HubCatalogEntry[] {
-	if (!existsSync(file)) return [];
+	if (!options.required && !existsSync(file)) return [];
 	// The bundled index is package bytes, so its parse comes from the build (src/core/packaged-yaml.ts).
 	const parse = options.mode === "bundled" ? parsePackagedYaml : parseYaml;
 	try {

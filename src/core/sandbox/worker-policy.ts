@@ -276,7 +276,7 @@ export function workerSandboxReceipt(
  * its commands). Admission and the dispatch result say so once, by server, and
  * name the setting; the confinement itself is unchanged. A server the
  * operator granted network starts with it and is not named, unless admission
- * withheld the grant because the run can write the server's code; that one
+ * withheld the grant because this run or a predecessor could write the server's code; that one
  * is named with the reason. Null when no admitted server runs confined
  * without network.
  */
@@ -310,7 +310,7 @@ export function workerMcpNoNetworkNotice(
 	// A grant the run's write roots voided is not restored by granting it again.
 	for (const entry of withheld) {
 		parts.push(
-			`MCP server '${entry.serverId}' starts without its network grant because ${entry.reason}, so the worker could rewrite the code that would run with network. A project server runs from the run's own tree, so only a read-only dispatch keeps its grant; a user or plugin server keeps it under write roots that exclude its code.`,
+			`MCP server '${entry.serverId}' starts without its network grant because ${entry.reason}. A project server runs from the worker's own tree, so it needs a read-only dispatch in a tree no other step could write; a user or plugin server keeps its grant under write roots that exclude its code.`,
 		);
 	}
 	return `[dispatch sandbox] ${parts.join(" ")}`;

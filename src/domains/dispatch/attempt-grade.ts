@@ -7,6 +7,7 @@ import { ToolNames } from "../../core/tool-names.js";
 import { validateRecipeResult } from "../agents/result-contract.js";
 import {
 	builderReportFinish,
+	mutationReportDeclaredChecks,
 	mutationReportFailures,
 	reportedCheckCommand,
 } from "../agents/result-contract-builder-report.js";
@@ -16,7 +17,7 @@ import { contractDeclaresTaskGates, extractTaskGates } from "../safety/index.js"
 import { activeRunAborted, moveActiveRun, stopEvidence } from "./active-run-state.js";
 import { workerHasNetworkPosture } from "./admission-scope.js";
 import type { DriverExited, DriverRunningAttempt, FinalizingAttempt } from "./attempt-state.js";
-import { confirmWorkerFailures } from "./attempt-verify.js";
+import { confirmWorkerChecks } from "./attempt-verify.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { dispatchResultContract } from "./execution-role.js";
@@ -403,21 +404,27 @@ export async function gradeAttemptResult(rt: DispatchRuntime, attempt: Finalizin
 		writeRootRequest = writeRootRequestDetail(askedWriteRoots, resolution, routable);
 	}
 	const finalText = capturedOutput?.state === "final" ? capturedOutput.text : null;
+	let answeredChecks: ReadonlySet<string> | undefined;
 	if (
 		graded.outcome === "succeeded" &&
 		gradeContract.role === "builder" &&
 		appliedResultContract?.kind === "mutation-report" &&
-		observedRunEffects.mutationObserved
+		(observedRunEffects.mutationObserved || req.taskWorktree !== undefined)
 	) {
 		// A red inside a longer command line is known only from the report. The report picks the check the host runs; the
 		// host's own two runs decide (#77).
-		const { notRunChecks, checkOutcomes, failedBashChecks } = observedRunEffects;
+		const { notRunChecks, checkOutcomes, failedWorkerChecks } = observedRunEffects;
 		const reported = mutationReportFailures(appliedResultContract, finalText, notRunChecks, checkOutcomes);
 		const failures = new Map([
 			...reported.map((name) => [name, reportedCheckCommand(name)] as const),
-			...(failedBashChecks ?? []),
+			...(failedWorkerChecks ?? []),
 		]);
-		const baselineFailures = await confirmWorkerFailures(rt, attempt, failures);
+		const requested =
+			req.taskWorktree && (req.apply ?? "merge") === "merge"
+				? mutationReportDeclaredChecks(appliedResultContract, finalText)
+				: [];
+		const { baselineFailures, answered } = await confirmWorkerChecks(rt, attempt, failures, requested);
+		answeredChecks = answered;
 		if (baselineFailures.size) observedRunEffects = { ...observedRunEffects, baselineFailures };
 	}
 	const resultContract = validateRecipeResult({
@@ -452,6 +459,7 @@ export async function gradeAttemptResult(rt: DispatchRuntime, attempt: Finalizin
 		// Only checks on the final tree ground a passing claim; earlier checks stay in snapshot().verificationCommands
 		// for history readers and surface as stale-after-edit when a later mutation invalidated them (264, 264b).
 		executedCommands: freshness.verificationCommands,
+		currentChecks: runEffects.currentCheckCalls(),
 		unattributableCommands: observedRunEffects.unattributableVerificationCommands,
 		// Only verify runs on the final tree ground a claim by check id or resolved command (bt-9, bt-27c).
 		verifyRuns: freshness.verifyRuns,
@@ -567,6 +575,7 @@ export async function gradeAttemptResult(rt: DispatchRuntime, attempt: Finalizin
 		finalCallUsage,
 		evidence,
 		observedRunEffects,
+		answeredChecks,
 		authoredPaths,
 		recordedLimitationCalls: openLimitationCalls,
 		detailNotes,

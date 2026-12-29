@@ -15,6 +15,7 @@ import {
 } from "../domains/dispatch/fleet-root-record.js";
 import { BATCH_RESULT_BYTES } from "../domains/dispatch/handback.js";
 import type { DispatchOwnership } from "../domains/dispatch/ownership.js";
+import { runPlacement } from "../domains/dispatch/report-words.js";
 import { readFleetRun } from "../domains/dispatch/state.js";
 import { inspectRunTrustStatus } from "../domains/evidence/trust-status.js";
 import { readRunRecord } from "../domains/telemetry/index.js";
@@ -98,25 +99,22 @@ function stepAnswerLines(document: Readonly<Record<string, unknown>>): string[] 
 	let budget = STEP_ANSWERS_MAX_BYTES;
 	for (const { stepId, runId } of fleetEndStepRuns(document)) {
 		const record = readRunRecord(pancodeStateDir(), runId);
-		const answer =
-			record?.settled != null &&
-			inspectRunTrustStatus(record).integrity.state === "verified" &&
-			record.result?.state === "resolved"
-				? (record.result.value.output?.text.trim() ?? "")
-				: "";
+		if (!record?.settled || inspectRunTrustStatus(record).integrity.state !== "verified") continue;
+		const answer = record.result?.state === "resolved" ? record.result.value.output?.text.trim() : undefined;
 		if (!answer) continue;
+		const placement = runPlacement(record.settled);
 		const rest = `monitor(action="answer", target="${runId}")`;
 		const limit = Math.min(STEP_ANSWER_MAX_BYTES, budget);
 		const marker = `\n[answer cut; ${rest} has all of it]`;
 		const markerBytes = Buffer.byteLength(marker, "utf8");
 		if (limit <= 0 || (Buffer.byteLength(answer, "utf8") > limit && limit <= markerBytes)) {
 			if (limit > 0) budget = 0;
-			lines.push(`${stepId} answer: ${rest}`);
+			lines.push(`${stepId} answer: ${rest} · ${placement}`);
 			continue;
 		}
 		const shown = Buffer.byteLength(answer, "utf8") <= limit ? answer : truncateUtf8(answer, limit - markerBytes, marker);
 		budget -= Buffer.byteLength(shown, "utf8");
-		lines.push(`${stepId} answer (run=${runId}):`, shown);
+		lines.push(`${stepId} answer (run=${runId} ${placement}):`, shown);
 	}
 	return lines;
 }

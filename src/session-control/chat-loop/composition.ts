@@ -117,6 +117,21 @@ export function createChatLoopComposition(loop: ChatLoopBase, state: ChatLoopCom
 			...(headlessObservation?.stopped() === true ? (["observation_budget"] as const) : []),
 			...(deps.hostCompletionFacts?.() ?? []),
 		],
+		hasBackgroundWork: (sessionId) => {
+			if (!sessionId) return false;
+			try {
+				if (deps.backgroundWork?.views(sessionId).length) return true;
+				if (deps.jobOperations?.list().some((job) => job.owner.sessionId === sessionId && job.active)) return true;
+				return (
+					deps.outcomeDispatch?.detached
+						?.list({ owner: { sessionId } })
+						.some((batch) => batch.sessionId === sessionId && batch.collectedAt === null) ?? false
+				);
+			} catch {
+				// An unreadable ledger is no reason to set aside a board obligation.
+				return false;
+			}
+		},
 		missingOutputs,
 		suppressFirings: (firingIds) => outcomeCollector.suppressFirings(firingIds),
 		queueHostMessage: (text, source, rule) => queues.queueHostMessage(text, source, rule),

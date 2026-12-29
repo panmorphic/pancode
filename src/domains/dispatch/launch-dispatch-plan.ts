@@ -19,6 +19,7 @@ import {
 } from "./execution-scheduler.js";
 import { hostUnavailableReason } from "./fleet-host-failure.js";
 import { revisedStepRequest } from "./live-collectives.js";
+import { requestedWriteNone } from "./obligation.js";
 import type { RunResult } from "./types.js";
 
 type Dispatch = Pick<DispatchContract, "dispatch" | "abort" | "reservations" | "preview" | "drainMember">;
@@ -41,6 +42,7 @@ type Verdict = Partial<Omit<ExecutionStepResult, keyof ExecutionHandoff>>;
 type PlanHooks<C> = Omit<
 	ExecutionSchedulerAdapter,
 	| "reserve"
+	| "canLaunch"
 	| "run"
 	| "cancel"
 	| "release"
@@ -106,6 +108,75 @@ function skippedStep(stepId: string, reason?: string) {
 	};
 }
 
+// In-place steps can name different subdirectories of the same plan checkout. Only a
+// host-created tree separates them. A task tree can still land into that checkout.
+function checkoutOf(request: DispatchRequest): string | undefined {
+	if (request.candidateWorktree) return request.candidateWorktree.path;
+	if (request.taskWorktree) return request.taskWorktree.path;
+	return request.worktree ? undefined : "checkout";
+}
+
+function planCheckoutAccess(plan: ExecutionPlan) {
+	const writers = new Map<string, Set<string>>();
+	const network = new Set<string>();
+	const runningWithGrant = new Map<string, string>();
+	function writer(id: string, checkout: string) {
+		const ids = writers.get(checkout) ?? new Set<string>();
+		ids.add(id);
+		writers.set(checkout, ids);
+	}
+	for (const step of plan.steps) {
+		if (step.kind === "code" && step.scope === "workspace") writer(step.id, "checkout");
+	}
+	return {
+		admit(id: string, request: DispatchRequest, resolution?: DispatchPlanTaskResolution) {
+			if (resolution?.writeNone === undefined || resolution.mcpNetworkGranted) network.add(id);
+			// Preview's envelope already applied requestedWriteNone to the actual recipe and contract.
+			// A replay or unavailable preview cannot prove an implicit read-only recipe.
+			if (
+				resolution?.writeNone ??
+				requestedWriteNone({
+					readOnly: request.readOnly || request.turnConstraints?.readOnly,
+					capabilityClass: undefined,
+					hoareContract: false,
+				})
+			)
+				return;
+			const checkout = checkoutOf(request);
+			if (checkout !== undefined) writer(id, checkout);
+			if ((request.worktree || request.taskWorktree) && request.apply !== "preserve") writer(id, "checkout");
+		},
+		rollback(id: string) {
+			network.delete(id);
+			for (const ids of writers.values()) ids.delete(id);
+		},
+		revise(id: string) {
+			// Narrowing a writer to a reader can restore a grant its original preview withheld.
+			network.add(id);
+		},
+		canLaunch(id: string, active: ReadonlyMap<string, unknown>) {
+			if (!writers.size) return true;
+			// MCP discovery and reconnect are lazy. A newly added writer must wait for an
+			// already-granted reader to drain; changing a request cannot revoke its permit.
+			for (const [reader, checkout] of runningWithGrant) {
+				if (active.has(reader) && writers.get(checkout)?.has(id)) return false;
+			}
+			return true;
+		},
+		launch(id: string, request: DispatchRequest): DispatchRequest {
+			runningWithGrant.delete(id);
+			const checkout = checkoutOf(request);
+			if (checkout === undefined || request.checkoutExposure || request.fleetWorktree) return request;
+			const peers = writers.get(checkout);
+			if (peers && (peers.size > 1 || (peers.size === 1 && !peers.has(id)))) {
+				return { ...request, checkoutExposure: "shared" };
+			}
+			if (network.has(id)) runningWithGrant.set(id, checkout);
+			return request;
+		},
+	};
+}
+
 /** Bind trusted requests to a compiled plan. Only this layer translates scheduler steps into worker assignments. */
 export function launchDispatchPlan<C extends { receipt: RunResult }>(input: {
 	dispatch: Dispatch;
@@ -119,6 +190,7 @@ export function launchDispatchPlan<C extends { receipt: RunResult }>(input: {
 	hooks: PlanHooks<C>;
 }) {
 	const { dispatch, plan, requests = new Map<string, DispatchRequest>(), hooks, costCeilingUsd } = input;
+	const checkout = planCheckoutAccess(plan);
 	// A live addition or restart owns a separate reservation. A refused edit rolls back only
 	// what it reserved; the approved ceiling includes attempts that the edit replaced.
 	const owners = new Map<string, number>();
@@ -132,17 +204,27 @@ export function launchDispatchPlan<C extends { receipt: RunResult }>(input: {
 	};
 	const adapter: ExecutionSchedulerAdapter = {
 		...hooks,
+		canLaunch: (step, active) => checkout.canLaunch(step.id, active),
 		onEditAddStep(step, request) {
 			if (request) requests.set(step.id, structuredClone(request));
 		},
 		onEditRollbackStep(id) {
+			checkout.rollback(id);
 			requests.delete(id);
 		},
 		onEditReviseStep(step, change) {
 			requests.set(step.id, revisedStepRequest(requestFor(step), step, change));
+			if (change.writes !== undefined) checkout.revise(step.id);
 		},
 		reserve(reserved, steps) {
 			const initial = reserved === plan;
+			if (initial && hooks.replayed?.size) {
+				for (const step of plan.steps) {
+					if (step.kind === "agent" && hooks.replayed.has(step.id) && !hooks.hostStep?.(step.id)) {
+						checkout.admit(step.id, requestFor(step));
+					}
+				}
+			}
 			const prepare = !initial || input.prepareReservation;
 			const members: ReservationMember[] = [];
 			let cost = 0;
@@ -154,6 +236,7 @@ export function launchDispatchPlan<C extends { receipt: RunResult }>(input: {
 				input.previewed?.delete(step.id);
 				if (resolution === null) continue;
 				hooks.validateRoute?.(step, resolution);
+				checkout.admit(step.id, request, resolution);
 				if (resolution) {
 					cost += resolution.costUpperBoundUsd;
 					if (prepare) members.push({ memberId: step.id, resolution });
@@ -201,7 +284,7 @@ export function launchDispatchPlan<C extends { receipt: RunResult }>(input: {
 				? hooks.prepareStep(context, base)
 				: { ...base, predecessorHandoffs: handoffs, ...place };
 			if (!prepared) return skippedStep(step.id);
-			const request = owners.has(reservation.ownerId) ? { ...prepared, reservation } : prepared;
+			const request = checkout.launch(step.id, owners.has(reservation.ownerId) ? { ...prepared, reservation } : prepared);
 			if (hooks.beforeDispatch) await hooks.beforeDispatch(context, request);
 			const preparation = hooks.preparation?.(context, request) ?? (signal ? { signal } : {});
 			let member: LaunchedMember<C>;

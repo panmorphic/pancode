@@ -517,11 +517,18 @@ async function spawnResolvedCheck(
 	// The 8KB tail of the raw capture, not the redacted excerpt or 2KB receipt tail:
 	// attribution stays in memory, needs the runner's full failure summary, and must
 	// not lose file paths behind an unterminated redaction match.
-	const complete = outcome.launched && !outcome.record.timedOut && !rawCaptureTruncated && !outcome.record.commandRuns;
+	const complete =
+		outcome.launched &&
+		!outcome.record.timedOut &&
+		!outcome.record.canceled &&
+		outcome.record.signal === null &&
+		!rawCaptureTruncated &&
+		!outcome.record.commandRuns &&
+		!CODE_STEP_CLEANUP_FAILURES.some((failure) => outcome.rawOutput.includes(failure));
 	return {
 		check,
 		outputExcerpt: attributionExcerpt,
-		...(complete && check.exitCode === 1 ? { completeOutput: outcome.rawOutput } : {}),
+		...(complete && (check.exitCode === 0 || check.exitCode === 1) ? { completeOutput: outcome.rawOutput } : {}),
 	};
 }
 
