@@ -24,6 +24,7 @@ import type { AgentTrait } from "../domains/agents/spec.js";
 import { shownAnswerBytes } from "../domains/dispatch/handback.js";
 import { hostCheckBaseNote, hostCheckNotRunNote } from "../domains/dispatch/host-verification-note.js";
 import { landCardClause } from "../domains/dispatch/merge-gate.js";
+import { runPlacement } from "../domains/dispatch/report-words.js";
 import { settleFinishedRun } from "../domains/dispatch/run-settlement.js";
 import type { RunResult, RunResultDraft } from "../domains/dispatch/types.js";
 import { git } from "../domains/dispatch/worktree/worktree-git.js";
@@ -194,7 +195,7 @@ export function compactHelperResultLines(run: FinishedRun, integrity: RunIntegri
 	if (result === null) return null;
 	const quality = run.facts.quality?.resultContract?.quality ?? "unmeasured";
 	return [
-		`- ${run.facts.agentId} · run ${run.runId} · ${result.kind} · quality=${quality}`,
+		`- ${run.runId} ${runPlacement(run.facts)} · ${result.kind} · quality=${quality}`,
 		...(quality !== "pass"
 			? [
 					result.kind === "scout-report"

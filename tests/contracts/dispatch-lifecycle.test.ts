@@ -1253,7 +1253,7 @@ describe("dispatch session ownership across sessions", () => {
 				match(
 					notice.block ?? "",
 					new RegExp(
-						`^\\[Collected elsewhere\\][^]*batch batch-p was collected by session session-f: run ${handle.runId} \\(scout\\) succeeded\\. It is settled, not running in the background`,
+						`^\\[Collected elsewhere\\][^]*batch batch-p was collected by session session-f: run ${handle.runId} agent=scout on this machine, \\S+ succeeded\\. It is settled, not running in the background`,
 					),
 				);
 				await notice.acknowledge?.();
@@ -1475,7 +1475,7 @@ describe("dispatch session ownership across sessions", () => {
 				match(
 					(await parentTurns.run({ userTurnId: "turn-p", signal: new AbortController().signal })).block ?? "",
 					new RegExp(
-						`batch batch-r was collected by session session-f: run ${handle.runId} \\(scout\\) succeeded · 2 tool calls · 1 call refused\\. It is settled`,
+						`batch batch-r was collected by session session-f: run ${handle.runId} agent=scout on this machine, \\S+ succeeded · 2 tool calls · 1 call refused\\. It is settled`,
 					),
 				);
 			} finally {
