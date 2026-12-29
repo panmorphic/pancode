@@ -55,7 +55,7 @@ import {
 	withinFrameBudget,
 } from "../../lib/worker-wire/protocol.js";
 import { readRunJournalRecords, readSettledRun, telemetryRunDirectory } from "../telemetry/index.js";
-import { markDeliveryControlConsumed, readPendingDeliveryControls } from "./delivery-controls.js";
+import { readDeliveryControlAnswers } from "./delivery-controls.js";
 import { deliverSignedHomeReceipt, verifyLocalSealedDelivery } from "./delivery-receipt.js";
 import { type DeliveryGitRunner, returnStagedWork } from "./delivery-return.js";
 import {
@@ -994,15 +994,14 @@ async function recoverByPinnedAttach(
 			return { runId: rt.runId, deliveryId: delivery.deliveryId, status: "conflict", reason };
 		}
 
-		let pendingControlEntries: ReturnType<typeof readPendingDeliveryControls>["answered"] = [];
+		let pendingAnswers: Record<string, unknown>[];
 		try {
-			pendingControlEntries = readPendingDeliveryControls(controlCtx).answered;
-		} catch {
-			pendingControlEntries = [];
+			pendingAnswers = readDeliveryControlAnswers(controlCtx);
+		} catch (error) {
+			const reason = `cannot replay SSH controls: ${maskDeliveryDiagnostics(String(error), rt.secretsToMask)}`;
+			safeUpdateDelivery(rt, (current) => ({ ...current, phase: "incomplete", reasonCode: "control_replay_failed" }));
+			return { runId: rt.runId, deliveryId: delivery.deliveryId, status: "incomplete", reason };
 		}
-		const pendingAnswers = pendingControlEntries
-			.map((entry) => entry.decision)
-			.filter((decision): decision is Record<string, unknown> => decision !== null);
 
 		let observedFinalMeta: FinalSpoolMeta | null = null;
 		let stageConflict: string | null = null;
@@ -1032,14 +1031,6 @@ async function recoverByPinnedAttach(
 			},
 		};
 		const attachRes = await withSharedLogin(rt.pinnedHost, rt.sshBinary, () => dialPinnedSshAttach(dial));
-
-		for (const entry of pendingControlEntries) {
-			try {
-				markDeliveryControlConsumed({ ...controlCtx, kind: entry.kind, requestId: entry.requestId });
-			} catch {
-				// Best-effort control consumption update.
-			}
-		}
 
 		if (stageConflict !== null) {
 			safeUpdateDelivery(rt, (current) => ({ ...current, phase: "conflict", reasonCode: "conflict" }));

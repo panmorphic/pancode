@@ -28,6 +28,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { AI_AGENT_NAME } from "../../core/agent-environment.js";
 import { type RunCommandVectorOptions, runCommandVector } from "../../core/safe-exec.js";
 import { shellQuote } from "../../core/shell-quote.js";
+import { isRecord } from "../../core/type-guards.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import {
 	type AttachHandshakeRequest,
@@ -46,17 +47,12 @@ import {
 	verifyReceiptConfirmMac,
 	verifyStatusMac,
 } from "../../lib/worker-wire/delivery-codec.js";
-import {
-	type WorkerAttestation,
-	type WorkerGrantRequestFrame,
-	type WorkerHookRequest,
-	workerSpecDigest,
-} from "../../lib/worker-wire/protocol.js";
+import { type WorkerAttestation, workerSpecDigest } from "../../lib/worker-wire/protocol.js";
 import { validWorkerProcessId, type WorkerSpec } from "../../lib/worker-wire/spec-contract.js";
 import {
-	markDeliveryControlConsumed,
+	type DeliveryControlKind,
 	markDeliveryControlExecuting,
-	readPendingDeliveryControls,
+	readDeliveryControlAnswers,
 	recordDeliveryControlAnswer,
 	recordDeliveryControlRequest,
 } from "./delivery-controls.js";
@@ -791,6 +787,7 @@ interface DetachableRuntimeState {
 	verifiedSnapshot: VerifiedDeliverySnapshot | null;
 	stageConflictReason: string | null;
 	stageWriteFailure: string | null;
+	failControl(error: unknown): false;
 	bulkSeq: number;
 	controlSeq: number;
 	inboxSeq: number;
@@ -917,64 +914,54 @@ function wrapDetachControlCallbacks(input: {
 	spawnOpts: WorkerTransportSpawnOptions | undefined;
 	nowFn: () => number;
 	sendFrame: () => (value: unknown) => boolean;
-}): {
-	onGrantRequest?: (request: WorkerGrantRequestFrame) => void;
-	onHookRequest?: (request: WorkerHookRequest) => void;
-} {
+}): Pick<WorkerProcessOptions, "onGrantRequest" | "onHookRequest" | "onOperatorAsk"> {
 	const { state, spawnOpts, nowFn, sendFrame } = input;
-	const onGrantRequest =
-		spawnOpts?.onGrantRequest !== undefined
-			? (request: WorkerGrantRequestFrame): void => {
-					const recorded = recordDeliveryControlRequest({
-						...state.controlLogCtx,
-						kind: "grant_request",
-						requestId: request.requestId,
-						requestBody: request,
-						controlSeq: state.controlSeq,
-						deadlineAtMs: Math.max(0, Math.floor(nowFn() + request.timeoutMs)),
-					});
-					if (recorded.action === "reuse") {
-						sendFrame()(recorded.decision);
-						return;
-					}
-					if (recorded.action === "conflict" || recorded.action === "uncertain") return;
-					markDeliveryControlExecuting({
-						...state.controlLogCtx,
-						kind: "grant_request",
-						requestId: request.requestId,
-					});
-					spawnOpts.onGrantRequest?.(request);
-				}
-			: undefined;
-
-	const onHookRequest =
-		spawnOpts?.onHookRequest !== undefined
-			? (request: WorkerHookRequest): void => {
-					const recorded = recordDeliveryControlRequest({
-						...state.controlLogCtx,
-						kind: "hook_request",
-						requestId: request.requestId,
-						requestBody: request,
-						controlSeq: state.controlSeq,
-						deadlineAtMs: Math.max(0, Math.floor(nowFn() + 60_000)),
-					});
-					if (recorded.action === "reuse") {
-						sendFrame()(recorded.decision);
-						return;
-					}
-					if (recorded.action === "conflict" || recorded.action === "uncertain") return;
-					markDeliveryControlExecuting({
-						...state.controlLogCtx,
-						kind: "hook_request",
-						requestId: request.requestId,
-					});
-					spawnOpts.onHookRequest?.(request);
-				}
-			: undefined;
-
+	const begin = (kind: DeliveryControlKind, requestId: string, requestBody: unknown, timeoutMs: number, seq: number) => {
+		const control = { ...state.controlLogCtx, kind, requestId };
+		try {
+			const recorded = recordDeliveryControlRequest({
+				...control,
+				requestBody,
+				controlSeq: seq,
+				deadlineAtMs: Math.max(0, Math.floor(nowFn() + timeoutMs)),
+			});
+			if (recorded.action === "reuse") {
+				sendFrame()(recorded.decision);
+				return false;
+			}
+			if (recorded.action !== "execute") return false;
+			markDeliveryControlExecuting(control);
+			return true;
+		} catch (error) {
+			return state.failControl(error);
+		}
+	};
 	return {
-		...(onGrantRequest !== undefined ? { onGrantRequest } : {}),
-		...(onHookRequest !== undefined ? { onHookRequest } : {}),
+		...(spawnOpts?.onGrantRequest
+			? {
+					onGrantRequest(request) {
+						if (begin("grant_request", request.requestId, request, request.timeoutMs, state.controlSeq))
+							spawnOpts.onGrantRequest?.(request);
+					},
+				}
+			: {
+					onOperatorAsk(requestId, payload) {
+						return begin(
+							"grant_request",
+							requestId,
+							payload,
+							typeof payload.timeoutMs === "number" ? payload.timeoutMs : 60_000,
+							state.bulkSeq,
+						);
+					},
+				}),
+		...(spawnOpts?.onHookRequest
+			? {
+					onHookRequest(request) {
+						if (begin("hook_request", request.requestId, request, 60_000, state.bulkSeq)) spawnOpts.onHookRequest?.(request);
+					},
+				}
+			: {}),
 	};
 }
 
@@ -1057,44 +1044,25 @@ function createDetachableSendFn(
 	return (value: unknown): boolean => {
 		const { remote } = state;
 		if (remote.phase === "stopping" || remote.phase === "settled") return false;
-		let controlKind: "grant_request" | "hook_request" | null = null;
-		let controlRequestId: string | null = null;
-		if (typeof value === "object" && value !== null) {
-			const rec = value as Record<string, unknown>;
-			if (rec.type === "permission_decision" && typeof rec.requestId === "string") {
-				controlKind = "grant_request";
-				controlRequestId = rec.requestId;
-			} else if (rec.type === "hook_result" && typeof rec.requestId === "string") {
-				controlKind = "hook_request";
-				controlRequestId = rec.requestId;
-			}
-			if (controlKind !== null && controlRequestId !== null) {
-				try {
-					recordDeliveryControlAnswer({
-						...state.controlLogCtx,
-						kind: controlKind,
-						requestId: controlRequestId,
-						decision: rec,
-					});
-				} catch {
-					// If no prior control entry existed, allow send to continue.
-				}
+		if (isRecord(value) && (value.type === "permission_decision" || value.type === "hook_result")) {
+			if (typeof value.requestId !== "string" || !value.requestId) return false;
+			try {
+				const answer = recordDeliveryControlAnswer({
+					...state.controlLogCtx,
+					kind: value.type === "permission_decision" ? "grant_request" : "hook_request",
+					requestId: value.requestId,
+					decision: value,
+				});
+				// Only the durable log replays answers, never the link's volatile resend queue.
+				return (
+					remote.phase === "reconnecting" || (remote.phase === "live" && remote.channel.send?.(answer.decision) === true)
+				);
+			} catch (error) {
+				return state.failControl(error);
 			}
 		}
 		if (remote.phase === "reconnecting") return state.move({ type: "hold", frame: value });
-		const sent = sendRemembered(state, remote.phase === "live" ? remote.channel : getPrimaryWorker(), value);
-		if (sent && controlKind !== null && controlRequestId !== null) {
-			try {
-				markDeliveryControlConsumed({
-					...state.controlLogCtx,
-					kind: controlKind,
-					requestId: controlRequestId,
-				});
-			} catch {
-				// Best-effort consumed transition.
-			}
-		}
-		return sent;
+		return sendRemembered(state, remote.phase === "live" ? remote.channel : getPrimaryWorker(), value);
 	};
 }
 
@@ -1226,18 +1194,10 @@ async function runDetachableReconnectLoop(input: {
 					const held = state.remote.phase === "reconnecting" ? state.remote.held : [];
 					if (!state.move({ type: "attached" })) return;
 					try {
-						const pendingControls = readPendingDeliveryControls(state.controlLogCtx);
-						for (const entry of pendingControls.answered) {
-							if (entry.decision !== null && attachWorker.send?.(entry.decision) === true) {
-								markDeliveryControlConsumed({
-									...state.controlLogCtx,
-									kind: entry.kind,
-									requestId: entry.requestId,
-								});
-							}
-						}
-					} catch {
-						// Best-effort control replay; the held frames still go out.
+						for (const answer of readDeliveryControlAnswers(state.controlLogCtx)) attachWorker.send?.(answer);
+					} catch (error) {
+						state.failControl(error);
+						return;
 					}
 					const lost = state.recentFrames.map((sent) => sent.frame);
 					state.recentFrames = [];
@@ -1414,6 +1374,20 @@ function spawnDetachableSshWorker(
 		verifiedSnapshot: null,
 		stageConflictReason: null,
 		stageWriteFailure: null,
+		failControl(error) {
+			const link =
+				state.remote.phase === "live"
+					? state.remote.channel
+					: state.remote.phase === "reconnecting"
+						? state.remote.dialing
+						: null;
+			state.stageWriteFailure ??= `cannot persist or replay SSH control: ${maskDeliveryDiagnostics(String(error), ctx.secretsToMask)}`;
+			if (state.stopRemote("request")) {
+				state.sleepAbort.abort();
+				link?.abort();
+			}
+			return false;
+		},
 		bulkSeq: 0,
 		controlSeq: 0,
 		inboxSeq: 0,

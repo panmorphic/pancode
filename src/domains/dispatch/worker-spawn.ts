@@ -59,6 +59,7 @@ import {
 	planIsolatedWorkerLaunch,
 	serveIsolatedWorker,
 } from "../../core/sandbox/worker-isolation.js";
+import { isRecord } from "../../core/type-guards.js";
 import { killWin32ProcessTree, win32TreeAlive } from "../../core/win32-taskkill.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import type { LedgerProposal, LedgerRefusalCode } from "../../lib/worker-wire/agentives.js";
@@ -352,6 +353,8 @@ export interface WorkerProcessOptions {
 	 * belongs to an admitted identity.
 	 */
 	onGrantRequest?: (request: WorkerGrantRequestFrame) => void;
+	/** Operator-only asks arrive in bulk instead of a broker grant frame. */
+	onOperatorAsk?: (requestId: string, payload: Record<string, unknown>) => boolean;
 	/**
 	 * One extension hook request from the worker's tool loop. It is taken off
 	 * the event stream here, so its arguments reach only the session's hook
@@ -647,6 +650,26 @@ function handleStderrDetachExitedLine(
 	}
 }
 
+function handleBulkRequest(scope: WorkerChannelScope, frame: unknown): boolean {
+	if (!isRecord(frame)) return false;
+	const { opts, announceAccepted } = scope;
+	if (frame.type === WORKER_HOOK_REQUEST_EVENT) {
+		const request = announceAccepted ? parseWorkerHookRequest(frame.payload) : null;
+		if (request === null) scope.appendStderr("[worker] dropped a hook request from an unadmitted or malformed frame\n");
+		else opts?.onHookRequest?.(request);
+		opts?.onFrame?.("bulk");
+		return true;
+	}
+	if (frame.type !== "pancode_permission_escalated" || !opts?.onOperatorAsk) return false;
+	const request = frame.payload;
+	return (
+		!announceAccepted ||
+		!isRecord(request) ||
+		typeof request.requestId !== "string" ||
+		!opts.onOperatorAsk(request.requestId, request)
+	);
+}
+
 /**
  * Write the spec to a running worker child and wire both protocol lanes. The
  * approved identity is derived from this spec here, so a child that was
@@ -813,14 +836,7 @@ function attachWorkerChannel(
 		}
 		if (scope.announceFailed) return;
 		if (attach !== undefined) stampHeartbeat();
-		const bulk = frame.value as { type?: unknown; payload?: unknown } | null;
-		if (typeof bulk === "object" && bulk !== null && bulk.type === WORKER_HOOK_REQUEST_EVENT) {
-			const request = scope.announceAccepted ? parseWorkerHookRequest(bulk.payload) : null;
-			if (request === null) appendStderr("[worker] dropped a hook request from an unadmitted or malformed frame\n");
-			else opts?.onHookRequest?.(request);
-			opts?.onFrame?.("bulk");
-			return;
-		}
+		if (handleBulkRequest(scope, frame.value)) return;
 		if (scope.bulkDiscarding) {
 			// An overflow already failed the run; a detached consumer loses what it never read.
 			if (!scope.bulkOverflowed && isReceiptBearingFrame(frame.value)) {

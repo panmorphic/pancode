@@ -241,10 +241,15 @@ export function createWorkerStdinDemux(): WorkerStdinDemux {
 	const seenPermissionDecisions = new Map<string, string>();
 	const seenHookResults = new Map<string, string>();
 	const seenLedgerDigests = new Set<string>();
-	const rememberMap = <K>(map: Map<K, string>, key: K, fingerprint: string): "new" | "duplicate" | "conflict" => {
+	const rememberMap = <K>(
+		map: Map<K, string>,
+		key: K,
+		fingerprint: string,
+		limit?: number,
+	): "new" | "duplicate" | "conflict" => {
 		const existing = map.get(key);
 		if (existing !== undefined) return existing === fingerprint ? "duplicate" : "conflict";
-		if (map.size >= DEDUP_MAX_ENTRIES) {
+		if (limit !== undefined && map.size >= limit) {
 			const oldest = map.keys().next().value;
 			if (oldest !== undefined) map.delete(oldest);
 		}
@@ -299,7 +304,7 @@ export function createWorkerStdinDemux(): WorkerStdinDemux {
 			Number(value.sequence) > 0
 		) {
 			const sequence = value.sequence as number;
-			const status = rememberMap(seenSteers, sequence, value.text);
+			const status = rememberMap(seenSteers, sequence, value.text, DEDUP_MAX_ENTRIES);
 			if (status === "conflict") {
 				droppedLines += 1;
 				return;
@@ -328,7 +333,9 @@ export function createWorkerStdinDemux(): WorkerStdinDemux {
 				...(binding !== null ? { binding } : {}),
 				...(timedOut ? { cause: "timeout" as const } : {}),
 			};
-			const status = rememberMap(seenPermissionDecisions, value.requestId, canonicalJson(delivered));
+			// Answers can be replayed for the lifetime of this worker. Retain fixed-size
+			// fingerprints, not entire effects, and never evict an earlier request ID.
+			const status = rememberMap(seenPermissionDecisions, sha256Hex(value.requestId), sha256Hex(canonicalJson(delivered)));
 			if (status === "conflict") {
 				droppedLines += 1;
 				return;
@@ -367,7 +374,7 @@ export function createWorkerStdinDemux(): WorkerStdinDemux {
 				droppedLines += 1;
 				return;
 			}
-			const status = rememberMap(seenHookResults, result.requestId, canonicalJson(result.effects));
+			const status = rememberMap(seenHookResults, sha256Hex(result.requestId), sha256Hex(canonicalJson(result.effects)));
 			if (status === "conflict") {
 				droppedLines += 1;
 				return;

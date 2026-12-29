@@ -872,6 +872,100 @@ describe("worker channel facts", () => {
 		strictEqual(readFileSync(starts, "utf8"), "launch\nattach\n");
 	});
 
+	it("replays the saved hook answer after a lost write and a killed attach, and stops on answer ENOSPC", {
+		timeout: 30_000,
+		skip: process.platform === "win32",
+	}, async (t) => {
+		const env = await isolatePancodeEnv();
+		t.after(() => env.restore());
+		const answer = { type: "hook_result", requestId: "q", effects: [] };
+		const received = join(env.dir, "received");
+		const shim = join(env.dir, "control.mts");
+		const sshBinary = join(env.dir, "ssh");
+		writeFileSync(
+			sshBinary,
+			`#!/bin/sh\nexec ${shellQuote(process.execPath)} --import ${shellQuote(TSX_LOADER_PATH)} ${shellQuote(shim)} "$@"\n`,
+			{ mode: 0o700 },
+		);
+		writeFileSync(
+			shim,
+			`
+			import {appendFileSync,readFileSync} from "node:fs";
+			import {createInterface} from "node:readline";
+			import {openWorkerDetachSpool} from ${JSON.stringify(DETACH_SPOOL_MOD)};
+			import {workerSpecDigest,WORKER_DETACH_EXITED_MARKER,CONTROL_FRAME_PREFIX} from "${new URL("../../src/lib/worker-wire/protocol.ts", import.meta.url).href}";
+			const cmd=process.argv.at(-1);
+			if(cmd.includes("kill -0"))process.exit(0);
+			const stateDir=${JSON.stringify(join(env.dir, "remote"))};
+			const received=${JSON.stringify(received)};
+			const lines=createInterface({input:process.stdin})[Symbol.asyncIterator]();
+			const spec=JSON.parse((await lines.next()).value);
+			const control=(frame)=>process.stderr.write(CONTROL_FRAME_PREFIX+JSON.stringify(frame)+"\\n");
+			if(cmd.endsWith("--attach")){
+				control({kind:"heartbeat"});
+				const line=(await lines.next()).value;
+				appendFileSync(received,line+"\\n");
+				if(readFileSync(received,"utf8").trim().split("\\n").length===2)process.kill(process.pid,"SIGKILL");
+				process.stderr.write(WORKER_DETACH_EXITED_MARKER+readFileSync(stateDir+"/runs/remote-"+spec.runId+"/meta.json","utf8"));
+			}else{
+				const specDigest=workerSpecDigest(spec);
+				control({kind:"announce",attestation:{...${JSON.stringify(baseSshAttestation(bulkFixtureSpec, 515151))},specDigest}});
+				await lines.next();
+				const spool=openWorkerDetachSpool({...spec.detach,attempt:0,pid:process.pid,specDigest,stateDir,scheduleSweeper:false});
+				process.stdout.write(spool.appendBulk(JSON.stringify({type:"pancode_hook_request",payload:{requestId:"q",hookId:"fixture",point:"before_tool",tool:"read"}})));
+				const line=(await lines.next()).value;
+				if(line)appendFileSync(received,line+"\\n");
+				await spool.finish(0);
+				process.exit(255);
+			}
+			process.stdin.destroy();
+		`,
+		);
+		for (const full of [false, true]) {
+			const runId = full ? "control-full" : "control-replay";
+			let calls = 0;
+			let sent: boolean | undefined;
+			const worker = createSshWorkerTransport(
+				{ id: "ws", host: "ws.invalid" },
+				{
+					sshBinary,
+					reconnectBudgetMs: 5000,
+					reconnectInitialDelayMs: 50,
+					deliveryOptions: {
+						fault(point) {
+							if (full && point === "control.answer.fsync")
+								throw Object.assign(new Error("control disk full"), { code: "ENOSPC" });
+						},
+					},
+				},
+			).spawn(
+				{ ...bulkFixtureSpec, telemetryContext: { sessionId: null, runId, agent: { role: "worker", id: runId } } },
+				{
+					onHookRequest() {
+						calls++;
+						sent = worker.send?.(answer);
+					},
+				},
+			);
+			t.after(() => worker.delivery?.releaseClaim());
+			const result = await worker.promise;
+			strictEqual(calls, 1, result.stderrTail);
+			strictEqual(sent, !full);
+			if (full) match(result.pendingDelivery ?? "", /control disk full/);
+			else {
+				strictEqual(result.exitCode, 0, result.stderrTail);
+				ok(worker.delivery?.getVerifiedMeta());
+			}
+			deepStrictEqual(
+				readFileSync(received, "utf8")
+					.trim()
+					.split("\n")
+					.map((s) => JSON.parse(s)),
+				[answer, answer, answer],
+			);
+		}
+	});
+
 	// A reattached SSH process can exit before Node delivers the last bytes from its pipes.
 	function exitedChannel() {
 		const stdout = new PassThrough();
@@ -1493,6 +1587,7 @@ describe("worker channel facts", () => {
 				deepStrictEqual(decisions, [], "visible but unsynced decisions must not reach the demux");
 				failInboxSync = false;
 				ok(await waitFor(() => decisions.length === 1, 5_000), "worker demux must receive permission_decision post-EOF");
+				demux.feed(`${JSON.stringify({ type: "permission_decision", requestId: "req-post-drop", decision: "approve" })}\n`);
 				deepStrictEqual(decisions, [{ requestId: "req-post-drop", decision: "approve" }]);
 				const encryptedInbox = readFileSync(join(spool.dir, "inbox.ndjson"), "utf8");
 				ok(encryptedInbox.length > 0, "inbox.ndjson must contain the encrypted permission_decision");
