@@ -23,9 +23,12 @@ export function createTextFlow(clock: FrameClock, enabled: () => boolean, change
 	let rate = 0.6;
 	let speed = rate;
 	let credit = 0;
+	// Each network read keeps its own deadline. A second read must not buy extra time for the first.
+	const deadlines: { at: number; through: number }[] = [];
 
 	const finish = (): boolean => {
 		if (!active) return false;
+		deadlines.length = 0;
 		visible.delete(active.source);
 		const pending = active.source.text.length !== active.view.text.length;
 		if (pending) changed(active.entry);
@@ -46,9 +49,14 @@ export function createTextFlow(clock: FrameClock, enabled: () => boolean, change
 		lastFrame = now;
 		// Follow the sustained rate, not the size of this write. Relax toward a faster drain when more
 		// than one inter-arrival interval is pending. Carry fractional characters across refreshes.
-		const target = Math.max(rate, waiting / Math.min(interval, 40));
+		const target = Math.max(rate * 0.8, waiting / interval);
 		speed += (target - speed) * (1 - Math.exp(-elapsed / 35));
-		credit += elapsed * Math.max(speed, waiting / Math.max(1, 52 - (now - arrival) + elapsed));
+		let advance = elapsed * speed;
+		for (const { at, through } of deadlines) {
+			const fraction = at <= now ? 1 : elapsed / (at - now + elapsed);
+			advance = Math.max(advance, (through - start - credit) * fraction);
+		}
+		credit += advance;
 		let end = Math.min(source.text.length, start + Math.floor(credit));
 		if (end > start && end < source.text.length && /[\uDC00-\uDFFF]/u.test(source.text.charAt(end))) end++;
 		if (end > start) {
@@ -56,6 +64,7 @@ export function createTextFlow(clock: FrameClock, enabled: () => boolean, change
 			if (view.kind === "text") appendSegmentText(view, delta);
 			else view.text += delta;
 			credit -= delta.length;
+			while (deadlines[0] && deadlines[0].through <= end) deadlines.shift();
 			changed(entry);
 		}
 		if (end < source.text.length) clock.requestBeforeFrame(paint);
@@ -100,6 +109,9 @@ export function createTextFlow(clock: FrameClock, enabled: () => boolean, change
 			}
 		}
 		burst += count;
+		const last = deadlines.at(-1);
+		if (last && burst > count) last.through = source.text.length;
+		else deadlines.push({ at: arrival + Math.min(100, interval * 1.5), through: source.text.length });
 		clock.requestBeforeFrame(paint);
 	};
 
