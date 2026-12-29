@@ -15,7 +15,7 @@ import { EXIT_CODES } from "../core/exit-codes.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { type FleetRootSeal, inspectFleetRootSeal } from "../domains/dispatch/fleet-root-seal.js";
 import { openRunRegistry } from "../domains/dispatch/state.js";
-import { inspectRunTrustStatus, TRUST_STATUS_AXES, type TrustStatusAxis } from "../domains/evidence/index.js";
+import { inspectRunTrustStatus, type TrustStatusAxis, trustAxisStates } from "../domains/evidence/index.js";
 import { readRunRecord } from "../domains/telemetry/index.js";
 import { readCommand } from "./lib/flags.js";
 import { leafSpec } from "./lib/help.js";
@@ -121,10 +121,7 @@ function fleetVerifySnapshot(
 	const verifiedAt = new Date(now()).toISOString();
 	const record = readRunRecord(pancodeStateDir(), envelope.id);
 	const inspection = inspectRunTrustStatus(record, envelope.endedAt === null);
-	const axes = Object.fromEntries(TRUST_STATUS_AXES.map((axis) => [axis, inspection.status[axis].state])) as Record<
-		TrustStatusAxis,
-		string
-	>;
+	const axes = trustAxisStates(inspection.status);
 	// A run that ended unsettled, such as a killed main run, has its cause only in the ledger row that closed it.
 	const cause = record?.settled == null && envelope.outcomeDetail ? ` (${envelope.outcomeDetail})` : "";
 	const snapshot = (state: FleetVerifyState, reason: FleetVerifyReason | null) => ({

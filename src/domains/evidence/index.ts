@@ -11,6 +11,7 @@ export {
 	formatTrustSummaryLine,
 	plainTrustVerdict,
 	summarizeTrustStatus,
+	trustAxisStates,
 	trustVerdict,
 } from "./trust-projection.js";
 export type { CanonicalTrustStatus, TrustStatusAxis } from "./trust-status.js";

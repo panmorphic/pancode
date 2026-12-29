@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { randomUUID } from "node:crypto";
-import type { CallFact, CallFactChanges } from "./call-fact.js";
+import { type CallFact, type CallFactChanges, standingCallChecks } from "./call-fact.js";
 import type { CompletionDeclaration, CompletionState } from "./completion.js";
 import { isProsePath } from "./test-paths.js";
 
@@ -136,33 +136,14 @@ export function formatDoubtReturnMessage(facts: ReadonlyArray<string>, host?: "f
 export function summarizeTurnCalls(calls: readonly CallFact[]): { effects: CallFactChanges; facts: CompletionFact[] } {
 	const paths = new Set<string>();
 	let unknown = false;
-	let revision = 0;
-	const checks = new Map<string, boolean>();
-	let stale = false;
-	const observe = (call: CallFact): void => {
-		if (call.steps) for (const step of call.steps) observe(step);
-		const after = call.revisionAfter ?? call.revision;
-		if (after > revision) {
-			stale ||= checks.size > 0;
-			checks.clear();
-			revision = after;
-		}
-		if (!call.check || call.check.observedOnly || call.delivery !== "ran") return;
-		// A delayed shell can report after a newer check. It cannot clear that check's result.
-		if (call.revision < revision && !(call.changes.kind !== "none" && after === revision && call.check.settled)) {
-			stale ||= call.outcome === "passed" || call.outcome === "failed";
-			return;
-		}
-		if (call.check.settled) checks.set(call.check.identity, call.outcome === "passed");
-	};
+	const { checks, stale } = standingCallChecks(calls);
 	for (const call of calls) {
 		unknown ||= call.changes.kind === "unknown";
 		if (call.changes.kind !== "none") for (const path of call.changes.paths ?? []) paths.add(path);
-		observe(call);
 	}
 	const changed = [...paths];
 	const facts: CompletionFact[] = [];
-	if ([...checks.values()].includes(false)) facts.push("failed_check");
+	if ([...checks.values()].some((check) => !check.passed)) facts.push("failed_check");
 	else if (checks.size === 0 && (stale || changed.some((path) => !isProsePath(path))))
 		facts.push("unvalidated_mutation");
 	const effects: CallFactChanges = unknown

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { callFactPassed } from "../core/call-fact.js";
 import { isReadOnlyCall } from "../core/read-only-calls.js";
 import { ownerTelemetryContext, type TelemetryContext } from "../core/telemetry/context.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
@@ -20,7 +21,6 @@ import {
 } from "../domains/middleware/index.js";
 import { FINISH_CONTRACT_REGISTRATION_ID } from "../domains/safety/finish-contract-registration.js";
 import { hashToolCall } from "../domains/safety/loop-detector.js";
-import { checkPassedForCall } from "../domains/safety/run-effects.js";
 import type { TurnOutcomeRecord } from "../lib/turn-control/index.js";
 import { dispatchKeysFromArgs } from "../lib/turn-control/index.js";
 import { completionOfToolResult } from "../tools/finish.js";
@@ -151,10 +151,16 @@ interface CallFact {
 	unfinished: boolean;
 }
 
-function hasTasksLimitOp(
+/** Only the host knows whether a check settled, including a delayed shell collected on a later revision. */
+function finishEvidence(
+	toolName: string,
 	args: Readonly<Record<string, unknown>> | undefined,
 	details: MiddlewareHookInput["toolResultDetails"],
+	fact: MiddlewareHookInput["fact"],
 ): boolean {
+	if (!callFactPassed(fact)) return false;
+	if (fact?.check?.settled && !fact.check.observedOnly) return true;
+	if (toolName !== ToolNames.Tasks) return false;
 	if (Array.isArray(details?.limitations) && details.limitations.length > 0) return true;
 	return Array.isArray(args?.ops) && args.ops.some((item) => isRecord(item) && item.op === "limit");
 }
@@ -163,7 +169,7 @@ function callFact(
 	toolName: string,
 	args: Readonly<Record<string, unknown>> | undefined,
 	details: MiddlewareHookInput["toolResultDetails"],
-	root: string,
+	fact: MiddlewareHookInput["fact"],
 ): CallFact | null {
 	if (toolName === ToolNames.Finish) {
 		const state = completionOfToolResult(toolName, { details })?.state;
@@ -172,25 +178,20 @@ function callFact(
 	}
 	// MD12's progress rule, unchanged for every surface: a `verify` receipt or any non-read call, a limitation included.
 	const progress = toolName === ToolNames.Verify || !isReadOnlyCall(toolName, args);
-	// The finish gate's own fact: a `tasks` `limit` op, or a check the safety domain's reader says passed and speaks for itself
-	// (a declared one or one behind a declared wrapper included; a bash check needs its zero-exit receipt).
-	const check =
-		(toolName === ToolNames.Tasks && hasTasksLimitOp(args, details)) ||
-		checkPassedForCall(toolName, args === undefined ? undefined : { ...args }, details, root);
+	const check = finishEvidence(toolName, args, details, fact);
 	if (!progress && !check) return null;
 	return { kind: "receipt", progress, check, unfinished: false };
 }
 
 /** A step of a gateway chain that settled ok and passed a check: the finish gate's fact, as the same check alone is. */
-function chainPassedCheck(toolName: string, details: MiddlewareHookInput["toolResultDetails"], root: string): boolean {
-	return gatewayChainReceipts(toolName, { details }).some((child) => {
+function chainPassedCheck(input: MiddlewareHookInput): boolean {
+	return gatewayChainReceipts(input.toolName ?? "", { details: input.toolResultDetails }, input.fact).some((child) => {
 		const childDetails = child.result.details as Record<string, unknown> | undefined;
 		return (
 			child.admission.outcome === "ok" &&
 			child.admission.decision === "allowed" &&
 			childDetails?.kind === "ok" &&
-			((child.capability === ToolNames.Tasks && hasTasksLimitOp(child.args, childDetails)) ||
-				checkPassedForCall(child.capability, child.args, childDetails, root))
+			finishEvidence(child.capability, child.args, childDetails, child.fact)
 		);
 	});
 }
@@ -241,18 +242,7 @@ function isDispatchListing(args: Readonly<Record<string, unknown>> | undefined):
 	return args?.list === true;
 }
 
-/**
- * `workspaceRoot` is the session's workspace, where a check must have run to count for the finish gate; absent, the
- * process directory.
- */
-export function createTurnOutcomeCollector(options: { workspaceRoot?: () => string } = {}): TurnOutcomeCollector {
-	const workspaceRoot = (): string => {
-		try {
-			return options.workspaceRoot?.() ?? process.cwd();
-		} catch {
-			return process.cwd();
-		}
-	};
+export function createTurnOutcomeCollector(): TurnOutcomeCollector {
 	let previousClarificationStreak = 0;
 	let active = emptyTurn(0);
 	let userTurnId: string | null = null;
@@ -615,9 +605,8 @@ export function createTurnOutcomeCollector(options: { workspaceRoot?: () => stri
 					active = { ...active, readOnlyCallsBeforeFirstDispatch: active.readOnlyCallsBeforeFirstDispatch + 1 };
 				}
 			} else if (input.hook === "after_tool" && input.metadata?.resultKind === "ok" && input.toolName !== undefined) {
-				const root = workspaceRoot();
-				let call = callFact(toolName, args, input.toolResultDetails, root);
-				if (call?.check !== true && chainPassedCheck(input.toolName, input.toolResultDetails, root))
+				let call = callFact(toolName, args, input.toolResultDetails, input.fact);
+				if (call?.check !== true && chainPassedCheck(input))
 					call = { kind: "receipt", progress: call?.progress ?? false, check: true, unfinished: false };
 				if (call !== null)
 					credit(

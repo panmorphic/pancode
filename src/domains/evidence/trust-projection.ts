@@ -333,17 +333,19 @@ function trustSummaryReferences(status: CanonicalTrustStatus): string[] {
 	return [...keys].sort().slice(0, TRUST_SUMMARY_MAX_REFS);
 }
 
+export function trustAxisStates(status: CanonicalTrustStatus): TrustSummaryProjection["axes"] {
+	return Object.fromEntries(
+		TRUST_STATUS_AXES.map((axis) => [axis, status[axis].state]),
+	) as TrustSummaryProjection["axes"];
+}
+
 /** The bounded machine projection. Flat by design so a depth-capped wire keeps it whole. */
 export function summarizeTrustStatus(status: CanonicalTrustStatus): TrustSummaryProjection {
-	const axes = Object.fromEntries(TRUST_STATUS_AXES.map((axis) => [axis, status[axis].state])) as Record<
-		TrustStatusAxis,
-		string
-	>;
 	return {
 		version: TRUST_SUMMARY_VERSION,
 		verdict: trustVerdict(status),
 		text: formatTrustSummary(status),
-		axes,
+		axes: trustAxisStates(status),
 		claimant: claimantOf(status),
 		unknown: TRUST_STATUS_AXES.filter((axis) => isUnanswered(status, axis)),
 		refs: trustSummaryReferences(status),

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import { gitExecFileSync } from "../../core/internal-git-run.js";
@@ -9,17 +9,18 @@ import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { DERIVED_CACHE } from "../../core/workspace-files.js";
 import { PLAYBOOK_COMMAND_BASE_ENV, type PlaybookCommand } from "../agents/playbook-commands.js";
 import { readVerifiedRun } from "../telemetry/run-record.js";
+import type { ResolvedCheck } from "./host-verification-scope.js";
 import type { RunHostVerificationCheck } from "./types.js";
 import { snapshotTree } from "./worktree/task-land.js";
 import { captureWorkspaceSnapshot, checkOutputPaths } from "./write-boundary.js";
 
-// Earlier passes could name the checkout from before the slot wait (#18).
-const MEMO_VERSION = 4;
+// Store only a pointer. The sealed run, not the mutable index, owns the check result.
+const MEMO_VERSION = 5;
 
 interface MemoEntry {
 	key: string;
 	runId: string;
-	check: RunHostVerificationCheck;
+	index: number;
 }
 
 interface MemoFile {
@@ -105,12 +106,19 @@ function memoPath(stateDir: string): string {
 	return join(stateDir, "dispatch-verification-memo.json");
 }
 
-export function readMemo(stateDir: string): MemoFile {
-	const target = memoPath(stateDir);
-	if (!existsSync(target)) return { version: MEMO_VERSION, entries: [] };
+function readMemo(stateDir: string): MemoFile {
 	try {
-		const parsed = JSON.parse(readFileSync(target, "utf8")) as MemoFile;
-		if (parsed.version === MEMO_VERSION && Array.isArray(parsed.entries)) return parsed;
+		const parsed = JSON.parse(readFileSync(memoPath(stateDir), "utf8")) as MemoFile;
+		if (parsed.version === MEMO_VERSION && Array.isArray(parsed.entries)) {
+			parsed.entries = parsed.entries.filter(
+				(entry) =>
+					typeof entry?.key === "string" &&
+					typeof entry.runId === "string" &&
+					Number.isSafeInteger(entry.index) &&
+					entry.index >= 0,
+			);
+			return parsed;
+		}
 	} catch {
 		// A damaged cache is a miss. Receipts remain the authoritative evidence.
 	}
@@ -164,35 +172,59 @@ export function checkOnlyWroteOutputs(
 	return changed?.every(output) === true;
 }
 
-/**
- * Whether a memo entry's evidence run sealed an execution of this very check on this tree (D3-2). The memo file is
- * plain state any writer of the state directory can edit, so a hit counts only when `runId` names a run whose seal
- * verifies and whose sealed checks hold this check (same id, argv, cwd and tree fingerprint) passing with exit 0, run
- * there rather than reused. A forged or dangling entry, or one whose run has not sealed yet, is a miss and the check
- * runs.
- */
-export function memoEvidenceSealed(stateDir: string, entry: MemoEntry, check: string, fingerprint: string): boolean {
+export function verificationStepId(index: number, check: string): string {
+	return `verification-${index + 1}-${check.replace(/[^a-z0-9._-]/giu, "_")}`;
+}
+
+/** Authenticate the requested command against the sealed execution, never against the memo's own fields (D3-2). */
+export function readMemoCheck(
+	stateDir: string,
+	key: string,
+	request: ResolvedCheck,
+	tree: NonNullable<RunHostVerificationCheck["tree"]>,
+): RunHostVerificationCheck | undefined {
+	const entry = readMemo(stateDir).entries.find((candidate) => candidate.key === key);
+	if (!entry) return undefined;
 	let run: ReturnType<typeof readVerifiedRun>;
 	try {
 		run = readVerifiedRun(stateDir, entry.runId);
 	} catch {
 		// An entry whose run id is not a safe id names no run.
-		return false;
+		return undefined;
 	}
 	const sealed = run?.result?.state === "resolved" ? run.result.value.hostVerification?.checks : undefined;
-	return (sealed ?? []).some(
+	const hit = sealed?.find(
 		(candidate) =>
-			candidate.check === check &&
-			entry.check.check === check &&
+			candidate.check === request.check &&
 			candidate.exitCode === 0 &&
 			!candidate.memo &&
 			candidate.evidenceRunId === null &&
 			candidate.notRun === undefined &&
-			candidate.cwd === entry.check.cwd &&
-			candidate.argv.length === entry.check.argv.length &&
-			candidate.argv.every((part, index) => part === entry.check.argv[index]) &&
-			candidate.tree?.fingerprint === fingerprint,
+			candidate.report === undefined &&
+			candidate.cwd === resolve(request.cwd) &&
+			candidate.argv.length === request.argv.length &&
+			candidate.argv.every((part, index) => part === request.argv[index]) &&
+			candidate.tree?.fingerprint === tree.fingerprint,
 	);
+	if (!hit) return undefined;
+	return {
+		check: hit.check,
+		argv: [...hit.argv],
+		cwd: hit.cwd,
+		exitCode: hit.exitCode,
+		durationMs: hit.durationMs,
+		outputTail: hit.outputTail,
+		artifactPath: join(
+			stateDir,
+			"artifacts",
+			entry.runId,
+			"verification",
+			`${verificationStepId(entry.index, hit.check)}.log`,
+		),
+		memo: true,
+		evidenceRunId: entry.runId,
+		tree,
+	};
 }
 
 export function memoKey(
