@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { resolve } from "node:path";
 import type { FleetHostSettings } from "../../core/defaults.js";
-import { shellQuote } from "../../core/shell-quote.js";
 import {
 	describeFleetHostCheckout,
 	describeFleetHostSync,
@@ -13,7 +12,7 @@ import {
 } from "./fleet-host-checkout.js";
 import { describeFleetHostInstall, executeFleetHostInstall, prepareFleetHostInstall } from "./fleet-host-install.js";
 import { fleetHost, removeFleetHost, sameMachineConflict, sameMachineHolder, testFleetHost } from "./fleet-hosts.js";
-import type { FleetPreflightRecord } from "./fleet-preflight.js";
+import { type FleetPreflightRecord, runFleetHostPreflight, setupManagesEntry } from "./fleet-preflight.js";
 
 type FleetHostSetupOutcome = "ready" | "previewed" | "needs-attention" | "unreachable";
 
@@ -40,22 +39,6 @@ interface FleetHostSetupResult {
 	steps?: string[];
 }
 
-const MANAGED_CLI_PATH_RE = /^\/.*\/workers\/[0-9a-f]{64}\/node_modules\/\.bin\/pancode$/u;
-const CONTROL_CHARS = /\p{Cc}/u;
-
-/** Entries setup may replace: the remote PATH default and installs that setup itself made. */
-function setupManagesEntry(host: FleetHostSettings): boolean {
-	const entry = host.pancodeEntry?.trim();
-	if (entry === undefined || entry === "" || entry === "pancode worker") return true;
-	if (!entry.endsWith(" worker")) return false;
-	const cliPart = entry.slice(0, -" worker".length);
-	if (cliPart.length < 2 || !cliPart.startsWith("'") || !cliPart.endsWith("'")) return false;
-	const unquoted = cliPart.slice(1, -1).replaceAll("'\\''", "'");
-	if (shellQuote(unquoted) !== cliPart) return false;
-	if (CONTROL_CHARS.test(unquoted)) return false;
-	return MANAGED_CLI_PATH_RE.test(unquoted);
-}
-
 function destination(host: FleetHostSettings): string {
 	return `${host.user !== undefined ? `${host.user}@` : ""}${host.host}${host.port !== undefined ? ` -p ${host.port}` : ""}`;
 }
@@ -72,11 +55,11 @@ function copyIdDestination(host: FleetHostSettings): string {
  */
 export async function setupFleetHost(id: string, options: FleetHostSetupOptions): Promise<FleetHostSetupResult> {
 	const projectRoot = resolve(options.projectRoot ?? process.cwd());
-	const host = fleetHost(id);
+	const host = fleetHost(id, projectRoot);
 	const write = options.write;
 	write(`${id}: checking ${destination(host)} over SSH`);
 	const ssh = options.sshBinary !== undefined ? { sshBinary: options.sshBinary } : {};
-	const probe = await testFleetHost(id, projectRoot, { record: false, verifyProject: false, ...ssh });
+	const probe = await runFleetHostPreflight(host, projectRoot, ssh);
 	if (!probe.checks.reachable) {
 		write(`  ${probe.detail ?? "unreachable"}`);
 		const detail = probe.detail ?? "";
@@ -120,11 +103,8 @@ export async function setupFleetHost(id: string, options: FleetHostSetupOptions)
 		return { outcome: "needs-attention", record: probe, recorded: false };
 	}
 	const needsInstall = !probe.checks.pancodePresent || !probe.checks.versionMatch;
-	if (needsInstall && !setupManagesEntry(fleetHost(id))) {
+	if (needsInstall && !setupManagesEntry(fleetHost(id, projectRoot))) {
 		write(`  ${probe.detail ?? "the worker entry does not run this build"}`);
-		write(
-			`  This host uses a custom fleet.hosts[].pancodeEntry, which setup does not replace. Point it at this build, or remove the entry so setup can manage the install, then run 'pancode fleet hosts setup ${id}'.`,
-		);
 		return { outcome: "needs-attention", record: probe, recorded: false };
 	}
 	const indent = (text: string) =>
