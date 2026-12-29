@@ -72,7 +72,7 @@ type Scoreboard = {
 	entries: ScoreRow[];
 };
 type Winner = { index: number; member?: number; branch: string; applied: boolean };
-type Evidence = Array<Parameters<typeof buildCompeteJudgePacket>[1][number]>;
+type Evidence = Array<Parameters<typeof buildCompeteJudgePacket>[0][number]>;
 type Cand = Pick<
 	RunResult,
 	"runId" | "digest" | "agentId" | "connectionId" | "wireModelId" | "runtimeId" | "outcome" | "executionRole"
@@ -537,6 +537,10 @@ async function applyWinnerBranch(
 		: { ok: false as const, stage: "post" as const, reason: "missing confirmation" };
 }
 
+function usesJudge(contest: ContestRound | undefined) {
+	return contest?.pick !== "vote" && contest?.pick !== "none";
+}
+
 async function captureCandidates(st: RoundState, signal: AbortSignal) {
 	const { deps, base, contest } = st.input;
 	for (const [position, [id, worktree]] of [...st.byStep].entries()) {
@@ -550,8 +554,11 @@ async function captureCandidates(st: RoundState, signal: AbortSignal) {
 				evidence: run.outcomeDetail,
 			});
 	}
-	if (st.refusals.length && st.candidates.every(({ run }) => gr.isPipelineStepFailure(run)))
+	const allFailed = st.candidates.every(({ run }) => gr.isPipelineStepFailure(run));
+	if (st.refusals.length && allFailed)
 		throw new Error(`compete candidate admission failed: ${st.refusals.map(competeErrorMessage).join("; ")}`);
+	// A blind vote uses submissions, not a judge packet. An all-failed round still records a no-winner decision.
+	const needsPacket = usesJudge(contest) || allFailed;
 	const gates = contest ? (base.resolvedVerification ?? []) : [];
 	const stats: string[] = [];
 	const evidence: Evidence = [];
@@ -601,9 +608,10 @@ async function captureCandidates(st: RoundState, signal: AbortSignal) {
 			});
 			if (hv) c.hostVerification = hv;
 		}
-		const stat = bd.worktreeBranchDiffStat(st.root, w.branch, contest?.start);
-		stats.push(failed ? `builder failed (${stat}${note})` : `${stat}${note}`);
+		if (!needsPacket) continue;
 		const diff = bd.worktreeBranchDiff(st.root, w.branch, contest?.start);
+		const stat = diff?.stat ?? bd.worktreeBranchDiffStat(st.root, w.branch, contest?.start);
+		stats.push(failed ? `builder failed (${stat}${note})` : `${stat}${note}`);
 		const rcpt = {
 			runId: c.runId,
 			exitCode: c.exitCode ?? 1,
@@ -612,7 +620,7 @@ async function captureCandidates(st: RoundState, signal: AbortSignal) {
 			...(c.hostVerification ? { hostVerification: c.hostVerification } : {}),
 		};
 		evidence.push({ receipt: rcpt, resultPath: c.resultPath, diff });
-		if (diff && diff.stat !== "no changes") {
+		if (!contest && diff && diff.stat !== "no changes") {
 			const ref = workspaceCheckpointRef("compete", `${st.group}:${tag}`);
 			diffs.push({
 				candidate: w.index,
@@ -650,7 +658,7 @@ async function captureCandidates(st: RoundState, signal: AbortSignal) {
 		}
 	}
 	st.preservedDiffs = diffs;
-	return { stats, evidence };
+	return { stats, evidence, allFailed };
 }
 
 async function saveVerdict(
@@ -758,18 +766,14 @@ async function selectBeforeJudge(st: RoundState, sig: AbortSignal): Promise<bool
 		st.stopped = true;
 		return false;
 	}
-	const pkt = buildCompeteJudgePacket(
-		st.candidates.map((w, i) => ({ ...w, index: i + 1 })),
-		c.evidence,
-	);
 	const noWin = async (d: string) => {
-		await saveVerdict(st, "no-winner", d, pkt.digest);
+		await saveVerdict(st, "no-winner", d, buildCompeteJudgePacket(c.evidence).digest);
 		st.needsDecision = d;
 		return false;
 	};
-	if (st.candidates.every(({ run }) => gr.isPipelineStepFailure(run)))
+	if (c.allFailed)
 		return noWin(contest ? "no coder finished a change" : "every candidate builder failed; nothing to judge");
-	if (contest?.pick === "vote" || contest?.pick === "none") return false;
+	if (!usesJudge(contest)) return false;
 	if (compete.select) {
 		st.scEval = await scoreCandidates(st, compete.select, sig);
 		if (!st.scEval || sig.aborted) {
@@ -784,7 +788,7 @@ async function selectBeforeJudge(st: RoundState, sig: AbortSignal): Promise<bool
 			const b = st.scEval.bestPositions[0] as number;
 			const s = st.scEval.subjects[b] as RunGateSubjectRef;
 			const why = `selected by score ${st.scEval.select.check}.${st.scEval.select.metric}=${s.score?.value} (${st.scEval.select.direction})`;
-			await landWinner(st, st.candidates[b] as Candidate, s, why, pkt.digest);
+			await landWinner(st, st.candidates[b] as Candidate, s, why, buildCompeteJudgePacket(c.evidence).digest);
 			return false;
 		}
 		if (st.scEval.bestPositions.length > COMPETE_MAX_CANDIDATES)
@@ -794,18 +798,18 @@ async function selectBeforeJudge(st: RoundState, sig: AbortSignal): Promise<bool
 	}
 	const pos = st.scEval?.bestPositions ?? st.candidates.map((_, p) => p);
 	const orig = pos.map((p) => st.candidates[p] as Candidate);
-	const jWts = orig.map((w, i) => ({ ...w, index: i + 1 }));
 	const jEv = pos.map((p) => c.evidence[p] as Evidence[number]);
-	const jPkt = st.scEval ? buildCompeteJudgePacket(jWts, jEv) : pkt;
+	const jPkt = buildCompeteJudgePacket(jEv);
 	const prefix = st.scEval
 		? `tied on ${st.scEval.select.check}.${st.scEval.select.metric}=${st.scEval.bestValue} (candidates ${orig.map((w) => wt.competeCandidateTag(w.index, w.member)).join(", ")}); `
 		: "";
 	const task = renderCompeteJudgeTask(
 		base.task,
-		jWts,
+		orig,
 		pos.map((p) => c.stats[p] ?? "unavailable"),
 		jEv,
-		pr.competePresentationOrder(st.group, jWts.length),
+		jPkt,
+		pr.competePresentationOrder(st.group, orig.length),
 	);
 	st.prepJudge = {
 		pos,
@@ -1012,7 +1016,7 @@ export async function runCompete(input: CompeteInput): Promise<CompeteOutcome | 
 	};
 	try {
 		const ownerId = input.reservationOwnerId ?? base.reservation?.ownerId ?? "";
-		const hasJudge = contest?.pick !== "vote" && contest?.pick !== "none";
+		const hasJudge = usesJudge(contest);
 		const requests = prior
 			? prior.plan.steps.map((s) => prior.record.dispatch.requests[s.id] as DispatchRequest)
 			: buildRequests(input, group, root, baseline, ownerId, wts, hasJudge);
