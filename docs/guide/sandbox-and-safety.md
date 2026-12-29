@@ -4,7 +4,7 @@ How to work with PanCode's sandbox and its asks: what a command may do, how one 
 
 ## Quick start
 
-1. Run `pancode doctor` and read the `shell sandbox` row. `OK` means shell commands run in an OS sandbox here: bubblewrap on Linux and WSL2, `sandbox-exec` on macOS. `WARN` names what is missing ([Shell sandbox rows](doctor.md#shell-sandbox-rows)). `pancode version --sandbox` prints the state as JSON.
+1. Run `pancode doctor --verbose` and read the `shell sandbox` row. `OK` means shell commands run in an OS sandbox here: bubblewrap on Linux and WSL2, `sandbox-exec` on macOS. `WARN` names what is missing ([Shell sandbox rows](doctor.md#shell-sandbox-rows)). `pancode version --sandbox` prints the state as JSON.
 2. Work at the `default` autonomy level. [Choosing an autonomy level](commands-and-modes.md#choosing-an-autonomy-level) compares it with `yolo`.
 3. Name every action that reaches beyond the project in your request, such as "push the branch when the tests pass". The [safety judge](../architecture/safety-model.md#the-safety-judge) decides from your words.
 4. When a change goes wrong, run [`/rewind`](commands-and-modes.md#undoing-file-changes-with-rewind).

@@ -184,7 +184,7 @@ A failed ask never stops the turn: `consult` says so, the judge decides alone an
    `runtime '<id>' does not answer typed decisions`, `<VARIABLE> is not set` or `no model: name one on the engine ...`.
    In a session, `/usage health` shows the same lines and each engine's breaker.
 2. `pancode systemone check <connection> --live` sends one decision and prints the build that answered.
-3. `pancode doctor` shows profile, window and reachability without asking a decision ([Doctor](doctor.md)).
+3. `pancode doctor --verbose` shows profile, window and reachability without asking a decision ([Doctor](doctor.md)).
 
 Three timeouts in a row pause a target for five minutes, then one ask tries it again. A server that answers `400 unknown
 model` is not asked again until its configuration changes or PanCode restarts.

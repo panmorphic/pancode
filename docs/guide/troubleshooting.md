@@ -77,7 +77,7 @@ Run `pancode doctor` first. Every row that needs you names its command, and `pan
 | --- | --- |
 | `<connection> at <url> did not answer (<detail>). Start the server, or change the address ...` | The model server is down or the address is wrong. Then `pancode connections --probe`. |
 | `The connection dropped before the reply finished.` or `... before a reply arrived.` | The stream broke. Up recalls your message, Enter sends it again. The model does not see a partial reply. |
-| `Connection error. (through proxy <url>)` | The proxy failed. Correct `HTTPS_PROXY`, or name the host in `NO_PROXY` (`*` turns proxies off). `localhost`, `127.0.0.1` and `[::1]` never use one. The `proxy` row of `pancode doctor` shows what is active. |
+| `Connection error. (through proxy <url>)` | The proxy failed. Correct `HTTPS_PROXY`, or name the host in `NO_PROXY` (`*` turns proxies off). `localhost`, `127.0.0.1` and `[::1]` never use one. The `proxy` row of `pancode doctor --verbose` shows what is active. |
 | `pancode: proxy variables ignored (<error>); requests go direct` | A proxy variable holds no valid URL. |
 | `<provider> has no key or sign-in stored. Run: pancode auth login <provider>` | Run it. |
 | `The provider refused the credential.`, `The saved credential has expired.` | `pancode auth login <connection>`, or `pancode configure --id <connection>` to replace the key. |
