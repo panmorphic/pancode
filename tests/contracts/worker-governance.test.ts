@@ -17,6 +17,8 @@ import type { AddressInfo } from "node:net";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, it, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { DomainContext, DomainContractMap, DomainName } from "../../src/core/domain-loader.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import type { ForeignApprovalChangedPayload } from "../../src/core/telemetry/live-events.js";
@@ -40,6 +42,7 @@ import {
 } from "../../src/domains/dispatch/grant-broker.js";
 import { writeGrantAnswerRecord } from "../../src/domains/dispatch/run-directory-records.js";
 import { scoutReadWorkspace } from "../../src/domains/dispatch/scout-workspace.js";
+import { spawnWorkerProcess } from "../../src/domains/dispatch/worker-spawn.js";
 import { taskWorktreeManifestsChanged } from "../../src/domains/dispatch/worktree/task-worktree-dependencies.js";
 import { evaluateWriteRootGrant } from "../../src/domains/dispatch/write-root-requests.js";
 import litellm from "../../src/domains/providers/runtimes/protocol/litellm.js";
@@ -1671,6 +1674,86 @@ describe("worker result contract enforcement", () => {
 			ok(events.some((e) => e.type === "pancode_helper_result_rejected" && e.payload.reason.includes("alone")));
 			strictEqual(events.filter((e) => e.type === "pancode_helper_result").length, 1);
 		}
+	});
+
+	const passedTest = {
+		text: JSON.stringify({
+			verdict: "pass",
+			checks: [{ name: "baseline run of registered check `test` (pre-fix state)", passed: true, evidence: "npm test" }],
+		}),
+	};
+	const verifyTest = [{ name: "verify", arguments: JSON.stringify({ check: "test" }) }];
+
+	/** Drive both the worker's one return round and the host's independent final-tree grade. */
+	async function dispatchReview(replies: Round[], testExit = 0) {
+		const env = await isolatePancodeEnv("pancode-review-check-");
+		const bodies: Body[] = [];
+		const model = await startScriptedModel(replies, (body) => bodies.push(body as Body));
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		settings.connections = [{ ...model.input.connection, defaultModel: "fixture" }];
+		settings.routes.reviewer = "fixture/fixture";
+		const entry = fileURLToPath(new URL("../../dist/worker/entry.js", import.meta.url));
+		const bundle = makeDispatchBundle(dispatchStubContext({ settings, runtime: litellm }), {
+			spawnWorker: (spec, options) => spawnWorkerProcess(process.execPath, [entry], spec, options),
+		});
+		try {
+			writeFileSync(join(env.dir, "plan.md"), "Every claim maps to a paragraph.\n");
+			writeFileSync(
+				join(env.dir, "package.json"),
+				JSON.stringify({ scripts: { test: `node -e "process.exit(${testExit})"` } }),
+			);
+			await bundle.extension.start();
+			const handle = await bundle.contract.dispatch({
+				agentId: "reviewer",
+				task: "Read plan.md and review the registered test.",
+				cwd: env.dir,
+				readOnly: true,
+				executionRole: "checker",
+				requestOrigin: "internal",
+				resultContractOverride: { kind: "review-verdict" },
+			});
+			return { receipt: await handle.finalPromise, bodies };
+		} finally {
+			await bundle.extension.stop?.();
+			await model.close();
+			env.restore();
+		}
+	}
+
+	test("a missing check can run in the worker's repair round", { timeout: 30_000 }, async () => {
+		const { bodies, receipt } = await dispatchReview([read, passedTest, verifyTest, passedTest]);
+		strictEqual(receipt.outcome, "succeeded", receipt.outcomeDetail ?? "");
+		strictEqual(bodies.length, 4);
+		match(JSON.stringify(bodies[2]?.messages), /no matching check on the final tree/);
+		deepStrictEqual(bodies[2]?.tools, bodies[0]?.tools);
+		strictEqual(receipt.validationGrounding?.grounded, 1);
+	});
+
+	test("the reviewer can withdraw a check it never ran and report only its inspection", {
+		timeout: 30_000,
+	}, async () => {
+		const { bodies, receipt } = await dispatchReview([read, passedTest, { text: REPORT }]);
+		strictEqual(bodies.length, 3);
+		strictEqual(receipt.outcome, "succeeded", receipt.outcomeDetail ?? "");
+		deepStrictEqual(JSON.parse(receipt.output?.text ?? ""), JSON.parse(REPORT));
+	});
+
+	test("repeating an unsupported pass still fails host grading after exactly one repair", {
+		timeout: 30_000,
+	}, async () => {
+		const { bodies, receipt } = await dispatchReview([read, passedTest, passedTest]);
+		strictEqual(bodies.length, 3);
+		strictEqual(receipt.outcomeCode, "obligation_unmet");
+		strictEqual(receipt.output?.text, passedTest.text);
+	});
+
+	test("a failed check is named as failed in the repair and the sealed refusal", { timeout: 30_000 }, async () => {
+		const { bodies, receipt } = await dispatchReview([read, verifyTest, passedTest, passedTest], 1);
+		strictEqual(bodies.length, 4);
+		match(JSON.stringify(bodies[3]?.messages), /ran here and failed/);
+		strictEqual(receipt.outcomeCode, "obligation_unmet");
+		match(receipt.outcomeDetail ?? "", /ran and failed/);
+		doesNotMatch(receipt.outcomeDetail ?? "", /executed no command|never executed/);
 	});
 
 	test("a prose answer is repaired in a final-only round bound to the contract's schema", {

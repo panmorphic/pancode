@@ -13,7 +13,13 @@ import { telemetryHub } from "../../core/telemetry/hub.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall, gatewayChainReceipts } from "../../core/tool-surface.js";
 import { isRecord } from "../../core/type-guards.js";
-import { createRunEffectsRecorder, recordToolExecutionEffects } from "../../domains/safety/run-effects.js";
+import { groundClaimedValidations } from "../../domains/dispatch/validation-grounding.js";
+import { contractDeclaresTaskGates, extractTaskGates } from "../../domains/safety/checks/task-gates.js";
+import {
+	createRunEffectsRecorder,
+	type RunEffectsRecorder,
+	recordToolExecutionEffects,
+} from "../../domains/safety/run-effects.js";
 import { createToolCallFacts } from "../../domains/safety/tool-call-facts.js";
 import type { AgentEvent } from "../types.js";
 import {
@@ -23,10 +29,45 @@ import {
 	recordObservedGrep,
 	recordObservedRead,
 } from "../worker-grounding.js";
+import type { WorkerRunInput } from "../worker-run-types.js";
 import { THRASH_RECALL_LIMIT, thrashHostNote } from "../worker-thrash-note.js";
 import { createThrashOutcome } from "../worker-thrash-outcome.js";
 import { INTERNAL_HELPER_RESULT_TOOL } from "../worker-tools.js";
 import type { WorkerRunScope } from "./scope.js";
+
+/** Use the grader's claim matcher before the worker leaves. The host still grades the answer it actually gets. */
+export function workerCheckRepair(
+	input: WorkerRunInput,
+	output: string | null,
+	effects: RunEffectsRecorder,
+): string | null {
+	const kind = input.resultContract?.kind;
+	if (!kind || output === null) return null;
+	const fresh = effects.checkFreshness();
+	const currentChecks = effects.currentCheckCalls();
+	const grounding = groundClaimedValidations({
+		contractKind: kind,
+		output,
+		executedCommands: fresh.verificationCommands,
+		verifyRuns: fresh.verifyRuns,
+		currentChecks,
+		executedCheckingCalls: currentChecks.length,
+		readOnly: input.readOnly === true,
+		...(contractDeclaresTaskGates(kind) ? { taskGates: extractTaskGates(input.task).gates } : {}),
+	});
+	if (!grounding?.ungrounded.length) return null;
+	const quote = (name: string) => JSON.stringify(name.slice(0, 256));
+	const facts = grounding.ungrounded.map((name) => {
+		const failure = grounding.refuted?.find((entry) => entry.name === name);
+		return failure
+			? `Check ${quote(failure.check)} ran here and failed; your report lists ${quote(name)} as passed.`
+			: `Your report lists ${quote(name)} as passed, but this run has no matching check on the final tree.`;
+	});
+	return [
+		...facts,
+		"Correct failed entries or fix the cause and rerun. Run missing checks now if your admitted tools allow it, otherwise remove the claims or report them as not run. Then submit the corrected report.",
+	].join(" ");
+}
 
 export function createWorkerEvidence(scope: WorkerRunScope) {
 	const { input, phase, contractCwd, workerSettings, workerCanWrite, workerCanPlan } = scope;

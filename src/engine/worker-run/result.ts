@@ -47,6 +47,7 @@ import { groundingRanges, observedReadAnchors } from "../worker-grounding.js";
 import { WORKER_REFUSAL_REPORT_BLOCK } from "../worker-refusals.js";
 import { finishedReplyWithoutJsonResult, terminalContractViolation } from "../worker-result-contract.js";
 import { INTERNAL_HELPER_RESULT_TOOL } from "../worker-tools.js";
+import { workerCheckRepair } from "./evidence.js";
 import type { WorkerRunScope } from "./scope.js";
 
 /**
@@ -119,9 +120,9 @@ export function createWorkerResult(scope: WorkerRunScope) {
 
 	// A tool route hands execute a schema-coerced copy; the arguments the model sent, by call id, keep a baseline honest.
 	const submittedHelperArguments = new Map<string, unknown>();
-	const acceptHelperResult = (data: unknown, submitted: unknown = data): string | null => {
+	const acceptHelperResult = (data: unknown, submitted?: unknown): string | null => {
 		if (!input.resultContract) return "missing helper result contract";
-		const coerced = mutationResult ? nonBooleanBaselineReason(submitted) : null;
+		const coerced = mutationResult ? nonBooleanBaselineReason(submitted ?? data) : null;
 		if (coerced !== null) return coerced;
 		// The tool adapter sees projected arguments, but the wire bound and dropped names cover the original.
 		const original =
@@ -142,6 +143,12 @@ export function createWorkerResult(scope: WorkerRunScope) {
 		if (unfinished !== null) return unfinished;
 		const unobserved = unobservedReportReason();
 		if (unobserved !== null) return unobserved;
+		// Plain reports pass this check at message_end. An open-work submission gets the
+		// same feedback as a tool error, without closing work or starting a repair round.
+		if (mutationResult && submitted !== undefined && canReturn() && phase.lastRound === null) {
+			const reason = workerCheckRepair(input, JSON.stringify(checked.structured.data), runEffects);
+			if (reason !== null) return reason;
+		}
 		const doubt = mutationResult ? builderDoubtFor(checked.structured.data.completion) : null;
 		if (doubt !== null) return doubt;
 		scope.acceptedHelperResult = checked.structured;
@@ -468,15 +475,21 @@ export function createWorkerResult(scope: WorkerRunScope) {
 						runEffects.snapshot(),
 					) ??
 					(mutationResult ? null : unobservedReportReason()));
-			const builderDoubt =
+			// Once the one return is spent, let the host judge the unchanged report. A second
+			// unsupported pass is an unmet obligation, not a malformed result.
+			const checkRepair =
 				contractViolation === null && canReturn()
+					? workerCheckRepair(input, assistantMessageText(event.message), runEffects)
+					: null;
+			const builderDoubt =
+				contractViolation === null && checkRepair === null && canReturn()
 					? builderDoubtFor(builderReportFinish(contract, assistantMessageText(event.message))?.completion)
 					: null;
 			const citationViolation =
-				contractViolation === null && builderDoubt === null && canReturn()
+				contractViolation === null && checkRepair === null && builderDoubt === null && canReturn()
 					? gateCitationViolation(contract, assistantMessageText(event.message))
 					: null;
-			const violation = contractViolation ?? builderDoubt ?? citationViolation;
+			const violation = contractViolation ?? checkRepair ?? builderDoubt ?? citationViolation;
 			if (helperSchema !== null && repeatNoWork) {
 				phase.sealOver("obligation change-or-declared unmet: worker executed no tools, so it did none of its assignment");
 				emit({
@@ -491,7 +504,7 @@ export function createWorkerResult(scope: WorkerRunScope) {
 					if (reason !== null) repairHelperResult(reason, { steer: false });
 				}
 			} else if (violation !== null) {
-				const reopenWork = !phase.toolsLocked && (unfinished !== null || builderDoubt !== null);
+				const reopenWork = !phase.toolsLocked && (unfinished !== null || checkRepair !== null || builderDoubt !== null);
 				const readFirst = !reopenWork && evidenceRepairFor(violation, !phase.toolsLocked);
 				const constrained =
 					!reopenWork &&
