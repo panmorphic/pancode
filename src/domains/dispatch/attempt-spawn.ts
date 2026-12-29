@@ -253,6 +253,18 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 			monotonicNow,
 			onModelLoaded,
 			...(sshDeliveryContext !== undefined ? { deliveryContext: sshDeliveryContext } : {}),
+			// The plan can die before its onStarted callback saves the run id. A detachable council worker
+			// must not start model work until its ordinary ledger join and host placement survive that crash.
+			...(sshDeliveryContext && req.council && (req.seat || req.ledger)
+				? {
+						async onBeforeAdmit() {
+							const seat = attempt.ledgerSeat;
+							if (!seat?.run || seat.run !== attempt.envelope?.id) return false;
+							await Promise.all([seat.ledger.flush(), rt.runs.requireLedger().persist()]);
+							return seat.ledger.state === "open";
+						},
+					}
+				: {}),
 			onAnnounce: (attestation: { host: string; machine?: string; pid: number; processGroupId: number | null }) =>
 				handleSshAnnounce(rt, attempt, attestation),
 			onChannelFailure: (fact: EventPayload<"worker.channel_failed">) => attempt.runJournal?.channel(fact),

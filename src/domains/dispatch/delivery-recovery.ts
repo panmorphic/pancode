@@ -453,6 +453,10 @@ function buildRecoveredSettlement(input: {
 			resultContract: null,
 		},
 		sessionId: delivery.sessionId,
+		// Preserve the host-stamped subject bindings when an interrupted council seat finishes over --attach.
+		...(existingRow?.council
+			? { council: existingRow.council, ...(existingRow.gate ? { gate: existingRow.gate } : {}) }
+			: {}),
 		host: {
 			id: delivery.host.id,
 			kind: "ssh",

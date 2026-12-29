@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, ok, rejects, strictEqual, throws } from "node:assert/strict";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
+import { shellQuote } from "../../src/core/shell-quote.js";
 import { withStateFileLock } from "../../src/core/state-file-lock.js";
 import { telemetryJournalPath, telemetryRunDirectory } from "../../src/core/telemetry/paths.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
@@ -18,14 +20,19 @@ import {
 	readCollective,
 } from "../../src/domains/agentives/index.js";
 import type { PlaybookCommand } from "../../src/domains/agents/playbook-commands.js";
+import { recoverPendingDeliveries } from "../../src/domains/dispatch/delivery-recovery.js";
+import { updateHomeDeliveryRecord } from "../../src/domains/dispatch/delivery-state.js";
 import { compileExecutionPlan, type ExecutionPlanAgentStep } from "../../src/domains/dispatch/execution-plan.js";
+import { findResumablePlans, openDispatchPlan } from "../../src/domains/dispatch/fleet-resume.js";
 import { readFleetResult, writeFleetRootRecord } from "../../src/domains/dispatch/fleet-root-record.js";
 import { executeFleetRun } from "../../src/domains/dispatch/fleet-run.js";
 import { launchDispatchPlan } from "../../src/domains/dispatch/launch-dispatch-plan.js";
 import { recoverAgentLedgers } from "../../src/domains/dispatch/ledger-recovery.js";
 import { settleUnfinishedRun } from "../../src/domains/dispatch/run-settlement.js";
 import { openRunTelemetry } from "../../src/domains/dispatch/run-telemetry.js";
-import { newRunId, openRunRegistry } from "../../src/domains/dispatch/state.js";
+import { type DispatchPlanState, newRunId, openRunRegistry } from "../../src/domains/dispatch/state.js";
+import { createSshWorkerTransport } from "../../src/domains/dispatch/transport.js";
+import type { WorkerSpec } from "../../src/domains/dispatch/worker-spawn.js";
 import { openCallJournal } from "../../src/domains/telemetry/call-journal.js";
 import { readRunJournalRecords, readRunRecord, readVerifiedRun } from "../../src/domains/telemetry/index.js";
 import {
@@ -110,6 +117,152 @@ async function restartDispatch(): Promise<void> {
 }
 
 describe("fleet lifecycle boundary", () => {
+	it("a live SSH council seat blocks relaunch and its verified attach result survives a missing step verdict", {
+		skip: process.platform !== "linux",
+	}, async (t) => {
+		const home = await isolatePancodeEnvForTest(t);
+		const stateDir = pancodeStateDir();
+		const sessionId = "remote-council";
+		const group = "council-test";
+		const runId = newRunId();
+		const host = { id: "mini", host: "mini.invalid", kind: "ssh" as const };
+		const step = {
+			id: "member-1",
+			task: "inspect",
+			agentId: "scout",
+			executionRole: "seat",
+			dependencies: [],
+			scope: "readonly",
+			expectedResultContract: "text-report",
+			requestedAuthority: "read-only",
+			approvedAuthority: "read-only",
+		} as const;
+		const plan = compileExecutionPlan({
+			topology: "council",
+			rootTask: group,
+			maxWorkers: 2,
+			onFailure: "continue",
+			steps: [step, { ...step, id: "member-2" }],
+		});
+		const gate = { group, role: "member" as const, cycle: 1 };
+		const council = { group, label: "first", round: 1 };
+		const saved: DispatchPlanState = {
+			sessionId,
+			maxWorkers: 2,
+			mode: "council",
+			started: {},
+			council: { group, labels: ["first", "second"], rounds: 1, synthesis: "none" },
+			requests: {
+				[step.id]: {
+					agentId: step.agentId,
+					executionRole: step.executionRole,
+					task: step.task,
+					host: host.id,
+					plannedHost: host,
+					readOnly: true,
+					council,
+					gate,
+				},
+			},
+		};
+		const prior = openDispatchPlan(plan, process.cwd(), saved);
+		ok(prior);
+		await prior.ready;
+		const { collective, tasks } = await openPeerCollective({
+			ledger: sessionId,
+			root: prior.root.id,
+			origin: group,
+			tasks: plan.steps.map((s) => ({ title: `${s.id}: scout`, brief: step.task })),
+		});
+		t.after(() => closeCollective(sessionId, collective));
+		const ledger = await hostLedger(sessionId);
+		const seat = assignSeat(ledger, { id: sessionId, collective, task: tasks[0] ?? "t1" });
+		joinSeat(ledger, collective, {
+			...seat,
+			run: runId,
+			agent: step.agentId,
+			role: "worker",
+			host: host.id,
+			route: { connection: "test", model: "fixture" },
+			capabilities: { hostFacts: true, readBoard: false, propose: false, peerData: false, directive: false, abort: true },
+		});
+		prior.save({ ledger: sessionId, collective });
+		const runs = openRunRegistry();
+		const row = runs.create({
+			id: runId,
+			agentId: step.agentId,
+			task: step.task,
+			executionRole: "seat",
+			connectionId: "test",
+			wireModelId: "fixture",
+			runtimeId: "openai",
+			runtimeKind: "http",
+			sessionId,
+			cwd: process.cwd(),
+			ledgerLocator: { ledger: sessionId, collective, member: seat.member },
+		});
+		ok(row.owner);
+		runs.update(runId, { host, council, gate, status: "running", owner: { ...row.owner, pid: 2_147_483_647 } });
+		await Promise.all([runs.persist(), ledger.flush(), prior.close(true)]);
+		orphanRoot(prior.root.id, 2_147_483_647, sessionId);
+
+		const shim = join(home.dir, "ssh.mjs");
+		const sshBinary = join(home.dir, "ssh");
+		const launches = join(home.dir, "starts");
+		writeFileSync(
+			sshBinary,
+			`#!/bin/sh\nexec ${shellQuote(process.execPath)} --import ${shellQuote(fileURLToPath(import.meta.resolve("tsx")))} ${shellQuote(shim)} "$@"\n`,
+			{ mode: 0o700 },
+		);
+		writeFileSync(
+			shim,
+			`
+			import {appendFileSync} from "node:fs";
+			import {createInterface} from "node:readline";
+			import {openWorkerDetachSpool,runWorkerAttach} from "${new URL("../../src/worker/detach-spool.ts", import.meta.url).href}";
+			import {workerSpecDigest} from "${new URL("../../src/lib/worker-wire/protocol.ts", import.meta.url).href}";
+			const stateDir=${JSON.stringify(join(home.dir, "remote"))};
+			if(process.argv.at(-1).endsWith("--attach")) process.exit(await runWorkerAttach(stateDir));
+			appendFileSync(${JSON.stringify(launches)},"start\\n");
+			createInterface({input:process.stdin}).once("line",async line=>{
+				const spec=JSON.parse(line);
+				const spool=openWorkerDetachSpool({...spec.detach,attempt:0,pid:process.pid,specDigest:workerSpecDigest(spec),stateDir,scheduleSweeper:false});
+				spool.appendBulk(JSON.stringify({type:"result",text:"the original answer"}));
+				await spool.finish(0);
+				process.exit(255);
+			});
+		`,
+		);
+		const worker = createSshWorkerTransport(host, { sshBinary }).spawn({
+			specVersion: 1,
+			settingsFingerprint: "b".repeat(64),
+			runtimeId: "openai",
+			connection: { id: "test" },
+			wireModelId: "fixture",
+			envelope: { tools: { direct: [], gateway: [] }, write: { mode: "none", roots: [], commandsBounded: false } },
+			telemetryContext: { sessionId, runId, agent: { role: "worker", id: runId } },
+		} as unknown as WorkerSpec);
+		await worker.promise;
+		// Simulate the dead coordinator's last durable snapshot: joined, but no started-id save or verdict yet.
+		updateHomeDeliveryRecord(stateDir, runId, (d) => ({ ...d, phase: "live", reasonCode: null }));
+		const find = () => findResumablePlans(sessionId, process.cwd());
+		deepStrictEqual(await find(), []);
+		throws(
+			() => openDispatchPlan(plan, process.cwd(), saved, { resumedFrom: prior.root.id, replayed: new Map() }),
+			/unresolved/,
+		);
+		const recovery = await recoverPendingDeliveries(runs, { stateDir, sshBinary, hosts: [host] }, new Set([runId]));
+		strictEqual(recovery.confirmed, 1, JSON.stringify(recovery));
+		const [resumed] = await find();
+		ok(resumed);
+		const replay = resumed.replayed.get(step.id);
+		strictEqual(replay?.terminalRunId, runId);
+		strictEqual(replay?.output, "the original answer");
+		strictEqual(replay?.runDigest, readVerifiedRun(stateDir, runId)?.settled.digest);
+		strictEqual(resumed.replayed.size, 1);
+		strictEqual(readFileSync(launches, "utf8"), "start\n");
+	});
+
 	it("checks one ledger once for a session of pruned rows without reopening its closed collective", async (t) => {
 		await isolatePancodeEnvForTest(t);
 		const { runs, row, ledger, collective, context } = await orphanedWorkerSeat();
