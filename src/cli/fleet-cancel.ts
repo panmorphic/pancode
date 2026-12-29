@@ -40,7 +40,7 @@ import {
 } from "../domains/dispatch/fleet-root-record.js";
 import { inspectFleetRootSeal } from "../domains/dispatch/fleet-root-seal.js";
 import { ledgerCollective } from "../domains/dispatch/ledger-assignment.js";
-import { endRecoveredAttempts, sealOrphanedFleetRoots } from "../domains/dispatch/ledger-recovery.js";
+import { recoverAgentLedgers } from "../domains/dispatch/ledger-recovery.js";
 import { sealRowFromSettledRun } from "../domains/dispatch/orphan-recovery.js";
 import { runStatusForOutcome } from "../domains/dispatch/outcome.js";
 import type { RunRegistry } from "../domains/dispatch/state.js";
@@ -210,9 +210,7 @@ async function cancelOrphan(
 		});
 	}
 	await ledger.persist();
-	await (owner.fleetRoot === null
-		? endRecoveredAttempts(ledger, [row.id], pancodeStateDir())
-		: sealOrphanedFleetRoots(ledger, pancodeStateDir()));
+	await recoverAgentLedgers(ledger, pancodeStateDir(), { runId: row.id, fleetRoot: owner.fleetRoot });
 	const sealed = ledger.get(row.id);
 	return {
 		runId: row.id,

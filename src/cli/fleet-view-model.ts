@@ -8,11 +8,10 @@ import { feedProseWords } from "../domains/dispatch/report-words.js";
 import { loadRunFacts, missingFeedReason, type RunFacts, runOutcome } from "../domains/dispatch/run-facts.js";
 import { readRunFeed, runFeedPath } from "../domains/dispatch/run-feed.js";
 import { type RunStory, readRunStory } from "../domains/dispatch/run-feed-fold.js";
-import { openRunRegistry } from "../domains/dispatch/state.js";
+import type { RunEnvelope } from "../domains/dispatch/types.js";
 import type { SettledRunRecord } from "../domains/telemetry/index.js";
 import { truncateToWidth } from "../engine/tui-primitives.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
-import type { fleetInspectionScope } from "./fleet-project-scope.js";
 
 /** Transcript lines kept in the model. Older lines are dropped from the head. */
 export const TRANSCRIPT_LIMIT = 400;
@@ -122,26 +121,6 @@ function transcriptOf(story: RunStory, reportKind: string | undefined): RunViewT
 	return rows.sort((a, b) => a.seq - b.seq).map((row) => row.line);
 }
 
-/**
- * Resolve a run id the way `fleet status` prints them: an exact ledger id
- * first, then a unique prefix. An ambiguous prefix resolves to nothing so the
- * caller can say which ids it matched.
- */
-export function resolveRunId(
-	runId: string,
-	scope: ReturnType<typeof fleetInspectionScope>,
-): { runId: string } | { candidates: string[] } {
-	const ledger = openRunRegistry();
-	const exact = ledger.get(runId);
-	if (exact !== null && scope.seesRun(exact)) return { runId };
-	const candidates = ledger
-		.list()
-		.filter((run) => run.id.startsWith(runId) && scope.seesRun(run))
-		.map((run) => run.id);
-	if (candidates.length === 1 && candidates[0] !== undefined) return { runId: candidates[0] };
-	return { candidates };
-}
-
 /** The shared ledger's board, only when a peer posted to it; an empty ledger says nothing about this run. */
 function agentLedgerBoardOf(shared: LedgerBoardRef | null | undefined): { agentLedgerBoard?: string } {
 	const board = shared === undefined || shared === null ? null : renderAgentLedgerSection(shared);
@@ -155,9 +134,8 @@ export interface RunView {
 	outcomeWords: string;
 }
 
-export function loadRunView(runId: string, scope: ReturnType<typeof fleetInspectionScope>): RunView | null {
-	const run = openRunRegistry().get(runId);
-	if (run === null || !scope.seesRun(run)) return null;
+export function loadRunView(run: RunEnvelope): RunView {
+	const runId = run.id;
 	const feed = readRunFeed(runId, { maxLines: TRANSCRIPT_LIMIT });
 	const story = readRunStory(feed.lines);
 	const facts = loadRunFacts(run);

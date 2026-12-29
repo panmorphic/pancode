@@ -724,8 +724,23 @@ describe("dispatch heartbeat and finalization", () => {
 				processExitCode: null,
 			}),
 		);
-		await canceledJournal.close();
 		await ledger.persist();
+		// A finalization failure can leave an already terminal row with the right outcome but stale details.
+		ledger.update(canceled.id, {
+			status: "interrupted",
+			outcome: "canceled",
+			outcomeDetail: "stale",
+			exitCode: 42,
+			endedAt: canceled.startedAt,
+		});
+		const repair = recoverAbandonedRuns(ledger, {
+			journalUnsealed: (id) => id === canceled.id,
+			where: (run) => run.id === canceled.id,
+		});
+		deepStrictEqual(repair.unsealed, [{ runId: canceled.id, settlement: null }]);
+		strictEqual(ledger.get(canceled.id)?.outcomeDetail, "canceled by operator");
+		strictEqual(ledger.get(canceled.id)?.exitCode, null);
+		await canceledJournal.close();
 
 		const bundle = makeDispatchBundle(dispatchStubContext());
 		await bundle.extension.start();
