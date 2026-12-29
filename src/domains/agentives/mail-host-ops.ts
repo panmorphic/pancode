@@ -119,8 +119,7 @@ export interface MailOpsCore {
 	holdDone(task: HeldTask, note?: string): boolean;
 	openGates(): Promise<void>;
 	forwardSettledDeps(to: SessionAddress, dependsOn: readonly string[], via?: HostPin): void;
-	recordAccepted(envelopeId: string): Promise<void>;
-	recordForegroundRefusal(envelopeId: string, reason: string): Promise<void>;
+	recordDecision(id: string, refusal: string | null, notify: boolean): Promise<void>;
 	watchReceipt(receiverId: string, envelopeId: string, hostId?: string): void;
 }
 
@@ -516,6 +515,7 @@ async function postMail(
 		}
 	}
 
+	const notify = postOptions?.preserveEnvelope !== undefined;
 	const staged = await core.serial(async () => {
 		const draft = typeof draftOrBuild === "function" ? await draftOrBuild() : draftOrBuild;
 		if ("status" in draft) return draft;
@@ -523,10 +523,7 @@ async function postMail(
 		if ("status" in item) return item;
 		await core.flushWriter();
 		const problem = publishMail(core, item);
-		if (problem !== null) {
-			await core.record({ kind: "refused", id: item.envelope.id, reason: problem.slice(0, 400) });
-			await core.flushWriter();
-		}
+		if (problem !== null) await core.recordDecision(item.envelope.id, problem, notify);
 		return { ...item, problem };
 	});
 
@@ -558,7 +555,7 @@ async function postMail(
 	}
 	if (receipt.status === "refused") {
 		const reason = receipt.reason ?? "refused";
-		await core.recordForegroundRefusal(envelope.id, reason);
+		await core.serial(() => core.recordDecision(envelope.id, reason, notify));
 		return {
 			status: "refused",
 			id: envelope.id,
@@ -568,7 +565,7 @@ async function postMail(
 		};
 	}
 	if (routed) {
-		await core.recordAccepted(envelope.id).catch(() => undefined);
+		await core.serial(() => core.recordDecision(envelope.id, null, false)).catch(() => undefined);
 	}
 	return {
 		status: "accepted",

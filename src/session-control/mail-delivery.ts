@@ -260,19 +260,23 @@ function recordedEnd(entry: unknown, turnId?: string): TurnEnd | undefined {
 
 function queuedTasks(deps: MailDeliveryDeps) {
 	const inRun = new Map<string, QueuedTask>();
-	const carry = (task: string) => {
-		const spent = deps.readEntries().some((entry) => {
+	const carry = (tasks: readonly string[]) => {
+		if (!tasks.length) return;
+		const spent = new Set<string>();
+		for (const entry of deps.readEntries()) {
 			const end = recordedEnd(entry);
-			return end?.mailTasks?.includes(task) && (end.doubtReturned || end.review);
-		});
-		deps.carryTask(task, spent);
+			if (end?.mailTasks && (end.doubtReturned || end.review)) {
+				for (const key of end.mailTasks) spent.add(key);
+			}
+		}
+		for (const task of tasks) deps.carryTask(task, spent.has(task));
 	};
 	const onQueueEvent = (event: QueueEvent) => {
 		if (event.type !== "injected" && !(event.type === "removed" && event.reason === "resubmitted")) return;
 		for (const [task, info] of inRun) {
 			if (info.entry !== event.entry.id) continue;
 			info.phase = event.type === "injected" ? "injected" : "resubmitting";
-			if (info.phase === "injected") carry(task);
+			if (info.phase === "injected") carry([task]);
 		}
 	};
 	return { inRun, carry, onQueueEvent };
@@ -387,9 +391,9 @@ export function createMailDelivery(deps: MailDeliveryDeps) {
 		waiting = [];
 		taken.push(...pending.filter((delivery) => delivery.task === undefined || current.taskOpen(delivery.task)));
 		pending = [];
+		carry(taken.flatMap(({ task }) => (task === undefined ? [] : [task])));
 		for (const delivery of taken) {
 			if (delivery.task === undefined) continue;
-			carry(delivery.task);
 			const info = inRun.get(delivery.task);
 			// The tool's result carries the task into the run in flight, so it settles with that run as an injected one.
 			if (info !== undefined) info.phase = "injected";
@@ -500,11 +504,13 @@ export function createMailDelivery(deps: MailDeliveryDeps) {
 			return;
 		}
 		if (event.type === "agent_start") {
+			const resubmitted: string[] = [];
 			for (const [task, info] of inRun)
 				if (info.phase === "resubmitting") {
 					info.phase = "injected";
-					carry(task);
+					resubmitted.push(task);
 				}
+			carry(resubmitted);
 			if (!disposed && pending.length > 0) setImmediate(pump);
 			return;
 		}
@@ -519,8 +525,14 @@ export function createMailDelivery(deps: MailDeliveryDeps) {
 		const event = lastEnd;
 		lastEnd = null;
 		if (host === null || deps.sessionId() !== host.sessionId) return;
+		if (!inRun.size && !afterCancel.length) {
+			if (pending.length) setImmediate(pump);
+			return;
+		}
 		const failure = runFailureNote(event);
-		const end = deps.api().lastTurnEnd?.() ?? null;
+		const end = [...inRun.values()].some((info) => info.phase === "injected")
+			? (deps.api().lastTurnEnd?.() ?? null)
+			: null;
 		const unrunNote = (failure ?? "the task was removed from the queue before it ran").slice(0, 2000);
 		const stillQueued = new Set(
 			deps
@@ -600,7 +612,7 @@ export function createMailDelivery(deps: MailDeliveryDeps) {
 						if (!inTurn.has(task) && inRun.get(task)?.phase !== "injected") {
 							// A later turn can resume blocked work, but cannot finish mail it has not read.
 							if (inRun.has(task) || pending.some((item) => item.task === task)) return false;
-							carry(task);
+							carry([task]);
 							inRun.set(task, { entry: randomUUID(), phase: "injected" });
 						}
 						heldNotes.set(task, note?.slice(0, 2000) ?? "");
@@ -710,10 +722,8 @@ export function createMailDelivery(deps: MailDeliveryDeps) {
 					expiredBeforeStart = true;
 					return false;
 				}
-				for (const task of tasks) {
-					current.claimed(task);
-					carry(task);
-				}
+				for (const task of tasks) current.claimed(task);
+				carry(tasks);
 				return true;
 			},
 		};
