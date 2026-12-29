@@ -202,7 +202,6 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 		sessionId,
 		bumpFacts: undefined,
 		loopSnapshot: [],
-		failureReview: undefined,
 		tickersStopped: false,
 		lastTurnSummary: null,
 		localBashStartedAt: null,
@@ -248,6 +247,7 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 	const loopsStage = createPresentationLoops(scope);
 	const { resetLoopJobs } = loopsStage;
 	let telemetrySnapshot: PresentationScope["telemetrySnapshot"];
+	let footer!: FooterDashboardPanel;
 	const panelsStage = createPresentationPanels(scope);
 	const {
 		banner,
@@ -263,7 +263,6 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 		recordChatEvent,
 		statusController,
 	} = panelsStage;
-	let footer!: FooterDashboardPanel;
 	const factsStage = createPresentationFacts(scope);
 	const { announceTaskMemorySeedOffer, dismissContextBootstrapNotices, harnessFacts, notifications, notify } =
 		factsStage;

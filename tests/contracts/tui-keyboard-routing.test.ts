@@ -10,10 +10,12 @@ import {
 	getKeybindings,
 	ScrollView,
 	setKeybindings,
+	stripTerminalSequences,
 	type Terminal,
 	Text,
 	VStack,
 } from "../../src/engine/tui.js";
+import { footerFacts, openFooterFacts, renderFooterRows } from "../../src/interactive/footer/status-line.js";
 import { createInteractiveInputRuntime } from "../../src/interactive/interactive-input-runtime.js";
 import { dispatchInteractiveAction } from "../../src/interactive/interactive-key-actions.js";
 import { createKeybindingManager } from "../../src/interactive/keybinding-manager.js";
@@ -24,6 +26,7 @@ import { openInteropOverlay } from "../../src/interactive/overlays/interop.js";
 import { ListOverlayView } from "../../src/interactive/overlays/list-overlay.js";
 import { PancodeEditor } from "../../src/interactive/pancode-editor.js";
 import type { SlashCommandContext } from "../../src/session-control/slash-command-types.js";
+import { footerState } from "../harness/footer-fixture.js";
 
 class KeyboardTerminal implements Terminal {
 	columns = 100;
@@ -60,6 +63,26 @@ afterEach(async () => {
 	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 const noop = () => {};
+
+it("a closed footer counts the workers Alt+U can select at ordinary terminal widths", () => {
+	const previous = presentationTier();
+	cleanups.push(() => setPresentationTier(previous));
+	const state = footerState();
+	const [worker] = state.dispatchRows;
+	assert.ok(worker);
+	state.dispatchRows = [worker, { ...worker, runId: "done", status: "completed" }];
+	for (const tier of ["compact", "standard", "detailed"] as const) {
+		setPresentationTier(tier);
+		const closed = () => renderFooterRows(footerFacts(state), state.now, 80).map(stripTerminalSequences).join("\n");
+		assert.match(closed(), /1 running/u);
+		assert.deepEqual(
+			openFooterFacts(state).choices.map(({ id }) => id),
+			[worker.runId],
+		);
+	}
+	state.dispatchRows = [];
+	assert.doesNotMatch(renderFooterRows(footerFacts(state), state.now, 80).join("\n"), /\d+ running/u);
+});
 
 function fixture(overrides: Record<string, string | string[]> = {}) {
 	const previousKeys = getKeybindings();

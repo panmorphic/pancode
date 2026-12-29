@@ -255,7 +255,6 @@ export function createPresentationFacts(scope: PresentationScope) {
 		}),
 	];
 	const failureReview = createFleetFailureReview(harnessFacts);
-	scope.failureReview = failureReview;
 	const unsubscribeStatusFacts = (): void => {
 		unsubscribeStatus?.();
 		unsubscribeTitle();

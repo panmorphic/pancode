@@ -15,7 +15,6 @@ export interface FleetAttentionCounts {
 	readonly partials: number;
 }
 
-const FRESH_FAILURE_MS = 10_000;
 const ZERO_ATTENTION: FleetAttentionCounts = { failures: 0, partials: 0 };
 
 /** Plain-language summary of failure and partial-work counts with a shared leading word (`earlier`, `unread`). */
@@ -32,8 +31,6 @@ export function formatAttentionCounts(counts: FleetAttentionCounts, lead: string
 
 export interface FleetFailureReview {
 	unreadAttention(): FleetAttentionCounts;
-	/** A live run of this session, or an unread failure of the last ten seconds that no retry made good (#70). */
-	hasCurrentRun(): boolean;
 	acknowledgeFailure(row: DispatchBoardRow): void;
 }
 
@@ -183,7 +180,7 @@ function isOwnRow(row: DispatchBoardRow): boolean {
 }
 
 export function createFleetFailureReview(
-	facts: Pick<HarnessFactsSource, "liveDispatchRows" | "settledWorkerRows" | "currentRevision">,
+	facts: Pick<HarnessFactsSource, "settledWorkerRows" | "currentRevision">,
 ): FleetFailureReview {
 	const acknowledged = new Set<string>();
 	let unread: { revision: number; counts: FleetAttentionCounts } | null = null;
@@ -197,13 +194,6 @@ export function createFleetFailureReview(
 			const partials = rows.filter(isPartialWorkRow).length;
 			unread = { revision, counts: { failures: rows.length - partials, partials } };
 			return unread.counts;
-		},
-		hasCurrentRun() {
-			if (facts.liveDispatchRows().length > 0) return true;
-			const oldest = Date.now() - FRESH_FAILURE_MS;
-			const fresh = (row: DispatchBoardRow): boolean => (row.settledAtMs ?? 0) > oldest && isUnread(row);
-			const settled = facts.settledWorkerRows();
-			return settled.some(fresh) && classifySettledFailures([], settled).unresolved.some(fresh);
 		},
 		acknowledgeFailure(row) {
 			if (!isUnread(row)) return;

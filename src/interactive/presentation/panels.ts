@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { DEFAULT_SETTINGS } from "../../core/defaults.js";
-import { presentationTier, tierPolicy } from "../../core/presentation-tier.js";
 import { mainRoute } from "../../core/route-layers.js";
 import { detectTerminalKeyHost } from "../../core/terminal-keys.js";
 import { renderEffectivePromptContext } from "../../domains/context/index.js";
@@ -15,7 +14,6 @@ import { readWorkerRunResultFacts } from "../../session-control/worker-run-resul
 import { createChatPanel } from "../chat-panel.js";
 import { createContextActivityStore } from "../context-activity.js";
 import { createDispatchBoardStore } from "../dispatch-board-store.js";
-import { dockTop } from "../dock.js";
 import { primeDurableFleetPlans, readDurableFleetPlans } from "../fleet-plan-history.js";
 import { readDurableWorkerRuns, recordedRunUsage } from "../fleet-run-history.js";
 import { createFollowUpQueuePanel } from "../follow-up-queue-panel.js";
@@ -114,13 +112,9 @@ export function createPresentationPanels(scope: PresentationScope) {
 	// before the operator has typed anything.
 	if (deps.startsResumed === true) banner.collapseToSessionHeader();
 	const renderTrace = getActiveRenderTrace();
-	/** Whether the transcript's worker cards stay calm: the footer or `/fleet` states the progress of what runs. */
-	const fleetOwnsLiveProgress = (): boolean => {
-		const overlay = deps.getOverlayState?.() ?? "closed";
-		if (overlay !== "closed" || dockTop(deps.tui) !== null) return overlay === "dispatch-board";
-		if (!tierPolicy(presentationTier()).hintRow || (deps.terminal.rows ?? process.stdout.rows ?? 40) < 20) return false;
-		return scope.failureReview?.hasCurrentRun() === true;
-	};
+	// The closed footer counts workers but leaves their progress to the transcript.
+	const fleetOwnsLiveProgress = (): boolean =>
+		deps.getOverlayState?.() === "dispatch-board" || scope.footer?.isExpanded() === true;
 	const chatPanel = createChatPanel({
 		getRunConnection: () => deps.chat.lastRunSnapshot?.()?.connectionId ?? null,
 		getRunModel: () => deps.chat.lastRunSnapshot?.()?.wireModelId ?? null,
