@@ -28,11 +28,22 @@ export function remoteGit(args: ReadonlyArray<string>): string {
 
 // Unlike fsmonitor, configured clean/process filters cannot be neutralized by
 // the shared fixed flags. Inspect the remote effective config, not our own.
-const REMOTE_FILTER_CHECK = [
-	`${remoteGit(["config", "--get-regexp", "^filter\\..*\\.(clean|process)$"])} >/dev/null 2>&1`,
-	"config_status=$?",
-	'[ "$config_status" -eq 1 ] || exit 1',
-].join("; ");
+// Stock LFS can itself run extension commands. Only NUL may start a new field;
+// fold embedded newlines to "=" so they cannot manufacture another record.
+const filterConfig = remoteGit([
+	"config",
+	"--null",
+	"--show-scope",
+	"--get-regexp",
+	"^(filter\\..*\\.(clean|process)|lfs\\..*\\.(clean|smudge))$",
+]);
+const REMOTE_FILTER_CHECK = `{ LC_ALL=C ${filterConfig} 2>/dev/null; printf 'status=%s\\000' "$?"; } | LC_ALL=C tr '\\000\\n' '\\n=' | LC_ALL=C awk '
+	NR % 2 && ($0 == "system" || $0 == "global") { next }
+	NR % 2 == 0 && $0 == "filter.lfs.clean=git-lfs clean -- %f" && !clean++ { next }
+	NR % 2 == 0 && $0 == "filter.lfs.process=git-lfs filter-process" && !process++ { next }
+	{ ok = (NR == 1 && $0 == "status=1") || (NR > 1 && NR % 2 && $0 == "status=0"); exit }
+	END { exit !ok }
+'`;
 
 export const REMOTE_CHECKOUT_GUARD = `if ! ( ${REMOTE_FILTER_CHECK} ) || ! ${remoteGit(["submodule", "foreach", "--quiet", "--recursive", REMOTE_FILTER_CHECK])}; then echo refused=executable-config; exit 3; fi`;
 export const REMOTE_CHECKOUT_STATUS = `if ! status=$(${remoteGit(["status", "--porcelain", "--untracked-files=all"])} 2>/dev/null); then echo refused=status; exit 3; fi`;
