@@ -17,7 +17,7 @@ import {
 	finalListAfterPlainSteps,
 } from "./check-command-shape.js";
 import { resolveVerifyCall, verifyResolutionArgv } from "./checks/resolve.js";
-import { isVerifyListing, isVerifyQuery } from "./checks/surface.js";
+import { isVerifyListing, isVerifyQuery, verifyArgumentScope } from "./checks/surface.js";
 import { pythonLauncher } from "./checks/toolchain.js";
 import {
 	extractCommandCdTargets,
@@ -541,7 +541,7 @@ export function classifyCall(
 		identity:
 			verdict !== "check"
 				? null
-				: shellCommand !== null
+				: shellCommand !== null && !(toolName === ToolNames.Verify && verifyArgumentScope(args)?.argv === null)
 					? observedCheckIdentity(shellCommand, base, cwd)
 					: check === null
 						? null

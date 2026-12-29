@@ -6,15 +6,18 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, type TestContext } from "node:test";
-import type { CallFactStartToken } from "../../src/core/call-fact.js";
+import { type CallFactStartToken, callFactsIn } from "../../src/core/call-fact.js";
 import type { CompletionDeclaration } from "../../src/core/completion.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { effectiveToolCall } from "../../src/core/tool-surface.js";
+import { summarizeTurnCalls } from "../../src/core/turn-end.js";
 import { grade } from "../../src/domains/dispatch/grading.js";
 import {
 	deriveRunVerification,
+	typedValidationFactsFromCallFacts,
 	typedValidationFactsFromObservedEffects,
 	type VerifiedCallFact,
+	verifyCheckIdentity,
 } from "../../src/domains/dispatch/run-findings.js";
 import { countCheckingCalls } from "../../src/domains/dispatch/worker-event-fold.js";
 import { composeTrustStatus } from "../../src/domains/evidence/trust-status.js";
@@ -1166,6 +1169,82 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 			typedValidationFactsFromObservedEffects(green).map((fact) => fact.passed),
 			[true],
 		);
+	});
+
+	it("keeps the whole verify failure through focused retries in live effects, finish and the receipt", (t) => {
+		const root = workspace(t, "finish-verify-scope-");
+		writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: { test: "node --test" } }));
+		const recorder = createRunEffectsRecorder(root);
+		const history: unknown[] = [];
+		const calls: VerifiedCallFact[] = [];
+		const verify = (extra: unknown, passed: boolean) => {
+			const id = `v${calls.length}`;
+			const args = extra === undefined ? { check: "test" } : { check: "test", args: extra };
+			const rows = [toolCall(id, "verify", args), toolResult(id, "verify", !passed)];
+			const [fact] = [...callFactsIn(stampFacts(rows, root))];
+			ok(fact);
+			calls.push({ tool: "verify", fact, checkIdentity: verifyCheckIdentity(args) });
+			history.push(...rows);
+			recorder.start(id, "verify", args);
+			recorder.finish(id, !passed, undefined, fact);
+		};
+		const assertFailures = (expected: string[]) => {
+			deepStrictEqual(runCheckFacts(history, root, []).failing, expected);
+			const typed = typedValidationFactsFromCallFacts(calls, 0);
+			deepStrictEqual(
+				typed.filter((f) => !f.passed && f.sourceId.startsWith("command:")).map((f) => f.sourceId),
+				expected.map((name) => `command:${name}`),
+			);
+			strictEqual(typed.filter((f) => !f.passed && f.sourceId === "tool:verify").length, expected.length);
+			strictEqual(summarizeTurnCalls(calls.map((c) => c.fact)).facts.includes("failed_check"), expected.length > 0);
+		};
+		verify(undefined, false);
+		verify(["a.js"], true);
+		assertFailures(["npm run test"]);
+		deepStrictEqual(
+			recorder.currentCheckCalls().map(({ passed, keys }) => [passed, ...keys]),
+			[
+				[false, "test", "npm run test"],
+				[true, "test", "npm run test -- a.js"],
+			],
+		);
+		strictEqual(recorder.snapshot().failedWorkerChecks?.get("verify test"), "npm run test");
+		strictEqual(recorder.snapshot().checkOutcomes.get("test"), false);
+		const finish = assessReply([...mutationWindow(), ...history], "Finished.", { workspaceRoot: root });
+		ok(finish.kind === "ok");
+		strictEqual(finish.advisory, FINISH_CONTRACT_FAILED_CHECK_ADVISORY_MESSAGE);
+		ok(!finish.verificationScope?.passedChecks.includes("test"));
+		verify(["b.js"], false);
+		verify(undefined, true);
+		assertFailures(["verify test b.js"]);
+		strictEqual(recorder.currentCheckCalls().length, 3);
+		strictEqual(recorder.snapshot().failedWorkerChecks?.has("test"), false);
+		strictEqual(recorder.snapshot().failedWorkerChecks?.get("verify test b.js"), "npm run test -- b.js");
+		verify('["b.js"]', true);
+		assertFailures([]);
+		strictEqual(recorder.snapshot().failedWorkerChecks, undefined);
+		for (const empty of [null, "", "[]", []]) {
+			verify(undefined, false);
+			verify(empty, true);
+			assertFailures([]);
+			strictEqual(recorder.currentCheckCalls().length, 3);
+			strictEqual(recorder.snapshot().checkOutcomes.get("test"), true);
+		}
+	});
+
+	it("does not infer a whole verify pass from unreadable arguments or a missing command", (t) => {
+		const root = workspace(t, "finish-verify-unresolved-");
+		const entries = [
+			toolCall("whole", "verify", { check: "test" }),
+			toolResult("whole", "verify", true),
+			toolCall("focused", "verify", { check: "test", args: ["a.js"] }),
+			toolResult("focused", "verify", false),
+			toolCall("unknown", "verify", { check: "test", args: "[bad" }),
+			toolResult("unknown", "verify", false),
+		];
+		const stamped = stampFacts(entries, root);
+		deepStrictEqual(rawRunCheckFacts(stamped, root, []).failing, ["npm run test"]);
+		ok(summarizeTurnCalls([...callFactsIn(stamped)]).facts.includes("failed_check"));
 	});
 
 	it("a verify call that could not run is no failed check; one that ran red is (L10)", (t) => {

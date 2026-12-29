@@ -10,6 +10,7 @@ import { trustVerdict } from "../evidence/trust-projection.js";
 import { validateTrustStatus } from "../evidence/trust-status.js";
 import { callVerdict } from "./check-classifier.js";
 import { PROJECT_VERIFIER_CATALOG_RELATIVE_PATH } from "./checks/catalog.js";
+import { verifyArgumentScope } from "./checks/surface.js";
 import { type DeclaredVerifierCommand, isWithinWorkspace } from "./declared-checks.js";
 import type { FinishContractEvidence, ValidationExecutionEvidence } from "./finish-contract.js";
 import { packageScriptId, pushEvidence, stringFromFirst, validationCheckId } from "./finish-entries.js";
@@ -134,6 +135,8 @@ export function typedValidationSummary(toolName: string, payload: Record<string,
 	if (toolName !== "verify") return null;
 	const args = asRecord(payload.args ?? payload.arguments ?? payload.input);
 	const check = typeof args?.check === "string" ? args.check.trim() : "";
+	const scoped = verifyArgumentScope(args ?? undefined);
+	if (scoped && (isVerificationScriptName(check) || isProjectVerifierCheckId(check))) return scoped.name;
 	if (check === "frontend")
 		return `verify frontend ${typeof args?.path === "string" && args.path.trim() ? args.path.trim() : "artifact"}`;
 	if (isVerificationScriptName(check)) return `npm run ${check}`;
