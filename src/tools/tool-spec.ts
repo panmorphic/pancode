@@ -45,7 +45,7 @@ export function resolveToolPromptHint(
 }
 
 export interface ToolSourceInfo {
-	owner?: import("../core/pack-identity.js").PackIdentity;
+	owner?: import("../core/hub-identity.js").HubIdentity;
 	path: string;
 	scope: ToolSourceScope;
 	/** Verified installed capability identity, when this is a harness extension tool. */

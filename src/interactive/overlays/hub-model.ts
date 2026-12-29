@@ -29,6 +29,7 @@ import {
 	hubOriginLabel,
 } from "../../core/views/hub-words.js";
 import type {
+	HubCatalogRecord,
 	HubCategory,
 	HubComponent,
 	HubComponentKind,
@@ -41,7 +42,6 @@ import type {
 	HubLineage,
 	HubLineageKind,
 	HubOrigin,
-	HubPackRecord,
 } from "../../domains/hub/index.js";
 import type { PluginScope } from "../../domains/plugins/types.js";
 import { wrapTextWithAnsi } from "../../engine/tui.js";
@@ -83,7 +83,7 @@ export interface HubView {
 
 /** What one row is, so an action never has to re-parse a row id it printed. */
 export type HubRowSubject =
-	| { kind: "package"; record: HubPackRecord; companions?: readonly HubPackRecord[] }
+	| { kind: "package"; record: HubCatalogRecord; companions?: readonly HubCatalogRecord[] }
 	| { kind: "copy"; copy: HubCopy }
 	| { kind: "component"; resource: HubComponent }
 	| { kind: "member"; owner: HubCopy; member: HubCopyInspection["resources"][number] }
@@ -326,8 +326,8 @@ function worstFirst(chips: ReadonlyArray<readonly [StatusKind, string] | undefin
 }
 
 function companionFacts(
-	pkg: Pick<HubPackRecord, "kind" | "name" | "plugin">,
-	discovery: HubDiscoveryIndex<HubPackRecord>,
+	pkg: Pick<HubCatalogRecord, "kind" | "name" | "plugin">,
+	discovery: HubDiscoveryIndex<HubCatalogRecord>,
 ): Fact[] {
 	return hubCompanionNotes(pkg, discovery).map((pair) => ({ label: "Companion", value: safe(pair.note) }));
 }
@@ -518,8 +518,8 @@ function companionAction(extRef: string, scope: PluginScope, single: boolean, he
 
 function companionSection(
 	theme: PancodeTheme,
-	companions: ReadonlyArray<HubPackRecord>,
-	discovery: HubDiscoveryIndex<HubPackRecord>,
+	companions: ReadonlyArray<HubCatalogRecord>,
+	discovery: HubDiscoveryIndex<HubCatalogRecord>,
 	view: HubView,
 	width: number,
 ): string[] {
@@ -552,13 +552,13 @@ function companionSection(
 }
 
 function packageDetail(
-	record: HubPackRecord,
-	companions: ReadonlyArray<HubPackRecord>,
+	record: HubCatalogRecord,
+	companions: ReadonlyArray<HubCatalogRecord>,
 	offerCopies: ReadonlyArray<HubOfferCopyStatus>,
 	view: HubView,
 	actions: HubRowActions,
 	lookup: HubLookup,
-	discovery: HubDiscoveryIndex<HubPackRecord>,
+	discovery: HubDiscoveryIndex<HubCatalogRecord>,
 	pick: PickerDetail,
 	width: number,
 ): DetailRows {
@@ -699,11 +699,11 @@ function copyWarnings(copy: HubCopy): string[] {
 
 function copyDetail(
 	copy: HubCopy,
-	verifiedCatalog: HubPackRecord | undefined,
-	catalogAlternative: HubPackRecord | undefined,
+	verifiedCatalog: HubCatalogRecord | undefined,
+	catalogAlternative: HubCatalogRecord | undefined,
 	view: HubView,
 	actions: HubRowActions,
-	discovery: HubDiscoveryIndex<HubPackRecord>,
+	discovery: HubDiscoveryIndex<HubCatalogRecord>,
 	lookup: HubLookup,
 	pick: PickerDetail,
 	width: number,
@@ -1071,7 +1071,7 @@ function hubTruncationNotice(inventory: HubInventory): string | undefined {
 	return `Incomplete results: ${capped.join(", ")} were capped, so an absent row does not prove a package is not installed. Narrow with / search, filter by domain or kind, or run pancode hub inspect <ref>.`;
 }
 
-function browsePackagesFor(discovery: HubDiscoveryIndex<HubPackRecord>, view: HubView) {
+function browsePackagesFor(discovery: HubDiscoveryIndex<HubCatalogRecord>, view: HubView) {
 	const domainRank = (domain: HubDomain | undefined): number => {
 		const index = domain ? HUB_DOMAINS.indexOf(domain) : -1;
 		return index === -1 ? HUB_DOMAINS.length : index;
@@ -1106,7 +1106,7 @@ function copyStateChip(scope: string, state: string, withScope: boolean): readon
 	return [copyStateStatus(state), withScope ? copyPhrase(scope, state) : copyStateWords(state)];
 }
 
-function packageSearchLabel(record: HubPackRecord): string {
+function packageSearchLabel(record: HubCatalogRecord): string {
 	return [
 		record.name,
 		record.kind,

@@ -21,10 +21,11 @@ import type {
 import type { ExtensionKeyValueHost, OutputOrigin } from "@pancode/sdk/pack";
 import { RUNTIME_LIMITS, RUNTIME_V2_LIMITS } from "@pancode/sdk/pack";
 import { extensionDataPaths } from "../../core/extension-session-files.js";
-import { recordPackActivity } from "../../core/pack-activity.js";
+import { recordHubActivity } from "../../core/hub-activity.js";
 import type { SandboxMode, UnixSocketMode } from "../../core/sandbox/types.js";
 import { layeredConfineList, layeredSandboxMode } from "../../core/settings-layers.js";
 import { pancodeStateDir } from "../../core/xdg.js";
+import { validateSkin } from "../plugins/index.js";
 import type { EmbeddingResponse } from "../providers/embedding/types.js";
 import { extensionIdentity } from "./activity.js";
 import {
@@ -39,10 +40,9 @@ import { ExtensionRequestTimeout, ExtensionRuntimeProcessV2, type RuntimeProcess
 import type { ExtensionSandboxReport } from "./runtime-sandbox.js";
 import { createExtensionKeyValueHost } from "./runtime-state.js";
 import { type ExtensionGlobWatch, watchExtensionGlobs } from "./runtime-watch.js";
-import { type PackBinaryCaller, packLaunch, runPackBinary } from "./services/binary-runs.js";
+import { type ExtensionBinaryCaller, extensionLaunch, runExtensionBinary } from "./services/binary-runs.js";
 import type { ExtensionKeyClaims } from "./services/keys.js";
 import { pruneOrphanedExtensionSessionState } from "./session-state.js";
-import { validateSkin } from "./skin-schema.js";
 import { type ActiveExtensionWorkspace, ExtensionSurfaceModel } from "./surface-model.js";
 import {
 	type ExtensionLoadScope,
@@ -125,7 +125,7 @@ export interface OperatorRuntimeV2Options {
 	onDiagnostic?: (message: string) => void;
 	onReload?: (result: OperatorReloadResult, reason: ReloadReason) => void;
 	/** Optional notice when an invoked extension is older than the bundled copy in this build. */
-	behindBundledNotice?: (pack: {
+	behindBundledNotice?: (extension: {
 		kind: "extension";
 		name: string;
 		version: string;
@@ -204,7 +204,7 @@ function inactiveReason(entry: InstalledExtension): string | undefined {
 	if (entry.overriddenBy) return `shadowed by the ${entry.overriddenBy} copy`;
 	// A trusted surface can still block one record, so name the record rather than the surface.
 	if (entry.trustBlocked)
-		return `project extension ${entry.id} is not approved for this workspace; pancode config trust extensions reviews it`;
+		return `project extension ${entry.id} is not approved for this workspace; pancode config trust plugins reviews it`;
 	if (!entry.valid)
 		return entry.diagnostics.find((diagnostic) => diagnostic.type === "error")?.message ?? "invalid package";
 	if (!entry.compatible) return "not compatible with this PanCode version";
@@ -280,7 +280,7 @@ interface ObservationQueue {
  */
 export class OperatorExtensionRuntimeV2 {
 	private activity(entry: InstalledExtension, kind: string, outcome?: string, details?: Record<string, unknown>): void {
-		recordPackActivity({
+		recordHubActivity({
 			owner: extensionIdentity(entry),
 			kind,
 			...(outcome ? { outcome } : {}),
@@ -469,7 +469,7 @@ export class OperatorExtensionRuntimeV2 {
 		const blobs = entry.runtimeV2.services?.store ? services?.blobs : undefined;
 		const binaries = entry.runtimeV2.binaries ?? [];
 		// Read when each call arrives: a runtime started for a writable turn serves read-only turns too.
-		const caller = (parent: string): PackBinaryCaller => ({
+		const caller = (parent: string): ExtensionBinaryCaller => ({
 			owner: extensionIdentity(entry),
 			sessionId: context.sessionId,
 			parent,
@@ -478,7 +478,7 @@ export class OperatorExtensionRuntimeV2 {
 		const unixSockets = this.options.sandboxUnixSockets?.();
 		const sandboxMode = (this.options.sandboxMode ?? layeredSandboxMode)(context.workspace);
 		const launchFor = () =>
-			packLaunch(
+			extensionLaunch(
 				entry.id,
 				(this.options.confine ?? layeredConfineList)(context.workspace),
 				context.workspace,
@@ -495,7 +495,7 @@ export class OperatorExtensionRuntimeV2 {
 			...(binaries.length > 0
 				? {
 						binaries: (request, signal, parent) =>
-							runPackBinary(entry.id, binaries, request, paths.storeDir, caller(parent), signal, launchFor),
+							runExtensionBinary(entry.id, binaries, request, paths.storeDir, caller(parent), signal, launchFor),
 					}
 				: {}),
 			...(unixSockets !== undefined ? { unixSockets } : {}),

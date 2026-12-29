@@ -156,7 +156,6 @@ const adapters = new Set([
 	"src/domains/hub/hub-inventory.ts",
 	"src/domains/hub/hub-actions.ts",
 	"src/domains/plugins/index.ts",
-	"src/domains/extensions/state.ts",
 	"src/domains/dispatch/types.ts",
 	"src/core/settings-layers.ts",
 	// The keyboard projection the GUI's shortcuts read from the operator's user layer.
@@ -217,7 +216,7 @@ const adapters = new Set([
 const testModules = new Set([
 	// Tests that compare with the canonical CLI run the checkout's source, not a build (tests/fixtures/source-cli.mjs).
 	"src/cli/index.ts",
-	"src/domains/extensions/state.ts",
+	"src/domains/plugins/index.ts",
 	"src/engine/session.ts",
 	"src/domains/session/entries.ts",
 	"tests/harness/receipt.ts",

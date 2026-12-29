@@ -13,7 +13,7 @@ export async function seedHub(cwd: string, env: NodeJS.ProcessEnv): Promise<void
 	await withPancodeEnv(env, async () => {
 		const [{ initializePancodeHome }, { installExtension }] = await Promise.all([
 			import("../../../../src/core/init.js"),
-			import("../../../../src/domains/extensions/state.js"),
+			import("../../../../src/domains/plugins/index.js"),
 		]);
 		assert.ok(cwd);
 		initializePancodeHome();

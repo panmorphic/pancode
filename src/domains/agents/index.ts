@@ -5,10 +5,6 @@ export {
 	keepFrontmatterCacheInMemory,
 	withFrontmatterCache,
 } from "./frontmatter-cache.js";
-export {
-	pluginResourceComponents,
-	resolvePackReferences,
-} from "./pack-references.js";
 export type {
 	Playbook,
 	PlaybookListing,
@@ -32,6 +28,10 @@ export {
 } from "./playbook.js";
 export type { PlaybookCommandRegistry } from "./playbook-commands.js";
 export { playbookCommandsPath } from "./playbook-commands.js";
+export {
+	pluginResourceComponents,
+	resolvePluginReferences,
+} from "./plugin-references.js";
 export { parseAgentRecipeSchema } from "./recipe-schema.js";
 export { discoverAgentRecipes } from "./registry.js";
 export type { OracleResult } from "./result-contract.js";

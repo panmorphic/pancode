@@ -5,8 +5,7 @@ import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { isPluginId } from "../../../core/plugin-id.js";
 import { safeResourceWrite } from "../../../core/safe-resource-write.js";
-import { isSemanticVersion } from "../../extensions/compatibility.js";
-import { PLUGIN_EXTENSION_KEY, PLUGIN_SCHEMA } from "../../plugins/index.js";
+import { isSemanticVersion, PLUGIN_EXTENSION_KEY, PLUGIN_SCHEMA } from "../../plugins/index.js";
 import { splitYamlFrontmatter, stringField } from "../common-loader.js";
 
 /**
@@ -129,7 +128,7 @@ export function bareSkillIdentity(
 	const description = stringField(split.frontmatter, "description");
 	if (!description) throw new Error("SKILL.md requires a description");
 	const id = stringField(split.frontmatter, "name") ?? path.basename(path.resolve(root));
-	if (!isPluginId(id)) throw new Error(`skill name "${id}" is not a portable pack identifier`);
+	if (!isPluginId(id)) throw new Error(`skill name "${id}" is not a portable plugin identifier`);
 	const notes: string[] = [];
 	const declared = declaredVersion(split.frontmatter);
 	let version = "0.0.0";
@@ -170,7 +169,7 @@ export function packageBareSkill(dir: string, options: { force?: boolean; dryRun
 	const vendor = PACKAGE_MANIFESTS.filter((name) => name !== "plugin.json").find((name) =>
 		exists(path.join(root, name)),
 	);
-	if (vendor) throw new Error(`${root} already carries ${vendor}; it is a pack, not a bare skill`);
+	if (vendor) throw new Error(`${root} already carries ${vendor}; it is a plugin, not a bare skill`);
 	if (exists(manifestPath) && !options.force)
 		throw new Error(`${manifestPath} already exists; use --force to replace it`);
 	const identity = bareSkillIdentity(root);

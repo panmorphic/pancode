@@ -89,6 +89,6 @@ export function revokedHubDigests(): ReadonlyMap<string, HubRevocation> {
 }
 
 /** The diagnostic both loaders attach to a revoked install. */
-export function packRevokedMessage(id: string, revocation: HubRevocation): string {
+export function hubRevokedMessage(id: string, revocation: HubRevocation): string {
 	return `pack_revoked: ${id} ${revocation.sha256} revoked ${revocation.date}: ${revocation.reason}`;
 }

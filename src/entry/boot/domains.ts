@@ -213,8 +213,8 @@ export async function loadBootDomains(input: BootDomainsInput) {
 					})
 				: ConfigDomainModule,
 			SafetyDomainModule,
-			createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
 			PluginsDomainModule,
+			createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
 			createAgentsDomainModule({ loadSkills }),
 			createHubDomainModule({
 				reservedPromptNames: new Set(BUILTIN_SLASH_COMMANDS.map((entry) => entry.name)),

@@ -229,7 +229,7 @@ export function Home({ client }: { client: Client }) {
 		staleTime: 0,
 		refetchInterval: 30_000,
 	});
-	const packStarters = hub.isSuccess ? hub.data.starters : [];
+	const pluginStarters = hub.isSuccess ? hub.data.starters : [];
 	const fill = (prompt: string) => {
 		setText(prompt);
 		requestAnimationFrame(() => {
@@ -538,9 +538,9 @@ export function Home({ client }: { client: Client }) {
 							))}
 						</ul>
 					) : null}
-					{blank && packStarters.length > 0 ? (
+					{blank && pluginStarters.length > 0 ? (
 						<ul className="newtask__asks" aria-label="Try asking, from your skills and plugins">
-							{packStarters.map(({ text: prompt, from }) => (
+							{pluginStarters.map(({ text: prompt, from }) => (
 								<li key={`${from} ${prompt}`}>
 									<button type="button" onClick={() => fill(prompt)}>
 										{prompt} <span>{from}</span>

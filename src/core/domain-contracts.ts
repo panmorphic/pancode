@@ -58,8 +58,8 @@ export type DomainName = keyof DomainContractMap;
 export const DOMAIN_START_ORDER: readonly DomainName[] = [
 	"config",
 	"safety",
-	"extensions",
 	"plugins",
+	"extensions",
 	"agents",
 	"hub",
 	"providers",

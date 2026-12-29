@@ -30,7 +30,7 @@ import {
 	checkSkillDriftBatch,
 	discoverMarketplaceSkills,
 	installedSkillNames,
-	installedSkillPacks,
+	installedSkillPlugins,
 	type LoadSkillsInput,
 	loadSkills,
 	type MarketplaceSkill,
@@ -637,7 +637,7 @@ function runSkillsScope(
 		const packages =
 			deps.skillMarketplace === false || deps.getSkillLoaderOptions?.().disableDiscovery === true
 				? []
-				: installedSkillPacks(
+				: installedSkillPlugins(
 						list.items,
 						cwdFromDeps(deps),
 						deps.getSkillLoaderOptions?.().trustProjectCompatRoots === true,
@@ -729,7 +729,7 @@ function runSkillsScope(
 		list.items.find((item) => item.name === name && operatorRequestedManualSkill(item, pendingRequest));
 	if (!skill) {
 		if (deps.skillMarketplace !== false && deps.getSkillLoaderOptions?.().disableDiscovery !== true) {
-			const installed = installedSkillPacks(
+			const installed = installedSkillPlugins(
 				list.items,
 				cwdFromDeps(deps),
 				deps.getSkillLoaderOptions?.().trustProjectCompatRoots === true,

@@ -12,16 +12,16 @@ import { parsePackagedYaml } from "../../core/packaged-yaml.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { isPluginId } from "../../core/plugin-id.js";
 import { runStagingCommandSync } from "../../core/safe-exec.js";
-import { isSemanticVersion } from "../extensions/compatibility.js";
+import { isSemanticVersion } from "./compatibility.js";
 import {
 	HUB_DOMAINS,
 	HUB_INDEX_MAX_BYTES,
 	HUB_LINEAGE_LIMITS,
 	HUB_PROVIDES_LIMITS,
 	HUB_TIERS,
+	type HubCatalogEntry,
 	type HubDomain,
 	type HubLineage,
-	type HubPackEntry,
 	type HubProvidedResource,
 	type HubRequirementRef,
 	type HubRowSource,
@@ -33,7 +33,7 @@ import {
 } from "./hub-types.js";
 import { pluginContentDigest } from "./integrity.js";
 
-export type PluginCatalogEntry = HubPackEntry;
+export type PluginCatalogEntry = HubCatalogEntry;
 
 export interface PluginSource {
 	root: string;
@@ -194,7 +194,7 @@ export function fetchPluginCommit(source: HubRowSource, options: FetchPluginComm
 	if (!HUB_COMMIT_PATTERN.test(source.commit))
 		throw new Error(`commit must be 40 lowercase hex characters: ${source.commit}`);
 	if (!fetchableRepo(source.repo)) throw new Error(`unsupported repository URL: ${source.repo}`);
-	if (!safeSubdir(source.subdir)) throw new Error(`unsafe pack directory: ${source.subdir}`);
+	if (!safeSubdir(source.subdir)) throw new Error(`unsafe hub directory: ${source.subdir}`);
 	const temp = mkdtempSync(path.join(tmpdir(), "pancode-plugin-"));
 	const cleanup = (): void => rmSync(temp, { recursive: true, force: true });
 	try {
@@ -578,7 +578,7 @@ export interface HubCatalogValidationOptions extends HubCatalogReadOptions {
 
 export interface HubCatalogValidationResult {
 	ok: boolean;
-	entries: HubPackEntry[];
+	entries: HubCatalogEntry[];
 	revoked: HubRevocation[];
 	diagnostics: string[];
 }
@@ -622,16 +622,16 @@ function parseStrictRevocations(value: unknown, file: string, diagnostics: strin
 }
 
 function checkCatalogDuplicatesAndGraph(
-	entries: ReadonlyArray<HubPackEntry>,
+	entries: ReadonlyArray<HubCatalogEntry>,
 	rawSourceUrls: ReadonlyMap<string, string>,
 	revoked: ReadonlyArray<HubRevocation>,
 	/** A finding names the row it is about, or none when it is about the whole catalog. */
 	problem: (message: string, ref?: string) => void,
 	options: HubCatalogValidationOptions,
 ): void {
-	const byRef = new Map<string, HubPackEntry>();
-	const byPluginName = new Map<string, HubPackEntry>();
-	const byExtensionName = new Map<string, HubPackEntry>();
+	const byRef = new Map<string, HubCatalogEntry>();
+	const byPluginName = new Map<string, HubCatalogEntry>();
+	const byExtensionName = new Map<string, HubCatalogEntry>();
 	const bySha256 = new Map<string, string>();
 	const byUpstream = new Map<string, string>();
 	const byLocalRoot = new Map<string, string>();
@@ -740,12 +740,12 @@ function checkCatalogDuplicatesAndGraph(
 
 /** `entries` without every row the catalog-wide checks reject, and the first finding that condemns the whole catalog. */
 function dropRejectedRows(
-	entries: ReadonlyArray<HubPackEntry>,
+	entries: ReadonlyArray<HubCatalogEntry>,
 	rawSourceUrls: ReadonlyMap<string, string>,
 	revoked: ReadonlyArray<HubRevocation>,
 	diagnostics: string[],
 	options: HubCatalogValidationOptions,
-): { kept: ReadonlyArray<HubPackEntry>; refusal?: string } {
+): { kept: ReadonlyArray<HubCatalogEntry>; refusal?: string } {
 	// A dropped row may leave another one's requirement open, so check again until none is rejected.
 	for (let kept = entries; ; ) {
 		const rejected = new Set<string>();
@@ -816,12 +816,12 @@ export function validateHubCatalog(
 			: parseStrictRevocations(rawRevoked, file, diagnostics);
 	if (options.dropBadRows) {
 		if (rawRevoked !== undefined && (!Array.isArray(rawRevoked) || revoked.length !== rawRevoked.length))
-			diagnostics.push(`The hub index ${file} revokes a pack without a readable digest`);
+			diagnostics.push(`The hub index ${file} revokes an entry without a readable digest`);
 		if (diagnostics.length > 0) return { ok: false, entries: [], revoked: [], diagnostics };
 	}
 	const seen = new Set<string>();
 	const rawSourceUrls = new Map<string, string>();
-	const entries = rows.flatMap((row): HubPackEntry[] => {
+	const entries = rows.flatMap((row): HubCatalogEntry[] => {
 		if (!row || typeof row !== "object" || Array.isArray(row)) {
 			diagnostics.push(`The hub index entry malformed: ${file}`);
 			return [];
@@ -960,7 +960,7 @@ function parseHubIndexRows(
 	file: string,
 	diagnostics: string[],
 	options: HubCatalogValidationOptions = {},
-): HubPackEntry[] {
+): HubCatalogEntry[] {
 	const rows: unknown[] | undefined = Array.isArray(parsed)
 		? parsed
 		: parsed && typeof parsed === "object" && Array.isArray((parsed as { entries?: unknown }).entries)
@@ -978,7 +978,7 @@ export function readPluginCatalog(
 	file: string,
 	diagnostics: string[],
 	options: HubCatalogReadOptions = {},
-): HubPackEntry[] {
+): HubCatalogEntry[] {
 	if (!existsSync(file)) return [];
 	// The bundled index is package bytes, so its parse comes from the build (src/core/packaged-yaml.ts).
 	const parse = options.mode === "bundled" ? parsePackagedYaml : parseYaml;
@@ -995,7 +995,7 @@ export function bundledHubIndexPath(): string {
 	return path.join(resolvePackageRoot(), "hub", "index.yaml");
 }
 
-export function bundledPluginCatalog(diagnostics: string[]): HubPackEntry[] {
+export function bundledPluginCatalog(diagnostics: string[]): HubCatalogEntry[] {
 	try {
 		return readPluginCatalog(bundledHubIndexPath(), diagnostics, { mode: "bundled" });
 	} catch (error) {

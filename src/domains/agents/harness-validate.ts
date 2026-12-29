@@ -22,7 +22,7 @@ import { isWorkerSurfaceExcludedTool } from "../../tools/policy.js";
 import type { Skill, SkillList } from "../hub/skills/loader.js";
 import { mcpSkillReferenceServer } from "../mcp/skills.js";
 import { parseFrontmatter } from "./frontmatter.js";
-import { resolvePackReferences } from "./pack-references.js";
+import { resolvePluginReferences } from "./plugin-references.js";
 import type { AgentRecipe } from "./recipe.js";
 import { parseAgentRecipeSchemaIssues } from "./recipe-schema.js";
 import { type AgentRecipeDiagnostic, discoverAgentRecipes, type SkillCatalogLoader } from "./registry.js";
@@ -275,7 +275,7 @@ function recipeIssues(file: HarnessRecipeFile, input: HarnessInput): HarnessIssu
 		return issues;
 	}
 	try {
-		body = resolvePackReferences(body, { plugin: false });
+		body = resolvePluginReferences(body, { plugin: false });
 	} catch (error) {
 		push("body", error instanceof Error ? error.message : String(error));
 	}

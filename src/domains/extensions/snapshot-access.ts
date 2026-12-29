@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { realpathSync } from "node:fs";
 import path from "node:path";
-import { listExtensionRecords } from "./listing.js";
+import { listExtensionRecords } from "../plugins/index.js";
 import { buildExtensionSnapshot } from "./snapshot.js";
 import { committedExtensionSnapshot } from "./snapshot-store.js";
 import type { ExtensionSnapshot } from "./types.js";

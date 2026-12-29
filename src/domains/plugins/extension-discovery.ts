@@ -14,9 +14,9 @@ import {
 import { parse as parseYaml } from "yaml";
 import { isPluginId } from "../../core/plugin-id.js";
 import { isRecord } from "../../core/type-guards.js";
+import type { ExtensionCandidate } from "../extensions/types.js";
 import { evaluatePancodeCompatibility } from "./compatibility.js";
 import { validateSkin } from "./skin-schema.js";
-import type { ExtensionCandidate } from "./types.js";
 
 const MANIFEST_NAMES = ["pancode-extension.yaml", "pancode-extension.yml", "pancode-extension.json"] as const;
 const MANIFEST_KEYS = new Set([
@@ -43,7 +43,7 @@ function compareNames(a: { name: string }, b: { name: string }): number {
 	return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
 }
 
-export function trimString(value: unknown): string | undefined {
+function trimString(value: unknown): string | undefined {
 	if (typeof value !== "string") return undefined;
 	const trimmed = value.trim();
 	return trimmed.length > 0 ? trimmed : undefined;

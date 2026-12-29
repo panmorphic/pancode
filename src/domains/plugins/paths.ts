@@ -5,6 +5,7 @@ import { realpathSync } from "node:fs";
 import path from "node:path";
 import { pancodeProjectRoot } from "../../core/project-root.js";
 import { pancodeConfigPath, pancodeDataPath } from "../../core/xdg.js";
+import type { HubEntryKind } from "./hub-types.js";
 import type { PluginScope } from "./types.js";
 
 function canonicalDir(dir: string): string {
@@ -20,6 +21,17 @@ export function pluginBaseDir(scope: PluginScope, cwd = process.cwd()): string {
 	return scope === "user"
 		? path.join(pancodeConfigPath(), "plugins")
 		: path.join(pancodeProjectRoot(cwd, path.join("plugins", "state.json")), ".pancode", "plugins");
+}
+
+/** Resolves without creating the config root: extensions share `plugins/state.json` and keep their own directory. */
+export function extensionBaseDir(scope: PluginScope, cwd = process.cwd()): string {
+	return scope === "user"
+		? path.join(pancodeConfigPath(), "extensions")
+		: path.join(pancodeProjectRoot(cwd, path.join("plugins", "state.json")), ".pancode", "extensions");
+}
+
+export function packageBaseDir(kind: HubEntryKind | undefined, scope: PluginScope, cwd = process.cwd()): string {
+	return kind === "extension" ? extensionBaseDir(scope, cwd) : pluginBaseDir(scope, cwd);
 }
 
 /**

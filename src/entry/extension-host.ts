@@ -7,7 +7,7 @@ import { OperatorExtensions, type OperatorExtensionsOptions } from "../domains/e
 import type { OperatorReloadResult } from "../domains/extensions/operator-runtime-v2.js";
 import { OBSERVATION_BACKLOG } from "../domains/extensions/operator-runtime-v2.js";
 import type { ExtensionRuntimeHookBridge } from "../domains/extensions/runtime-hook-bridge.js";
-import { bundledPackBehindNotice } from "../domains/hub/index.js";
+import { bundledPluginBehindNotice } from "../domains/hub/index.js";
 import type { ChatLoop } from "../session-control/chat-loop.js";
 import { createExtensionHostServices, type ExtensionHostServicesDeps } from "../tools/extension-host-services.js";
 import { cancelUnansweredInterview, runParkedInterview } from "../tools/extension-interview.js";
@@ -84,7 +84,7 @@ export function startExtensionHost(options: ExtensionHostOptions): ExtensionHost
 		...(options.pruneOrphanedSessionState === false ? { pruneOrphanedSessionState: false } : {}),
 		onChange: () => schedule(),
 		onDiagnostic: (message) => options.notify(message),
-		behindBundledNotice: bundledPackBehindNotice,
+		behindBundledNotice: bundledPluginBehindNotice,
 		onReload: (result) => {
 			if (result.status === "rejected" || result.degraded === undefined || result.degraded > 0)
 				options.notify(result.message);

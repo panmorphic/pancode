@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { readSettings } from "../../core/config.js";
@@ -9,6 +9,7 @@ import { INTEROP_AGENT_KINDS } from "../../core/interop-agents.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
 import { canonicalizeExistingPath } from "../../core/path-canonical.js";
 import { isSameOrDescendant, relativeWithin } from "../../core/path-containment.js";
+import { isPluginId } from "../../core/plugin-id.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
 import { hubDomainLabel, hubLineageLabel } from "../../core/views/hub-words.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
@@ -16,39 +17,41 @@ import { listPlaybooks, playbookPromptVariables } from "../agents/playbook.js";
 import type { AgentRecipe } from "../agents/recipe.js";
 import { type AgentRecipeDiagnostic, discoverAgentRecipes } from "../agents/registry.js";
 import type { AgentAudience } from "../agents/spec.js";
-import { isSemanticVersion, satisfiesSemVerRange } from "../extensions/compatibility.js";
 import { bundledHubIndexPath, bundledPluginCatalog, parsePluginGithubSource } from "../plugins/catalog.js";
 import type {
+	HubCatalogEntry,
 	HubComponentKind,
 	HubDomain,
 	HubEntryKind,
 	HubLineage,
 	HubLineageKind,
-	HubPackEntry,
 	HubProvidedResource,
 	HubRequirementRef,
 	HubTier,
 } from "../plugins/index.js";
 import {
+	assertPackageBase,
 	clipAtWord,
 	type HubCategory,
+	packageNamespace as hubNamespace,
+	installStateKey,
 	isHubComponentKind,
 	isHubKind,
+	isSemanticVersion,
+	listInstalledPackages,
+	packageBaseDir,
+	parseInstallStateKey,
+	readPluginInstallRecord,
+	readPluginInstallState,
+	readPluginManifest,
+	readServedPlugins,
+	satisfiesSemVerRange,
 	withPluginDiscoveryPass,
 } from "../plugins/index.js";
-import type { ForeignPackFormat, InstalledPlugin, PluginInstallRecord, PluginScope } from "../plugins/types.js";
+import type { ForeignPluginFormat, InstalledPlugin, PluginInstallRecord, PluginScope } from "../plugins/types.js";
 import type { ResourceDiagnostic } from "./collision.js";
 import { discoverHub } from "./hub.js";
-import {
-	type HubInstalledPack,
-	hubCopySourceId,
-	hubNamespace,
-	installedCopiesNamed,
-	listInstalledHubPacks as listInstalledPlugins,
-	readHubInstallLedgers,
-	readHubInstallRecord,
-} from "./hub-packs.js";
-import { type HubValidationPrerequisite, validateHubPack } from "./hub-validation.js";
+import { type HubValidationPrerequisite, validateHubEntry } from "./hub-validation.js";
 import { loadPromptTemplates, type PromptTemplate } from "./prompts/loader.js";
 import { loadSkills, type Skill } from "./skills/loader.js";
 
@@ -98,7 +101,7 @@ export interface HubCopy {
 	trust: "trusted" | "foreign";
 	overriddenBy?: PluginScope;
 	origin: HubOrigin;
-	format?: ForeignPackFormat;
+	format?: ForeignPluginFormat;
 	recordedDigest?: string;
 	observedDigest?: string;
 	installedAt?: string;
@@ -107,7 +110,7 @@ export interface HubCopy {
 	diagnostics: string[];
 }
 
-export interface HubPackRecord {
+export interface HubCatalogRecord {
 	ref: HubRequirementRef;
 	kind: HubEntryKind;
 	name: string;
@@ -127,11 +130,11 @@ export interface HubPackRecord {
 	sourceUrl: string;
 	requires?: HubRequirementRef[];
 	origin: HubOrigin;
-	format?: ForeignPackFormat;
+	format?: ForeignPluginFormat;
 	/** Hints only; absent means contents are unknown until inspection. */
 	provides?: HubProvidedResource[];
 	/** Which reader produced the row: a catalog, a scoped index, or install state alone. */
-	catalogOrigin: HubPackEntry["origin"];
+	catalogOrigin: HubCatalogEntry["origin"];
 	/** The copies of this package, each with the version on disk, which an update leaves behind the catalog's. */
 	copies: Array<{ scope: PluginScope; state: HubCopyState; version?: string; update?: HubCopyUpdate }>;
 	refusal?: string;
@@ -152,7 +155,7 @@ export interface HubComponent {
 	source: { class: HubComponentSourceClass; id: string; scope: "package" | "user" | "project" };
 	owner?: { ref: HubRequirementRef; scope: PluginScope; componentId?: string };
 	origin: HubOrigin;
-	format?: ForeignPackFormat;
+	format?: ForeignPluginFormat;
 	availability: HubComponentAvailability;
 	reason?: string;
 	trusted: boolean;
@@ -166,7 +169,7 @@ export interface HubInventory {
 	generatedAt: string;
 	cwd: string;
 	audience: "operator" | "model";
-	packages: HubPackRecord[];
+	packages: HubCatalogRecord[];
 	copies: HubCopy[];
 	resources: HubComponent[];
 	diagnostics: string[];
@@ -340,14 +343,14 @@ function compatHost(sourceId: string): string | undefined {
 	return host && host !== "unknown" ? host : undefined;
 }
 
-function formatForHost(host: string | undefined): ForeignPackFormat | undefined {
+function formatForHost(host: string | undefined): ForeignPluginFormat | undefined {
 	if (host === "claude" || host === "claude-code") return "claude-code";
 	if (host === "codex") return "codex";
 	return undefined;
 }
 
 type HubOriginEvidence =
-	| { kind: "catalog-row"; entry: HubPackEntry }
+	| { kind: "catalog-row"; entry: HubCatalogEntry }
 	| { kind: "install-record"; record: PluginInstallRecord | undefined }
 	| { kind: "resource-root"; sourceId: string; path: string };
 
@@ -356,7 +359,7 @@ const REMOTE_URL_RE = /^[a-z][a-z0-9+.-]*:\/\//iu;
 /** One rule shared by CLI, context and UI. Author metadata never reaches it. */
 export function classifyHubOrigin(evidence: HubOriginEvidence): {
 	origin: HubOrigin;
-	format?: ForeignPackFormat;
+	format?: ForeignPluginFormat;
 } {
 	if (evidence.kind === "catalog-row") {
 		const { entry } = evidence;
@@ -408,7 +411,7 @@ export function classifyHubOrigin(evidence: HubOriginEvidence): {
 	const { sourceId } = evidence;
 	if (sourceId === "core") return { origin: { kind: "core" } };
 	if (sourceId.startsWith("plugin:"))
-		return { origin: { kind: "unknown", detail: "pack origin requires its installed copy record" } };
+		return { origin: { kind: "unknown", detail: "hub origin requires its installed copy record" } };
 	if (sourceId === "config" || sourceId === "project")
 		return { origin: { kind: "local", path: evidence.path }, format: "portable" };
 	const host = compatHost(sourceId);
@@ -440,7 +443,7 @@ export function hubCopyState(plugin: InstalledPlugin): HubCopyState {
 }
 
 /** Shared base copy facts built once from the actual receipt; defaults to clipped inventory diagnostics. */
-export function projectHubCopyBase(
+function projectHubCopyBase(
 	plugin: InstalledPlugin,
 	record: PluginInstallRecord | undefined,
 	diagnostics = plugin.diagnostics
@@ -473,12 +476,12 @@ export function projectHubCopyBase(
 	};
 }
 
-let cachedBundledEntries: ReadonlyMap<HubRequirementRef, HubPackEntry> | undefined;
+let cachedBundledEntries: ReadonlyMap<HubRequirementRef, HubCatalogEntry> | undefined;
 const notifiedBehindBundled = new Set<string>();
 
-function bundledCatalogEntries(): ReadonlyMap<HubRequirementRef, HubPackEntry> {
+function bundledCatalogEntries(): ReadonlyMap<HubRequirementRef, HubCatalogEntry> {
 	if (cachedBundledEntries !== undefined) return cachedBundledEntries;
-	const map = new Map<HubRequirementRef, HubPackEntry>();
+	const map = new Map<HubRequirementRef, HubCatalogEntry>();
 	try {
 		for (const entry of bundledPluginCatalog([])) map.set(`${entry.kind}:${entry.name}`, entry);
 	} catch {
@@ -492,7 +495,7 @@ function bundledCatalogEntries(): ReadonlyMap<HubRequirementRef, HubPackEntry> {
  * Bundled version when an installed copy's own manifest version is older than the bundled copy
  * in this PanCode build. Uses the same semver comparison as `catalogCopyUpdate`.
  */
-function bundledPackBehindVersion(kind: HubEntryKind, name: string, installedVersion: string): string | undefined {
+function bundledPluginBehindVersion(kind: HubEntryKind, name: string, installedVersion: string): string | undefined {
 	if (!isSemanticVersion(installedVersion)) return undefined;
 	const bundled = bundledCatalogEntries().get(`${kind}:${name}`)?.version;
 	if (!bundled || !isSemanticVersion(bundled) || !satisfiesSemVerRange(bundled, `>${installedVersion}`))
@@ -501,34 +504,38 @@ function bundledPackBehindVersion(kind: HubEntryKind, name: string, installedVer
 }
 
 /**
- * Once-per-process notice when a command or tool is served by an installed pack older than the
+ * Once-per-process notice when a command or tool is served by an installed entry older than the
  * bundled copy in this PanCode build. Notice only; never updates automatically.
  */
-export function bundledPackBehindNotice(pack: {
+export function bundledPluginBehindNotice(entry: {
 	kind: HubEntryKind;
 	name: string;
 	version: string;
 	scope?: PluginScope;
 	cwd?: string;
 }): string | undefined {
-	const bundled = bundledPackBehindVersion(pack.kind, pack.name, pack.version);
+	const bundled = bundledPluginBehindVersion(entry.kind, entry.name, entry.version);
 	if (bundled === undefined) return undefined;
-	const ref: HubRequirementRef = `${pack.kind}:${pack.name}`;
-	const key = `${ref}@${pack.version}`;
+	const ref: HubRequirementRef = `${entry.kind}:${entry.name}`;
+	const key = `${ref}@${entry.version}`;
 	if (notifiedBehindBundled.has(key)) return undefined;
 	notifiedBehindBundled.add(key);
 	let canHubUpdate = true;
-	if (pack.scope !== undefined) {
+	if (entry.scope !== undefined) {
 		try {
-			const record = readHubInstallRecord(pack.name, { cwd: pack.cwd ?? process.cwd(), scope: pack.scope }, pack.kind);
+			const record = readPluginInstallRecord(entry.name, {
+				cwd: entry.cwd ?? process.cwd(),
+				scope: entry.scope,
+				kind: entry.kind,
+			});
 			canHubUpdate = record?.origin.kind === "catalog";
 		} catch {
 			canHubUpdate = false;
 		}
 	}
 	return canHubUpdate
-		? `${pack.name} ${pack.version} is behind the bundled ${bundled}: pancode hub update ${ref}`
-		: `${pack.name} ${pack.version} is behind the bundled ${bundled}`;
+		? `${entry.name} ${entry.version} is behind the bundled ${bundled}: pancode hub update ${ref}`
+		: `${entry.name} ${entry.version} is behind the bundled ${bundled}`;
 }
 
 /**
@@ -537,7 +544,7 @@ export function bundledPackBehindNotice(pack: {
  * source, so a matching catalog version says nothing about it. An older catalog
  * version is not an update either, because a downgrade is an explicit install.
  */
-function catalogCopyUpdate(copy: Pick<HubCopy, "version" | "recordedDigest">, entry: HubPackEntry) {
+function catalogCopyUpdate(copy: Pick<HubCopy, "version" | "recordedDigest">, entry: HubCatalogEntry) {
 	if (entry.origin === "installed" || !entry.version) return undefined;
 	if (isSemanticVersion(copy.version) && satisfiesSemVerRange(entry.version, `>${copy.version}`))
 		return { version: entry.version, reason: "newer-version" as const };
@@ -546,16 +553,16 @@ function catalogCopyUpdate(copy: Pick<HubCopy, "version" | "recordedDigest">, en
 	return undefined;
 }
 
-export function copyAvailableUpdate(
+function copyAvailableUpdate(
 	copy: Pick<HubCopy, "kind" | "name" | "version" | "recordedDigest">,
-	entry: HubPackEntry | undefined,
+	entry: HubCatalogEntry | undefined,
 	fromCatalog: boolean,
 ): HubCopyUpdate | undefined {
 	if (fromCatalog && entry) {
 		const update = catalogCopyUpdate(copy, entry);
 		if (update) return update;
 	}
-	const bundled = bundledPackBehindVersion(copy.kind, copy.name, copy.version);
+	const bundled = bundledPluginBehindVersion(copy.kind, copy.name, copy.version);
 	if (!bundled) return undefined;
 	return { version: bundled, reason: fromCatalog ? "newer-version" : "behind-bundled" };
 }
@@ -572,7 +579,7 @@ function normalizeSubdir(subdir: string): string {
 	return subdir.replace(/^\/+|\/+$/gu, "");
 }
 
-function catalogEntryGithubSource(entry: HubPackEntry): { repo: string; subdir: string } | undefined {
+function catalogEntryGithubSource(entry: HubCatalogEntry): { repo: string; subdir: string } | undefined {
 	if (entry.source) {
 		return { repo: normalizeRepoUrl(entry.source.repo), subdir: normalizeSubdir(entry.source.subdir) };
 	}
@@ -589,11 +596,11 @@ function catalogEntryGithubSource(entry: HubPackEntry): { repo: string; subdir: 
 export function delistedHubCopyNotice(
 	copy: Pick<HubCopy, "ref" | "kind" | "name" | "scope"> & Partial<Pick<HubCopy, "state">>,
 	record: Pick<PluginInstallRecord, "origin"> | undefined,
-	catalogEntries: Iterable<HubPackEntry>,
+	catalogEntries: Iterable<HubCatalogEntry>,
 ): string | undefined {
 	if (record?.origin.kind !== "catalog") return undefined;
 	if (record.origin.index !== "bundled" && record.origin.index !== "remote") return undefined;
-	const catalog: HubPackEntry[] = [];
+	const catalog: HubCatalogEntry[] = [];
 	for (const entry of catalogEntries) {
 		if (entry.origin === "installed") continue;
 		if (entry.kind === copy.kind && entry.name === copy.name) return undefined;
@@ -601,7 +608,7 @@ export function delistedHubCopyNotice(
 	}
 	if (catalog.length === 0) return undefined;
 	const installedSource = parsePluginGithubSource(record.origin.source);
-	let replacement: HubPackEntry | undefined;
+	let replacement: HubCatalogEntry | undefined;
 	if (installedSource) {
 		const targetRepo = normalizeRepoUrl(installedSource.url);
 		const targetSubdir = normalizeSubdir(installedSource.subdir);
@@ -646,7 +653,7 @@ export function inactiveCopyRemedy(copy: Pick<HubCopy, "ref" | "scope" | "state"
 			return `enable with pancode hub enable ${copy.ref} --${copy.scope}`;
 		case "untrusted":
 			return copy.ref.startsWith("extension:")
-				? "approve with /trust in a session, or pancode config trust extensions and then /reload"
+				? "approve with /trust in a session, or pancode config trust plugins and then /reload"
 				: "approve with /trust in a session, or pancode config trust plugins and then /reload hub";
 		default:
 			return `inspect with pancode hub inspect ${copy.ref} --${copy.scope}`;
@@ -698,7 +705,7 @@ function resourceOrigin(
 	sourceId: string,
 	filePath: string,
 	owner: HubCopy | undefined,
-): { origin: HubOrigin; format?: ForeignPackFormat } {
+): { origin: HubOrigin; format?: ForeignPluginFormat } {
 	if (owner) return { origin: owner.origin, ...(owner.format ? { format: owner.format } : {}) };
 	return classifyHubOrigin({ kind: "resource-root", sourceId, path: filePath });
 }
@@ -719,7 +726,7 @@ function fromSkill(skill: Skill, index: OwnerIndex): HubComponent {
 		? skill.diagnostics.find((item) => item.type === "error" || item.type === "collision")?.message
 		: !skill.trusted
 			? skill.source === "plugin"
-				? "imported pack is untrusted; review it and enable integrations.hub.trustProjectImports"
+				? "imported plugin is untrusted; review it and enable integrations.hub.trustProjectImports"
 				: "discovered only; explicitly import into PanCode with interop adopt or hub import"
 			: undefined;
 	const scope = skill.scope === "cli" ? "user" : skill.scope;
@@ -755,7 +762,7 @@ function fromPrompt(template: PromptTemplate, index: OwnerIndex): HubComponent {
 		? template.unavailable
 		: !template.trusted
 			? scope === "package"
-				? "imported pack is untrusted; review it and enable integrations.hub.trustProjectImports"
+				? "imported plugin is untrusted; review it and enable integrations.hub.trustProjectImports"
 				: "discovered only; explicitly import into PanCode with interop adopt or hub import"
 			: undefined;
 	return {
@@ -1006,7 +1013,7 @@ function matchesQuery(options: HubInventoryOptions, ...fields: ReadonlyArray<str
 }
 
 function packageMatches(
-	record: HubPackRecord,
+	record: HubCatalogRecord,
 	options: HubInventoryOptions,
 	selection: Selection,
 	triggers: ReadonlyArray<string> = [],
@@ -1128,22 +1135,22 @@ function readHubInventoryInPass(options: HubInventoryOptions): HubInventory {
 	// whenever either of those is requested. The package engine enumerates every
 	// scoped copy for precedence; only the projection is capped here.
 	const installed =
-		include.copies || include.packages || include.resources ? listInstalledPlugins(cwd, { all: true }) : [];
-	const ledgers = installed.length > 0 ? readHubInstallLedgers(cwd) : undefined;
+		include.copies || include.packages || include.resources ? listInstalledPackages(cwd, { all: true }) : [];
 	const copyRows = new Bounded<HubCopy>(HUB_INVENTORY_LIMITS.copies);
 	const catalogInstalled = new Set<string>();
+	const recordByCopy = new Map<string, PluginInstallRecord>();
 	for (const plugin of installed) {
-		const record = ledgers?.record(plugin.scope, plugin.kind ?? "plugin", plugin.id);
-		const copy = projectHubCopyBase(plugin, record);
+		const copy = projectHubCopyBase(plugin, plugin.record);
 		if (!copyRows.push(copy)) break;
-		if (record?.origin.kind === "catalog") catalogInstalled.add(`${copy.ref}@${copy.scope}`);
+		if (plugin.record) recordByCopy.set(`${copy.ref}@${copy.scope}`, plugin.record);
+		if (plugin.record?.origin.kind === "catalog") catalogInstalled.add(`${copy.ref}@${copy.scope}`);
 	}
 	if (copyRows.truncated) note("installed copies truncated; later copies have no owner rows");
 	const copies = copyRows.items;
 	const copiesByRef = new Map<string, HubCopy[]>();
 	for (const copy of copies) copiesByRef.set(copy.ref, [...(copiesByRef.get(copy.ref) ?? []), copy]);
 
-	const packages = new Bounded<HubPackRecord>(HUB_INVENTORY_LIMITS.packages);
+	const packages = new Bounded<HubCatalogRecord>(HUB_INVENTORY_LIMITS.packages);
 	if (include.packages) {
 		const discovery = discoverHub({ cwd, ...(options.catalog ? { catalog: options.catalog } : {}) });
 		for (const message of discovery.diagnostics) note(message);
@@ -1159,7 +1166,7 @@ function readHubInventoryInPass(options: HubInventoryOptions): HubInventory {
 				const update = copyAvailableUpdate(copy, entry, catalogInstalled.has(`${copy.ref}@${copy.scope}`));
 				if (update) copy.update = update;
 			}
-			const record: HubPackRecord = {
+			const record: HubCatalogRecord = {
 				ref,
 				kind: entry.kind,
 				name: entry.name,
@@ -1194,8 +1201,7 @@ function readHubInventoryInPass(options: HubInventoryOptions): HubInventory {
 			const catalogRefs = new Set(catalogEntries.map((entry) => `${entry.kind}:${entry.name}`));
 			for (const copy of copies) {
 				if (!catalogInstalled.has(`${copy.ref}@${copy.scope}`) || catalogRefs.has(copy.ref)) continue;
-				const record = ledgers?.record(copy.scope, copy.kind, copy.name);
-				const delisted = delistedHubCopyNotice(copy, record, catalogEntries);
+				const delisted = delistedHubCopyNotice(copy, recordByCopy.get(`${copy.ref}@${copy.scope}`), catalogEntries);
 				if (delisted && !copy.diagnostics.includes(delisted)) copy.diagnostics.push(delisted);
 			}
 		}
@@ -1359,31 +1365,23 @@ export function inspectHubCopy(
 		cwd?: string;
 		scope?: PluginScope;
 		catalog?: string;
-		pack?: HubInstalledPack;
-		record?: PluginInstallRecord;
-		catalogEntry?: HubPackEntry | undefined;
-		catalogEntries?: ReadonlyArray<HubPackEntry>;
+		entry?: InstalledPlugin;
+		catalogEntry?: HubCatalogEntry | undefined;
+		catalogEntries?: ReadonlyArray<HubCatalogEntry>;
 	} = {},
 ): HubCopyInspection {
 	const cwd = path.resolve(options.cwd ?? process.cwd());
 	const plugin =
-		options.pack ??
+		options.entry ??
 		installedCopiesNamed(
-			listInstalledPlugins(cwd, { all: true }).filter((item) => !options.scope || item.scope === options.scope),
+			listInstalledPackages(cwd, { all: true }).filter((item) => !options.scope || item.scope === options.scope),
 			ref,
 		)[0];
-	if (!plugin) throw new Error(`pack not installed: ${ref}`);
-	let record = options.record;
-	if (!options.pack && record === undefined) {
-		try {
-			record = readHubInstallRecord(plugin.id, { cwd, scope: plugin.scope }, plugin.kind);
-		} catch {
-			// Unreadable state is already reported on the copy.
-		}
-	}
+	if (!plugin) throw new Error(`not installed: ${ref}`);
+	const record = plugin.record;
 	const copy = projectHubCopyBase(plugin, record);
 	let catalogEntries = options.catalogEntries;
-	const loadCatalog = (): ReadonlyArray<HubPackEntry> => {
+	const loadCatalog = (): ReadonlyArray<HubCatalogEntry> => {
 		catalogEntries ??= discoverHub({
 			cwd,
 			...(options.catalog ? { catalog: options.catalog } : {}),
@@ -1406,8 +1404,15 @@ export function inspectHubCopy(
 		if (delisted && !copy.diagnostics.includes(delisted)) copy.diagnostics.push(delisted);
 	}
 	if (!existsSync(plugin.rootPath))
-		return { copy, valid: false, resources: [], ancillary: [], prerequisites: [], diagnostics: ["pack root is missing"] };
-	const result = validateHubPack(plugin.rootPath, { cwd });
+		return {
+			copy,
+			valid: false,
+			resources: [],
+			ancillary: [],
+			prerequisites: [],
+			diagnostics: ["installed directory is missing"],
+		};
+	const result = validateHubEntry(plugin.rootPath, { cwd });
 	const components = new Map(
 		(result.manifest?.pancode.components ?? []).map((component) => [`${component.kind}:${component.id}`, component.id]),
 	);
@@ -1441,5 +1446,158 @@ export function inspectHubCopy(
 		]
 			.filter((message) => !onCopy.has(clip(message, HUB_INVENTORY_LIMITS.message)))
 			.slice(0, HUB_INVENTORY_LIMITS.copyDiagnostics),
+	};
+}
+
+function hubCopySourceId(copy: { kind?: HubEntryKind | undefined; scope: PluginScope; name: string }): string {
+	return `${hubNamespace(copy.kind)}:${copy.scope}:${copy.name}`;
+}
+
+/**
+ * `kind:name` is exact. A bare name that both a plugin and an extension
+ * carry is refused with both refs, as install refuses an ambiguous catalog name.
+ */
+export function installedCopiesNamed<T extends Pick<InstalledPlugin, "id" | "kind" | "scope">>(
+	copies: ReadonlyArray<T>,
+	ref: string,
+): T[] {
+	const exact = ref.includes(":");
+	const named = copies.filter((item) => (exact ? `${item.kind ?? "plugin"}:${item.id}` === ref : item.id === ref));
+	if (!exact && new Set(named.map((item) => hubNamespace(item.kind))).size > 1) {
+		const refs = [...new Set(named.map((item) => `${item.kind ?? "plugin"}:${item.id}`))].sort();
+		throw new Error(`ambiguous hub entry: ${ref}; use ${refs.join(" or ")}`);
+	}
+	return named.sort((a, b) => Number(b.scope === "project") - Number(a.scope === "project"));
+}
+
+export interface OperatorHubCopy extends Omit<HubCopy, "trust"> {
+	description: string;
+	trust: "trusted" | "foreign" | "untrusted";
+	trustBlocked?: true;
+	publisher?: string;
+	plugin?: string;
+	tools?: string[];
+	pluginPrompts?: readonly string[];
+	pluginSource?: string;
+	remedy?: string;
+	entry: InstalledPlugin;
+	record?: PluginInstallRecord;
+}
+
+export function listOperatorCopies(options: {
+	cwd: string;
+	kind?: HubEntryKind;
+	scope?: PluginScope;
+	all?: boolean;
+	catalogByRef?: ReadonlyMap<string, HubCatalogEntry>;
+}): OperatorHubCopy[] {
+	return withPluginDiscoveryPass(() => {
+		const entries = listInstalledPackages(
+			options.cwd,
+			{ all: true, ...(options.kind ? { kind: options.kind } : {}) },
+			readServedPlugins,
+		);
+		const catalogEntries = options.catalogByRef ? [...options.catalogByRef.values()] : undefined;
+		const copies: OperatorHubCopy[] = [];
+		for (const entry of entries) {
+			const kind = entry.kind ?? "plugin";
+			if ((options.kind && kind !== options.kind) || (options.scope && entry.scope !== options.scope)) continue;
+			if (!options.all && !options.scope && !entry.effective && !entry.trustBlocked && entry.valid && entry.compatible)
+				continue;
+			const { extension: ext, record } = entry;
+			const base = projectHubCopyBase(
+				entry,
+				record,
+				entry.diagnostics.map((d) => (d.path ? `${d.message}: ${d.path}` : d.message)),
+			);
+			const tools = ext
+				? [...new Set([...(ext.capabilities?.tools ?? []), ...(ext.runtimeV2?.tools ?? [])].map((t) => t.name))]
+				: [];
+			const catalogEntry = options.catalogByRef?.get(base.ref);
+			const update = options.catalogByRef
+				? copyAvailableUpdate(base, catalogEntry, record?.origin.kind === "catalog")
+				: undefined;
+			const delisted =
+				catalogEntries && (!catalogEntry || catalogEntry.origin === "installed")
+					? delistedHubCopyNotice(base, record, catalogEntries)
+					: undefined;
+			if (delisted && !base.diagnostics.includes(delisted)) base.diagnostics.push(delisted);
+			const remedy = entry.trustBlocked
+				? inactiveCopyRemedy({ ref: base.ref, scope: base.scope, state: "untrusted" })
+				: base.state === "loadable" || base.state === "shadowed"
+					? undefined
+					: inactiveCopyRemedy(base);
+			copies.push({
+				...base,
+				description: entry.description,
+				trust: entry.trustBlocked ? "untrusted" : base.trust,
+				...(entry.trustBlocked ? { trustBlocked: true } : {}),
+				...(record?.publisher ? { publisher: record.publisher } : {}),
+				...(ext?.plugin ? { plugin: ext.plugin } : {}),
+				...(tools.length ? { tools } : {}),
+				...(ext?.pluginPrompts ? { pluginPrompts: ext.pluginPrompts } : {}),
+				...(ext?.pluginSource ? { pluginSource: ext.pluginSource } : {}),
+				...(update ? { update } : {}),
+				...(remedy ? { remedy } : {}),
+				entry,
+				...(record ? { record } : {}),
+			});
+		}
+		return copies.sort((a, b) => a.ref.localeCompare(b.ref) || a.scope.localeCompare(b.scope));
+	});
+}
+
+export function listHubDriftTargets(cwd: string, scope?: PluginScope) {
+	const diagnostics: string[] = [];
+	const targets: Array<{
+		id: string;
+		kind: HubEntryKind;
+		scope: PluginScope;
+		root: string;
+		record?: PluginInstallRecord;
+	}> = [];
+	for (const currentScope of scope ? [scope] : (["user", "project"] as const)) {
+		const read = readPluginInstallState(currentScope, cwd);
+		if (read.status === "corrupt") {
+			diagnostics.push(`${currentScope} plugin install state unreadable: ${read.message}`);
+			if (read.bytes === undefined) continue;
+		} else {
+			for (const bad of read.invalid)
+				diagnostics.push(`${currentScope} plugin install record ${bad.ref} is invalid: ${bad.reason}`);
+		}
+		const keys = Object.keys(read.state.installed).map(parseInstallStateKey);
+		for (const ns of ["plugin", "extension"] as const) {
+			const base = packageBaseDir(ns, currentScope, cwd);
+			const ids = new Set(keys.filter(({ kind }) => kind === ns).map(({ id }) => id));
+			try {
+				// A managed-path refusal stands before any traversal, including the separate extension directory.
+				assertPackageBase(ns, currentScope, cwd);
+				if (existsSync(base)) {
+					for (const entry of readdirSync(base, { withFileTypes: true }))
+						if (ns === "extension" ? entry.isDirectory() && !entry.name.startsWith(".") : isPluginId(entry.name))
+							ids.add(entry.name);
+				}
+			} catch (error) {
+				diagnostics.push(
+					`${currentScope} ${ns} directory unreadable: ${error instanceof Error ? error.message : String(error)}`,
+				);
+				continue;
+			}
+			for (const id of ids) {
+				const record = read.state.installed[installStateKey(id, ns)];
+				const root = path.join(base, id);
+				const kind =
+					ns === "extension"
+						? "extension"
+						: (record?.kind ?? (existsSync(root) ? readPluginManifest(root).manifest?.pancode.kind : undefined) ?? "plugin");
+				targets.push({ id, kind, scope: currentScope, root, ...(record ? { record } : {}) });
+			}
+		}
+	}
+	return {
+		targets: targets.sort(
+			(a, b) => `${a.kind}:${a.id}`.localeCompare(`${b.kind}:${b.id}`) || a.scope.localeCompare(b.scope),
+		),
+		diagnostics,
 	};
 }

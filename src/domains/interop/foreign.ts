@@ -16,26 +16,25 @@ import path from "node:path";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { isPluginId } from "../../core/plugin-id.js";
 import { isRecord } from "../../core/type-guards.js";
-import { isSemanticVersion } from "../extensions/compatibility.js";
 import { nestedSkillDirectories } from "../hub/skills/bare-skill.js";
-import { PLUGIN_EXTENSION_KEY, PLUGIN_SCHEMA } from "../plugins/index.js";
-import type { ForeignPackFormat, PluginComponent } from "../plugins/types.js";
+import { isSemanticVersion, PLUGIN_EXTENSION_KEY, PLUGIN_SCHEMA } from "../plugins/index.js";
+import type { ForeignPluginFormat, PluginComponent } from "../plugins/types.js";
 import { inventoryText } from "./inventory.js";
 import { type ProjectedResource, projectAgent, projectPrompt, projectSkill, safeName, tree } from "./projection.js";
 
 /** A manifest-bearing vendor plugin. A bare skill has no manifest to normalize and takes its own route. */
-type ForeignPluginFormat = Exclude<ForeignPackFormat, "portable" | "agent-skill">;
+type VendorPluginFormat = Exclude<ForeignPluginFormat, "portable" | "agent-skill">;
 
-const FOREIGN_MANIFESTS: ReadonlyArray<{ format: ForeignPackFormat; path: string }> = [
+const FOREIGN_MANIFESTS: ReadonlyArray<{ format: ForeignPluginFormat; path: string }> = [
 	{ format: "portable", path: "plugin.json" },
 	{ format: "claude-code", path: ".claude-plugin/plugin.json" },
 	{ format: "codex", path: ".codex-plugin/plugin.json" },
 ];
 
 export interface ForeignPluginDetection {
-	format: ForeignPackFormat | "none";
+	format: ForeignPluginFormat | "none";
 	manifestPath?: string;
-	candidates: Array<{ format: ForeignPackFormat; path: string }>;
+	candidates: Array<{ format: ForeignPluginFormat; path: string }>;
 	ambiguous: boolean;
 	diagnostics: string[];
 }
@@ -45,7 +44,7 @@ export interface ForeignPluginDetection {
  * and is never bypassed by a hidden vendor manifest. Two hidden manifests need
  * an explicit format.
  */
-export function detectForeignPlugin(root: string, explicit?: ForeignPluginFormat): ForeignPluginDetection {
+export function detectForeignPlugin(root: string, explicit?: VendorPluginFormat): ForeignPluginDetection {
 	const present = (relative: string): boolean => {
 		try {
 			lstatSync(path.join(root, relative));
@@ -147,7 +146,7 @@ export function convertedResource(
 }
 
 interface ForeignPluginProjection {
-	format: ForeignPluginFormat;
+	format: VendorPluginFormat;
 	manifestPath: string;
 	id: string;
 	version: string;
@@ -284,7 +283,7 @@ function defaultDir(root: string, name: string): string[] {
  */
 export function projectForeignPlugin(input: {
 	root: string;
-	format: ForeignPluginFormat;
+	format: VendorPluginFormat;
 	manifestPath?: string;
 }): ForeignPluginProjection {
 	const root = path.resolve(input.root);

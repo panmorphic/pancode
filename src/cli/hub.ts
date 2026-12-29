@@ -15,9 +15,8 @@ import {
 	hubDomainLabel,
 	hubLineageLabel,
 } from "../core/views/hub-words.js";
-import { projectPackagesTrusted } from "../core/workspace-trust.js";
+import { projectPackageTrust } from "../core/workspace-trust.js";
 import { ENVELOPE_SEAT_BELT, envelopeLines, reviewExtensionEnvelope } from "../domains/extensions/envelope-review.js";
-import { loadManifestFromRoot } from "../domains/extensions/index.js";
 import {
 	catalogMatchesCopy,
 	confirmHubRemote,
@@ -26,8 +25,8 @@ import {
 	hubEntryPublisher,
 	hubEntryRef,
 	observeHubDrift,
-	registerHubPack,
-	resolveHubPack,
+	registerHubEntry,
+	resolveHubEntry,
 	searchHubCatalog,
 	syncHub,
 } from "../domains/hub/hub.js";
@@ -39,7 +38,7 @@ import {
 	type HubOperation,
 	planHubAction,
 	releaseHubAction,
-	syncHubPackBinaries,
+	syncHubExtensionBinaries,
 } from "../domains/hub/hub-actions.js";
 import { formatEgressPresetList, type HubEgressApproval } from "../domains/hub/hub-egress.js";
 import {
@@ -51,15 +50,12 @@ import {
 	inactiveCopyRemedy,
 	inactiveHubCopies,
 	inspectHubCopy,
+	installedCopiesNamed,
+	listHubDriftTargets,
+	listOperatorCopies,
 	readHubInventory,
 } from "../domains/hub/hub-inventory.js";
 import { HUB_PQ_ROOT_PUBLIC_KEYS, HUB_ROOT_PUBLIC_KEYS } from "../domains/hub/hub-keys.js";
-import {
-	installedCopiesNamed,
-	listHubDriftTargets,
-	listInstalledHubPacks as listInstalledPlugins,
-	listOperatorCopies,
-} from "../domains/hub/hub-packs.js";
 import { describeHubPair, type HubPair, pairsForTarget } from "../domains/hub/hub-pairing.js";
 import {
 	autoRefreshRemoteIndex,
@@ -69,13 +65,18 @@ import {
 	readHubTrustState,
 	refreshRemoteIndex,
 } from "../domains/hub/hub-trust.js";
-import { type HubPackValidationResult, validateHubPack } from "../domains/hub/hub-validation.js";
+import { type HubValidationResult, validateHubEntry } from "../domains/hub/hub-validation.js";
 import { delistedHubCopyNotice } from "../domains/hub/index.js";
 import { bareSkillRemedy, isBareSkillDirectory, packageBareSkill } from "../domains/hub/skills/bare-skill.js";
 import { knownSkillNames } from "../domains/hub/skills/marketplace.js";
 import { HUB_VERIFIED_LICENSES, pluginLocalPath } from "../domains/plugins/catalog.js";
 import type { HubComponentKind, HubEntryKind, HubProvidedResource } from "../domains/plugins/hub-types.js";
-import type { PluginScope } from "../domains/plugins/index.js";
+import {
+	installStateKey,
+	listInstalledPackages,
+	loadManifestFromRoot,
+	type PluginScope,
+} from "../domains/plugins/index.js";
 import { formatColumns, printError, printOk } from "./argv.js";
 import { didYouMean } from "./lib/did-you-mean.js";
 import { readCommand } from "./lib/flags.js";
@@ -248,7 +249,7 @@ function lifecycleJson(
 		};
 	const plugin =
 		last?.status === "committed"
-			? listInstalledPlugins(plan.cwd, { scope: last.identity.scope, all: true }).find(
+			? listInstalledPackages(plan.cwd, { scope: last.identity.scope, all: true }).find(
 					(item) => item.id === last.identity.name && (item.kind ?? "plugin") === last.identity.kind,
 				)
 			: undefined;
@@ -295,11 +296,11 @@ function printStepReviews(plan: HubActionPlan): void {
 				process.stdout.write(`  already granted: ${formatEgressPresetList(plan.egress.kept)}\n`);
 		} else if (plan.egress.action === "remove") {
 			process.stdout.write(
-				`network egress: presets added by this pack that can be removed from safety.egress.main.presets: ${formatEgressPresetList(plan.egress.presets)}\n`,
+				`network egress: presets added by this plugin that can be removed from safety.egress.main.presets: ${formatEgressPresetList(plan.egress.presets)}\n`,
 			);
 			for (const item of plan.egress.kept) {
 				const reason =
-					item.reason === "declared-by-pack" && item.by?.length
+					item.reason === "declared-by-plugin" && item.by?.length
 						? `still declared by ${item.by.join(", ")}`
 						: "set by operator";
 				process.stdout.write(`  keeping ${item.preset} (${item.origins.join(", ")}): ${reason}\n`);
@@ -346,7 +347,7 @@ interface InspectView {
 	diagnostics: string[];
 }
 
-function validationDiagnostics(validation: HubPackValidationResult): string[] {
+function validationDiagnostics(validation: HubValidationResult): string[] {
 	return [
 		...validation.diagnostics.map((d) => `${d.type}: ${d.message}${d.path ? ` (${d.path})` : ""}`),
 		...validation.validation.diagnostics.map(
@@ -384,7 +385,7 @@ function printInspection(view: InspectView): void {
 	process.stdout.write(`${lines.join("\n")}\n`);
 }
 
-function resourceMembers(validation: HubPackValidationResult) {
+function resourceMembers(validation: HubValidationResult) {
 	return validation.validation.resources.map((r) => ({
 		kind: r.kind,
 		name: r.name,
@@ -393,7 +394,7 @@ function resourceMembers(validation: HubPackValidationResult) {
 	}));
 }
 
-function validationJson(validation: HubPackValidationResult, valid = validation.valid) {
+function validationJson(validation: HubValidationResult, valid = validation.valid) {
 	return {
 		path: validation.path,
 		valid,
@@ -447,7 +448,7 @@ async function promptEgressApproval(plan: HubActionPlan): Promise<HubEgressAppro
 
 /**
  * One reviewed plan and its outcome lines; the caller decides what follows them. A committed update also
- * returns its pack's CHANGELOG.md sections newer than the version it replaced, up to the one it wrote.
+ * returns its entry's CHANGELOG.md sections newer than the version it replaced, up to the one it wrote.
  */
 async function runLifecycleStep(
 	operation: HubOperation,
@@ -539,11 +540,12 @@ async function runLifecycleStep(
 function printRefreshNote(apply: HubApplyResult, cwd = process.cwd()): void {
 	if (!apply.committed) return;
 	const refresh = apply.refresh;
+	const approved = projectPackageTrust(cwd).approvedIds;
 	const untrustedProject = apply.outcomes.some(
 		(item) =>
 			item.status === "committed" &&
 			item.identity.scope === "project" &&
-			!projectPackagesTrusted(cwd, item.identity.kind === "extension" ? "extensions" : "plugins"),
+			!approved.has(installStateKey(item.identity.name, item.identity.kind)),
 	);
 	const touchedExtension = apply.outcomes.some(
 		(item) => item.status === "committed" && item.identity.kind === "extension",
@@ -716,7 +718,7 @@ function runHubList(parsed: Parsed, options: HubCommandOptions, emit: (value: un
 		catalogByRef: catalog.byRef,
 	});
 	if (parsed.json) {
-		emit({ copies: copies.map(({ pack: _p, record: _r, ...wire }) => wire), diagnostics: catalog.diagnostics });
+		emit({ copies: copies.map(({ entry: _p, record: _r, ...wire }) => wire), diagnostics: catalog.diagnostics });
 		return 0;
 	}
 	if (copies.length === 0) {
@@ -840,7 +842,7 @@ function runHubInspect(
 	];
 	const local = pluginLocalPath(ref, options.cwd);
 	if (existsSync(local)) {
-		const v = validateHubPack(local, { cwd: options.cwd });
+		const v = validateHubEntry(local, { cwd: options.cwd });
 		const m = v.manifest;
 		const isExt = m?.pancode.kind === "extension";
 		const envelope = isExt ? reviewExtensionEnvelope(local) : null;
@@ -877,19 +879,18 @@ function runHubInspect(
 	}
 	const catalog = readCommandCatalog(options);
 	const allCopies = listOperatorCopies({ cwd: options.cwd, all: true, catalogByRef: catalog.byRef });
-	const allPacks = allCopies.map((c) => c.pack);
+	const allEntries = allCopies.map((c) => c.entry);
 	const matched = installedCopiesNamed(
-		parsed.scope ? allPacks.filter((p) => p.scope === parsed.scope) : allPacks,
+		parsed.scope ? allEntries.filter((p) => p.scope === parsed.scope) : allEntries,
 		ref,
 	)[0];
-	const installed = matched ? allCopies.find((c) => c.pack === matched) : undefined;
+	const installed = matched ? allCopies.find((c) => c.entry === matched) : undefined;
 	if (installed) {
 		const catalogEntry = catalog.byRef.get(installed.ref);
 		const inspection = inspectHubCopy(ref, {
 			...options,
 			scope: installed.scope,
-			pack: installed.pack,
-			...(installed.record ? { record: installed.record } : {}),
+			entry: installed.entry,
 			catalogEntry,
 			catalogEntries: catalog.entries,
 		});
@@ -897,17 +898,18 @@ function runHubInspect(
 		const ok = installed.valid && inspection.valid;
 		const verified = catalogMatchesCopy(catalogEntry, installed) ? catalogEntry : undefined;
 		const catalogAlt = catalogEntry && !verified ? catalogEntry : undefined;
-		const pairs = pairsForTarget(installed, catalog.entries, allPacks, verified !== undefined);
-		const catalogPairs = catalogAlt ? pairsForTarget(catalogAlt, catalog.entries, allPacks, true) : [];
+		const pairs = pairsForTarget(installed, catalog.entries, allEntries, verified !== undefined);
+		const catalogPairs = catalogAlt ? pairsForTarget(catalogAlt, catalog.entries, allEntries, true) : [];
 		const envelope = installed.kind === "extension" ? reviewExtensionEnvelope(installed.root) : null;
 		const projection = { valid: ok, trust: installed.trust, ...(installed.trustBlocked ? { trustBlocked: true } : {}) };
+		const { extension: _extension, record: _record, ...publicEntry } = installed.entry;
 		const altText = catalogAlt
 			? `${hubEntryRef(catalogAlt)}${catalogAlt.version ? ` ${catalogAlt.version}` : ""} (${trustLabel(catalogAlt)}${catalogAlt.lineage ? `, ${hubLineageLabel(catalogAlt.lineage)}` : ""})${catalogPairs.length > 0 ? `; partner ${catalogPairs.map((p) => p.ref).join(", ")}` : ""}`
 			: undefined;
 		return finish(
 			ok,
 			{
-				...installed.pack,
+				...publicEntry,
 				...projection,
 				hub: {
 					...inspection,
@@ -965,7 +967,7 @@ function runHubInspect(
 					],
 					["envelope sha256", envelope?.digest],
 					["installed", copy.installedAt],
-					["egress presets", installed.pack.manifest?.pancode.egressPresets?.join(", ")],
+					["egress presets", installed.entry.manifest?.pancode.egressPresets?.join(", ")],
 					["needs on this host", inspection.prerequisites.map((p) => `${p.type} ${p.identifier}`).join(", ") || undefined],
 				],
 				envelope,
@@ -987,15 +989,15 @@ function runHubInspect(
 			},
 		);
 	}
-	const entry = resolveHubPack(ref, { ...options, catalogOnly: true, entries: catalog.entries });
+	const entry = resolveHubEntry(ref, { ...options, catalogOnly: true, entries: catalog.entries });
 	const entryRef = hubEntryRef(entry);
 	const origin = classifyHubOrigin({ kind: "catalog-row", entry });
-	const pairs = pairsForTarget(entry, catalog.entries, allPacks, true);
+	const pairs = pairsForTarget(entry, catalog.entries, allEntries, true);
 	const localSource =
 		entry.source !== undefined || /^[a-z][a-z0-9+.-]*:\/\//iu.test(entry.sourceUrl)
 			? undefined
 			: pluginLocalPath(entry.sourceUrl, options.cwd);
-	const v = localSource !== undefined ? validateHubPack(localSource, { cwd: options.cwd }) : undefined;
+	const v = localSource !== undefined ? validateHubEntry(localSource, { cwd: options.cwd }) : undefined;
 	const observed = v?.contentDigest;
 	const pinMatches =
 		v === undefined || entry.sha256 === undefined || (observed !== undefined && observed === entry.sha256);
@@ -1120,7 +1122,7 @@ async function runHubValidate(
 		return code;
 	}
 	const packageRoot = existsSync(local) && statSync(local).isFile() ? path.dirname(local) : local;
-	const result = validateHubPack(packageRoot, {
+	const result = validateHubEntry(packageRoot, {
 		cwd: options.cwd,
 		authoring: { knownSkills: knownSkillNames(options.cwd) },
 	});
@@ -1280,7 +1282,7 @@ async function executeHubCommand(
 		}
 		if (!ref) throw new Error("name a package");
 		if (parsed.command === "register") {
-			const entry = registerHubPack(ref, { ...options, force: parsed.force });
+			const entry = registerHubEntry(ref, { ...options, force: parsed.force });
 			if (parsed.json) emit({ ok: true, entry });
 			else
 				printOk(
@@ -1309,7 +1311,7 @@ async function executeHubCommand(
 			const { plan, apply, ok, changelog } = await runLifecycleStep(operation, ref, parsed.scope, parsed, options);
 			const binaries = apply.dryRun
 				? []
-				: await syncHubPackBinaries(apply, options.cwd, (message) => {
+				: await syncHubExtensionBinaries(apply, options.cwd, (message) => {
 						if (!parsed.json) process.stderr.write(`${message}\n`);
 					});
 			for (const failure of binaries) printError(failure.message);

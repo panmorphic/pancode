@@ -104,8 +104,8 @@ async function composePlan(
 	const skills = { disableDiscovery: noSkills, ...(skillPaths.length > 0 ? { explicitSkillPaths: skillPaths } : {}) };
 	const loaded = await loadDomains([
 		createConfigDomainModule(settings),
-		createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
 		PluginsDomainModule,
+		createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
 		createAgentsDomainModule({ loadSkills }),
 		createHubDomainModule({ skills: () => skills }),
 		createProvidersDomainModule({ assumeKeys: true }),

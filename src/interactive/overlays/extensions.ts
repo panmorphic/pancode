@@ -8,8 +8,8 @@
  */
 
 import { stampLocal, wallClockLocal } from "../../core/format-time.js";
+import { packageActivityText, recentHubActivity } from "../../core/hub-activity.js";
 import { readLifecycleReceipts } from "../../core/hub-receipts.js";
-import { packageActivityText, recentPackActivity } from "../../core/pack-activity.js";
 import { tierPolicy } from "../../core/presentation-tier.js";
 import { extensionIdentity } from "../../domains/extensions/activity.js";
 import type { InstalledExtension } from "../../domains/extensions/index.js";
@@ -362,7 +362,7 @@ export function openExtensionsOverlay(
 							value: `${receipt.operation} ${receiptTime(receipt.at)} by ${receipt.actor}; ${receipt.id}@${receipt.version}; digest ${receipt.contentDigest}; operation ${receipt.operationId}`,
 							tone: "muted",
 						});
-					for (const row of provenance ? displaySafe(recentPackActivity(ext.id)) : [])
+					for (const row of provenance ? displaySafe(recentHubActivity(ext.id)) : [])
 						facts.push({
 							label: "Activity",
 							value: `${Number.isFinite(Date.parse(row.at)) ? stampLocal(row.at) : row.at} ${packageActivityText(row)}`,

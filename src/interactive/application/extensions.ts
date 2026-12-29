@@ -11,7 +11,7 @@ import { mainRoute } from "../../core/route-layers.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
 import { OperatorExtensions } from "../../domains/extensions/operator-extensions.js";
 import { bindExtensionOwnerNames, extensionOwnerLabel } from "../../domains/extensions/owner-label.js";
-import { bundledPackBehindNotice } from "../../domains/hub/index.js";
+import { bundledPluginBehindNotice } from "../../domains/hub/index.js";
 import { createExtensionHostServices } from "../../tools/extension-host-services.js";
 import { runParkedInterview } from "../../tools/extension-interview.js";
 import { createTurnObservations } from "../../tools/extension-observations.js";
@@ -72,7 +72,7 @@ export function createAppExtensions(scope: ApplicationScope) {
 	});
 	const operatorExtensions = deps.extensions
 		? new OperatorExtensions({
-				behindBundledNotice: bundledPackBehindNotice,
+				behindBundledNotice: bundledPluginBehindNotice,
 				services: createExtensionHostServices({
 					providers: deps.providers,
 					...(deps.scheduling ? { scheduling: deps.scheduling } : {}),
