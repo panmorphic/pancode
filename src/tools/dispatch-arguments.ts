@@ -247,7 +247,7 @@ export class RefusedTasksError extends Error {
 export function resolveEachTask<T>(
 	args: Record<string, unknown>,
 	parsed: { requests: ReadonlyArray<DispatchRequest>; positions: ReadonlyArray<number> },
-	resolve: (request: DispatchRequest, position: number) => T,
+	resolve: (request: DispatchRequest, position: number, index: number) => T,
 ): T[] {
 	const batch = Array.isArray(args.tasks) && args.tasks.length > 1;
 	const refused: DispatchRejectedTask[] = [];
@@ -255,7 +255,7 @@ export function resolveEachTask<T>(
 	for (const [index, request] of parsed.requests.entries()) {
 		const position = parsed.positions[index] ?? index + 1;
 		try {
-			resolved.push(resolve(request, position));
+			resolved.push(resolve(request, position, index));
 		} catch (error) {
 			if (!batch) throw error;
 			const message = (error instanceof Error ? error.message : String(error)).replace(/^dispatch: /u, "");

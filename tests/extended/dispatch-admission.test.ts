@@ -17,6 +17,7 @@ import { setAutonomousCommitProcess } from "../../src/core/git-commit-attributio
 import { HEADLESS_PERMISSION_DENIED_REASON } from "../../src/core/headless-permission.js";
 import { presentationTier, setPresentationTier } from "../../src/core/presentation-tier.js";
 import { processBirthToken } from "../../src/core/process-identity.js";
+import { storeGrantBoundaries } from "../../src/core/store-paths.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { closeCollective, hostLedger, openPeerCollective } from "../../src/domains/agentives/index.js";
@@ -843,6 +844,36 @@ describe("dispatch admission boundary", () => {
 				match(refusalOf(admission, refused) ?? "", pattern);
 			}
 		});
+	});
+
+	it("previews dependency writers once in their wave and seals the store-only roots that resolved the conflict", () => {
+		const seen: DispatchRequest[] = [];
+		const preview = (request: DispatchRequest) => {
+			seen.push(request);
+			return { agentId: request.agentId, host: { id: "local", kind: "local" }, connectionId: "stub", wireModelId: "stub" };
+		};
+		const admission = createDispatchAdmissionController({
+			dispatch: {
+				preview,
+				beginPreviewWave: () => ({ preview, placed() {} }),
+				costCeilingUsd: () => 1,
+			} as unknown as DispatchToolDeps["dispatch"],
+			getAgentSpecs: () => [{ ...agent("coder", "workspace-edit"), resultContract: { kind: "mutation-report" } }],
+		});
+		const prepared = admission.prepareAdmissionArguments({
+			agent: "coder",
+			tasks: ["first", "second"].map((id) => ({ id, task: `Write ${id} record`, tags: [id] })),
+		});
+		const snapshot = admission.state.trustedExecutionSnapshots.get(prepared);
+		ok(snapshot?.kind === "dispatch", refusalOf(admission, prepared));
+		strictEqual(seen.length, 2);
+		const expected = ["first", "second"].map((tag) => storeGrantBoundaries(process.cwd(), [tag]).sort());
+		ok(expected.every((roots) => roots.length > 0));
+		for (const tasks of [seen, snapshot.requests, snapshot.planView.tasks])
+			deepStrictEqual(
+				tasks.map((task) => task.intent?.writeRoots),
+				expected,
+			);
 	});
 
 	it("refuses envelope.runs smaller than the parallel task count at admission and admits equal or larger counts", async () => {

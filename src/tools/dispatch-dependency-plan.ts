@@ -193,8 +193,7 @@ function normalizeAndEnforceWriteRules(
 	return notices;
 }
 
-function resolvePlanTasks(
-	admission: DependencyPlanAdmission,
+function planMembers(
 	args: Record<string, unknown>,
 	parsed: { requests: DispatchRequest[]; positions: number[] },
 	refs: ReadonlyArray<DependencyTaskRef>,
@@ -204,10 +203,7 @@ function resolvePlanTasks(
 	return resolveEachTask(args, parsed, (request, position) => {
 		const ref = refs[position - 1];
 		if (ref === undefined) throw new Error(`dispatch: ${labels.incompleteIds} task ids are incomplete`);
-		const task = admission.resolveTask(request, "task", position);
-		const resolution = admission.state.taskResolutions.get(task);
-		const spec = specs.find((candidate) => candidate.id === task.agent);
-		if (resolution === undefined) throw new Error(`dispatch: task '${ref.id}' has no resolved route`);
+		const spec = specs.find((candidate) => candidate.id === request.agentId);
 		const authority =
 			spec === undefined
 				? null
@@ -216,11 +212,60 @@ function resolvePlanTasks(
 					: automationAuthority(spec.capabilityClass);
 		if (spec === undefined || authority === null) {
 			throw new Error(
-				`dispatch: task '${ref.id}' runs '${task.agent}'; ${labels.stepNoun} runs a read-only, verification, artifact-write or workspace-edit recipe`,
+				`dispatch: task '${ref.id}' runs '${request.agentId}'; ${labels.stepNoun} runs a read-only, verification, artifact-write or workspace-edit recipe`,
 			);
 		}
-		return { ref, request, position, task, resolution, authority, contract: spec.resultContract.kind };
+		return { ref, request, position, authority, contract: spec.resultContract.kind };
 	});
+}
+
+function resolvePlanTasks(
+	admission: DependencyPlanAdmission,
+	args: Record<string, unknown>,
+	parsed: ParsedTasks,
+	members: ReturnType<typeof planMembers>,
+	plan?: ExecutionPlan,
+) {
+	const specs = admission.deps.getAgentSpecs();
+	const byStep = new Map(members.map((member, index) => [member.ref.id, { index, request: member.request }]));
+	const placements = new Map<number, { index: number; wave: DispatchPreviewWave | undefined }>();
+	let conflict: string | null = null;
+	for (const [index, ids] of (plan?.waves ?? []).entries()) {
+		const group = ids.map((id) => {
+			const member = byStep.get(id);
+			if (member === undefined) throw new Error(`dispatch: dependency plan is missing task '${id}'`);
+			return member;
+		});
+		const requests = group.map(({ request }) => request);
+		if (args.writers !== 1) {
+			const refusal = writerSetConflict(requests, specs);
+			if (refusal !== null) {
+				if (!confineGrantOnlyWriters(requests, specs)) {
+					conflict ??= `dispatch: dependency plan wave ${index + 1} (${ids.join(", ")}): ${refusal}`;
+				}
+			}
+		}
+		const wave = requests.length > 1 ? admission.deps.dispatch.beginPreviewWave?.(requests.length) : undefined;
+		for (const [i, member] of group.entries()) {
+			// The confined requests must reach both preview and launch, not just a temporary wave array.
+			parsed.requests[member.index] = requests[i] ?? member.request;
+			placements.set(member.index, { index, wave });
+		}
+	}
+	const resolved = resolveEachTask(args, parsed, (request, position, index) => {
+		const member = members[index];
+		if (member === undefined) throw new Error(`dispatch: missing task ${position} in plan`);
+		const placement = placements.get(index);
+		const task = admission.resolveTask(request, "task", position, placement?.wave);
+		const resolution = admission.state.taskResolutions.get(task);
+		if (resolution === undefined) throw new Error(`dispatch: task '${member.ref.id}' has no resolved route`);
+		if (task.agent !== request.agentId)
+			throw new Error(`dispatch: task '${member.ref.id}' changed agent during routing; specify agent explicitly`);
+		return { ...member, request, task, resolution, wave: placement?.index ?? 0 };
+	});
+	// An individually refused member and its dependents leave before judging the remaining writers.
+	if (conflict !== null) throw new Error(conflict);
+	return resolved;
 }
 
 /**
@@ -240,19 +285,19 @@ export function admitDependencyPlan(
 		const specs = admission.deps.getAgentSpecs();
 		const notices = normalizeAndEnforceWriteRules(args, parsed, specs);
 		const yolo = admission.deps.getAutonomy?.() === "yolo";
-		const resolved = resolvePlanTasks(admission, args, parsed, refs, specs, {
+		const members = planMembers(args, parsed, refs, specs, {
 			incompleteIds: "dependency plan",
 			stepNoun: "a dependency plan step",
 		});
 		const executionPlan = compileExecutionPlan({
 			topology: "fleet",
-			rootTask: `dependency plan: ${resolved.map(({ ref }) => ref.id).join(", ")}`,
-			maxWorkers: Math.max(1, Math.min(admission.deps.dispatch.maxWorkers?.() ?? DEFAULT_MAX_WORKERS, resolved.length)),
+			rootTask: `dependency plan: ${members.map(({ ref }) => ref.id).join(", ")}`,
+			maxWorkers: Math.max(1, Math.min(admission.deps.dispatch.maxWorkers?.() ?? DEFAULT_MAX_WORKERS, members.length)),
 			...(args.writers === 1 ? { writers: 1 as const } : {}),
 			onFailure: "stop",
-			steps: resolved.map(({ ref, request, authority, contract, task }) => ({
+			steps: members.map(({ ref, request, authority, contract }) => ({
 				id: ref.id,
-				agentId: task.agent,
+				agentId: request.agentId,
 				executionRole: request.executionRole,
 				scope: authority === "read-only" || authority === "verification" ? "readonly" : "workspace",
 				expectedResultContract: contract,
@@ -262,46 +307,7 @@ export function admitDependencyPlan(
 				task: request.task,
 			})),
 		});
-		if (args.writers !== 1) {
-			for (const [index, wave] of executionPlan.waves.entries()) {
-				const members = resolved.filter(({ ref }) => wave.includes(ref.id)).map(({ request }) => request);
-				const conflict = writerSetConflict(members, specs);
-				if (conflict !== null && !confineGrantOnlyWriters(members, specs)) {
-					return admission.fail(args, `dispatch: dependency plan wave ${index + 1} (${wave.join(", ")}): ${conflict}`);
-				}
-			}
-		}
-		if (admission.deps.dispatch.beginPreviewWave !== undefined) {
-			const isExplicitPin = (request: DispatchRequest): boolean =>
-				typeof request.route === "string" ||
-				(Array.isArray(request.route) && request.route.length === 1) ||
-				request.connection !== undefined ||
-				(request.route === undefined && request.model !== undefined);
-			for (const waveStepIds of executionPlan.waves) {
-				const waveIndices: number[] = [];
-				for (let idx = 0; idx < resolved.length; idx += 1) {
-					const entry = resolved[idx];
-					if (entry !== undefined && waveStepIds.includes(entry.ref.id)) waveIndices.push(idx);
-				}
-				if (waveIndices.length <= 1) continue;
-				const allPinned = waveIndices.every((idx) => {
-					const entry = resolved[idx];
-					return entry !== undefined && isExplicitPin(entry.request);
-				});
-				if (allPinned) continue;
-				const wave = admission.deps.dispatch.beginPreviewWave(waveIndices.length);
-				for (const idx of waveIndices) {
-					const entry = resolved[idx];
-					if (entry === undefined) continue;
-					const nextTask = admission.resolveTask(entry.request, "task", entry.position, wave);
-					const nextResolution = admission.state.taskResolutions.get(nextTask);
-					if (nextResolution === undefined) {
-						throw new Error(`dispatch: task '${entry.ref.id}' has no resolved route`);
-					}
-					resolved[idx] = { ...entry, task: nextTask, resolution: nextResolution };
-				}
-			}
-		}
+		const resolved = resolvePlanTasks(admission, args, parsed, members, executionPlan);
 		const basis = yolo ? "yolo-policy" : "operator-plan-approval";
 		const prepared: PreparedDependencyPlan = {
 			artifact: {
@@ -309,13 +315,13 @@ export function admitDependencyPlan(
 				source: { kind: "dependency-plan", executionPlanHash: executionPlan.hash },
 				maxWorkers: executionPlan.maxWorkers,
 				onFailure: executionPlan.onFailure,
-				tasks: resolved.map(({ ref, position, task, authority, contract }) => ({
+				tasks: resolved.map(({ ref, position, task, authority, contract, wave }) => ({
 					...task,
 					stepId: ref.id,
 					dependencies: [...ref.dependsOn],
 					expectedResultContract: contract,
 					authorityGrant: { requested: authority, basis },
-					wave: executionPlan.waves.findIndex((wave) => wave.includes(ref.id)),
+					wave,
 					role: "task" as const,
 					position,
 				})),
@@ -415,10 +421,11 @@ export function admitCollectiveAddition(
 		const specs = admission.deps.getAgentSpecs();
 		const notices = normalizeAndEnforceWriteRules(args, parsed, specs, { skipParallelReadOnlyNarrowing: true });
 		const yolo = admission.deps.getAutonomy?.() === "yolo";
-		const resolved = resolvePlanTasks(admission, args, parsed, refsResult.refs, specs, {
+		const members = planMembers(args, parsed, refsResult.refs, specs, {
 			incompleteIds: "collective addition",
 			stepNoun: "a collective step",
 		});
+		const resolved = resolvePlanTasks(admission, args, parsed, members);
 		const readOnly = resolved.every(
 			({ authority, request, resolution }) =>
 				(authority === "read-only" || authority === "verification") &&
