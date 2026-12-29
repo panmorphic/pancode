@@ -147,13 +147,18 @@ export function startAfterPrefixHold(
 ): SpawnedWorker {
 	const local = new AbortController();
 	let real: SpawnedWorker | null = null;
-	const started = (async (): Promise<SpawnedWorker | null> => {
+	async function startFollower(): Promise<SpawnedWorker | null> {
 		await wait(local.signal);
 		if (local.signal.aborted) return null;
 		real = start();
-		if (real !== null) onStarted?.(real);
+		if (real !== null) {
+			// Settlement keeps the held handle, including for seal binding, signed receipt and claim release.
+			if (real.delivery !== undefined) handle.delivery = real.delivery;
+			onStarted?.(real);
+		}
 		return real;
-	})();
+	}
+	const started = startFollower();
 	const heartbeatAt: HeartbeatStamp = {
 		get current() {
 			return real?.heartbeatAt.current ?? clock.now();
@@ -171,7 +176,7 @@ export function startAfterPrefixHold(
 		}
 		if (worker !== null) yield* worker.events;
 	})();
-	return {
+	const handle: SpawnedWorker = {
 		get pid() {
 			return real === null ? heldPid : real.pid;
 		},
@@ -188,4 +193,5 @@ export function startAfterPrefixHold(
 		attestation: () => real?.attestation?.() ?? null,
 		ledger: () => real?.ledger?.() ?? null,
 	};
+	return handle;
 }

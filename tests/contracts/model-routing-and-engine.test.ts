@@ -24,9 +24,11 @@ import { protectedResidencyModels } from "../../src/core/residency-protection.js
 import { formatRouteTarget } from "../../src/core/routes.js";
 import { validateSettings } from "../../src/core/settings-validate.js";
 import { ToolNames } from "../../src/core/tool-names.js";
+import { pancodeStateDir } from "../../src/core/xdg.js";
 import { hostLedger, openPeerCollective } from "../../src/domains/agentives/index.js";
 import { createConnectionBreaker } from "../../src/domains/dispatch/connection-breaker.js";
 import type { DispatchPrefixGroup } from "../../src/domains/dispatch/contract.js";
+import { verifyLocalSealedDelivery } from "../../src/domains/dispatch/delivery-receipt.js";
 import {
 	claimCacheLane,
 	claimSharedPrefix,
@@ -1385,6 +1387,62 @@ describe("prefix stagger", () => {
 			await batch.finalPromise.catch(() => undefined);
 		} finally {
 			for (const worker of spawned) worker.finish();
+			await bundle.extension.stop?.();
+			restoreDispatchState();
+		}
+	});
+
+	test("a held SSH follower binds its delivery to the seal before sending its receipt and releasing its claim", async () => {
+		await isolateDispatchState();
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		settings.fleet.retry.maxRetries = 0;
+		const leader = fakeWorker();
+		const events: string[] = [];
+		let starts = 0;
+		const bundle = makeDispatchBundle(dispatchStubContext({ settings }), {
+			spawnWorker: (spec) => {
+				if (++starts === 1) return leader.worker;
+				const runId = spec.telemetryContext?.runId;
+				ok(runId);
+				const stateDir = pancodeStateDir();
+				const deliveryId = "a".repeat(32);
+				const rootDigest = "b".repeat(64);
+				const follower = fakeWorker();
+				follower.worker.delivery = {
+					runId,
+					stateDir,
+					deliveryId,
+					getVerifiedMeta: () => ({ meta: { deliveryId }, rootDigest, workManifest: null }),
+					async sendSignedReceipt() {
+						const check = verifyLocalSealedDelivery(stateDir, runId, deliveryId, rootDigest);
+						events.push(check.ok ? "verified seal" : check.reason);
+						return { ok: true };
+					},
+					releaseClaim() {
+						events.push("released");
+					},
+				} as NonNullable<SpawnedWorker["delivery"]>;
+				follower.finish();
+				return follower.worker;
+			},
+		});
+		await bundle.extension.start();
+		try {
+			const request = {
+				agentId: "scout",
+				executionRole: "explorer" as const,
+				task: "Inspect the fixture.",
+				requestOrigin: "internal" as const,
+				...forkedContext(),
+			};
+			const batch = await bundle.contract.dispatchBatch([request, request]);
+			strictEqual(starts, 1, "the follower must go through the held handle");
+			leader.finish();
+			await batch.finalPromise;
+			strictEqual(starts, 2);
+			deepStrictEqual(events, ["verified seal", "released"]);
+		} finally {
+			leader.finish();
 			await bundle.extension.stop?.();
 			restoreDispatchState();
 		}
