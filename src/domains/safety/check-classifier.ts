@@ -401,6 +401,11 @@ function toolVerdict(toolName: string, args: Record<string, unknown> | undefined
 	if (toolName === ToolNames.Verify) return isVerifyListing(args) ? "inspection" : "check";
 	if (typedValidationSummary(toolName, { args: args ?? {} }) !== null) return "check";
 	if (paths > 0) return "mutation";
+	// Other mail actions may set a peer to work in this tree. Job reads go through monitor, not job.
+	if (toolName === ToolNames.Agents) {
+		const action = args?.action;
+		if (action === "list" || action === "inbox" || action === "status" || action === "reply") return "inspection";
+	}
 	if (!toolWritesOpaquely(toolName)) return "inspection";
 	return toolBaseActionClass(toolName) === "unknown" ? "unknown" : "mutation";
 }
@@ -515,8 +520,8 @@ export function classifyCall(
 		changedPaths,
 		shellCommand,
 		shell: command === null ? null : shellCheckReading(command, base, cwd, declaredSteps, declaredRuns, gitHelpers),
-		// A verify call that only lists the declared checks runs nothing, so it leaves the write record whole.
-		opaque: toolWritesOpaquely(toolName) && !(toolName === ToolNames.Verify && isVerifyListing(rawArgs ?? {})),
+		// Typed inspections leave the write record whole. Bash stays opaque even when it looks read-only.
+		opaque: toolWritesOpaquely(toolName) && (toolName === ToolNames.Bash || verdict !== "inspection"),
 		shape,
 		check,
 		name: verdict === "check" && command !== null ? observedCheckName(command, base, cwd) : check,

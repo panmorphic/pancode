@@ -77,6 +77,8 @@ export interface CallFactCheck {
 	readonly settled: boolean;
 	readonly declared: readonly string[];
 	readonly authored: readonly string[];
+	/** The observation named a script file, even if its author is unknown. */
+	readonly observedFiles?: true;
 	readonly workers?: Readonly<Record<string, string>>;
 	readonly independent?: true;
 	/** A script observation, not a classifier verdict. Never settles a completion obligation. */
@@ -172,6 +174,7 @@ export function isCallFact(value: unknown): value is CallFact {
 			typeof check.settled !== "boolean" ||
 			!isStringArray(check.declared) ||
 			!isStringArray(check.authored) ||
+			(check.observedFiles !== undefined && check.observedFiles !== true) ||
 			(check.workers !== undefined && !isWorkerMap(check.workers)) ||
 			(check.independent !== undefined && check.independent !== true) ||
 			(check.observedOnly !== undefined && check.observedOnly !== true)
@@ -228,7 +231,12 @@ export function turnAuthoredChecks(entries: readonly unknown[], cwd: string, tur
 	}
 	const line = `checked by ${[...new Set(parts)].join("; ")}`.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ");
 	return {
-		allPassingSelfWritten: passing.length > 0 && passing.every((check) => check.authored.length > 0 && !check.workers),
+		// A fileless observation neither establishes authorship nor counters a standing self-written pass.
+		allPassingSelfWritten:
+			files.length > 0 &&
+			passing.every(
+				(check) => !check.workers && (check.authored.length > 0 || (check.observedOnly && !check.observedFiles)),
+			),
 		files,
 		doubt: parts.length ? line.slice(0, 480) : null,
 		independent: passing.some((check) => check.independent === true),
