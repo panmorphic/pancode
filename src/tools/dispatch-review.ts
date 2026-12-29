@@ -34,19 +34,7 @@ type Builder = RunResult | gateRuns.VerifiedGateRun;
 function builderPacket(deps: DispatchToolDeps, builder: Builder, intent?: DispatchRequest["intent"]): EvidencePacket {
 	const { runId } = builder;
 	if (builder.exitCode === null) throw new Error(`review: builder ${runId} has no exit status`);
-	const prior = "row" in builder ? builder.record : undefined;
-	const data = prior?.result?.state === "resolved" ? prior.result.value : undefined;
-	const output = data?.output;
-	const host = prior?.settled.hostVerification;
-	const hostVerification = host &&
-		data?.hostVerification && {
-			status: host.status,
-			...(data.hostVerification.reason ? { reason: data.hostVerification.reason } : {}),
-			checks: data.hostVerification.checks.map(
-				({ report: _, tree: _tree, baseComparison, evidenceRunId: _id, ...check }) =>
-					baseComparison ? { ...check, baseComparison } : check,
-			),
-		};
+	const prior = "row" in builder ? gateRuns.sealedSubjectEvidence(builder) : undefined;
 	const receipt =
 		"row" in builder
 			? {
@@ -54,16 +42,13 @@ function builderPacket(deps: DispatchToolDeps, builder: Builder, intent?: Dispat
 					exitCode: builder.exitCode,
 					outcome: builder.outcome,
 					...(intent ? { intent } : {}),
-					...(output
-						? { output: { state: output.state, text: output.text, bytes: output.bytes, truncated: output.truncated } }
-						: {}),
-					...(data?.refusedPackageChecks ? { refusedPackageChecks: data.refusedPackageChecks } : {}),
+					...prior?.receipt,
+					...(prior?.data?.refusedPackageChecks ? { refusedPackageChecks: prior.data.refusedPackageChecks } : {}),
 					safety: { blockedAttempts: builder.record.settled.blockedAttempts } as NonNullable<RunResult["safety"]>,
-					...(hostVerification ? { hostVerification } : {}),
 				}
 			: builder;
 	const attr = deps.dispatch.observedRunWriteAttribution?.(runId);
-	const changes = "row" in builder ? data : builder;
+	const changes = "row" in builder ? prior?.data : builder;
 	const diff = builderChangeDiff({
 		cwd: "row" in builder ? builder.row.cwd : builder.cwd,
 		worktree: changes?.worktree ?? undefined,
@@ -164,7 +149,7 @@ export async function runReview(input: ReviewRunInput): Promise<ToolResult> {
 				cycle,
 				terminalCycle: terminalAttempt,
 				subjects: [gateRuns.subjectRef(subject)],
-				correlation: gateRuns.gateCorrelationOf(subject, decider),
+				correlation: gateRuns.gateCorrelationOf([subject], decider),
 				output: reviewer ? gateRuns.normalizedAssistantText(reviewer.summary) : result.output.trim(),
 			},
 			decider,

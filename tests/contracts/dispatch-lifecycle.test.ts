@@ -2289,13 +2289,33 @@ describe("detail ledger resume", () => {
 	});
 });
 
+function gateFixtureReceipt(id: string) {
+	const draft = fixtureReceiptDraft(fixtureEnvelope(id));
+	ok(draft.routingIntent);
+	return { ...draft, routingIntent: draft.routingIntent, digest: "0".repeat(64) };
+}
+
+test("a retried dispatch summary identifies the terminal attempt and never reuses an earlier answer", async () => {
+	const events = (async function* () {
+		yield { type: "message_end", message: { role: "assistant", content: "Earlier answer" } };
+		yield { type: "attempt_start", runId: "run-retry" };
+	})();
+	const registry = createDispatchRunEventRegistry({ journal: null });
+	const receipt = gateFixtureReceipt("run-retry");
+	const { summary } = await registry.registerSingle(
+		{ runId: "run-original", events, finalPromise: Promise.resolve(receipt) },
+		"scout",
+	).completion;
+	strictEqual(summary.terminalAttemptRunId, receipt.runId);
+	strictEqual(summary.lastAssistantText, "");
+});
+
 describe("council gate results", () => {
 	beforeEach(async () => isolateDispatchState());
 	afterEach(() => restoreDispatchState());
 
 	async function judged(failed?: string) {
 		let sealed = "";
-		const receipt = (id: string) => ({ ...fixtureReceiptDraft(fixtureEnvelope(id)), digest: "0".repeat(64) });
 		const deps = {
 			getAgentSpecs: () => [],
 			runEvents: createDispatchRunEventRegistry({ journal: null }),
@@ -2312,7 +2332,7 @@ describe("council gate results", () => {
 					}
 					const content = judge ? '{"verdict":"Keep","text":"Both agree."}' : "Keep.";
 					const runId = `run-${label}`;
-					const result = { ...receipt(runId), gate, council };
+					const result = { ...gateFixtureReceipt(runId), gate, council };
 					return {
 						runId,
 						events: (async function* () {
@@ -2323,7 +2343,7 @@ describe("council gate results", () => {
 				},
 				sealCouncilSynthesis: async ({ text }: { text: string }) => {
 					sealed = text;
-					return receipt("run-report");
+					return gateFixtureReceipt("run-report");
 				},
 			},
 		} as unknown as RegisteredDispatchToolDeps;

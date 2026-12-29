@@ -35,7 +35,6 @@ import type { ToolResult, ToolResultDetails } from "./tool-spec.js";
 import * as pg from "./verify/paired-grade.js";
 
 const DIFF_MAX = 16_384;
-const CLEANED = "; candidate worktrees were cleaned, their run records remain; re-run compete or build directly";
 const JUDGE_STUB = "Judge the blinded compete candidates.";
 const EMPTY_OUT: NonNullable<RunResult["output"]> = { state: "final", text: "", bytes: 0, truncated: false };
 
@@ -124,10 +123,9 @@ export interface CompeteInput extends gatePlan.GatePlanOptions {
 	contest?: ContestRound | undefined;
 }
 type JudgePrep = {
-	pos: number[];
+	candidates: Candidate[];
 	subjects: RunGateSubjectRef[];
 	pkt: ReturnType<typeof buildCompeteJudgePacket>;
-	prefix: string;
 	task: string;
 };
 type Candidate = wt.CandidateWorktree & { id: string; run: Cand; outside: string[]; commit?: string };
@@ -141,6 +139,7 @@ type RoundState = Omit<CompeteOutcome, "runs" | "isolation" | "board"> & {
 	colRef: LedgerBoardRef | null;
 	completed: Map<string, out.CompletedRun>;
 	replayed: ReadonlyMap<string, ExecutionStepResult> | undefined;
+	recovered: Map<string, gr.SealedGateRun>;
 	refusals: unknown[];
 	candidates: Candidate[];
 	scEval: Awaited<ReturnType<typeof scoreCandidates>>;
@@ -175,46 +174,22 @@ export function readGains(text: string): Map<number, { gain: pg.PairedGain; unco
 	);
 }
 
-function readCandidateRun(live?: out.CompletedRun, step?: ExecutionStepResult): Cand | undefined {
+function readCandidateRun(st: RoundState, id: string): Cand | undefined {
+	const live = st.completed.get(id);
 	if (live) {
 		const { receipt, readOnly, leftUncommitted } = live;
 		return { ...receipt, resultPath: gr.gateResultPath(receipt), ...(readOnly ? { readOnly } : {}), leftUncommitted };
 	}
+	const step = st.replayed?.get(id);
 	if (!step) return undefined;
-	const v = gr.readSealedGateRun(step.terminalRunId, step.runDigest);
+	const v = st.recovered.get(id) ?? gr.readSealedGateRun(step.terminalRunId, step.runDigest);
 	if (!v) throw new Error(`compete recovery: cannot verify sealed candidate run ${step.terminalRunId}`);
-	const { settled, result } = v.record;
-	const data = result?.state === "resolved" ? result.value : undefined;
-	const o = data?.output;
-	const hv = settled.hostVerification;
-	const dhv = data?.hostVerification;
-	if (settled.outcome === "succeeded" && (!data || (hv && !dhv)))
-		throw new Error(`compete recovery: incomplete candidate evidence for ${v.runId}`);
-	const checks = dhv?.checks.map(({ report: _, tree: _t, baseComparison: bc, evidenceRunId: _id, ...ch }) =>
-		bc ? { ...ch, baseComparison: bc } : ch,
-	);
+	st.recovered.set(id, v);
 	return {
 		...v,
-		executionRole: settled.executionRole,
+		...gr.sealedSubjectEvidence(v).receipt,
+		executionRole: v.record.settled.executionRole,
 		resultPath: gr.gateResultPath(v),
-		...(o ? { output: { state: o.state, text: o.text, bytes: o.bytes, truncated: o.truncated } } : {}),
-		...(hv && dhv && checks
-			? { hostVerification: { status: hv.status, ...(dhv.reason ? { reason: dhv.reason } : {}), checks } }
-			: {}),
-	};
-}
-
-function correlation(cands: ReadonlyArray<Candidate>, decider: RunResult): gd.GateDecisionCorrelation {
-	if (!cands.length) throw new Error("compete decision requires at least one candidate run record");
-	const each = cands.map((c) => gr.gateCorrelationOf(c.run, decider));
-	const any = (k: Exclude<keyof gd.GateDecisionCorrelation, "independent">) => each.some((e) => e[k]);
-	return {
-		agent: any("agent"),
-		connection: any("connection"),
-		modelFamily: any("modelFamily"),
-		runtime: any("runtime"),
-		host: any("host"),
-		independent: each.every((e) => e.independent),
 	};
 }
 
@@ -257,10 +232,7 @@ function gateFail(
 	}
 	if (scored && c.leftUncommitted)
 		return `left uncommitted changes (${c.leftUncommitted.count}: ${pathList(c.leftUncommitted)})`;
-	if (c.hostVerification && c.hostVerification.status !== "verified")
-		return `declared host checks did not pass (${c.hostVerification.status})`;
-	const b = bd.protectedPathsChangedByWorktreeBranch(root, w.branch, prot, start);
-	return b.length ? `changes protected artifact(s): ${b.join(", ")}` : null;
+	return gr.candidateBranchFailure(c.hostVerification?.status, root, w.branch, prot, start);
 }
 
 async function scoreCandidates(st: RoundState, select: DispatchSelectRule, signal: AbortSignal) {
@@ -518,7 +490,7 @@ function usesJudge(contest: ContestRound | undefined) {
 async function captureCandidates(st: RoundState, signal: AbortSignal) {
 	const { deps, base, contest } = st.input;
 	for (const [position, [id, worktree]] of [...st.byStep].entries()) {
-		const run = readCandidateRun(st.completed.get(id), st.replayed?.get(id));
+		const run = readCandidateRun(st, id);
 		if (!run) continue;
 		st.candidates.push({ ...worktree, id, run, outside: [] });
 		if (st.colRef)
@@ -635,34 +607,45 @@ async function captureCandidates(st: RoundState, signal: AbortSignal) {
 	return { stats, evidence, allFailed };
 }
 
-async function saveVerdict(
+function hostDecision(
 	st: RoundState,
-	outcome: "winner" | "no-winner" | "exhausted",
 	detail: string,
-	packet: string,
-	wRef?: NonNullable<gd.GateDecisionArtifact["winner"]>,
-	judge?: { receipt: RunResult; pending?: gd.PendingGateDecisionHandle; subjects?: ReadonlyArray<RunGateSubjectRef> },
-) {
-	const draft: gd.GateDecisionDraft = {
+	picked?: Candidate,
+): { draft: gr.CompeteDecision; picked?: Candidate } {
+	const subjects = st.scEval?.subjects ?? st.candidates.map(({ run }) => gr.subjectRef(run));
+	const subject = picked && subjects[st.candidates.indexOf(picked)];
+	if (picked && !subject) throw new Error(`compete: missing winning subject in ${st.group}`);
+	const draft: gr.CompeteDecision = {
 		group: st.group,
 		topology: "compete",
 		cycle: 1,
-		outcome,
-		subjects: [...(judge?.subjects ?? st.scEval?.subjects ?? st.candidates.map(({ run }) => gr.subjectRef(run)))],
-		...(judge ? { decider: gr.subjectRef(judge.receipt), correlation: correlation(st.candidates, judge.receipt) } : {}),
-		...(wRef ? { winner: wRef } : {}),
+		outcome: picked ? "winner" : "no-winner",
+		subjects,
+		...(picked && subject ? { winner: gr.competeWinnerRef(picked, subject) } : {}),
 		detail,
 	};
-	const rec = await st.journal.save(draft, judge?.pending);
+	return { draft, ...(picked ? { picked } : {}) };
+}
+
+async function saveVerdict(
+	st: RoundState,
+	{ draft, picked }: { draft: gr.CompeteDecision; picked?: Candidate },
+	packet: string,
+	pending?: gd.PendingGateDecisionHandle,
+) {
+	const rec = await st.journal.save(draft, pending);
 	st.decisions.push(rec);
 	const vid = ag.recordCompeteVerdict(st.colRef, {
-		outcome,
+		outcome: draft.outcome,
 		decisionId: rec.artifact.id,
 		packet,
-		...(wRef ? { winner: wRef } : {}),
+		...(draft.winner ? { winner: draft.winner } : {}),
 		...(st.scEval?.verdictScores.length ? { scores: st.scEval.verdictScores } : {}),
 	});
-	return { rec, vid };
+	if (!draft.winner || !picked) return;
+	const row = st.scEval?.scoreboard.entries[st.candidates.indexOf(picked)];
+	if (row) row.winner = true;
+	await landWinner(st, picked, draft.winner, rec, vid);
 }
 
 async function tryYolo(
@@ -700,17 +683,10 @@ async function tryYolo(
 async function landWinner(
 	st: RoundState,
 	picked: Candidate,
-	subj: RunGateSubjectRef,
-	detail: string,
-	packet: string,
-	judge?: Parameters<typeof saveVerdict>[5],
+	{ subject: _subject, ...id }: NonNullable<gd.GateDecisionArtifact["winner"]>,
+	rec: gatePlan.GateDecisionEntry,
+	vid: string | null,
 ) {
-	const id = {
-		index: picked.index,
-		...(picked.member !== undefined ? { member: picked.member } : {}),
-		branch: picked.branch,
-	};
-	const { rec, vid } = await saveVerdict(st, "winner", detail, packet, { ...id, subject: subj }, judge);
 	st.winner = { ...id, applied: false };
 	if (st.input.contest) {
 		const g = st.scEval?.gains.get(st.candidates.indexOf(picked));
@@ -738,7 +714,7 @@ async function selectBeforeJudge(st: RoundState, sig: AbortSignal): Promise<bool
 		return false;
 	}
 	const noWin = async (d: string) => {
-		await saveVerdict(st, "no-winner", d, buildCompeteJudgePacket(c.evidence).digest);
+		await saveVerdict(st, hostDecision(st, d), buildCompeteJudgePacket(c.evidence).digest);
 		st.needsDecision = d;
 		return false;
 	};
@@ -759,7 +735,7 @@ async function selectBeforeJudge(st: RoundState, sig: AbortSignal): Promise<bool
 			const b = st.scEval.bestPositions[0] as number;
 			const s = st.scEval.subjects[b] as RunGateSubjectRef;
 			const why = `selected by score ${st.scEval.select.check}.${st.scEval.select.metric}=${s.score?.value} (${st.scEval.select.direction})`;
-			await landWinner(st, st.candidates[b] as Candidate, s, why, buildCompeteJudgePacket(c.evidence).digest);
+			await saveVerdict(st, hostDecision(st, why, st.candidates[b]), buildCompeteJudgePacket(c.evidence).digest);
 			return false;
 		}
 		if (st.scEval.bestPositions.length > COMPETE_MAX_CANDIDATES)
@@ -771,9 +747,6 @@ async function selectBeforeJudge(st: RoundState, sig: AbortSignal): Promise<bool
 	const orig = pos.map((p) => st.candidates[p] as Candidate);
 	const jEv = pos.map((p) => c.evidence[p] as Evidence[number]);
 	const jPkt = buildCompeteJudgePacket(jEv);
-	const prefix = st.scEval
-		? `tied on ${st.scEval.select.check}.${st.scEval.select.metric}=${st.scEval.bestValue} (candidates ${orig.map((w) => wt.competeCandidateTag(w.index, w.member)).join(", ")}); `
-		: "";
 	const task = renderCompeteJudgeTask(
 		base.task,
 		orig,
@@ -783,10 +756,9 @@ async function selectBeforeJudge(st: RoundState, sig: AbortSignal): Promise<bool
 		pr.competePresentationOrder(st.group, orig.length),
 	);
 	st.prepJudge = {
-		pos,
+		candidates: orig,
 		subjects: pos.map((p, i) => st.scEval?.subjects[p] ?? gr.subjectRef((orig[i] as Candidate).run)),
 		pkt: jPkt,
-		prefix,
 		task,
 	};
 	return true;
@@ -795,48 +767,14 @@ async function selectBeforeJudge(st: RoundState, sig: AbortSignal): Promise<bool
 async function settleJudge(st: RoundState, jRun: out.CompletedRun) {
 	const pj = st.prepJudge;
 	if (!pj) return;
-	const jr = jRun.receipt;
-	const jRef = { receipt: jr, subjects: pj.subjects, ...(jRun.pendingGate ? { pending: jRun.pendingGate } : {}) };
-	const fail = async (d: string, why: string, o: "no-winner" | "exhausted" = "no-winner") => {
-		await saveVerdict(st, o, `${pj.prefix}${d}`, pj.pkt.digest, undefined, jRef);
-		st.needsDecision = why;
-	};
-	if (gr.isPipelineStepFailure(jr)) {
-		if (gd.reviewerInspectionOf(jr).obligationUnmet) {
-			const r = jr.outcomeDetail ?? "obligation cited-evidence unmet";
-			return fail(
-				r,
-				`compete gate exhausted: judge run ${jr.runId} ${r}; candidate worktrees were cleaned, their run records remain; the operator decides`,
-				"exhausted",
-			);
-		}
-		const w = gr.pipelineFailureReason(jr);
-		return fail(`judge ended ${w}`, `judge run ${jr.runId} ended ${w}${CLEANED}`);
-	}
-	const judged = gd.parseCompeteGateResult(gr.normalizedAssistantText(jRun.summary), pj.subjects.length);
-	if (!judged.ok) return fail(judged.reason, `${judged.reason}${CLEANED}`);
-	const pos = pj.pos[judged.result.winner - 1];
-	const pw = pos !== undefined ? st.candidates[pos] : undefined;
-	if (!pw)
-		return fail(
-			`judge picked failed or missing candidate ${judged.result.winner}`,
-			`judge picked candidate ${judged.result.winner}, whose builder failed; the operator decides`,
-		);
-	const tag = wt.competeCandidateTag(pw.index, pw.member);
-	const gf = gateFail(pw, pw.run, pw.outside, st.root, st.prot, st.scEval !== null, st.input.contest?.start);
-	if (gf)
-		return fail(`judge picked candidate ${tag}: ${gf}`, `judge picked candidate ${tag} (${gf}); the operator decides`);
-	const row = st.scEval?.scoreboard.entries[pos as number];
-	if (row) row.winner = true;
-	const cites = gd.verdictCitesDetail(judged.result.checks);
-	await landWinner(
-		st,
-		pw,
-		pj.subjects[judged.result.winner - 1] as RunGateSubjectRef,
-		pj.prefix ? `${pj.prefix}judge resolved: ${cites}` : cites,
-		pj.pkt.digest,
-		jRef,
+	const decision = gr.competeJudgeDecision(
+		{ group: st.group, cycle: 1, subjects: pj.subjects, output: gr.normalizedAssistantText(jRun.summary) },
+		jRun.receipt,
+		pj.candidates,
+		(w) => gateFail(w, w.run, w.outside, st.root, st.prot, st.scEval !== null, st.input.contest?.start),
 	);
+	await saveVerdict(st, decision, pj.pkt.digest, jRun.pendingGate);
+	if (decision.needsDecision) st.needsDecision = decision.needsDecision;
 }
 
 export function runCompete(input: CompeteInput & { detach: true }): Promise<ToolResult>;
@@ -968,6 +906,7 @@ export async function runCompete(input: CompeteInput): Promise<CompeteOutcome | 
 		colRef: null,
 		completed: new Map(),
 		replayed: resume?.replayed,
+		recovered: new Map(retry?.runs),
 		refusals: [],
 		decisions: [],
 		winner: null,
@@ -1040,7 +979,7 @@ export async function runCompete(input: CompeteInput): Promise<CompeteOutcome | 
 						if (!aborted && !hasJudge) await selectBeforeJudge(st, signal ?? new AbortController().signal);
 						else if (!aborted && st.prepJudge && !st.decisions.length) {
 							st.needsDecision = "judge was canceled; the operator decides";
-							await saveVerdict(st, "no-winner", st.needsDecision, st.prepJudge.pkt.digest);
+							await saveVerdict(st, hostDecision(st, st.needsDecision), st.prepJudge.pkt.digest);
 						}
 					} finally {
 						await cleanup(aborted);
@@ -1088,7 +1027,7 @@ export async function runCompete(input: CompeteInput): Promise<CompeteOutcome | 
 				},
 			},
 		};
-		const launch = await gatePlan.runGatePlan(launchInput, input, retry?.runs, teams.values());
+		const launch = await gatePlan.runGatePlan(launchInput, input, st.recovered, teams.values());
 		if (launch.kind !== "settled") return launch;
 		const { runs, isolation, board } = launch;
 		const isStopped = st.stopped || launch.expired || signal?.aborted === true;

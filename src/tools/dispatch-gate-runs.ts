@@ -7,10 +7,10 @@ import { ownerState } from "../core/process-identity.js";
 import type { TelemetryContext } from "../core/telemetry/context.js";
 import { telemetryObjectsDirectory, telemetryRunDirectory } from "../core/telemetry/paths.js";
 import { isRecord } from "../core/type-guards.js";
-import { durableAssistantTextFromEvent } from "../core/worker-output.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { type CollectiveView, foldLedger, readLedgerSource } from "../domains/agentives/index.js";
 import type { DispatchContract, DispatchRequest } from "../domains/dispatch/contract.js";
+import { drainSingleDispatch } from "../domains/dispatch/dispatch-run-events.js";
 import {
 	type AgentRoleFactsResolver,
 	agentRoleFactsResolver,
@@ -104,29 +104,6 @@ export function gateDecisionJournal(options: GateJournalOptions) {
  * and stage pending decision output before awaiting the receipt-facing final
  * promise; the ordinary registry's concurrent join cannot provide that edge.
  */
-async function consumeGateSensitiveDispatchEvents(
-	deps: RegisteredDispatchToolDeps,
-	runId: string,
-	agentId: string,
-	events: AsyncIterableIterator<unknown>,
-): Promise<EventSummary> {
-	const summary: EventSummary = { count: 0, lastAssistantText: "", terminalAttemptRunId: runId };
-	const bus = fallbackProgressBus(deps);
-	for await (const event of events) {
-		summary.count += 1;
-		const type = isRecord(event) && typeof event.type === "string" ? event.type : "unknown";
-		if (type === "attempt_start" && isRecord(event) && typeof event.runId === "string" && event.runId.length > 0) {
-			summary.terminalAttemptRunId = event.runId;
-			summary.lastAssistantText = "";
-		}
-		const text = durableAssistantTextFromEvent(event);
-		if (text.trim().length > 0) summary.lastAssistantText = text;
-		deps.runEvents.recordEvent(runId, agentId, event);
-		if (type !== "heartbeat") bus?.emit("run.progressed", { runId, agentId, event });
-	}
-	return summary;
-}
-
 export async function runGateSensitive(
 	deps: RegisteredDispatchToolDeps,
 	handle: Awaited<ReturnType<DispatchContract["dispatch"]>>,
@@ -135,7 +112,7 @@ export async function runGateSensitive(
 ) {
 	void handle.finalPromise.catch(() => {});
 	try {
-		const summary = await consumeGateSensitiveDispatchEvents(deps, handle.runId, agentId, handle.events);
+		const summary = await drainSingleDispatch(handle, agentId, deps.runEvents.recordEvent, fallbackProgressBus(deps));
 		const pendingGate = stage(summary);
 		return { receipt: await handle.finalPromise, summary, ...(pendingGate ? { pendingGate } : {}) };
 	} catch (error) {
@@ -157,7 +134,11 @@ export function subjectRef(receipt: Pick<GateRunFacts, "runId" | "digest">): Run
  * Sealed correlation between a decider route and the subject route it graded.
  * Reported on every decision, including when no independent route exists.
  */
-export function gateCorrelationOf(subject: GateRunFacts, decider: GateRunFacts): GateDecisionCorrelation {
+export function gateCorrelationOf(
+	subjects: ReadonlyArray<GateRunFacts>,
+	decider: GateRunFacts,
+): GateDecisionCorrelation {
+	if (!subjects.length) throw new Error("gate decision requires at least one verified subject");
 	const facts = (receipt: GateRunFacts): RouteCorrelationFacts => ({
 		agentId: receipt.agentId,
 		connectionId: receipt.connectionId,
@@ -165,11 +146,17 @@ export function gateCorrelationOf(subject: GateRunFacts, decider: GateRunFacts):
 		runtimeId: receipt.runtimeId,
 		hostId: receipt.host?.id ?? "local",
 	});
-	const { agent, connection, modelFamily, runtime, host, independent } = gateRouteCorrelation(
-		facts(subject),
-		facts(decider),
-	);
-	return { agent, connection, modelFamily, runtime, host, independent };
+	const route = facts(decider);
+	const each = subjects.map((subject) => gateRouteCorrelation(facts(subject), route));
+	const any = (key: Exclude<keyof GateDecisionCorrelation, "independent">) => each.some((entry) => entry[key]);
+	return {
+		agent: any("agent"),
+		connection: any("connection"),
+		modelFamily: any("modelFamily"),
+		runtime: any("runtime"),
+		host: any("host"),
+		independent: each.every((entry) => entry.independent),
+	};
 }
 
 /** What gate decisions read of a finished run: its identity, route and verdict. A run in memory and a sealed run both carry it. */
@@ -179,7 +166,6 @@ type GateRunFacts = Pick<
 > & {
 	exitCode: number | null;
 	host?: { id: string };
-	gateWorktreeBranch?: string;
 };
 
 type GateRecoveryDeps = {
@@ -210,11 +196,7 @@ export function readVerifiedGateRun(deps: Pick<GateRecoveryDeps, "dispatch">, ru
 	if (!runRecord) return null;
 	const facts = readSealedGateRun(runId, digest);
 	if (!facts) return null;
-	return {
-		...facts,
-		row: runRecord,
-		...(runRecord.gate?.worktree?.branch !== undefined ? { gateWorktreeBranch: runRecord.gate.worktree.branch } : {}),
-	};
+	return { ...facts, row: runRecord };
 }
 
 /** Fleet replay already binds a run and digest; it need not still be in the session's run ring. */
@@ -239,21 +221,41 @@ export function readSealedGateRun(runId: string, digest?: string) {
 	};
 }
 
-function recoveredCorrelation(
-	deps: GateRecoveryDeps,
-	subjects: ReadonlyArray<RunGateSubjectRef>,
-	decider: GateRunFacts,
-): GateDecisionCorrelation {
-	const first = subjects[0];
-	const subject = first === undefined ? null : readVerifiedGateRun(deps, first.runId, first.digest ?? undefined);
-	if (subject === null) throw new Error("recovered gate decision has no verified subject run for correlation");
-	return gateCorrelationOf(subject, decider);
+export type SealedGateRun = NonNullable<ReturnType<typeof readSealedGateRun>>;
+
+/** Only the settled status and the matching result object's checks may enter a replayed packet. */
+export function sealedSubjectEvidence({ record: { settled, result }, runId }: SealedGateRun) {
+	const data = result?.state === "resolved" ? result.value : undefined;
+	const output = data?.output;
+	const host = settled.hostVerification;
+	if (settled.outcome === "succeeded" && (!data || (host && !data.hostVerification)))
+		throw new Error(`gate recovery: incomplete subject evidence for ${runId}`);
+	const hostVerification = host &&
+		data?.hostVerification && {
+			status: host.status,
+			...(data.hostVerification.reason ? { reason: data.hostVerification.reason } : {}),
+			checks: data.hostVerification.checks.map(
+				({ report: _, tree: _tree, baseComparison, evidenceRunId: _id, ...check }) =>
+					baseComparison ? { ...check, baseComparison } : check,
+			),
+		};
+	return {
+		data,
+		receipt: {
+			...(output
+				? { output: { state: output.state, text: output.text, bytes: output.bytes, truncated: output.truncated } }
+				: {}),
+			...(hostVerification ? { hostVerification } : {}),
+		},
+	};
 }
+
+type DeciderRun = GateRunFacts & Parameters<typeof reviewerInspectionOf>[0] & { outcomeDetail?: string | null };
 
 /** Live and staged review outputs must produce the same decision, including a failed citation obligation. */
 export function reviewDecision(
 	input: Omit<Parameters<typeof decideReviewGate>[0], "reviewer" | "decider">,
-	run: GateRunFacts & Parameters<typeof reviewerInspectionOf>[0] & { outcomeDetail?: string | null },
+	run: DeciderRun,
 	failed = isPipelineStepFailure(run),
 ) {
 	const reviewer = reviewerInspectionOf(run);
@@ -277,6 +279,91 @@ export function reviewDecision(
 		? `review gate exhausted in cycle ${cycle}: reviewer run ${run.runId} ${uncited}`
 		: `reviewer run ${run.runId} ended ${reason} in cycle ${cycle}`;
 	return { draft, needsDecision, verdict: null, findings: null };
+}
+
+export type CompeteDecision = GateDecisionDraft & { outcome: "winner" | "no-winner" | "exhausted" };
+
+export function candidateBranchFailure(
+	status: string | undefined,
+	root: string,
+	branch: string,
+	protectedPaths: readonly string[],
+	start?: string,
+) {
+	if (status !== undefined && status !== "verified") return `declared host checks did not pass (${status})`;
+	const blocked = protectedPathsChangedByWorktreeBranch(root, branch, protectedPaths, start);
+	return blocked.length ? `changes protected artifact(s): ${blocked.join(", ")}` : null;
+}
+
+type CandidateIdentity = { branch: string; index: number; member?: number };
+
+export function competeWinnerRef({ index, member, branch }: CandidateIdentity, subject: RunGateSubjectRef) {
+	return { index, ...(member !== undefined ? { member } : {}), branch, subject };
+}
+
+/** Live and recovered judges rank the same ordered packet, not every candidate in the original contest. */
+export function competeJudgeDecision<T extends CandidateIdentity & { run: GateRunFacts }>(
+	input: { group: string; cycle: number; subjects: RunGateSubjectRef[]; output: string },
+	decider: DeciderRun,
+	candidates: readonly T[],
+	ineligible: (candidate: T) => string | null,
+): { draft: CompeteDecision; picked?: T; needsDecision?: string } {
+	const { group, cycle, subjects, output } = input;
+	if (
+		subjects.length !== candidates.length ||
+		candidates.some(({ run }, i) => run.runId !== subjects[i]?.runId || run.digest !== subjects[i]?.digest)
+	)
+		throw new Error(`compete: judge subjects do not match the packet for ${group}`);
+	const base = {
+		group,
+		cycle,
+		topology: "compete" as const,
+		subjects,
+		decider: subjectRef(decider),
+		correlation: gateCorrelationOf(
+			candidates.map(({ run }) => run),
+			decider,
+		),
+	};
+	const score = subjects[0]?.score;
+	const tag = (c: T) => competeCandidateTag(c.index, c.member);
+	const prefix = score
+		? `tied on ${score.check}.${score.metric}=${score.value} (candidates ${candidates.map(tag).join(", ")}); `
+		: "";
+	const fail = (detail: string, needsDecision: string, outcome: "exhausted" | "no-winner" = "no-winner") => ({
+		draft: { ...base, outcome, detail: prefix + detail },
+		needsDecision,
+	});
+	const cleaned = "; candidate worktrees were cleaned, their run records remain; re-run compete or build directly";
+	if (isPipelineStepFailure(decider)) {
+		if (reviewerInspectionOf(decider).obligationUnmet) {
+			const reason = decider.outcomeDetail ?? "obligation cited-evidence unmet";
+			return fail(reason, `judge run ${decider.runId} ${reason}${cleaned}`, "exhausted");
+		}
+		const reason = pipelineFailureReason(decider);
+		return fail(`judge ended ${reason}`, `judge run ${decider.runId} ended ${reason}${cleaned}`);
+	}
+	const parsed = parseCompeteGateResult(output, subjects.length);
+	if (!parsed.ok) return fail(parsed.reason, parsed.reason + cleaned);
+	const at = parsed.result.winner - 1;
+	const picked = candidates[at];
+	const subject = subjects[at];
+	if (!picked || !subject) throw new Error(`compete: missing candidate ${at + 1} in ${group}`);
+	const reason = ineligible(picked);
+	if (reason) {
+		const detail = `judge picked candidate ${tag(picked)}: ${reason}`;
+		return fail(detail, `${detail}; the operator decides`);
+	}
+	const cites = verdictCitesDetail(parsed.result.checks);
+	return {
+		picked,
+		draft: {
+			...base,
+			outcome: "winner",
+			winner: competeWinnerRef(picked, subject),
+			detail: prefix ? `${prefix}judge resolved: ${cites}` : cites,
+		},
+	};
 }
 
 async function settlePendingCompeteResource(
@@ -334,99 +421,49 @@ export async function recoverPendingGateEvidence(deps: GateRecoveryDeps): Promis
 				`pending ${record.topology} decision ${record.id} has no verified decider receipt for ${record.deciderRunId}`,
 			);
 		}
-		const decider = subjectRef(deciderReceipt);
+		const subjects = record.subjects.map(({ runId, digest }) => {
+			const subject = readVerifiedGateRun(deps, runId, digest ?? undefined);
+			if (!subject)
+				throw new Error(`pending ${record.topology} decision ${record.id} has no verified subject receipt for ${runId}`);
+			return subject;
+		});
+		const input = { group: record.group, cycle: record.cycle, subjects: record.subjects, output: record.finalOutput };
 		let draft: GateDecisionDraft;
 		if (record.topology === "review") {
 			draft = reviewDecision(
 				{
-					group: record.group,
-					cycle: record.cycle,
+					...input,
 					terminalCycle: record.terminalCycle === true,
-					subjects: record.subjects,
-					correlation: recoveredCorrelation(deps, record.subjects, deciderReceipt),
-					output: record.finalOutput,
+					correlation: gateCorrelationOf(subjects, deciderReceipt),
 				},
 				deciderReceipt,
 			).draft;
-			resolved.push(resolvePendingGateDecision(handle, draft));
-			continue;
-		}
-
-		const judged = isPipelineStepFailure(deciderReceipt)
-			? null
-			: parseCompeteGateResult(record.finalOutput, record.subjects.length);
-		const pick = judged?.ok ? judged.result.winner : null;
-		const pickedSubject = pick === null ? undefined : record.subjects[pick - 1];
-		const candidateReceipt =
-			pickedSubject === undefined
-				? null
-				: readVerifiedGateRun(deps, pickedSubject.runId, pickedSubject.digest ?? undefined);
-		const root = record.resourceRoot ?? process.cwd();
-		if (pickedSubject !== undefined && candidateReceipt === null) {
-			throw new Error(
-				`pending compete decision ${record.id} has no verified candidate receipt for ${pickedSubject.runId}`,
-			);
-		}
-		const candidateSucceeded = candidateReceipt !== null && !isPipelineStepFailure(candidateReceipt);
-		const parsedBranch =
-			candidateReceipt?.gateWorktreeBranch !== undefined ? parseCompeteBranch(candidateReceipt.gateWorktreeBranch) : null;
-		const pickedBranch =
-			parsedBranch !== null && parsedBranch.group === record.group ? (candidateReceipt?.gateWorktreeBranch ?? null) : null;
-		if (pick !== null && pickedSubject !== undefined && candidateSucceeded && pickedBranch === null) {
-			throw new Error(
-				`pending compete decision ${record.id} has no compete worktree branch for candidate ${pickedSubject.runId}`,
-			);
-		}
-		let blockedProtected: string[] = [];
-		if (pick !== null && pickedSubject !== undefined && candidateSucceeded && pickedBranch !== null) {
-			const protectedPaths = deps.dispatch.protectedArtifactState?.().artifacts.map((artifact) => artifact.path) ?? [];
-			blockedProtected = protectedPathsChangedByWorktreeBranch(root, pickedBranch, protectedPaths);
-		}
-		const validWinner =
-			pick !== null &&
-			pickedSubject !== undefined &&
-			candidateSucceeded &&
-			parsedBranch !== null &&
-			pickedBranch !== null &&
-			blockedProtected.length === 0;
-		if (validWinner && parsedBranch !== null && pickedSubject !== undefined && pickedBranch !== null) {
-			draft = {
-				group: record.group,
-				topology: "compete",
-				cycle: record.cycle,
-				outcome: "winner",
-				subjects: record.subjects,
-				decider,
-				correlation: recoveredCorrelation(deps, record.subjects, deciderReceipt),
-				winner: {
-					index: parsedBranch.index,
-					...(parsedBranch.member !== undefined ? { member: parsedBranch.member } : {}),
-					subject: pickedSubject,
-					branch: pickedBranch,
-				},
-				...(judged?.ok === true ? { detail: verdictCitesDetail(judged.result.checks) } : {}),
-			};
 		} else {
-			// A judge that left its cited-evidence obligation unmet exhausts the gate; the operator decides (M10).
-			const exhausted = isPipelineStepFailure(deciderReceipt) && reviewerInspectionOf(deciderReceipt).obligationUnmet;
-			const pickedLabel =
-				parsedBranch !== null ? competeCandidateTag(parsedBranch.index, parsedBranch.member) : String(pick);
-			draft = {
-				group: record.group,
-				topology: "compete",
-				cycle: record.cycle,
-				outcome: exhausted ? "exhausted" : "no-winner",
-				subjects: record.subjects,
-				decider,
-				correlation: recoveredCorrelation(deps, record.subjects, deciderReceipt),
-				detail: isPipelineStepFailure(deciderReceipt)
-					? `judge ended ${pipelineFailureReason(deciderReceipt)}`
-					: judged !== null && !judged.ok
-						? judged.reason
-						: blockedProtected.length > 0
-							? `judge-selected candidate ${pickedLabel} changes protected artifact(s): ${blockedProtected.join(", ")}`
-							: `judge picked failed or missing candidate ${pickedLabel}`,
-			};
+			const candidates = subjects.map((run) => {
+				const gate = run.row.gate;
+				const branch = gate?.worktree?.branch;
+				const parsed = branch && parseCompeteBranch(branch);
+				if (
+					!branch ||
+					!parsed ||
+					parsed.group !== record.group ||
+					gate?.role !== "candidate" ||
+					gate.group !== record.group ||
+					gate.cycle !== parsed.index
+				)
+					throw new Error(`pending compete decision ${record.id} has no compete worktree branch for candidate ${run.runId}`);
+				return { ...parsed, branch, run };
+			});
+			draft = competeJudgeDecision(input, deciderReceipt, candidates, ({ run, branch }) => {
+				if (isPipelineStepFailure(run)) return "builder failed";
+				const paths = deps.dispatch.protectedArtifactState?.().artifacts.map((artifact) => artifact.path) ?? [];
+				return candidateBranchFailure(
+					run.record.settled.hostVerification?.status,
+					record.resourceRoot ?? process.cwd(),
+					branch,
+					paths,
+				);
+			}).draft;
 		}
 		resolved.push(resolvePendingGateDecision(handle, draft));
 	}
@@ -492,7 +529,7 @@ export function pipelineFailureReason(receipt: Pick<GateRunFacts, "exitCode" | "
 
 export type VerifiedGateRun = NonNullable<ReturnType<typeof readVerifiedGateRun>>;
 
-export function gateResultPath(run: RunResult | NonNullable<ReturnType<typeof readSealedGateRun>>): string {
+export function gateResultPath(run: RunResult | SealedGateRun): string {
 	if (!("record" in run)) return runResultPath(run);
 	const dir = telemetryObjectsDirectory(telemetryRunDirectory(pancodeStateDir(), run.runId));
 	return join(dir, `${run.record.settled.result.id}.json`);
