@@ -129,6 +129,17 @@ const NPM_NOTICE =
 const UPDATE_BOX = /^[ \t]*[╭┌]─+[╮┐][ \t]*\r?\n((?:[ \t]*│[^\r\n]*│[ \t]*\r?\n){1,16})[ \t]*[╰└]─+[╯┘][ \t]*$/gmu;
 const UPDATE_TITLE = /│\s*Update available[!:]?\s+v?\d+\.\d+\.\d+\S*\s+(?:→|->|=>)\s+v?\d+\.\d+\.\d+\S*\s*│/iu;
 
+/** Exit zero alone also describes an empty selection or a file whose tests were all skipped. */
+export function nodeTestsPassed(output: string): boolean {
+	const plain = output.replace(ANSI_ESCAPE_RE, "");
+	return (
+		/^(?:#|ℹ) tests [1-9]\d*\s*$/mu.test(plain) &&
+		/^(?:#|ℹ) pass [1-9]\d*\s*$/mu.test(plain) &&
+		/^(?:#|ℹ) fail 0\s*$/mu.test(plain) &&
+		/^(?:#|ℹ) duration_ms [\d.]+\s*$/mu.test(plain)
+	);
+}
+
 /**
  * Node's spec reporter repeats the failures with diagnostics after its summary; TAP puts them under each `not ok`.
  * Require a finished suite and one complete diagnostic per failure. A file-level crash, cancellation, or a partial

@@ -775,13 +775,43 @@ describe("settledByObservedPass: final-tree observed passes settle matching repo
 		["requested package id", "fixed", "test", true],
 		["a changed test config", "config", "node --test", false],
 		["annotated package request", "fixed", "npm test (full suite) — intentionally not run: siblings still red", true],
+		[
+			"comma annotation after a package request",
+			"fixed",
+			"npm test (full suite), not run here because siblings are red",
+			true,
+		],
 		["requested green suite", "green", "node --test", true],
 		["requested suite with a new failure", "new", "node --test", false],
+		["one green file beside a declared red suite", "green", "node --test test/parse.test.mjs", true],
+		["two named files with standing failures", "fixed", "node --test test/parse.test.mjs suite.test.cjs", true],
+		["a new failure in a named file", "new", "node --test suite.test.cjs", false],
+		["npm forwards a named file", "green", "npm test -- test/parse.test.mjs", true],
+		["npm run forwards a named file", "green", "npm run test -- test/parse.test.mjs", true],
+		["selected tests are skipped", "skipped", "node --test test/parse.test.mjs", false],
+		["the selected file was edited", "edited", "node --test test/parse.test.mjs", false],
+		["a file selector is not a glob", "green", "node --test test/*.mjs", false],
+		["a file selector cannot include flags", "green", "node --test --test-only test/parse.test.mjs", false],
+		["a file selector cannot traverse", "green", "node --test test/../test/parse.test.mjs", false],
+		["a selected file cannot be a symlink", "green", "node --test test/link.test.mjs", false],
 	] as const) {
 		it(`compares the final worker tree to its base: ${label}`, async (t) => {
 			if (sandboxAvailability().backend !== "bwrap") return t.skip("requires sandboxed base replay");
 			const root = project([{ id: "node-suite", command: ["node", "--test"] }]);
+			const besideSuite = state === "green" && request === "node --test test/parse.test.mjs";
 			writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: { test: "node --test" } }));
+			mkdirSync(join(root, "test"));
+			writeFileSync(
+				join(root, "test/parse.test.mjs"),
+				[
+					"import test from 'node:test';",
+					"import assert from 'node:assert/strict';",
+					"import { readFileSync } from 'node:fs';",
+					"const state = readFileSync('input.txt', 'utf8').trim();",
+					"test('parse', {skip: state === 'skipped'}, () => assert.notEqual(state, 'base'));",
+				].join("\n"),
+			);
+			if (request?.includes("link.test.mjs")) symlinkSync("parse.test.mjs", join(root, "test/link.test.mjs"));
 			writeFileSync(
 				join(root, "suite.test.cjs"),
 				[
@@ -790,9 +820,10 @@ describe("settledByObservedPass: final-tree observed passes settle matching repo
 					"test('bug 1', () => assert.notEqual(state, 'base'));",
 					"for (const i of [2,3,4]) test('bug ' + i, () => assert.equal(state === 'green' ? 0 : state === 'changed' ? 2 : 1, 0));",
 					"test('bug 5', () => assert.notEqual(state, 'new'));",
+					...(besideSuite ? ["test('sibling', () => assert.fail('not fixed here'));"] : []),
 				].join("\n"),
 			);
-			execFileSync("git", ["-C", root, "add", "package.json", "suite.test.cjs"]);
+			execFileSync("git", ["-C", root, "add", "package.json", "suite.test.cjs", "test"]);
 			execFileSync("git", ["-C", root, "commit", "-qm", "four bugs"]);
 			const settings = structuredClone(DEFAULT_SETTINGS);
 			settings.fleet.retry.maxRetries = 0;
@@ -802,6 +833,8 @@ describe("settledByObservedPass: final-tree observed passes settle matching repo
 					ok(cwd);
 					writeFileSync(join(cwd, "input.txt"), state);
 					if (state === "config") writeFileSync(join(cwd, "jest.config.js"), "module.exports = {};\n");
+					if (state === "edited")
+						writeFileSync(join(cwd, "test/parse.test.mjs"), "import test from 'node:test'; test('parse', () => {});\n");
 					const call = toolCallEvents(cwd);
 					const report = {
 						completion: { state: "done", limitations: [], unverified: [] },
@@ -835,8 +868,12 @@ describe("settledByObservedPass: final-tree observed passes settle matching repo
 					resultContractOverride: { kind: "mutation-report" },
 					cwd: root,
 					worktree: true,
+					...(besideSuite
+						? { resolvedVerification: [{ check: "test", argv: ["npm", "run", "test"], cwd: root, timeoutMs: 10000 }] }
+						: {}),
 				});
 				const receipt = await handle.finalPromise;
+				if (besideSuite) strictEqual(receipt.hostVerification?.status, "not_implicated", receipt.outcomeDetail ?? label);
 				strictEqual(receipt.worktree?.applied, lands, receipt.outcomeDetail ?? label);
 				strictEqual(readFileSync(join(root, "input.txt"), "utf8").trim(), lands ? state : "base");
 				if (!lands) strictEqual(receipt.outcomeCode, "merge_withheld");
@@ -846,6 +883,16 @@ describe("settledByObservedPass: final-tree observed passes settle matching repo
 			}
 		});
 	}
+
+	it("does not excuse the whole suite or another test file with a one-file baseline", () => {
+		const file = "node --test test/parse.test.mjs";
+		const checks = [file, "node --test", "node --test test/total.test.mjs"];
+		const output = mutationOutput(checks.map((name) => ({ name, passed: false, evidence: "exit 1", baseline: false })));
+		deepStrictEqual(
+			mutationReportFailures(contract, output, undefined, undefined, new Map([[file, file]])),
+			checks.slice(1),
+		);
+	});
 
 	it("host replay excuses a remaining old failure, not a new one or a dirty baseline", async () => {
 		const cwd = project([]);

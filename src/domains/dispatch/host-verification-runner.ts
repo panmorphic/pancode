@@ -40,7 +40,13 @@ import {
 	storeMemoEntry,
 	verificationStepId,
 } from "./host-verification-memo.js";
-import { nothingChanged, type ResolvedCheck, scopedToTask } from "./host-verification-scope.js";
+import {
+	confinedTestSelection,
+	nothingChanged,
+	type ResolvedCheck,
+	scopedToTask,
+	type WorkerTestSelection,
+} from "./host-verification-scope.js";
 import type { RunHostVerificationCheck } from "./types.js";
 import { type VerificationSlotEvents, withVerificationSlot } from "./verification-slot.js";
 
@@ -217,6 +223,7 @@ interface ResolvedCheckRun {
 	shellSandbox?: MainSandboxPolicy;
 	/** The check judges a task worktree, whose landed tree a reader later compares with the one it tested (#105). */
 	taskWorktree?: boolean;
+	testSelection?: WorkerTestSelection;
 	onDiagnostic?: (error: unknown) => void;
 	slot?: VerificationSlotEvents;
 	signal?: AbortSignal;
@@ -338,6 +345,21 @@ async function spawnResolvedCheck(
 ): Promise<ResolvedCheckResult> {
 	const tree = checkout?.tree;
 	const resolvedCheck = input.resolvedCheck;
+	if (input.testSelection && !confinedTestSelection(resolvedCheck, input.testSelection)) {
+		return {
+			check: {
+				check: resolvedCheck.check,
+				argv: [...command.argv],
+				cwd: resolvedCheck.cwd,
+				exitCode: 1,
+				durationMs: 0,
+				memo: false,
+				notRun: "refused",
+				outputTail: "Host verification: could not confirm the selected test files in both checkouts; nothing ran.",
+			},
+			outputExcerpt: "",
+		};
+	}
 	const judged = resolvedCheck.kind === "numeric-compare" || resolvedCheck.kind === "perf-budget";
 	const captureMaxBytes = judged ? JUDGED_CHECK_MAX_OUTPUT_BYTES : CODE_STEP_CAPTURE_MAX_BYTES;
 	const numeric = resolvedCheck.kind === "numeric-compare" ? resolvedCheck.numeric : undefined;

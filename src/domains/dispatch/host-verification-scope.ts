@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { readFileSync, statSync } from "node:fs";
-import { basename, join, relative, resolve } from "node:path";
+import { readFileSync, realpathSync, statSync } from "node:fs";
+import { basename, join, relative, resolve, sep } from "node:path";
 import { gitExecFileSync } from "../../core/internal-git-run.js";
 import { jsPackageManagerOf } from "../../core/js-toolchain.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { CMD_LINE_MAX, win32Program } from "../../core/self-update.js";
 import { isTestFilePath } from "../../core/test-paths.js";
 import { isVerificationScriptName, isWriteCapableScriptName } from "../../core/verification-scripts.js";
+import { parsePackageJson } from "../safety/index.js";
 import type { DispatchRequest } from "./contract.js";
 import { taskWorktreeManifestsChanged } from "./worktree/task-worktree-dependencies.js";
 
@@ -29,6 +30,48 @@ export function nodeTestCommand(argv: readonly string[]): boolean {
 	);
 }
 
+const NODE_TEST_NAME = /(?:^|\/)(?:test(?:[-_][^/]*)?|[^/]+[-_]test)\.[cm]?[jt]s$/iu;
+
+export interface WorkerTestSelection {
+	files: readonly string[];
+	worktree: { path: string; base: string };
+}
+
+/** Check both sides after the slot wait. A symlink in either checkout could name a different test, or escape it. */
+export function confinedTestSelection(check: ResolvedCheck, { files, worktree }: WorkerTestSelection): boolean {
+	try {
+		const root = realpathSync(worktree.path);
+		const cwd = realpathSync(check.cwd);
+		if (relativePathEscapes(relative(root, cwd))) return false;
+		if (check.argv[0] === "npm") {
+			// Only an unadorned Node test script forwards these operands as test paths.
+			const pkg = parsePackageJson(join(cwd, "package.json"), root);
+			if (!pkg.ok || pkg.scripts.test !== "node --test" || pkg.scripts.pretest || pkg.scripts.posttest) return false;
+		}
+		const names = new Set<string>();
+		for (const file of files) {
+			const absolute = resolve(cwd, file);
+			const name = relative(root, absolute).split(sep).join("/");
+			if (relativePathEscapes(name) || (!isTestFilePath(name) && !NODE_TEST_NAME.test(name))) return false;
+			if (realpathSync(absolute) !== absolute || !statSync(absolute).isFile()) return false;
+			names.add(name);
+		}
+		if (!names.size) return false;
+		const listed = gitExecFileSync(["-C", root, "--literal-pathspecs", "ls-tree", "-z", worktree.base, "--", ...names], {
+			encoding: "utf8",
+			stdio: ["ignore", "pipe", "pipe"],
+			timeout: 5000,
+		});
+		for (const entry of listed.split("\0")) {
+			if (/^100(?:644|755) blob [0-9a-f]+\t/u.test(entry)) names.delete(entry.slice(entry.indexOf("\t") + 1));
+		}
+		return names.size === 0;
+	} catch {
+		// Missing files and an unreadable base do not prove the requested selection.
+		return false;
+	}
+}
+
 export function comparableTestTree(worktree: { path: string; base: string }): boolean {
 	const changed = taskChangedPaths(worktree, true);
 	if (!changed?.length || taskWorktreeManifestsChanged(worktree)) return false;
@@ -36,11 +79,12 @@ export function comparableTestTree(worktree: { path: string; base: string }): bo
 		const path = relative(worktree.path, file).replaceAll("\\", "/");
 		return (
 			isTestFilePath(path) ||
+			NODE_TEST_NAME.test(path) ||
 			/(?:^|\/)(?:test[^/]*\.py|conftest\.py|\.?pytest\.(?:ini|toml)|pyproject\.toml|setup\.cfg|tox\.ini|(?:pytest|unittest)(?:\.py|\/.+))$/u.test(
 				path,
 			) ||
 			/(?:^|\/)(?:tests?|__tests__|specs?|__snapshots__)\//iu.test(path) ||
-			/(?:^|\/)(?:(?:test(?:[-_][^/]*)?|[^/]+[-_]test)\.[cm]?js|.*\.snap|(?:jest|vitest|mocha|playwright|vite|node(?:\.test)?)\.config\.[^/]+|\.mocharc[^/]*|tsconfig[^/]*\.json|\.yarnrc[^/]*|\.npmrc|package(?:-lock)?\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|\.pancode\/verifiers\.yaml)$/iu.test(
+			/(?:^|\/)(?:.*\.snap|(?:jest|vitest|mocha|playwright|vite|node(?:\.test)?)\.config\.[^/]+|\.mocharc[^/]*|tsconfig[^/]*\.json|\.yarnrc[^/]*|\.npmrc|package(?:-lock)?\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|\.pancode\/verifiers\.yaml)$/iu.test(
 				path,
 			)
 		);

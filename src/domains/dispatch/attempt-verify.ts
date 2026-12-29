@@ -40,6 +40,7 @@ import {
 } from "./host-verification.js";
 import { checkedTree } from "./host-verification-memo.js";
 import { failsTheSameOnBase, unavailableHostChecks } from "./host-verification-note.js";
+import { nodeTestsPassed } from "./host-verification-replay.js";
 import { runResolvedCheck } from "./host-verification-runner.js";
 import { comparableTestTree, nodeTestCommand, type ResolvedCheck } from "./host-verification-scope.js";
 import {
@@ -184,13 +185,43 @@ async function runRefusedPackageChecks(
 	return finish({ ...(existing ?? {}), status, checks: [...(existing?.checks ?? []), ...ran] }, ranResolvedChecks);
 }
 
+interface WorkerTestInvocation {
+	argv: string[];
+	runner: "node" | "python";
+	files?: string[];
+}
+
 /** Only replay plain test invocations with stable, named failure output. No wrappers, fail-fast or plugin flags (#77). */
-function workerTestArgv(command: string): string[] | null {
+function workerTestArgv(command: string): WorkerTestInvocation | null {
 	// Workers often switch pytest's cache off; both host runs get a private one, so the flag changes nothing here.
 	const cleaned = command.replace(/ -p no:cacheprovider(?= |$)/gu, "");
 	const argv = shellLikeArgv(cleaned, { rejectComments: true });
 	if (argv instanceof Error) return null;
-	if (nodeTestCommand(argv)) return cleaned === command ? argv : null;
+	if (nodeTestCommand(argv)) return cleaned === command ? { argv, runner: "node" } : null;
+	// A file selection is never an alias for the suite. Only worker reruns can opt into this narrower command.
+	const [program, verb, script, separator] = argv;
+	const start =
+		program === "node" && verb === "--test"
+			? 2
+			: program === "npm" && verb === "test" && script === "--"
+				? 3
+				: program === "npm" && verb === "run" && script === "test" && separator === "--"
+					? 4
+					: null;
+	if (start !== null) {
+		const files = argv.slice(start);
+		if (
+			cleaned !== command ||
+			!files.length ||
+			!files.every(
+				(file) =>
+					/^(?:\.\/)?(?:[\w@][\w.@-]*\/)*[\w@][\w.@-]*\.[cm]?[jt]s$/u.test(file) &&
+					!file.split("/").includes("node_modules"),
+			)
+		)
+			return null;
+		return { argv, runner: "node", files };
+	}
 	const moduleFlag = argv[1] === "-B" ? 2 : 1;
 	const module = /^python3?$/u.test(argv[0] ?? "") && argv[moduleFlag] === "-m";
 	const [runner, ...args] = module ? argv.slice(moduleFlag + 1) : argv;
@@ -199,7 +230,7 @@ function workerTestArgv(command: string): string[] | null {
 	if (args.some((arg) => !/^(?:-[qv]|discover|[\w.][\w./-]*\.py)$/u.test(arg) || arg.split("/").includes("..")))
 		return null;
 	// Both host runs get fresh private scratch. Neither should depend on (or update) a previous pytest cache.
-	return runner === "pytest" ? [...argv, "-o", "cache_dir=/tmp/pytest-cache"] : argv;
+	return { argv: runner === "pytest" ? [...argv, "-o", "cache_dir=/tmp/pytest-cache"] : argv, runner: "python" };
 }
 
 /** One host execution per command, whether requested, reported red, or observed red under several receipt keys. */
@@ -220,15 +251,17 @@ export async function confirmWorkerChecks(
 		return result;
 	const worktree = verificationBase(req, checkoutBaseline);
 	if (!worktree || sandboxAvailability().backend !== "bwrap") return result;
-	const tests = new Map<string, { argv: string[]; command: string; reds: string[]; requests: string[] }>();
+	const tests = new Map<string, WorkerTestInvocation & { command: string; reds: string[]; requests: string[] }>();
 	const add = (name: string, command: string, kind: "reds" | "requests") => {
-		const argv = workerTestArgv(command);
-		if (!argv) return;
-		const key = JSON.stringify(argv);
+		const invocation = workerTestArgv(command);
+		if (!invocation) return;
+		// Verify's receipt also has the unqualified check id. Never index a file-only red by that wider key.
+		if (invocation.files && kind === "reds" && name !== command) return;
+		const key = JSON.stringify(invocation.argv);
 		let test = tests.get(key);
 		if (!test) {
 			if (rt.core.safety.evaluate({ tool: ToolNames.Bash, args: { command } }).kind !== "allow") return;
-			test = { argv, command, reds: [], requests: [] };
+			test = { ...invocation, command, reds: [], requests: [] };
 			tests.set(key, test);
 		}
 		test[kind].push(name);
@@ -252,7 +285,7 @@ export async function confirmWorkerChecks(
 		writableRoots: [],
 	};
 	let index = 0;
-	for (const { argv, command, reds, requests } of tests.values()) {
+	for (const { argv, command, reds, requests, runner, files } of tests.values()) {
 		if (signal.aborted) break;
 		const resolvedCheck: ResolvedCheck = {
 			check: `worker-red-${index + 1}`,
@@ -270,15 +303,17 @@ export async function confirmWorkerChecks(
 				env: process.env,
 				signal,
 				shellSandbox,
+				...(files ? { testSelection: { files, worktree } } : {}),
 			});
 			if (completeOutput === undefined || check.notRun || !check.tree || signal.aborted) continue;
 			if (check.exitCode === 0) {
-				if (!/^(?:#|ℹ) tests 0\s*$/mu.test(completeOutput)) for (const name of requests) answered.add(name);
+				if (files ? nodeTestsPassed(completeOutput) : !/^(?:#|ℹ) tests 0\s*$/mu.test(completeOutput))
+					for (const name of requests) answered.add(name);
 				continue;
 			}
 			await compareHostVerificationBase({
 				verification: { status: "rejected", checks: [check] },
-				testOutputs: new Map([[check.check, completeOutput]]),
+				testOutputs: new Map([[check.check, { runner, output: completeOutput }]]),
 				request: { ...req, resolvedVerification: [resolvedCheck] },
 				checkoutBaseline,
 				...(sandbox.homeReads ? { homeReads: sandbox.homeReads } : {}),
