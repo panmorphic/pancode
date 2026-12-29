@@ -33,14 +33,10 @@ export function packetCitesRule(packet: ReadonlyArray<string>): string {
 	return `"cites" is required on every check: the evidence packet ids the check rests on, drawn only from ${packet.join(", ")}; a verdict whose checks cite none of them is exhausted and decides nothing`;
 }
 
-/** One gate check as a bound JSON schema: with a packet, `cites` is required and its items are the packet's ids. */
-export function gateCheckSchema(packet: ReadonlyArray<string> | undefined): Record<string, unknown> {
-	const text = { type: "string", minLength: 1 };
-	const properties: Record<string, unknown> = { name: text, passed: { type: "boolean" }, evidence: text };
-	if (packet !== undefined && packet.length > 0)
-		properties.cites = { type: "array", items: { type: "string", enum: [...packet] } };
-	return { type: "object", properties, required: Object.keys(properties), additionalProperties: false };
-}
+export const REVIEW_FAILURE_RULE =
+	'An observed red stays "passed":false. A failed requirement or check of the subject requires "verdict":"fail".';
+export const INITIAL_REVIEW_FAILURE_RULE =
+	'An observed red stays "passed":false. Use "verdict":"fail" for a failed requirement or a failure on the subject under review. Only during a playbook inspection before any build, with no subject or required check, may you record an optional pre-change failure as {"name":"verify test","passed":false,"baseline":true,"evidence":"exit 1 before the build"}. Name the actual check id. A baseline is not a pass; judge the other checks.';
 
 /**
  * The one citation repair a gate verdict gets (M10): when its contract carries the evidence packet and no check cites
@@ -96,6 +92,7 @@ export function validateVerifier(
 	output: string | null,
 	ground = false,
 	proofs?: ReadonlyMap<string, ObservedProof>,
+	reviewBaseline?: "shape" | ((name: string) => boolean),
 ): ResultContractValidation {
 	const parsed = verifierPayload(output);
 	if (!parsed.ok) return failure(contract, "fail", `Verifier result payload failed: ${parsed.reason}`);
@@ -132,6 +129,11 @@ export function validateVerifier(
 		);
 	}
 	const checks: VerifierCheck[] = [];
+	const allowsBaseline =
+		assurance === undefined &&
+		(contract.kind === "review-verdict" || contract.kind === "verifier-report") &&
+		!(contract.kind === "review-verdict" && contract.packet?.length) &&
+		(reviewBaseline === "shape" ? contract.initialReview === true : reviewBaseline !== undefined);
 	const names = new Set<string>();
 	if (assurance !== undefined && value.checks.length > 128)
 		return failure(contract, "fail", "Verifier report with an assurance level must contain at most 128 checks");
@@ -144,8 +146,8 @@ export function validateVerifier(
 			assurance !== undefined
 				? ["name", "passed", "evidence", "obligation"]
 				: contract.kind === "review-verdict"
-					? ["name", "passed", "evidence", "cites"]
-					: ["name", "passed", "evidence"];
+					? ["name", "passed", "evidence", "cites", "baseline"]
+					: ["name", "passed", "evidence", "baseline"];
 		const checkUnknown = Object.keys(check).filter((key) => !legal.includes(key));
 		if (checkUnknown.length > 0) {
 			return failure(
@@ -162,6 +164,21 @@ export function validateVerifier(
 		}
 		if (!string(check.evidence)) {
 			return failure(contract, "fail", `Verifier field "checks[${index}].evidence" must be a non-empty string`);
+		}
+		if (check.baseline !== undefined && !allowsBaseline)
+			return failure(
+				contract,
+				"fail",
+				`No confirmed pre-build failure for "${check.name}"; omit "baseline". ${REVIEW_FAILURE_RULE}`,
+			);
+		if (check.baseline !== undefined && typeof check.baseline !== "boolean")
+			return failure(contract, "fail", `Verifier field "checks[${index}].baseline" must be a JSON boolean`);
+		if (check.baseline === true) {
+			if (check.passed)
+				return failure(contract, "fail", `Invalid baseline for "${check.name}". ${INITIAL_REVIEW_FAILURE_RULE}`);
+			// A worker may check the shape before handback. Neither a gate parser nor the host trusts that assertion.
+			if (reviewBaseline !== "shape" && !reviewBaseline?.(check.name))
+				return failure(contract, "fail", `No confirmed pre-build failure for "${check.name}". ${REVIEW_FAILURE_RULE}`);
 		}
 		const cites = parseGateCites(check.cites);
 		if (cites === null)
@@ -194,15 +211,17 @@ export function validateVerifier(
 			name: check.name,
 			passed: check.passed,
 			evidence: check.evidence,
+			...(check.baseline !== undefined ? { baseline: check.baseline } : {}),
 			...(obligation ? { obligation } : {}),
 			...(cites !== undefined ? { cites } : {}),
 		});
 	}
-	if ((value.verdict === "pass") !== checks.every((check) => check.passed)) {
+	const judged = checks.filter((check) => !check.baseline);
+	if (!judged.length || (value.verdict === "pass") !== judged.every((check) => check.passed)) {
 		return failure(
 			contract,
 			"fail",
-			'Verifier field "verdict" must agree with every checks[].passed value; verdict legal values are pass | fail and checks[].passed legal values are true | false',
+			`Verifier field "verdict" must agree with every ${allowsBaseline ? "non-baseline " : ""}check; at least one is required. ${allowsBaseline ? INITIAL_REVIEW_FAILURE_RULE : REVIEW_FAILURE_RULE}`,
 		);
 	}
 	const verifier: VerifierResult = { verdict: value.verdict, checks, ...(assurance ? { assurance } : {}) };

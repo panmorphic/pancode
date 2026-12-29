@@ -309,6 +309,7 @@ export function gateVerdictFactsOf(
 	contract: ResultContract | null,
 	output: string | null,
 	ground: (claim: { name: string; evidence: string }) => { command: boolean; ran: boolean },
+	validatedReview?: VerifierResult,
 ): GateVerdictFacts | null {
 	const cites = (checks: ReadonlyArray<GateCheck>) =>
 		checks.map((check) => ({
@@ -318,7 +319,7 @@ export function gateVerdictFactsOf(
 			...ground({ name: check.name, evidence: check.evidence }),
 		}));
 	if (contract?.kind === "review-verdict") {
-		const parsed = parseReviewVerdict(output);
+		const parsed = validatedReview ?? parseReviewVerdict(output);
 		return parsed === null ? null : { verdict: parsed.verdict, checks: cites(parsed.checks) };
 	}
 	if (contract?.kind === "judge-verdict" && contract.candidates !== undefined && output !== null) {
