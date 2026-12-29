@@ -705,7 +705,13 @@ async function completeFromFinalMeta(
 				runId: rt.runId,
 				deliveryId: delivery.deliveryId,
 				rootDigest: verified.rootDigest,
-				worktree: { ...workSidecar.taskWorktree, parent: dirname(workSidecar.taskWorktree.path) },
+				worktree: {
+					...workSidecar.taskWorktree,
+					parent: dirname(workSidecar.taskWorktree.path),
+					...(workSidecar.policy.baseCommit !== workSidecar.taskWorktree.base
+						? { startCommit: workSidecar.policy.baseCommit }
+						: {}),
+				},
 				policy: workSidecar.policy,
 				...assembled,
 				// The frozen policy enforces the original roots and protected paths on restart.

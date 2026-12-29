@@ -7,12 +7,20 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { runFleetHosts } from "../../src/cli/fleet-hosts.js";
+import { sha256Hex } from "../../src/core/hash.js";
 import { readPancodeVersion } from "../../src/core/package-root.js";
 import { installedBuildId } from "../../src/core/running-build.js";
+import { returnStagedWork } from "../../src/domains/dispatch/delivery-return.js";
+import { prepareFleetChangeReturn } from "../../src/domains/dispatch/fleet-change-return.js";
 import { addFleetHost } from "../../src/domains/dispatch/fleet-hosts.js";
 import { readFleetPreflightRecords, runFleetHostPreflight } from "../../src/domains/dispatch/fleet-preflight.js";
 import { verifyFleetProject } from "../../src/domains/dispatch/fleet-project-verification.js";
-import { applyTaskWorktree, createTaskWorktree } from "../../src/domains/dispatch/worktree/task-worktree.js";
+import { buildWorkReturnPolicy } from "../../src/domains/dispatch/worker-spec.js";
+import {
+	applyTaskWorktree,
+	createTaskWorktree,
+	settleTaskWorktree,
+} from "../../src/domains/dispatch/worktree/task-worktree.js";
 import { runDoctorFleetChecks } from "../../src/domains/install/doctor/fleet.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
@@ -38,7 +46,12 @@ const fs = require("node:fs"), cp = require("node:child_process");
 const [host, command] = process.argv.slice(-2);
 const root = ${JSON.stringify(root)}, remote = ${JSON.stringify(dir)} + "/" + host;
 const mapped = command.replaceAll(root, remote);
-const result = cp.spawnSync("sh", ["-c", mapped], { stdio: "inherit" });
+let input;
+if (command.startsWith("node -e ")) {
+  const bytes = fs.readFileSync(0), boundary = bytes.indexOf(10);
+  input = Buffer.concat([Buffer.from(bytes.subarray(0, boundary).toString().replaceAll(root, remote)), bytes.subarray(boundary)]);
+}
+const result = cp.spawnSync("sh", ["-c", mapped], { input, stdio: ["pipe", "inherit", "inherit"] });
 process.exit(result.status ?? 1);
 `,
 		{ mode: 0o700 },
@@ -51,6 +64,73 @@ process.exit(result.status ?? 1);
 	};
 	return { dir, root, base, ssh, clone };
 }
+
+test("three isolated hosts receive the predecessor tip and return only their own stage", {
+	skip: process.platform === "win32",
+}, async (t) => {
+	const env = await isolatePancodeEnv();
+	t.after(() => env.restore());
+	const { dir, root, base, ssh, clone } = independentCheckouts();
+	process.env.PATH = `${dir}:${process.env.PATH}`;
+	const hosts = ["one", "two", "three"].map(clone);
+	let start = base;
+	for (const [index, { host, path }] of hosts.entries()) {
+		const runId = `stage-${index}`;
+		const worktree = await createTaskWorktree(root, runId, start, "preserve", undefined, base);
+		strictEqual((await verifyFleetProject(host, root, true, false, ssh, base)).kind, "independent");
+		await prepareFleetChangeReturn(host, worktree);
+		const remote = worktree.path.replace(root, path);
+		strictEqual(git(remote, "rev-parse", "HEAD"), start);
+		strictEqual(git(path, "rev-parse", "HEAD"), base, "the host's main checkout never moves");
+		for (let i = 0; i < index; i++) strictEqual(readFileSync(join(remote, `${i}.txt`), "utf8"), `stage ${i}`);
+		const file = `${index}.txt`;
+		const data = `stage ${index}`;
+		writeFileSync(join(remote, file), data);
+		git(remote, "add", file);
+		git(remote, "commit", "-qm", data);
+		const tip = git(remote, "rev-parse", "HEAD");
+		const bundle = join(dir, `${runId}.bundle`);
+		git(remote, "bundle", "create", bundle, `refs/heads/${worktree.branch}`, `^${start}`);
+		const bundleBytes = readFileSync(bundle);
+		const writeRoots = [join(worktree.path, file)];
+		const policy = buildWorkReturnPolicy({ taskWorktree: { ...worktree, base: start }, writeRoots });
+		const deliveryId = String(index + 1).repeat(32);
+		const returned = await returnStagedWork({
+			stateDir: join(env.dir, "state"),
+			runId,
+			deliveryId,
+			rootDigest: sha256Hex(bundleBytes),
+			worktree,
+			writeRoots,
+			protectedPaths: [],
+			policy,
+			bundleBytes,
+			filePayloads: new Map(),
+			manifest: {
+				version: 1,
+				deliveryId,
+				baseCommit: start,
+				branch: worktree.branch,
+				tip,
+				bundle: { bytes: bundleBytes.length, sha256: sha256Hex(bundleBytes) },
+				entries: [{ path: file, source: "git", kind: "add", mode: 0o100644, bytes: data.length, sha256: sha256Hex(data) }],
+				complete: true,
+				unaccountedWork: false,
+				unreturned: [],
+			},
+		});
+		strictEqual(returned.work.state, "applied");
+		strictEqual(git(worktree.path, "rev-parse", "HEAD"), tip);
+		const last = index === hosts.length - 1;
+		const settled = await applyTaskWorktree({ worktree, apply: last ? "merge" : "preserve", authoredPaths: null });
+		strictEqual(settled.commit, tip);
+		strictEqual(settled.applied, last);
+		if (!last) settleTaskWorktree(worktree);
+		start = tip;
+	}
+	strictEqual(git(root, "rev-parse", "HEAD"), start);
+	for (const index of hosts.keys()) strictEqual(readFileSync(join(root, `${index}.txt`), "utf8"), `stage ${index}`);
+});
 
 test("a later independent worktree verifies at batch admission, not a sibling's new HEAD", {
 	skip: process.platform === "win32",

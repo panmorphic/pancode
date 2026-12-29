@@ -144,6 +144,7 @@ export interface DispatchRequest extends JobSpec {
 		parent?: string;
 		branch: string;
 		base: string;
+		startCommit?: string;
 		ownerToken: string;
 	};
 	/** Host-only checkout commit at batch admission, or the predecessor tip for a chained worktree. */

@@ -101,7 +101,7 @@ function buildSshDeliveryContext(
 	const workReturn =
 		remoteReturn !== undefined && req.taskWorktree !== undefined && attempt.spec.envelope.write.mode !== "none"
 			? buildWorkReturnPolicy({
-					taskWorktree: req.taskWorktree,
+					taskWorktree: attempt.spec.taskWorktree ?? req.taskWorktree,
 					writeRoots: attempt.spec.envelope.write.roots,
 					protectedPaths,
 					...(req.intent?.expectedOutputs !== undefined && req.intent.expectedOutputs.length > 0
@@ -115,7 +115,7 @@ function buildSshDeliveryContext(
 			id: req.taskWorktree?.runId ?? req.runIdHint ?? "workspace",
 			root: req.taskWorktree?.root ?? lifecycle.cwd,
 			kind: req.taskWorktree !== undefined ? "git-worktree" : "workspace",
-			baseline: req.taskWorktree?.base ?? checkoutBaseline?.cleanHead ?? null,
+			baseline: attempt.spec.taskWorktree?.base ?? checkoutBaseline?.cleanHead ?? null,
 		},
 		attempt: req.lineage?.attempt ?? 0,
 		...(workReturn !== undefined ? { workReturn } : {}),

@@ -9,7 +9,7 @@ import { runCommandVector } from "../../core/safe-exec.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
 import { shellQuote } from "../../core/shell-quote.js";
 import { canonicalDeliveryJson, deriveDeliveryKeys } from "../../lib/worker-wire/delivery-codec.js";
-import type { WorkManifest } from "../../lib/worker-wire/delivery-work.js";
+import { WORK_MAX_SINGLE_FILE_BYTES, type WorkManifest } from "../../lib/worker-wire/delivery-work.js";
 import { type DeliveryGitRunner, returnStagedWork, verifyReturnedCommit } from "./delivery-return.js";
 import { assembleStagedWorkArtifacts, reconstructContiguousCursors } from "./delivery-stage.js";
 import {
@@ -25,12 +25,14 @@ import {
 import type { SshHostEndpoint } from "./transport.js";
 import { buildSshArgs } from "./transport.js";
 import type { TaskWorktree, TaskWorktreeRemote } from "./worktree/task-worktree.js";
+import { checkTaskWorktreeHead } from "./worktree/task-worktree-ownership.js";
 import {
 	COMMIT_IDENTITY,
 	type GitIdent,
 	hostCommitIdents,
 	LEFT_UNCOMMITTED_LIST_LIMIT,
 } from "./worktree/worktree-commit.js";
+import { gitAsync, gitBytesAsync } from "./worktree/worktree-git.js";
 import { fastForwardReturnedWork } from "./worktree/worktree-merge.js";
 
 /**
@@ -44,8 +46,10 @@ import { fastForwardReturnedWork } from "./worktree/worktree-merge.js";
  */
 const REMOTE_OPERATION = `
 const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process'),crypto=require('node:crypto');
-const input=JSON.parse(fs.readFileSync(0,'utf8')),w=input.worktree,NUL=String.fromCharCode(0),NL=String.fromCharCode(10);
-function run(env,cwd,args){const r=cp.spawnSync('git',['-C',cwd,'-c','core.hooksPath=/dev/null',...args],{env,encoding:'utf8',timeout:30000,maxBuffer:16*1024*1024});if(r.status!==0)throw Error(r.stderr||'remote git failed');return r.stdout;}
+const bytes=fs.readFileSync(0),end=bytes.indexOf(10);
+const input=JSON.parse(bytes.subarray(0,end).toString('utf8')),w=input.worktree,NUL=String.fromCharCode(0),NL=String.fromCharCode(10);
+const start=w.startCommit??w.base;
+function run(env,cwd,args,input){const r=cp.spawnSync('git',['-C',cwd,'-c','core.hooksPath=/dev/null',...args],{env,input,encoding:'utf8',timeout:30000,maxBuffer:16*1024*1024});if(r.status!==0)throw Error(r.stderr||'remote git failed');return r.stdout;}
 function raw(cwd,...args){return run(process.env,cwd,args);}
 function git(cwd,...args){return raw(cwd,...args).trim();}
 function untracked(){return raw(w.path,'ls-files','--others','--exclude-standard','-z').split(NUL).filter(Boolean);}
@@ -56,20 +60,24 @@ function safeParent(){const rel=path.relative(w.root,w.path);if(!rel||rel==='..'
 function coversWorktrees(text){const rules=new Set(['*','/*','**','/**','worktrees','worktrees/','/worktrees','/worktrees/','worktrees/*','/worktrees/*','worktrees/**','/worktrees/**']);let ok=false;for(const raw of text.split(/\\r?\\n/)){const line=raw.trimEnd();if(!line||line.startsWith('#'))continue;if(line.startsWith('!')){if(rules.has(line.slice(1)))ok=false;}else if(rules.has(line))ok=true;}return ok;}
 function ensureWorktreesExclude(){const exclude=git(w.root,'rev-parse','--path-format=absolute','--git-path','info/exclude');const rules=fs.existsSync(exclude)?fs.readFileSync(exclude,'utf8'):'';if(!rules.split(/\\r?\\n/).includes('/.pancode/worktrees/')){fs.mkdirSync(path.dirname(exclude),{recursive:true});fs.appendFileSync(exclude,(rules.length===0||rules.endsWith(NL)?'':NL)+'/.pancode/worktrees/'+NL);}}
 const owner=path.join(path.dirname(w.path),w.runId+'.remote-owner.json');
-function ownership(){const found=JSON.parse(fs.readFileSync(owner,'utf8'));for(const key of ['root','path','branch','base','ownerToken'])if(found[key]!==w[key])throw Error('remote worktree ownership changed');if(git(w.path,'symbolic-ref','HEAD')!=='refs/heads/'+w.branch)throw Error('remote worktree branch changed');}
+function ownership(){const found=JSON.parse(fs.readFileSync(owner,'utf8'));for(const key of ['root','path','branch','base','startCommit','ownerToken'])if(found[key]!==w[key])throw Error('remote worktree ownership changed');if(git(w.path,'symbolic-ref','HEAD')!=='refs/heads/'+w.branch)throw Error('remote worktree branch changed');}
 try {
  if(input.op==='prepare'){
   if(git(w.root,'rev-parse','HEAD')!==w.base||git(w.root,'status','--porcelain','--untracked-files=all'))throw Error('remote source baseline or clean tree changed');
+  if(start!==w.base){
+   run(process.env,w.root,['index-pack','--stdin','--strict'],bytes.subarray(end+1));
+   if(git(w.root,'merge-base',w.base,start)!==w.base)throw Error('predecessor does not descend from approved baseline');
+  }
   safeParent();
   const ignoreDir=path.join(w.root,'.pancode'),ignoreFile=path.join(ignoreDir,'.gitignore');
   if(!fs.existsSync(ignoreFile)){try{fs.mkdirSync(ignoreDir,{mode:448});}catch(e){if(e.code!=='EEXIST')throw e;}if(!fs.lstatSync(ignoreDir).isSymbolicLink()&&fs.statSync(ignoreDir).isDirectory()){try{fs.writeFileSync(ignoreFile,input.projectIgnore,{mode:384,flag:'wx'});}catch(e){if(e.code!=='EEXIST')throw e;}}}
   if(fs.existsSync(ignoreFile)&&!coversWorktrees(fs.readFileSync(ignoreFile,'utf8')))ensureWorktreesExclude();
   fs.writeFileSync(owner,JSON.stringify(w),{mode:384,flag:'wx'});
-  git(w.root,'worktree','add','-b',w.branch,w.path,w.base);
+  git(w.root,'worktree','add','-b',w.branch,w.path,start);
  }else{
   ownership();
   if(input.op==='commit'){
-   if(git(w.path,'merge-base',w.base,'HEAD')!==w.base)throw Error('remote branch lost its approved baseline');
+   if(git(w.path,'merge-base',start,'HEAD')!==start)throw Error('remote branch lost its approved baseline');
    git(w.path,'add','-u','--','.');
    const authored=authoredSet(),take=untracked().filter((p)=>authored===null||authored.has(p));
    for(let i=0;i<take.length;i+=256)git(w.path,'add','--',...take.slice(i,i+256).map((p)=>':(top,literal)'+p));
@@ -173,9 +181,10 @@ interface RemoteResponse {
 	leftCount?: unknown;
 }
 
-async function remote(input: FleetChangeReturn, request: RemoteRequest): Promise<RemoteResponse> {
+async function remote(input: FleetChangeReturn, request: RemoteRequest, pack?: Buffer): Promise<RemoteResponse> {
+	const header = `${JSON.stringify({ ...request, worktree: input.worktree })}\n`;
 	const result = await runCommandVector("ssh", buildSshArgs(input.host, `node -e ${shellQuote(REMOTE_OPERATION)}`), {
-		input: JSON.stringify({ ...request, worktree: input.worktree }),
+		input: pack ? Buffer.concat([Buffer.from(header), pack]) : header,
 		timeoutMs: 60_000,
 		maxOutputBytes: 128_000,
 	});
@@ -224,7 +233,22 @@ export async function prepareFleetChangeReturn(
 	worktree: TaskWorktree,
 ): Promise<FleetChangeReturn> {
 	const input = { host, worktree };
-	await remote(input, { op: "prepare", projectIgnore: PROJECT_IGNORE });
+	const { base, startCommit, root } = worktree;
+	let pack: Buffer | undefined;
+	if (startCommit !== undefined) {
+		// Send only the pinned predecessor range on the existing SSH pipe. No host checkout or ref moves.
+		const head = checkTaskWorktreeHead(worktree);
+		if (!head.ok) throw new Error(head.detail);
+		if (head.commit !== startCommit) throw new Error("SSH worktree moved from its admitted predecessor");
+		if ((await gitAsync(root, ["merge-base", base, startCommit])) !== base)
+			throw new Error("SSH worktree predecessor does not contain the admitted batch base");
+		pack = await gitBytesAsync(root, ["pack-objects", "--stdout", "--revs"], {
+			input: `${startCommit}\n^${base}\n`,
+			maxBuffer: WORK_MAX_SINGLE_FILE_BYTES,
+		});
+	}
+	const prepared = await remote(input, { op: "prepare", projectIgnore: PROJECT_IGNORE }, pack);
+	if (prepared.commit !== (startCommit ?? base)) throw new Error("SSH worktree did not start at the admitted commit");
 	return input;
 }
 

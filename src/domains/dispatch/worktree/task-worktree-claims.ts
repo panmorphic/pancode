@@ -90,6 +90,8 @@ function readTaskClaims(canonical: string, allowedParents: ReadonlyArray<string>
 			marker.branch !== `pancode/task/${runId}` ||
 			typeof marker.base !== "string" ||
 			!/^[0-9a-f]{40,64}$/u.test(marker.base) ||
+			(marker.startCommit !== undefined &&
+				(typeof marker.startCommit !== "string" || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u.test(marker.startCommit))) ||
 			(existsSync(path) && !isCanonicalWorktreePathInside(pathParent, path))
 		) {
 			continue;
@@ -121,6 +123,7 @@ function claimedWorktree(root: string, claim: TaskClaim): TaskWorktree {
 		parent: dirname(claim.path),
 		branch: claim.branch,
 		base: claim.base,
+		...(typeof claim.marker.startCommit === "string" ? { startCommit: claim.marker.startCommit } : {}),
 		...(typeof sourceBranch === "string" && sourceBranch.length > 0 ? { sourceBranch } : {}),
 		ownerToken,
 	};

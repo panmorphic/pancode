@@ -539,14 +539,12 @@ export function startToolPlan(
 					const wt = receipt.worktree;
 					const refused = !!plan.edgePolicy && wt?.reason === WORKTREE_COMMIT_REFUSED;
 					const partial = !refused && receipt.outcomeCode === "worker_partial_work" && receiptHasChanges(receipt);
-					const chainBase = wt?.applied
-						? undefined
-						: wt?.commit
-							? {
-									taskWorktreeBase: wt.commit,
-									...(landBase ? { taskWorktreeLandBase: landBase } : {}),
-								}
-							: upstream?.chainBase;
+					const chainBase = wt?.commit
+						? {
+								taskWorktreeBase: wt.commit,
+								...(landBase ? { taskWorktreeLandBase: landBase } : {}),
+							}
+						: upstream?.chainBase;
 					return {
 						succeeded:
 							!refused &&

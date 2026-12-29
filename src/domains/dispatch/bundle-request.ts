@@ -401,7 +401,7 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 				try {
 					// No commit accounted for anything: a fresh worktree holds its base and no untracked file.
 					const kept = cleanupAccountedTaskWorktree(createdWorktree, {
-						commit: createdWorktree.base,
+						commit: createdWorktree.startCommit ?? createdWorktree.base,
 						untracked: new Map(),
 					});
 					if (kept !== null) {
