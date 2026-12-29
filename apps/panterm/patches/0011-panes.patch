@@ -5,10 +5,10 @@ Subject: [PATCH] panterm: split shares, floating panes, docking, clipping and po
 
 diff --git a/frontends/rioterm/src/layout/panterm.rs b/frontends/rioterm/src/layout/panterm.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..abbb958dd9be212d2dab3ec652592bf2bc288a89
+index 0000000000000000000000000000000000000000..d0c938fc548e2d402e44f1ff4b75735abec59f46
 --- /dev/null
 +++ b/frontends/rioterm/src/layout/panterm.rs
-@@ -0,0 +1,374 @@
+@@ -0,0 +1,366 @@
 +use super::*;
 +use crate::context::panterm::{FloatRect, FloatingPane};
 +
@@ -43,14 +43,6 @@ index 0000000000000000000000000000000000000000..abbb958dd9be212d2dab3ec652592bf2
 +            && !mode.contains(Mode::VI)
 +    }
 +
-+    pub(super) fn apply_size(&mut self) {
-+        let [_, _, width, height] = self.content_rect();
-+        let dim = &mut self.val.dimension;
-+        dim.margin = Margin::all(0.0);
-+        dim.update_width(width);
-+        dim.update_height(height);
-+        self.push_layout(false);
-+    }
 +}
 +
 +impl<T: EventListener> ContextGrid<T> {
@@ -250,7 +242,7 @@ index 0000000000000000000000000000000000000000..abbb958dd9be212d2dab3ec652592bf2
 +            // Only record this node when the model actually focuses it.
 +            self.remember_focus();
 +            self.current = node;
-+            self.inner.get_mut(&node).unwrap().apply_size();
++            self.inner.get_mut(&node).unwrap().push_layout(false);
 +        }
 +        Ok(node)
 +    }
@@ -274,7 +266,7 @@ index 0000000000000000000000000000000000000000..abbb958dd9be212d2dab3ec652592bf2
 +        self.layout_floats();
 +        let item = self.inner.get_mut(&node).unwrap();
 +        if old[2..] != item.layout_rect[2..] {
-+            item.apply_size();
++            item.push_layout(false);
 +        } else if old != item.layout_rect {
 +            item.val.renderable_content.pending_update.set_dirty();
 +        }
@@ -1041,10 +1033,10 @@ index 0000000000000000000000000000000000000000..28655d392d3dd5756fb97713c80e1ed2
 +}
 diff --git a/frontends/rioterm/src/layout/panterm_share.rs b/frontends/rioterm/src/layout/panterm_share.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..a1fb678d3cce500833d687a2f4ed156ceb8d4757
+index 0000000000000000000000000000000000000000..0d5efe2521b6c968fa870e35fd5403cdd368e18c
 --- /dev/null
 +++ b/frontends/rioterm/src/layout/panterm_share.rs
-@@ -0,0 +1,280 @@
+@@ -0,0 +1,284 @@
 +//! PanTerm control: split share adjustments and workspace split-tree snapshots.
 +
 +use super::ContextGrid;
@@ -1066,15 +1058,19 @@ index 0000000000000000000000000000000000000000..a1fb678d3cce500833d687a2f4ed156c
 +        other: NodeId,
 +        share: f32,
 +    ) -> Result<(), TaffyError> {
-+        self.set_panel_size(node, Some(share), None)?;
-+        self.set_panel_size(other, Some(1.0 - share), None)
++        // Control and workspace shares are fractions, not the physical
++        // border-box lengths that Rio's divider drag passes to set_panel_size.
++        for (child, weight) in [(node, share), (other, 1.0 - share)] {
++            let mut style = self.tree.style(child)?.clone();
++            style.flex_basis = length(0.0_f32);
++            style.flex_grow = weight;
++            style.flex_shrink = 1.0;
++            self.tree.set_style(child, style)?;
++        }
++        Ok(())
 +    }
 +
-+    pub fn set_share(
-+        &mut self,
-+        node: NodeId,
-+        share: f32,
-+    ) -> Result<(), String> {
++    pub fn set_share(&mut self, node: NodeId, share: f32) -> Result<(), String> {
 +        let parent = self
 +            .tree
 +            .parent(node)

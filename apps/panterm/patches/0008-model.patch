@@ -453,10 +453,10 @@ index 0000000000000000000000000000000000000000..38ab2d5328825e8a8b943d49e642f35e
 +}
 diff --git a/frontends/rioterm/src/context/panterm.rs b/frontends/rioterm/src/context/panterm.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..9c24f683a2c5e1836f58d8316c1a6e75ac787f74
+index 0000000000000000000000000000000000000000..518e91a903cdef84ad7eff0b7b4e3c94e80e617c
 --- /dev/null
 +++ b/frontends/rioterm/src/context/panterm.rs
-@@ -0,0 +1,975 @@
+@@ -0,0 +1,974 @@
 +use super::*;
 +use crate::panterm_tab::{TabStatus, TabStyle};
 +use crate::screen::Screen;
@@ -809,13 +809,12 @@ index 0000000000000000000000000000000000000000..9c24f683a2c5e1836f58d8316c1a6e75
 +                }
 +                .ok_or_else(|| format!("no visible surface {id}"))?;
 +                let prev_index = tabs.current_index();
-+                tabs.select_tab(at);
 +                if let Some(node) = node {
-+                    let grid = tabs.current_grid_mut();
++                    let grid = &mut tabs.contexts[at];
 +                    grid.current = node;
 +                    grid.raise_float(node);
-+                    tabs.select_route_from_current_grid();
 +                }
++                tabs.select_tab(at);
 +                let new_index = tabs.current_index();
 +                tabs.current_grid_mut().settle_zoom(&mut self.sugarloaf);
 +                if prev_index != new_index {
@@ -1728,10 +1727,10 @@ index 0000000000000000000000000000000000000000..7127be5b64253c95af14996b41ebcc72
 +}
 diff --git a/frontends/rioterm/src/context/placement.rs b/frontends/rioterm/src/context/placement.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..b75313cb95914a178c467e2f414ad0c09d71c578
+index 0000000000000000000000000000000000000000..e601d092d67bab52d6ce585cbeb663e489c6194d
 --- /dev/null
 +++ b/frontends/rioterm/src/context/placement.rs
-@@ -0,0 +1,321 @@
+@@ -0,0 +1,320 @@
 +use super::panterm::{PaneId, Placement, TabId};
 +use super::*;
 +use taffy::NodeId;
@@ -1867,7 +1866,6 @@ index 0000000000000000000000000000000000000000..b75313cb95914a178c467e2f414ad0c0
 +        let grid = dest
 +            .and_then(|tab| self.grid(tab))
 +            .unwrap_or_else(|| self.current_grid());
-+        let current = grid.current();
 +        let mut pane = Self::create_context(
 +            self.event_proxy.clone(),
 +            self.window_id,

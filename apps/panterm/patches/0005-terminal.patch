@@ -97,7 +97,7 @@ index 93a829025b73752121255ace4b9b4a3be9d06797..30bcc4ad906e3a17b0db3cabff6d5586
 
  /// Mode for clearing line.
 diff --git a/rio-vt/src/crosswords/mod.rs b/rio-vt/src/crosswords/mod.rs
-index 610719b934c606f864ef68f8821518dd1873a4b5..fe1c9b6ff4b887cc4e317986c0818e5957560c99 100644
+index 610719b934c606f864ef68f8821518dd1873a4b5..b241dbb11122942937cacdbd81b1e1b101dd9af5 100644
 --- a/rio-vt/src/crosswords/mod.rs
 +++ b/rio-vt/src/crosswords/mod.rs
 @@ -116,6 +116,8 @@ bitflags! {
@@ -148,18 +148,19 @@ index 610719b934c606f864ef68f8821518dd1873a4b5..fe1c9b6ff4b887cc4e317986c0818e59
          self.grid.track_reflow_remap = false;
          self.inactive_grid.track_reflow_remap = false;
          let active_remap = self.grid.reflow_remap.take();
-@@ -3694,6 +3701,10 @@ impl<U: EventListener> Crosswords<U> {
+@@ -3694,6 +3701,11 @@ impl<U: EventListener> Crosswords<U> {
 
      pub fn swap_alt(&mut self) {
          if !self.mode.contains(Mode::ALT_SCREEN) {
 +            if !self.alt_initialized {
-+                self.inactive_grid = Grid::new(self.grid.screen_lines(), self.grid.columns(), 0);
++                self.inactive_grid =
++                    Grid::new(self.grid.screen_lines(), self.grid.columns(), 0);
 +                self.alt_initialized = true;
 +            }
              // Set alt screen cursor to the current primary screen cursor.
              self.inactive_grid.cursor = self.grid.cursor.clone();
 
-@@ -4285,6 +4296,14 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -4285,6 +4297,14 @@ impl<U: EventListener> Handler for Crosswords<U> {
                  self.mode.insert(Mode::SYNC_UPDATE);
                  self.sync_update_started = Some(crate::time::Instant::now());
              }
@@ -174,7 +175,7 @@ index 610719b934c606f864ef68f8821518dd1873a4b5..fe1c9b6ff4b887cc4e317986c0818e59
          }
      }
 
-@@ -4371,6 +4390,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -4371,6 +4391,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
              NamedPrivateMode::BlinkingCursor => {}
              NamedPrivateMode::GraphemeCluster => self.mode.remove(Mode::GRAPHEME_CLUSTER),
              NamedPrivateMode::SyncUpdate => self.end_sync_update(),
@@ -184,7 +185,7 @@ index 610719b934c606f864ef68f8821518dd1873a4b5..fe1c9b6ff4b887cc4e317986c0818e59
          }
      }
 
-@@ -4432,6 +4454,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -4432,6 +4455,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
                  NamedPrivateMode::SyncUpdate => {
                      self.mode.contains(Mode::SYNC_UPDATE).into()
                  }
@@ -194,7 +195,7 @@ index 610719b934c606f864ef68f8821518dd1873a4b5..fe1c9b6ff4b887cc4e317986c0818e59
                  NamedPrivateMode::ColumnMode => ModeState::NotSupported,
              },
              PrivateMode::Unknown(_) => ModeState::NotSupported,
-@@ -4951,8 +4976,10 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -4951,8 +4977,10 @@ impl<U: EventListener> Handler for Crosswords<U> {
      }
 
      fn set_progress_report(&mut self, report: crate::event::ProgressReport) {
@@ -207,7 +208,7 @@ index 610719b934c606f864ef68f8821518dd1873a4b5..fe1c9b6ff4b887cc4e317986c0818e59
      }
 
      fn set_program_status(&mut self, status: crate::event::ProgramStatus) {
-@@ -5650,8 +5677,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -5650,8 +5678,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
      #[inline]
      fn report_version(&mut self) {
          trace!("Reporting terminal version (XTVERSION)");
@@ -219,7 +220,7 @@ index 610719b934c606f864ef68f8821518dd1873a4b5..fe1c9b6ff4b887cc4e317986c0818e59
          self.reply(text);
      }
 
-@@ -13658,17 +13686,17 @@ mod tests {
+@@ -13658,17 +13687,17 @@ mod tests {
          // Verify the event is PtyWrite with the correct format
          match &captured_events[0] {
              RioEvent::PtyWrite(_route_id, text) => {
@@ -242,7 +243,7 @@ index 610719b934c606f864ef68f8821518dd1873a4b5..fe1c9b6ff4b887cc4e317986c0818e59
                  assert_eq!(
                      text, &expected,
                      "XTVERSION response should match expected format"
-@@ -15609,6 +15637,81 @@ mod tests {
+@@ -15609,6 +15638,81 @@ mod tests {
          assert!(!cw.mode().contains(Mode::GRAPHEME_CLUSTER));
      }
 
@@ -324,6 +325,34 @@ index 610719b934c606f864ef68f8821518dd1873a4b5..fe1c9b6ff4b887cc4e317986c0818e59
      /// Identical extras content interns into one slot: the u16 id
      /// space stops being a per-occurrence budget.
      #[test]
+@@ -17070,6 +17174,7 @@ mod tests {
+                 .iter()
+                 .filter_map(|e| match e {
+                     RioEvent::ColorRequest(..) => Some("color"),
++                    RioEvent::RefreshRateReportRequest(..) => Some("refresh"),
+                     RioEvent::TextAreaSizeRequest(..) => Some("size"),
+                     RioEvent::ClipboardLoad(..) => Some("clipboard"),
+                     RioEvent::GlyphProtocolQuery { .. } => Some("glyph"),
+@@ -17114,6 +17219,7 @@ mod tests {
+         // answer and the routed DA are two things to pass back.
+         for (query, kind) in [
+             (&b"\x1b[14t"[..], "size"),
++            (&b"\x1b[?7701h"[..], "refresh"),
+             (&b"\x1b[?2;1;0S"[..], "size"),
+             (&b"\x1b]52;c;?\x1b\\"[..], "clipboard"),
+         ] {
+@@ -17277,7 +17383,10 @@ mod tests {
+         queued.extend(sunk.lock().unwrap().drain(..));
+         assert_eq!(queued.len(), 2);
+         assert_eq!(queued[0], "\x1b[?62;4;6;21;22;52c");
+-        assert!(queued[1].starts_with("\x1bP>|Rio "));
++        assert_eq!(
++            queued[1],
++            format!("\x1bP>|PanTerm {}\x1b\\", env!("PANTERM_VERSION"))
++        );
+         let mut again = Vec::new();
+         again.extend(sunk.lock().unwrap().drain(..));
+         assert!(again.is_empty(), "the sink holds nothing more");
 diff --git a/rio-vt/src/error/mod.rs b/rio-vt/src/error/mod.rs
 index b421787987ee156815a2704a1da9c7538c2747f9..cc5b9111799a6af7564beef8883db1247f9fbb19 100644
 --- a/rio-vt/src/error/mod.rs
