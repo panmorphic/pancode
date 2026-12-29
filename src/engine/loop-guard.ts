@@ -246,13 +246,14 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 	 * other calls before it read that answer, so they get the same one and count neither as a repeat nor as a block.
 	 */
 	const faultBlocks = new Map<string, ReadonlyArray<MiddlewareEffect>>();
-	let clearReadCoverage = () => {};
-	const evidence = createLoopGuardEvidence(() => {
-		clearReadCoverage();
-	});
+	let readWindow = 0;
+	const evidence = createLoopGuardEvidence(clearReadCoverage);
 	const lockout = createLoopGuardLockout(options, INTERACTIVE_LOOP_BLOCK_BUDGET, evidence.priorFailure);
 	const readCoverage = createLoopGuardReadCoverage(options, lockout);
-	clearReadCoverage = readCoverage.clearReadCoverage;
+	function clearReadCoverage() {
+		readWindow++;
+		readCoverage.clearReadCoverage();
+	}
 	let operatorRepeatTurnId: string | null = null;
 	let count = 0;
 
@@ -276,7 +277,7 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 				// a superseded result leaves the later identical call's lines in place.
 				const stage = hookInput.metadata?.stage;
 				if (stage !== "working_set_recall" && stage !== "superseded") {
-					readCoverage.clearReadCoverage();
+					clearReadCoverage();
 				}
 				return [];
 			}
@@ -332,8 +333,15 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 				evidence.recordSuccessfulResult(input);
 				return [];
 			}
+			const turnKey = input.turnId ?? NO_TURN_BUCKET;
+			// A tour of several files can repeat without two adjacent calls ever matching. Keep each read's
+			// result streak until a change or fold retires its evidence, without splitting the turn's block budget.
+			const readShape =
+				input.toolName === ToolNames.Grep || input.toolName === ToolNames.Read
+					? stagnationFingerprint(input.toolName, input.toolArgs)
+					: null;
+			const historyKey = readShape === null ? turnKey : `${turnKey}\0${readWindow}\0${readShape}`;
 			if (input.hook === "after_tool") {
-				const turnKey = input.turnId ?? NO_TURN_BUCKET;
 				turnBudget.markStepDone(input, turnKey);
 				if (input.toolCallId !== undefined) admittedCalls.delete(`${turnKey}\0${input.toolCallId}`);
 				turnBudget.clearStepInFlight(input, turnKey);
@@ -361,8 +369,12 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 				evidence.recordMonitorCollectProgress(input);
 				lockout.recordRecovery(input, turnKey, workspaceMutated);
 				evidence.recordSuccessfulResult(input);
-				evidence.recordResultForStagnation(input);
-				if (repeat.ranLong) evidence.clearStagnation(turnKey);
+				// Checks use their settled outcome, not the byte-level rule for changing size arguments.
+				if (repeat.ranLong || repeat.checkOutcome !== null) evidence.clearStagnation(turnKey);
+				else {
+					if (readShape !== null) evidence.clearStagnation(turnKey);
+					evidence.recordResultForStagnation(input, historyKey, readShape);
+				}
 				const effects = [
 					...evidence.crossArgumentResultEffects(input),
 					...readCoverage.readCoverageEffects(input),
@@ -379,7 +391,6 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 				return effects;
 			}
 			const now = options.now?.() ?? Date.now();
-			const turnKey = input.turnId ?? NO_TURN_BUCKET;
 			const callKey = input.toolCallId === undefined ? undefined : `${turnKey}\0${input.toolCallId}`;
 			// A rewrite's second judgement: only the checks that read the arguments run again.
 			const rejudge = callKey !== undefined && admittedCalls.has(callKey);
@@ -483,7 +494,7 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 				const credit =
 					input.toolName !== undefined ? evidence.takeRepeatCredit(turnKey, input.toolName, input.toolArgs, now) : undefined;
 				const progress = collectEpoch === null ? (credit?.epoch ?? 0) : `collect:${collectEpoch}`;
-				const repeatKey = `${turnKey}|${epoch}|${progress}|${credit?.waited ?? 0}|${fingerprint}`;
+				const repeatKey = `${historyKey}|${epoch}|${progress}|${credit?.waited ?? 0}|${fingerprint}`;
 				// An extension tool declared neither read-only nor idempotent, such as
 				// a desk's next_step, answers the same arguments with a new step, so a
 				// verbatim repeat is not a loop. Stagnation and the turn budget still
@@ -495,25 +506,28 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 					input.metadata?.toolIdempotent === false
 				);
 				const verdict = repeatCandidate ? options.safety.observeLoop(repeatKey, now) : null;
-				const operatorRepeatArmed =
-					operatorRepeatTurnId !== null && input.turnId !== undefined && input.turnId === operatorRepeatTurnId;
-				if (verdict?.looping === true && (!operatorRepeatArmed || verdict.count > OPERATOR_REPEAT_MAX_ATTEMPTS)) {
+				const checkOutcome = credit?.checkOutcome ?? null;
+				const attempts = (verdict?.count ?? 0) + (checkOutcome === null ? 0 : 1);
+				const operatorRepeatAllowed =
+					verdict?.looping === true && input.turnId === operatorRepeatTurnId && attempts <= OPERATOR_REPEAT_MAX_ATTEMPTS;
+				if (verdict?.looping === true && !operatorRepeatAllowed) {
 					const tool = input.toolName ?? "unknown";
 					const priorSuccesses = evidence.priorSuccessCount(fingerprint);
 					return lockout.blockAsLoop(
 						input,
 						turnKey,
 						tool,
-						verdict.count,
+						attempts,
 						loopBlockBaseReason(
 							tool,
-							verdict.count,
+							attempts,
 							priorSuccesses,
 							evidence.priorFailure(fingerprint),
 							credit?.repeatedResult === true,
+							checkOutcome,
 						),
 						now,
-						priorSuccesses > 0,
+						priorSuccesses > 0 && checkOutcome !== "failed",
 					);
 				}
 
@@ -525,11 +539,12 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 				// futile.
 				const toolName = input.toolName;
 				if (typeof toolName === "string" && toolName.length > 0) {
-					const entry = evidence.stagnationEntry(turnKey);
+					const entry = evidence.stagnationEntry(historyKey);
 					if (
+						!operatorRepeatAllowed &&
 						entry !== undefined &&
 						entry.streak >= RESULT_STAGNATION_THRESHOLD - 1 &&
-						entry.reducedFingerprint === stagnationFingerprint(toolName, input.toolArgs)
+						entry.reducedFingerprint === (readShape ?? stagnationFingerprint(toolName, input.toolArgs))
 					) {
 						return lockout.blockAsLoop(
 							input,

@@ -56,7 +56,14 @@ export function createLoopGuardEvidence(onStateChange: () => void) {
 	 */
 	const repeatCredit = new Map<
 		string,
-		{ epoch: number; lastResult: string | null; repeatedResult: boolean; answeredAt: number | null; waited: number }
+		{
+			epoch: number;
+			lastResult: string | null;
+			checkOutcome: "passed" | "failed" | null;
+			repeatedResult: boolean;
+			answeredAt: number | null;
+			waited: number;
+		}
 	>();
 	/**
 	 * Per-fingerprint count of successful executions this run, for the evidence
@@ -68,12 +75,7 @@ export function createLoopGuardEvidence(onStateChange: () => void) {
 	const succeededFingerprints = new Map<string, number>();
 	// Last error text per call identity, so a blocked repeat can restate why it failed.
 	const failedResults = new Map<string, string>();
-	/**
-	 * Per-turn streak of consecutive same-shape calls (size args ignored) whose
-	 * outputs hashed identically. Only the latest streak per turn is tracked:
-	 * stagnation is a consecutive-call property, so any differently shaped or
-	 * differently answered call resets it.
-	 */
+	/** One bounded streak per visible file read shape; other tools share a single consecutive streak per turn. */
 	const stagnationByTurn = new Map<string, { reducedFingerprint: string; resultFingerprint: string; streak: number }>();
 	const crossArgumentResultsByTurn = new Map<
 		string,
@@ -119,20 +121,29 @@ export function createLoopGuardEvidence(onStateChange: () => void) {
 	 * and slow-poll re-keying) and `repeatedResult` (so unchanged fast bash
 	 * calls do not re-key other calls, #78).
 	 */
-	const recordRepeatCredit = (
-		input: MiddlewareHookInput,
-		now: number,
-	): { ranLong: boolean; repeatedResult: boolean } => {
+	const recordRepeatCredit = (input: MiddlewareHookInput, now: number) => {
 		const tool = input.toolName;
-		if (typeof tool !== "string" || tool.length === 0) return { ranLong: false, repeatedResult: false };
+		if (!tool) return { ranLong: false, repeatedResult: false, checkOutcome: null };
 		const key = repeatCreditKey(input.turnId ?? NO_TURN_BUCKET, tool, input.toolArgs);
 		const previous = repeatCredit.get(key);
+		// A settled check answers a question about one tree. Its clock, durations and output byte counts are
+		// not progress, nor is a slow build a poll. The first observed outcome starts the repeat window:
+		// the detector's third repeat is the fourth attempt. A different outcome starts a fresh window.
+		const fact = input.fact;
+		const settledCheck =
+			fact?.delivery === "ran" &&
+			fact.check?.settled &&
+			fact.changes.kind === "none" &&
+			fact.of === undefined &&
+			(fact.outcome === "passed" || fact.outcome === "failed");
+		const checkOutcome = settledCheck ? fact.outcome : null;
 		const elapsedMs = input.toolResultDetails?.elapsedMs;
-		const ranLong = tool === ToolNames.Bash && typeof elapsedMs === "number" && elapsedMs >= BASH_REPEAT_CREDIT_MS;
-		const outcome = input.metadata?.outcomeFingerprint;
+		const ranLong =
+			!settledCheck && tool === ToolNames.Bash && typeof elapsedMs === "number" && elapsedMs >= BASH_REPEAT_CREDIT_MS;
+		const outcome = settledCheck ? `check:${fact.revision}:${fact.outcome}` : input.metadata?.outcomeFingerprint;
 		const lastResult = typeof outcome === "string" ? outcome : null;
 		const changed =
-			previous !== undefined && previous.lastResult !== null && lastResult !== null && previous.lastResult !== lastResult;
+			lastResult !== null && previous?.lastResult !== lastResult && (settledCheck || previous?.lastResult != null);
 		// Runs and peers change what a monitor read or ledger read answers, so it never claims a repeated result (307).
 		const shared =
 			(tool === ToolNames.Monitor && builtinActionPolicy(tool, input.toolArgs)?.actionClass === "read") ||
@@ -144,13 +155,14 @@ export function createLoopGuardEvidence(onStateChange: () => void) {
 			{
 				epoch: (previous?.epoch ?? 0) + (ranLong || changed ? 1 : 0),
 				lastResult,
+				checkOutcome,
 				repeatedResult,
 				answeredAt: shared && input.metadata?.resultKind === "ok" ? now : null,
 				waited: previous?.waited ?? 0,
 			},
 			SUCCEEDED_FINGERPRINT_LIMIT,
 		);
-		return { ranLong, repeatedResult };
+		return { ranLong, repeatedResult, checkOutcome };
 	};
 
 	/**
@@ -193,7 +205,7 @@ export function createLoopGuardEvidence(onStateChange: () => void) {
 	// Also records the wider state changes the repeat key counts (F-C13).
 	const recordWorkspaceMutation = (
 		input: MiddlewareHookInput,
-		repeat: { ranLong: boolean; repeatedResult: boolean },
+		repeat: ReturnType<typeof recordRepeatCredit>,
 	): boolean => {
 		const ok = input.metadata?.resultKind === "ok";
 		const directWrite = ok && (input.toolName === ToolNames.Write || input.toolName === ToolNames.Edit);
@@ -206,8 +218,14 @@ export function createLoopGuardEvidence(onStateChange: () => void) {
 		// typed git add or commit, direct or through the gateway (Astra r2-4).
 		// These re-key repeats and forget read coverage; the workspace epoch the
 		// registry's denial memory keys on still moves for file writes alone.
-		const bashStateChange = ok && input.toolName === ToolNames.Bash && !shellCommandOnlyReads(input.toolArgs?.command);
+		const bashStateChange =
+			ok &&
+			input.toolName === ToolNames.Bash &&
+			repeat.checkOutcome === null &&
+			!shellCommandOnlyReads(input.toolArgs?.command);
+		const revisionChanged = input.fact?.revisionAfter !== undefined && input.fact.revisionAfter > input.fact.revision;
 		const stateChange =
+			revisionChanged ||
 			bashStateChange ||
 			(ok &&
 				input.toolName !== undefined &&
@@ -224,7 +242,7 @@ export function createLoopGuardEvidence(onStateChange: () => void) {
 		// bump the other's repeatEpoch and evade repeat detection forever (#78).
 		// Read coverage still clears below because identical output does not
 		// prove untouched files.
-		if (!(bashStateChange && repeat.repeatedResult && !repeat.ranLong)) {
+		if (revisionChanged || !(bashStateChange && repeat.repeatedResult && !repeat.ranLong)) {
 			bumpBoundedCounter(stateChangesByTurn, turnKey);
 			if (input.toolName !== undefined) {
 				const byIdentity = getOrCreateBoundedMap(stateChangesByIdentityByTurn, turnKey);
@@ -271,8 +289,7 @@ export function createLoopGuardEvidence(onStateChange: () => void) {
 	// after_tool touchpoint: extend or reset the per-turn stagnation streak. A
 	// result without a fingerprint (errors, non-string outputs) breaks the
 	// streak rather than extending it.
-	const recordResultForStagnation = (input: MiddlewareHookInput): void => {
-		const turnKey = input.turnId ?? NO_TURN_BUCKET;
+	const recordResultForStagnation = (input: MiddlewareHookInput, turnKey: string, readShape: string | null): void => {
 		const tool = input.toolName;
 		const resultFingerprint = input.metadata?.resultFingerprint;
 		if (
@@ -290,7 +307,7 @@ export function createLoopGuardEvidence(onStateChange: () => void) {
 			stagnationByTurn.delete(turnKey);
 			return;
 		}
-		const reducedFingerprint = stagnationFingerprint(tool, input.toolArgs);
+		const reducedFingerprint = readShape ?? stagnationFingerprint(tool, input.toolArgs);
 		const previous = stagnationByTurn.get(turnKey);
 		if (
 			previous !== undefined &&
