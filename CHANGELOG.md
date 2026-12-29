@@ -16,6 +16,7 @@
 
 ### Changed, look here first
 
+- The setting `interface.smoothStreaming` is gone, because text now always shows as it arrives. PanCode does not start while `settings.yaml` still names it, and `pancode doctor --fix --yes` takes the line out. The PanHub presets `minimal`, `everyday` and `fleet` had set it.
 - Your extensions need your permission again, once. The upgrade installs those from PanHub again and updates your other packages. The installer asks for each permission when you run it in a terminal. Otherwise an extension stays off, and `pancode upgrade` prints the `pancode hub allow` command for it. After an update in the background, `/extensions` shows that command.
 - Some extensions you have to install again yourself: those from a folder, for which the upgrade prints the command, and those in a project's `.pancode/`. If you update PanCode with npm, run `pancode upgrade --post-install` afterwards. An install from a bundle file only prints the commands, because it uses no network.
 - An upgrade that cannot ask you leaves a package as it is when the new version needs a permission you gave before, and prints the command to update it.
@@ -69,6 +70,18 @@
 
 ### Terminal and web app
 
+- Text shows the moment the model writes it. Before, PanCode held part of it back and let it trickle in.
+- The footer says in one fixed place what PanCode is doing or waiting for, such as "Thinking", "Running npm test" or "Waiting for 2 workers", and for how long.
+- The two lines of the input box are now the brightest thing on the screen. Header and footer are calmer.
+- The input's upper line says what Enter does while PanCode works: steer the run, follow up after it, wait, or send to a worker. For a long draft it shows the number of lines and how much of it is out of view.
+- The input's lower line shows the most urgent loop, with its state, its runs and its next time.
+- When a loop runs or its condition is met, the chat shows one line with its name. `/loop status` has the rest.
+- Words in the chat use the full width of the window. They stopped at 112 columns before.
+- The footer says how many tasks wait for you in the inbox.
+- The opened footer shows how fast the model writes. A `≈` means the number is an estimate.
+- The verb of each action in the chat has the colour of what it does: blue for reading, green for editing, amber for running, violet for giving work to agents, teal for knowledge and silver for the web. One mark at the left edge shows how it ended.
+- YOLO stands in the middle of the footer with a red outline. When no sandbox contains it, the footer says so first, to the right of it.
+- A file shows while the model writes it, also with a model that thinks although its profile says it never does.
 - Results of workers, mail and background commands that arrive together wake Panos once.
 - Running workers stay visible when the footer is closed.
 - Tabs and panes of Herdr 0.9.5 are recognized.
