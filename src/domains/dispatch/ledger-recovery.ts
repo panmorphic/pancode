@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { type OwnerIdentity, type OwnerState, ownerIsThisProcess, ownerState } from "../../core/process-identity.js";
 import { yieldToEventLoop } from "../../core/timers.js";
 import { runRecordEnded } from "../../core/views/run-lifecycle.js";
@@ -40,6 +41,12 @@ interface LedgerRecovery {
 	sessions: Set<string>;
 	collectives: Set<string>;
 	roots: Map<string, FleetRootRecord>;
+}
+
+/** An id can be reclaimed while recovery yields. Even a second dead owner needs its own recovery scan. */
+function sameOrphan(scanned: FleetRootRecord): boolean {
+	const current = readFleetRootRecord(scanned.rootId);
+	return current !== null && isDeepStrictEqual(current, scanned) && fleetRootState(current) === "orphaned";
 }
 
 /**
@@ -109,7 +116,7 @@ export async function recoverAgentLedgers(runs: RunRegistry, stateDir: string, s
 		try {
 			if (existsSync(ledgerDir(ledgerId))) {
 				// A session may have been resumed since the first check. A second writer would fence its owner.
-				if (busy()) continue;
+				if (busy() || [...target.roots.values()].some((root) => !sameOrphan(root))) continue;
 				await recoverCollectives(ledgerId, target, runs, stateDir);
 			}
 		} catch (error) {
@@ -120,10 +127,10 @@ export async function recoverAgentLedgers(runs: RunRegistry, stateDir: string, s
 		for (const record of target.roots.values()) {
 			try {
 				// Before the result, which ends the root: no later start looks at it again.
+				if (busy() || !sameOrphan(record)) continue;
 				await sealRootJournal(record.rootId, stateDir);
-				const current = readFleetRootRecord(record.rootId);
-				if (current === null || fleetRootState(current) !== "orphaned" || busy()) continue;
-				writeFleetResult(current.rootId, ownerGoneFleetDocument(current));
+				if (busy() || !sameOrphan(record)) continue;
+				writeFleetResult(record.rootId, ownerGoneFleetDocument(record));
 				sealed += 1;
 			} catch (error) {
 				reportDispatchDiagnostic(`seal the orphaned fleet root ${record.rootId}`, error);
@@ -157,7 +164,14 @@ async function recoverCollectives(
 			if (view.close !== undefined) continue;
 			const rootId = view.policy.root;
 			const root = rootId === undefined ? undefined : target.roots.get(rootId);
-			if (!root) {
+			if (root) {
+				// Acquiring the writer and closing each preceding collective both yield. Recheck before even
+				// ending a seat: a sessionless root has no registered session owner to protect the new claim.
+				if (!sameOrphan(root)) {
+					deferred.add(root.rootId);
+					continue;
+				}
+			} else {
 				if (!hasPendingSeat(view)) continue;
 				const owner = rootId === undefined ? null : readFleetRootRecord(rootId);
 				if (owner !== null) {
