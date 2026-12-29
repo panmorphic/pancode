@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, doesNotMatch, notStrictEqual, rejects, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, doesNotMatch, notStrictEqual, rejects, strictEqual, throws } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, realpathSync, truncateSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -26,7 +26,12 @@ import {
 	settleTaskWorktree,
 } from "../../src/domains/dispatch/worktree/task-worktree.js";
 import { pruneMergedTaskWorktrees } from "../../src/domains/dispatch/worktree/task-worktree-claims.js";
+import {
+	attestTaskWorktreeCwd,
+	checkTaskWorktreeHead,
+} from "../../src/domains/dispatch/worktree/task-worktree-ownership.js";
 import type { TaskWorktreePreview } from "../../src/domains/dispatch/worktree/task-worktree-preview.js";
+import { fastForwardReturnedWork } from "../../src/domains/dispatch/worktree/worktree-merge.js";
 import { openCallJournal } from "../../src/domains/telemetry/call-journal.js";
 import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -265,6 +270,70 @@ test("recovery preserves edits after delivery instead of treating local content 
 	writeFileSync(edited, "operator\n");
 	strictEqual((await returnStagedWork(input)).work.state, "held");
 	strictEqual(readFileSync(edited, "utf8"), "operator\n");
+});
+
+test("chained worker Git attests the wire identity while the home still enforces its pinned predecessor", async () => {
+	const root = repository();
+	const base = git(root, "rev-parse", "HEAD");
+	git(root, "commit", "--allow-empty", "-qm", "predecessor");
+	const tree = await createTaskWorktree(root, "run-chain", git(root, "rev-parse", "HEAD"), "preserve", undefined, base);
+	const { startCommit: _home, sourceBranch: _branch, ...wire } = tree;
+	strictEqual(attestTaskWorktreeCwd(wire, tree.path).ok, true);
+	strictEqual(attestTaskWorktreeCwd({ ...wire, ownerToken: "wrong" }, tree.path).ok, false);
+	strictEqual(checkTaskWorktreeHead(tree).ok, true);
+	throws(() => checkTaskWorktreeHead({ ...tree, startCommit: base }), /starting commit/u);
+});
+
+test("a refused SSH fast-forward preserves tracked and untracked work arriving after its snapshot", async () => {
+	const root = repository();
+	const worktree = await createTaskWorktree(root, "run-late");
+	writeFileSync(join(root, "a.txt"), "incoming\n");
+	mkdirSync(join(root, "new"));
+	writeFileSync(join(root, "new/report"), "incoming\n");
+	git(root, "add", "a.txt", "new/report");
+	git(root, "commit", "-qm", "returned work");
+	const target = git(root, "rev-parse", "HEAD");
+	await rejects(
+		fastForwardReturnedWork(worktree, target, async (cwd, args) => {
+			writeFileSync(join(cwd, "a.txt"), "late worker edit\n");
+			mkdirSync(join(cwd, "new"));
+			writeFileSync(join(cwd, "new/report"), "incoming\n");
+			writeFileSync(join(cwd, "new/other"), "late sibling\n");
+			return git(cwd, ...args);
+		}),
+		/preserved.*a\.txt.*new\/report/u,
+	);
+	strictEqual(git(worktree.path, "rev-parse", "HEAD"), worktree.base);
+	strictEqual(readFileSync(join(worktree.path, "a.txt"), "utf8"), "late worker edit\n");
+	strictEqual(readFileSync(join(worktree.path, "new/report"), "utf8"), "incoming\n");
+	strictEqual(readFileSync(join(worktree.path, "new/other"), "utf8"), "late sibling\n");
+});
+
+test("a checkout write failure rolls back exact incoming files but keeps other edits in the same directory", async () => {
+	const root = repository();
+	const worktree = await createTaskWorktree(root, "run-partial");
+	writeFileSync(join(root, "a.txt"), "incoming\n");
+	mkdirSync(join(root, "new"));
+	writeFileSync(join(root, "new/first"), "one\n");
+	writeFileSync(join(root, "new/second"), "two\n");
+	git(root, "add", "a.txt", "new");
+	git(root, "commit", "-qm", "returned work");
+	const target = git(root, "rev-parse", "HEAD");
+	await rejects(
+		fastForwardReturnedWork(worktree, target, async (cwd) => {
+			writeFileSync(join(cwd, "a.txt"), "incoming\n");
+			mkdirSync(join(cwd, "new"));
+			writeFileSync(join(cwd, "new/first"), "one\n");
+			writeFileSync(join(cwd, "new/second"), "late edit\n");
+			writeFileSync(join(cwd, "new/other"), "not part of the merge\n");
+			throw new Error("SSH work return (ff-only-merge): error: unable to create file new/second: Permission denied");
+		}),
+		/preserved.*new\/second/u,
+	);
+	strictEqual(readFileSync(join(worktree.path, "a.txt"), "utf8"), "one\n");
+	strictEqual(git(worktree.path, "status", "--porcelain", "-uall"), "?? new/other\n?? new/second");
+	strictEqual(readFileSync(join(worktree.path, "new/second"), "utf8"), "late edit\n");
+	strictEqual(readFileSync(join(worktree.path, "new/other"), "utf8"), "not part of the merge\n");
 });
 
 const PROMPT = "PROMPT-TEXT rename the widget";
