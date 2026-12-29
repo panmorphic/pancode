@@ -48,7 +48,10 @@
 
 ### Workers and runs
 
-- When your message says which computer or model a task should use and the model leaves it out, PanCode fills it in.
+- When your message says which computer, model or agent a task should use and the model leaves it out, PanCode fills it in.
+- A computer is called ready only when it can run the workers your project uses. If a program or a sign-in is missing there, PanCode names it and sends no such worker to it. `pancode fleet hosts setup` installs the program, and you do the sign-in yourself.
+- `pancode fleet hosts setup --yes` brings the project on another computer to your new branch when nothing there can be lost. The old branch stays.
+- A task that only runs a command and changes nothing gets a shell that cannot write files.
 - A worker that writes on a computer with its own copy of the project gets a worktree by itself.
 - A result from another computer survives a broken connection, a restart on either side and a slow reader. When two windows answer the same question of such a worker, the first saved answer counts.
 - `/arena resume` and `/climb resume` go on with a round that a crash cut off. After a cancel or a limit the round starts over, as before.
@@ -66,6 +69,10 @@
 - Tabs and panes of Herdr 0.9.5 are recognized.
 - The web app sends a message once when it falls between the end of a turn and the next start, and an answer that streams while you write stays whole.
 - After a reload, the same browser tab has its input box again.
+
+### PanHub
+
+- PanWrite 1.5.1.
 
 ### The window
 

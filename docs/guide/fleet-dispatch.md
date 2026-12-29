@@ -112,9 +112,12 @@ Setup needs key-based SSH and a host key already in `known_hosts`. Sending a wor
 registering a host does not change where unpinned work runs.
 
 A missing project is cloned at the same absolute path from a Git bundle sent over SSH; uncommitted changes are not
-sent. A checkout that is behind is fast-forwarded. Setup refuses a dirty, diverged or other-branch checkout and
-never merges, overwrites or deletes on a host. It replaces only the default `pancode worker` entry or its own
-install, never a custom entry.
+sent. A clean checkout that is behind is brought to your branch and commit; when it was on another branch, that branch
+stays where it was. Setup refuses a dirty, diverged or detached checkout and never merges, overwrites or deletes on a
+host. It replaces only the default `pancode worker` entry or its own install, never a custom entry.
+
+When your worker routes need a runtime component the host lacks, setup installs it too. It never signs in for you: a
+missing sign-in is named with the command to run.
 
 `pancode fleet hosts add` registers a host without setting it up. `--host` takes an SSH alias, name or address;
 `--user`, `--port`, `--identity-file`, `--labels` and `--max-workers` (default 1) are optional. A host id starts
