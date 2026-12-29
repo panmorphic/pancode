@@ -8,6 +8,7 @@ import { shellJoin } from "../../core/shell-quote.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { toolBaseActionClass } from "./action-classifier.js";
 import {
+	andListChecks,
 	checkCommandShape,
 	checkFailureAttributable,
 	checkLogTargets,
@@ -94,6 +95,8 @@ const NO_OUTPUT_TARGET: CheckOutputReader = Object.assign(() => () => false, {
 
 /** What a bash command's own text says about the check it runs. */
 interface ShellCheckReading {
+	/** Separately attributable commands, read only for an already settled success. */
+	passedMembers(): { name: string; identity: string }[];
 	/**
 	 * False when the call's exit status is only a later command's ({@link shellExitSpeaksForCommand}). A write on an
 	 * earlier line leaves it true when the check's list ends the command ({@link finalListAfterPlainSteps}).
@@ -368,6 +371,15 @@ function shellCheckReading(
 	let outsideCwd: boolean | undefined;
 	let outsideLockedEnv: boolean | undefined;
 	return {
+		passedMembers() {
+			if (base !== cwd || !command.includes("&&") || !this.failureAttributable) return [];
+			// A multi-step declaration describes the list, not a standalone check for each setup step.
+			const standalone = new Set(declaredRuns.flatMap((run) => (run.steps.length === 1 ? run.steps : [])));
+			return andListChecks(command, standalone).map((part) => ({
+				name: observedCheckName(part, base, cwd),
+				identity: observedCheckIdentity(part, base, cwd),
+			}));
+		},
 		get statusAttributable() {
 			if (statusAttributable === undefined) {
 				const tail = shellExitSpeaksForCommand(command) ? command : finalListAfterPlainSteps(command, declaredSteps);

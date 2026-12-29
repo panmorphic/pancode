@@ -7,7 +7,7 @@
  */
 
 import { isDeepStrictEqual } from "node:util";
-import { type CallFact, type CallFactStartToken, isCallFact } from "../../core/call-fact.js";
+import { type CallFact, type CallFactStartToken, isCallFact, unsettledCheck } from "../../core/call-fact.js";
 import { readCallFailure } from "../../core/call-failure.js";
 import { modelRoutingObservationFromRecord } from "../../core/model-router-routing.js";
 import { differingResponseModelId, responseModelIdObservationFromRecord } from "../../core/response-model-id.js";
@@ -334,7 +334,7 @@ export function createWorkerFactFold(cwd: string, scratchRoots: readonly string[
 		const fact = isDeepStrictEqual(claimed, observed)
 			? claimed
 			: observed.outcome === "passed"
-				? { ...observed, outcome: "none" as const, ...(observed.check && { check: { ...observed.check, settled: false } }) }
+				? { ...observed, outcome: "none" as const, ...(observed.check && { check: unsettledCheck(observed.check) }) }
 				: observed;
 		calls.push({ tool, fact, ...(tool === ToolNames.Verify ? { checkIdentity: verifyCheckIdentity(token.args) } : {}) });
 		return fact;

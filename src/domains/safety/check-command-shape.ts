@@ -22,6 +22,7 @@ import {
 	stepVerdict,
 } from "./shell-command-verdict.js";
 import { SHELL_SETUP_STEPS, segmentShellScript } from "./shell-segments.js";
+import { BASH_BUILTINS, staticCommandName } from "./shell-syntax.js";
 import { checkWritesTree, pathArgs, validationMatch } from "./validation-check-match.js";
 
 /**
@@ -314,7 +315,7 @@ function drainsInput(step: CommandStepReading): boolean {
  * `declaredSteps` count as check steps, as in {@link checkCommandShape}.
  */
 export function checkFailureAttributable(command: string, declaredSteps: ReadonlySet<number> = new Set()): boolean {
-	const steps = stepsOf(readCommand(command).bodyless);
+	const steps = readCommand(command).checkSteps;
 	return steps.every((step, position) => {
 		if (!isCheckStep(step) && !declaredSteps.has(position)) return true;
 		for (let next = position; ; next += 1) {
@@ -324,6 +325,57 @@ export function checkFailureAttributable(command: string, declaredSteps: Readonl
 			if (stage === undefined || !drainsInput(stage)) return false;
 		}
 	});
+}
+
+const PLAIN_BUILTINS = new Set([":", "true", "false", "echo", "pwd", "test", "["]);
+
+/**
+ * In a successful, unmasked && list, Bash ran every pipeline and pipefail says every stage passed. A list that
+ * can terminate the shell early, change its environment or move to another checkout proves no separate identity.
+ * Keep the failure reader's filter boundary: `head` and `grep` are not transparent like a draining `tail`.
+ */
+export function andListChecks(command: string, declared: ReadonlySet<number>): string[] {
+	if (!command.includes("&&") || command.includes("\n")) return [];
+	const reading = readCommand(command);
+	const script = reading.syntax;
+	const item = script?.items[0];
+	if (
+		!item ||
+		script?.items.length !== 1 ||
+		item.background ||
+		!item.andOr.ops.length ||
+		item.andOr.ops.some((op) => op !== "&&") ||
+		item.andOr.pipelines.some((pipeline) => pipeline.negated)
+	)
+		return [];
+	const steps = reading.checkSteps;
+	const commands = item.andOr.pipelines.flatMap((pipeline) => pipeline.commands);
+	if (commands.length !== steps.length || command.slice(commands.at(-1)?.end).trim()) return [];
+	const checks: string[] = [];
+	for (const [index, step] of steps.entries()) {
+		const simple = commands[index];
+		if (
+			!simple ||
+			!step.literal ||
+			step.grouped ||
+			simple.assignments.length ||
+			step.index === null ||
+			(step.joinedBy !== null && step.joinedBy !== "&&" && step.joinedBy !== "|")
+		)
+			return [];
+		const head = staticCommandName(simple);
+		if (
+			!head ||
+			(BASH_BUILTINS.has(head) && !PLAIN_BUILTINS.has(head)) ||
+			step.tokens.some((token) => token.hiddenContent || token.unterminated || token.substitutions)
+		)
+			return [];
+		if (!isCheckStep(step) && !declared.has(index)) continue;
+		// Input piped into a check can select a different test set from the standalone command.
+		if (index > 0 && steps[index - 1]?.joinedBy !== "&&") return [];
+		checks.push(command.slice(simple.start, simple.end).trim());
+	}
+	return checks;
 }
 
 /**
