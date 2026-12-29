@@ -97,6 +97,8 @@ function fixture(overrides: Record<string, string | string[]> = {}, backgroundWo
 	const tui = new ApplicationInputTuiAltScreen(terminal);
 	const active = {
 		streaming: true,
+		suggestion: false,
+		footerOpen: false,
 		queued: false,
 		parked: false,
 		inspectable: false,
@@ -166,26 +168,22 @@ function fixture(overrides: Record<string, string | string[]> = {}, backgroundWo
 	};
 	const isStreaming = () => active.streaming;
 	const cancelActiveRun = count("cancel");
-	const workerStop =
-		backgroundWork &&
-		createWorkerStop(
-			{
-				deps: {
-					backgroundWork,
-					bus: { subscribe: () => noop },
-					chat: {
-						getSessionId: () => "operator",
-						activeTurnId: () => (active.streaming ? "turn" : null),
-						turnPhase: () => ({ kind: active.streaming ? "streaming" : "idle" }),
-					},
-				},
-				tui,
-				appPresentation: { footer: { refresh: noop }, notify: noop },
-				appOverlays: { canStopWork: () => true, cancelActiveRun },
-				appTurnSources: { detachedBatchWake: { poke: noop } },
-			} as unknown as ApplicationScope,
-			isStreaming,
-		);
+	const scope = {
+		deps: {
+			backgroundWork,
+			bus: { subscribe: () => noop },
+			chat: {
+				getSessionId: () => "operator",
+				activeTurnId: () => (active.streaming ? "turn" : null),
+				turnPhase: () => ({ kind: active.streaming ? "streaming" : "idle" }),
+			},
+		},
+		tui,
+		appPresentation: { footer: { refresh: noop }, notify: noop },
+		appOverlays: { canStopWork: () => true, cancelActiveRun },
+		appTurnSources: { detachedBatchWake: { poke: noop } },
+	} as unknown as ApplicationScope;
+	const workerStop = backgroundWork && createWorkerStop(scope, isStreaming);
 	if (workerStop) cleanups.push(workerStop.dispose);
 	const controller = createInteractiveInputRuntime({
 		tui,
@@ -271,6 +269,16 @@ function fixture(overrides: Record<string, string | string[]> = {}, backgroundWo
 		cancelSelectedDispatch: count("runCancel"),
 		cancelActiveEditorBash: () => false,
 		isStreaming,
+		dismissSuggestion: () => {
+			if (!active.suggestion || active.streaming || !editor.isCleanEmptyForSuggestion()) return false;
+			active.suggestion = false;
+			return true;
+		},
+		closeFooter: () => {
+			if (!active.footerOpen) return false;
+			active.footerOpen = false;
+			return true;
+		},
 		...(workerStop ? { handleEscape: workerStop.handleEscape } : {}),
 		hasQueuedMessages: () => active.queued,
 		cancelActiveRun,
@@ -322,6 +330,7 @@ function fixture(overrides: Record<string, string | string[]> = {}, backgroundWo
 	const routingFacts = () => ({
 		...counts,
 		...active,
+		workerStopArmed: !!scope.workerStop,
 		state,
 		draft: editor.getText(),
 		searchFocused: tui.isSearchFocused,
@@ -384,6 +393,31 @@ it("one Esc frees the turn and only a second Esc stops workers, including from i
 		assert.equal(conversions, mode === "attached" ? 1 : 0);
 		f.expectAfter(esc, { cancel: mode === "idle" ? 0 : 1, runCancel: 1 }, `${mode} second Esc`);
 	}
+});
+
+it("idle Esc dismisses a suggestion and arms the second Esc for the running workers", () => {
+	const work = createBackgroundWork();
+	const f = fixture({}, work);
+	f.active.streaming = false;
+	f.active.suggestion = true;
+	work.trackWorkerStop("operator", () => f.counts.runCancel++);
+	work.trackWorkerStop("operator", () => f.counts.runCancel++);
+	f.expectAfter(esc, { suggestion: false, workerStopArmed: true, cancel: 0, runCancel: 0 });
+	f.expectAfter(esc, { workerStopArmed: false, cancel: 0, runCancel: 2 });
+});
+
+it("idle Esc without workers only dismisses the suggestion, and closing a footer never arms a stop", () => {
+	const work = createBackgroundWork();
+	const f = fixture({}, work);
+	f.active.streaming = false;
+	f.active.suggestion = true;
+	f.expectAfter(esc, { suggestion: false, workerStopArmed: false, cancel: 0, runCancel: 0 });
+	work.trackWorkerStop("operator", () => f.counts.runCancel++);
+	f.active.footerOpen = true;
+	f.active.suggestion = true;
+	f.expectAfter(esc, { footerOpen: false, suggestion: true, workerStopArmed: false, runCancel: 0 });
+	f.expectAfter(esc, { suggestion: false, workerStopArmed: true, runCancel: 0 });
+	f.expectAfter(esc, { runCancel: 1 });
 });
 
 it("leader menu p Allow for this session respects the permission settle and choicesOutOfView gate (225)", () => {
