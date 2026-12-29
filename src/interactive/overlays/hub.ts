@@ -325,6 +325,7 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 		const actions = hubRowActions(subject, view);
 		const entries: Array<{ key: string; verb: string }> = [];
 		if (actions.install) entries.push({ key: "i", verb: "install" });
+		if (actions.enable) entries.push({ key: "a", verb: "allow lines" });
 		if (actions.enable)
 			entries.push({
 				key: "e",
@@ -454,6 +455,7 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 		actions: {
 			v: use,
 			i: (item) => modals.manage("install", item),
+			a: (item) => modals.manage("allow", item),
 			u: (item) => modals.manage("update", item),
 			x: (item) => modals.manage("remove", item),
 			e: (item) => {

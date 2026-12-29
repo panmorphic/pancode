@@ -96,6 +96,8 @@ export function hubCopyStateWords(state: string): string {
 			return "needs another PanCode version";
 		case "untrusted":
 			return "not trusted";
+		case "pending":
+			return "program off";
 		default:
 			return state;
 	}

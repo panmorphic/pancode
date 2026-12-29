@@ -22,7 +22,7 @@ import type {
 } from "../extensions/types.js";
 import { evaluatePancodeCompatibility } from "./compatibility.js";
 import { parsePluginManifest, readPluginManifest } from "./discovery.js";
-import { passDerived, passPluginCandidate } from "./discovery-pass.js";
+import { passDerived, passPluginCandidate, withPluginDiscoveryPass } from "./discovery-pass.js";
 import { loadManifestFromRoot } from "./extension-discovery.js";
 import type { HubEntryKind, HubRequirementRef } from "./hub-types.js";
 import {
@@ -35,7 +35,7 @@ import {
 	pluginStatePath,
 	readPluginInstallState,
 } from "./install-store.js";
-import { pluginContentDigest, pluginContentDigestWithCapture } from "./integrity.js";
+import { extensionFilesDigest, pluginContentDigest, pluginContentDigestWithCapture } from "./integrity.js";
 import { extensionBaseDir, pluginBaseDir } from "./paths.js";
 import type {
 	InstalledPlugin,
@@ -141,7 +141,7 @@ export function projectPackageHolds(workspaceRoot: string, entry: ProjectPackage
 				!extension ||
 				extension.id !== id ||
 				candidate.contentDigest !== entry.contentDigest ||
-				(envelope ?? null) !== entry.envelopeDigest
+				(entry.envelopeDigest !== null && envelope !== entry.envelopeDigest)
 			)
 				return null;
 			if (extension.runtimeV2 || extension.capabilities || lexists(path.join(root, "hooks.yaml"))) holds.push("code");
@@ -205,38 +205,40 @@ function recordRefusal(
 	);
 }
 
+/**
+ * Digest binding an extension's program approval to both its capability envelope
+ * and its executable files. Undefined when the extension carries no program.
+ */
+export function extensionProgramDigest(root: string, loaded: PancodeExtensionManifest, expected: string): string {
+	return sha256Hex(
+		JSON.stringify({
+			runtime: loaded.runtimeV2 ?? null,
+			capabilities: loaded.capabilities ?? null,
+			plugin: loaded.plugin ?? null,
+			files: extensionFilesDigest(root, expected, loaded.runtimeV2?.entrypoint),
+		}),
+	);
+}
+
 function verifyExtensionContent(
 	root: string,
 	manifestPath: string,
 	extension: PancodeExtensionManifest | undefined,
 	saved: PluginInstallRecord,
-	id: string,
 	diagnostics: PluginDiagnostic[],
-): { verified: boolean; observedDigest?: string; manifestDigest?: string; captured?: ReadonlyMap<string, Buffer> } {
+): {
+	verified: boolean;
+	consentPending?: true;
+	observedDigest?: string;
+	manifestDigest?: string;
+	captured?: ReadonlyMap<string, Buffer>;
+} {
 	const manifestName = path.basename(manifestPath);
 	try {
 		const result = pluginContentDigestWithCapture(root, {
 			capture: [...(manifestPath !== root ? [manifestName] : []), "hooks.yaml"],
 		});
-		let verified = result.digest === saved.contentDigest;
-		if (verified && extension?.runtimeV2) {
-			// Consent is to the envelope. Identical bytes always yield one envelope, so a
-			// mismatch means the record was edited or the reviewed envelope no longer
-			// describes this package; either way the operator has not approved what would load.
-			const current = envelopeDigestOf(capabilityEnvelope(extension.runtimeV2, extension.plugin));
-			if (saved.envelopeDigest !== current) {
-				verified = false;
-				diagnostics.push(
-					errDiag(
-						saved.envelopeDigest
-							? `installed extension capability envelope differs from the one recorded at install (recorded ${saved.envelopeDigest}, current ${current}); reinstall to review it`
-							: `extension ${id} has no recorded capability envelope; reinstall to review what it may do`,
-						root,
-					),
-				);
-			}
-		}
-		if (!verified) {
+		if (result.digest !== saved.contentDigest) {
 			diagnostics.push(
 				errDiag(
 					`installed extension content drift detected (expected ${saved.contentDigest}, observed ${result.digest})`,
@@ -245,9 +247,19 @@ function verifyExtensionContent(
 			);
 			return { verified: false, observedDigest: result.digest };
 		}
+		// Disk integrity is verified separately from program consent: refusing the
+		// program leaves a valid installed copy on disk that does not load until allowed.
+		let consentPending: true | undefined;
+		if (extension?.runtimeV2 || extension?.capabilities || lexists(path.join(root, "hooks.yaml"))) {
+			const envelopeOk =
+				!extension?.runtimeV2 ||
+				saved.envelopeDigest === envelopeDigestOf(capabilityEnvelope(extension.runtimeV2, extension.plugin));
+			if (!envelopeOk || saved.allow?.program !== result.digest) consentPending = true;
+		}
 		const bytes = manifestPath !== root ? result.captured.get(manifestName) : undefined;
 		return {
 			verified: true,
+			...(consentPending ? { consentPending } : {}),
 			observedDigest: result.digest,
 			captured: result.captured,
 			...(bytes ? { manifestDigest: sha256Hex(bytes) } : {}),
@@ -344,15 +356,17 @@ function scanScope(
 		let manifestDigest = pluginCandidate?.manifestDigest;
 		let captured: ReadonlyMap<string, Buffer> | undefined;
 		let contentVerified = false;
+		let consentPending: true | undefined;
 		if (read.status !== "valid" || !saved)
 			diagnostics.push(recordRefusal(read, stateKey, namespace, id, stateFile, rootPath));
 		else if (isExtension) {
 			({
 				verified: contentVerified,
+				consentPending,
 				observedDigest,
 				manifestDigest,
 				captured,
-			} = verifyExtensionContent(rootPath, manifestPath, extension, saved, id, diagnostics));
+			} = verifyExtensionContent(rootPath, manifestPath, extension, saved, diagnostics));
 		} else if (observedDigest !== saved.contentDigest)
 			diagnostics.push(
 				errDiag(
@@ -402,8 +416,14 @@ function scanScope(
 			diagnostics,
 		};
 		if (isExtension) {
+			const wantsNet = extension?.runtimeV2?.permissions.net === true;
+			const wantsModel =
+				extension?.runtimeV2?.services?.model !== undefined || extension?.runtimeV2?.services?.embedding === true;
 			const entry: InstalledExtension = {
 				...baseItem,
+				...(consentPending ? { consentPending } : {}),
+				...(wantsNet && saved?.allow?.network !== true ? { networkDenied: true as const } : {}),
+				...(wantsModel && saved?.allow?.model !== true ? { modelDenied: true as const } : {}),
 				...(extension?.capabilities ? { capabilities: extension.capabilities } : {}),
 				...(extension?.runtimeV2 ? { runtimeV2: extension.runtimeV2 } : {}),
 				...(extension?.plugin ? { plugin: extension.plugin } : {}),
@@ -444,7 +464,7 @@ function blockUntrustedProject(
 ): void {
 	const project = entries.filter((e) => e.scope === "project");
 	if (!project.length) return;
-	const trust = projectPackageTrust(cwd);
+	const trust = passDerived(`package-trust\0${cwd}`, () => projectPackageTrust(cwd));
 	const suffix =
 		kind === "extension"
 			? "review with pancode config trust plugins"
@@ -547,6 +567,15 @@ export function newlyBrokenDependents(
 const keepDefault = (e: PrecedenceItem) =>
 	e.effective || e.trustBlocked || e.consentPending || !e.valid || !e.compatible;
 
+/** Both namespaces live in the same state file; only discovery shares its read, never a writer. */
+function listingScopes(cwd: string, scope?: PluginScope) {
+	const scopes: PluginScope[] = scope ? [scope] : ["user", "project"];
+	return scopes.map((scope) => ({
+		scope,
+		read: passDerived(`package-state\0${cwd}\0${scope}`, () => readPluginInstallState(scope, cwd)),
+	}));
+}
+
 /**
  * Precedence and workspace trust depend on nothing but same-id peers and the
  * scope, so filtering by id avoids hashing unrelated trees without changing the result.
@@ -555,9 +584,8 @@ export function listInstalledPlugins(
 	cwd = process.cwd(),
 	options: PluginListOptions & { id?: string } = {},
 ): InstalledPlugin[] {
-	const scopes: PluginScope[] = options.scope ? [options.scope] : ["user", "project"];
-	const entries = scopes.flatMap((scope) =>
-		scanScope("plugin", scope, cwd, readPluginInstallState(scope, cwd), options.id),
+	const entries = listingScopes(cwd, options.scope).flatMap(({ scope, read }) =>
+		scanScope("plugin", scope, cwd, read, options.id),
 	);
 	blockUntrustedProject(entries, "plugin", cwd);
 	resolvePrecedence(entries);
@@ -572,9 +600,8 @@ export function listExtensionRecords(
 	overlay?: ExtensionSessionOverlay,
 	servedPlugins?: ServedPluginReader,
 ): InstalledExtensionRecord[] {
-	const scopes: PluginScope[] = options.scope ? [options.scope] : ["user", "project"];
-	const records = scopes.flatMap((scope) =>
-		scanScope("extension", scope, cwd, readPluginInstallState(scope, cwd), options.id),
+	const records = listingScopes(cwd, options.scope).flatMap(({ scope, read }) =>
+		scanScope("extension", scope, cwd, read, options.id),
 	);
 	blockUntrustedProject(
 		records.map((r) => r.entry),
@@ -626,27 +653,29 @@ export function listInstalledPackages(
 	options: PluginListOptions & { id?: string } = {},
 	servedPlugins?: ServedPluginReader,
 ): InstalledPlugin[] {
-	const plugins = options.kind === "extension" ? [] : listInstalledPlugins(cwd, options);
-	const extensions =
-		options.kind && options.kind !== "extension"
-			? []
-			: passDerived(`hub-extensions\0${cwd}\0${servedPlugins ? "served" : ""}\0${JSON.stringify(options)}`, () =>
-					listExtensionRecords(cwd, options, undefined, servedPlugins).map(({ entry, record }): InstalledPlugin => {
-						if (entry.scope === "dev") throw new Error(`dev extension ${entry.id} is not an installed package`);
-						const { provenance, overriddenBy, ...rest } = entry;
-						return {
-							...rest,
-							scope: entry.scope,
-							...(provenance ? { provenance: { ...provenance, scope: entry.scope } } : {}),
-							...(overriddenBy && overriddenBy !== "dev" ? { overriddenBy } : {}),
-							kind: "extension",
-							resources: {},
-							manifest: extensionManifest(entry),
-							trust: "trusted",
-							...(record ? { record } : {}),
-							extension: entry,
-						};
-					}),
-				);
-	return [...plugins, ...extensions];
+	return withPluginDiscoveryPass(() => {
+		const plugins = options.kind === "extension" ? [] : listInstalledPlugins(cwd, options);
+		const extensions =
+			options.kind && options.kind !== "extension"
+				? []
+				: passDerived(`hub-extensions\0${cwd}\0${servedPlugins ? "served" : ""}\0${JSON.stringify(options)}`, () =>
+						listExtensionRecords(cwd, options, undefined, servedPlugins).map(({ entry, record }): InstalledPlugin => {
+							if (entry.scope === "dev") throw new Error(`dev extension ${entry.id} is not an installed package`);
+							const { provenance, overriddenBy, ...rest } = entry;
+							return {
+								...rest,
+								scope: entry.scope,
+								...(provenance ? { provenance: { ...provenance, scope: entry.scope } } : {}),
+								...(overriddenBy && overriddenBy !== "dev" ? { overriddenBy } : {}),
+								kind: "extension",
+								resources: {},
+								manifest: extensionManifest(entry),
+								trust: "trusted",
+								...(record ? { record } : {}),
+								extension: entry,
+							};
+						}),
+					);
+		return [...plugins, ...extensions];
+	});
 }

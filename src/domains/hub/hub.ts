@@ -34,6 +34,7 @@ import {
 } from "../plugins/catalog.js";
 import type { HubCatalogEntry, HubComponentKind, HubRequirementRef } from "../plugins/hub-types.js";
 import {
+	type InstalledPlugin,
 	installPlugin,
 	listInstalledPackages,
 	loadManifestFromRoot,
@@ -52,7 +53,6 @@ import {
 	delistedHubCopyNotice,
 	hubCopyState,
 	hubQueryMatches,
-	installedCopiesNamed,
 	listOperatorCopies,
 	type OperatorHubCopy,
 } from "./hub-inventory.js";
@@ -342,6 +342,7 @@ export interface HubInstallPlan {
 	 * when the reviewed package declared none. The writer refuses any other envelope.
 	 */
 	expectedEnvelopeDigest?: string | null;
+	approvals?: { program?: boolean; network?: boolean; model?: boolean };
 	/** The exact commit a remote source was fetched at. */
 	commit?: string;
 	/** The plugins of the same install whose `requires` brought this one in; kept in its install record. */
@@ -351,29 +352,6 @@ export interface HubInstallPlan {
 interface HubScopeOptions {
 	cwd?: string;
 	scope?: PluginScope;
-}
-
-/** Installed state remains addressable after its index entry is removed. */
-export function resolveInstalledHubEntry(
-	ref: string,
-	options: HubScopeOptions = {},
-): HubEntry & { scope: PluginScope } {
-	const item = installedCopiesNamed(
-		listInstalledPackages(options.cwd ?? process.cwd(), { ...options, all: true }),
-		ref,
-	)[0];
-	if (!item) throw new Error(`not installed: ${ref}`);
-	const saved = item.record;
-	return {
-		scope: item.scope,
-		kind: item.kind ?? "plugin",
-		name: item.id,
-		description: item.description,
-		version: item.version,
-		sourceUrl: saved?.source ?? item.rootPath,
-		origin: "installed",
-		...(item.manifest?.pancode.requires ? { requires: item.manifest.pancode.requires } : {}),
-	};
 }
 
 /** Register verified bytes in one scoped index without installing or enabling them. */
@@ -444,6 +422,7 @@ export function classifyHubRequirements(
 	options: HubScopeOptions = {},
 ): HubRequirementStatus {
 	const ordered = resolveHubRequirements(entry, catalog).slice(0, -1);
+	if (!ordered.length) return { ordered, satisfied: [], unsatisfied: [] };
 	const installed = listInstalledPackages(options.cwd ?? process.cwd(), { ...options, all: true });
 	const inactive: HubEntry[] = [];
 	const untrusted: HubEntry[] = [];
@@ -626,6 +605,7 @@ export function commitHubInstallPlan(plan: HubInstallPlan): PluginMutationResult
 		expectedKind: plan.entry.kind,
 		...(plan.entry.version ? { expectedVersion: plan.entry.version } : {}),
 		...(plan.expectedEnvelopeDigest !== undefined ? { expectedEnvelopeDigest: plan.expectedEnvelopeDigest } : {}),
+		...(plan.approvals !== undefined ? { approvals: plan.approvals } : {}),
 		...(expect ? { expect } : {}),
 		source: origin.source,
 		origin,
@@ -732,17 +712,13 @@ export function resolveHubEntry(
 }
 
 export function planHubUpdate(
-	id: string,
+	plugin: InstalledPlugin,
 	options: { cwd?: string; scope?: PluginScope; force?: boolean; catalog?: string } = {},
 ): HubInstallPlan {
-	const plugin = installedCopiesNamed(
-		listInstalledPackages(options.cwd ?? process.cwd(), { ...options, all: true }),
-		id,
-	)[0];
-	if (!plugin) throw new Error(`not installed: ${id}`);
 	const kind = plugin.kind ?? "plugin";
+	const id = `${kind}:${plugin.id}`;
 	const record = plugin.record;
-	if (!options.force && record && pluginContentDigest(plugin.rootPath) !== record.contentDigest)
+	if (!options.force && record && plugin.observedContentDigest !== record.contentDigest)
 		throw new Error(`plugin_local_changes: ${id}; use --force to replace local changes`);
 	if (record?.origin.kind === "interop")
 		throw new Error(`Open ${INTEROP_REVIEW} to compare the original and your copy before replacing it.`);
@@ -773,7 +749,8 @@ export function planHubUpdate(
 			`hub_requirement_missing: ${requirements.unsatisfied.map(hubEntryRef).join(", ")}; install required resources before updating`,
 		);
 	const plan = planHubInstall(entry, { ...options, scope: plugin.scope, force: true });
-	if (!options.force) plan.expectedInstalledDigest = pluginContentDigest(plugin.rootPath);
+	if (!options.force)
+		plan.expectedInstalledDigest = plugin.observedContentDigest ?? pluginContentDigest(plugin.rootPath);
 	return plan;
 }
 

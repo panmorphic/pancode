@@ -1081,6 +1081,7 @@ export function importShareArchive(filePath: string, options: ShareImportOptions
 			failed = path.join(extensionBaseDir(extensionPackage.scope, cwd), extensionPackage.id);
 			const result = withStagedExtensionPackage(extensionPackage, (root) =>
 				installExtension(root, {
+					approvals: {},
 					lifecycle: { operation: "share-import", source: path.resolve(filePath) },
 					cwd,
 					scope: extensionPackage.scope,

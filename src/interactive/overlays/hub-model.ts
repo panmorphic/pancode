@@ -352,6 +352,7 @@ function actionKeyChips(theme: PancodeTheme, actions: HubRowActions): string[] {
 	const reviews: Array<[string, string]> = [
 		...(actions.install ? [["i", "install"] as [string, string]] : []),
 		...(actions.enable ? [["e", "enable/disable"] as [string, string]] : []),
+		...(actions.enable ? [["a", "allow lines"] as [string, string]] : []),
 		...(actions.update ? [["u", "update"] as [string, string]] : []),
 		...(actions.remove ? [["x", "remove"] as [string, string]] : []),
 	];

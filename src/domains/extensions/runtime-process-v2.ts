@@ -273,6 +273,8 @@ export class ExtensionRuntimeProcessV2 {
 		let boundRoots: ReadonlySet<string> = new Set();
 		try {
 			if (options.readOnly === true) confined = readOnlyRuntimeDeclaration(this.declaration);
+			if (extension.networkDenied && confined.permissions.net)
+				confined = { ...confined, permissions: { ...confined.permissions, net: false } };
 			// Validate every declared write root without creating absent directories on boot;
 			// only an on-demand write invocation sets `prepareWriteRoots: true` to materialize them.
 			if (options.prepareWriteRoots === true) {
@@ -345,6 +347,8 @@ export class ExtensionRuntimeProcessV2 {
 				...(options.unixSockets !== undefined ? { unixSockets: options.unixSockets } : {}),
 				...(options.sandboxMode !== undefined ? { sandboxMode: options.sandboxMode } : {}),
 			});
+			if (extension.networkDenied && launch.report.network !== "blocked")
+				throw new Error(`Network is off for ${extension.id}, but this host cannot enforce it; the program was not started`);
 		} catch (error) {
 			rmSync(temporary, { recursive: true, force: true });
 			releaseCreatedRoots(this.createdRoots);
