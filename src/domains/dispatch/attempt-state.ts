@@ -306,13 +306,6 @@ export interface AttemptSettlementState {
 	finalOutcome: RunOutcome;
 	finalDetail: string | null;
 	sealedResultContractFact: RunResultContractFact | null;
-	hypothesisBindings: ReadonlyMap<string, ReadonlyArray<string>> | undefined;
-	worktreeReceipt: RunResultDraft["worktree"];
-	worktreeDiscarded: boolean;
-	accounted: TaskWorktreePreview | undefined;
-	claimReleased: boolean;
-	landingFailure: { code: RunOutcomeCode | null; detail: string } | null;
-	operatorMerged: boolean;
 }
 
 export type GradedSettlement = AttemptSettlementState & Awaited<ReturnType<typeof gradeAttemptResult>>;

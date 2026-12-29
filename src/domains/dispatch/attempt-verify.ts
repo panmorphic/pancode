@@ -42,20 +42,18 @@ import {
 	boundedCheck,
 	compromisedCause,
 	mergeGateVerdict,
-	mergeWithheldDetail,
 	preservesPartialResult,
 	removedTestCases,
 	taskRequestsTestRemoval,
 } from "./merge-gate.js";
 import { verificationWithHostVerdict } from "./run-findings.js";
 import { receiptAssurance } from "./run-settlement.js";
-import type { RunHostVerification, RunHostVerificationCheck, RunOutcomeCode } from "./types.js";
+import type { RunHostVerification, RunHostVerificationCheck } from "./types.js";
 import { cloneValidationGrounding } from "./validation-grounding.js";
 import type { VerificationSlotEvents } from "./verification-slot.js";
 import { refreshTaskWorktreeIndex, taskWorktreeBaseDiff } from "./worktree/task-worktree.js";
 import { taskWorktreeHoldsWork } from "./worktree/task-worktree-claims.js";
 import { hasSharedWorktreeVenv } from "./worktree/task-worktree-dependencies.js";
-import type { TaskWorktreePreview } from "./worktree/task-worktree-preview.js";
 
 function executableAvailableForCheck(argv: ReadonlyArray<string>, cwd: string, env: NodeJS.ProcessEnv): boolean {
 	const bin = argv[0] ?? "";
@@ -537,9 +535,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 						: removedTestCases(taskWorktreeBaseDiff(req.taskWorktree) ?? ""),
 				}
 			: null;
-	const withheldDetail = mergeGateInput === null ? null : mergeWithheldDetail(mergeGateInput);
 	const withheldVerdict = mergeGateInput === null ? null : mergeGateVerdict(mergeGateInput);
-	const mergeWithheld = withheldDetail !== null;
 	// One grade (4.8): a builder whose assurance is compromised is not delivered. A merge-mode branch with work is
 	// held by the merge gate, which reads the same assurance, and graded with its landing below.
 	if (mergeGateInput === null) {
@@ -559,28 +555,8 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 		!workerSucceeded &&
 		preservesPartialResult(attempt.outcomeCode, req.taskWorktree !== undefined, settling.finalOutcome);
 
-	// Set when the operator discarded the branch and worktree from the merge card.
-	const worktreeDiscarded = false;
-	// What the last apply pass accounted for; automatic cleanup removes nothing beyond it.
-
-	const onAccounted = (entry: TaskWorktreePreview): void => {
-		settling.accounted = entry;
-	};
-	// Set once the task claim is gone, so the closing settle below does not
-	// look for it. A discard that removed the worktree but not the branch
-	// releases the claim too: nothing of PanCode's is left to guard.
-	const claimReleased = false;
-	// Why landing the run's work failed or was held (V6); the grader seals it beside every other rule.
-	const landingFailure: { code: RunOutcomeCode | null; detail: string } | null = null;
-	// The operator merged a held branch from the card: a person accepted the result (V6).
-	const operatorMerged = false;
-	const landingAttempted = req.taskWorktree !== undefined;
-	settling.hypothesisBindings = hypothesisBindings;
-	settling.worktreeDiscarded = worktreeDiscarded;
-	settling.claimReleased = claimReleased;
-	settling.landingFailure = landingFailure;
-	settling.operatorMerged = operatorMerged;
 	return {
+		hypothesisBindings,
 		hostVerification,
 		refusedPackageChecks,
 		checkoutDelta,
@@ -588,14 +564,10 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 		assurance: assuranceFact.value,
 		assuranceFact,
 		mergeGateInput,
-		withheldDetail,
 		withheldVerdict,
-		mergeWithheld,
 		assuranceHeld,
 		failedVerification,
 		cappedPartial,
-		onAccounted,
-		landingAttempted,
 		doubtReview,
 	};
 }
