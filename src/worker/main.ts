@@ -55,6 +55,7 @@ import { startWorkerRun, workerProviderSupportsTools } from "../engine/worker-ru
 import { attestWorkerTools, bareWorkerToolRegistry, workerRequestHead } from "../engine/worker-tools.js";
 import { canonicalDeliveryJson, maskDeliveryDiagnostics } from "../lib/worker-wire/delivery-codec.js";
 import {
+	cancelWorkerDrain,
 	configureStdoutSpool,
 	drainStdout,
 	emitEvent,
@@ -451,6 +452,7 @@ async function main(): Promise<number> {
 	let forceExit: ReturnType<typeof setTimeout> | null = null;
 	let handle: WorkerRunHandle | null = null;
 	const abortOnce: WorkerRunHandle["abort"] = (cause) => {
+		cancelWorkerDrain();
 		if (abortStarted || runSettled) return;
 		abortStarted = true;
 		emitControlFrame({ kind: "cancel_ack", at: Date.now() });
@@ -483,7 +485,7 @@ async function main(): Promise<number> {
 	};
 	const stopHeartbeat = startWorkerHeartbeat(1000, () => {
 		detachSpool?.touchHeartbeat();
-		if (detachSpool === null) return;
+		if (detachSpool === null || runSettled) return;
 		if (detachSpool.isAttachLive()) {
 			// The orchestrator dials again only after it lost the first link, which sshd here may not notice for minutes.
 			if (!channelDetached) goDetached(detachSpool, "the orchestrator attached again");
@@ -717,7 +719,7 @@ async function main(): Promise<number> {
 			}
 		});
 		demux.onChannelClose(() => {
-			if (runSettled) return;
+			if (runSettled) return cancelWorkerDrain();
 			if (detachSpool !== null) return goDetached(detachSpool, "control channel closed");
 			for (const pending of pendingHooks.values()) pending.reject(new Error("the control channel closed"));
 			pendingHooks.clear();
@@ -741,7 +743,8 @@ async function main(): Promise<number> {
 		runSettled = true;
 		await endWin32CommandLeftovers();
 		if (forceExit !== null) clearTimeout(forceExit);
-		stopHeartbeat();
+		// The unref'd heartbeat stays live through the last pipe write. Backpressure
+		// on the answer must not look like a dead worker to the host watchdog.
 		if (detachSpool !== null) {
 			finalExitCode = await finalizeDetachDelivery({
 				detachSpool,
