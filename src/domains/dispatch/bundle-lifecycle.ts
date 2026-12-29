@@ -418,7 +418,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 			...(req.extraReadRoots !== undefined && req.extraReadRoots.length > 0 ? { extraReadRoots: req.extraReadRoots } : {}),
 			providerSupportsTools: connection.runtime.kind === "subprocess" ? null : connectionToolCapability(connection),
 			toolNames: effectiveTools,
-			toolPromptHints: options?.toolPromptHints?.(effectiveTools, hasBoundSkills ? "bound-worker" : "worker") ?? [],
+			toolPromptHints: options.toolPromptHints(effectiveTools, hasBoundSkills ? "bound-worker" : "worker"),
 			hasCanonicalContext,
 			hasBoundSkills,
 			onPermission: workerPermissionMode,

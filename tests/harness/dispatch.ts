@@ -58,11 +58,15 @@ export function fastReproducibility(cwd: string, safety: SafetyPolicyMetadata | 
 
 export function makeDispatchBundle(
 	ctx: Parameters<typeof createDispatchBundle>[0],
-	options: Parameters<typeof createDispatchBundle>[1] = {},
+	options: Partial<Parameters<typeof createDispatchBundle>[1]> = {},
 ): ReturnType<typeof createDispatchBundle> {
 	return createDispatchBundle(dispatchTestContext(ctx), {
 		collectReproducibility: fastReproducibility,
 		toolPromptHints: toolPromptHintsForNames,
+		recoverPendingGateEvidence: async (deps) => {
+			const { recoverPendingGateEvidence } = await import("../../src/tools/dispatch-gate-runs.js");
+			await recoverPendingGateEvidence(deps);
+		},
 		...options,
 	});
 }

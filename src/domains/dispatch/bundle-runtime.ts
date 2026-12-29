@@ -48,7 +48,7 @@ import type { RunStatus } from "./types.js";
 import { spawnNativeWorker } from "./worker-spawn.js";
 import { frozenProtectedArtifactState } from "./worker-spec.js";
 
-export function createDispatchCore(context: DomainContext, options?: DispatchBundleOptions) {
+export function createDispatchCore(context: DomainContext, options: DispatchBundleOptions) {
 	const maybeSafety = context.getContract("safety");
 	const maybeAgents = context.getContract("agents");
 	const maybeProviders = context.getContract("providers");
@@ -254,7 +254,7 @@ export type DispatchCore = ReturnType<typeof createDispatchCore>;
  */
 export interface DispatchRuntime {
 	readonly context: DomainContext;
-	readonly options: DispatchBundleOptions | undefined;
+	readonly options: DispatchBundleOptions;
 	/** The ledger, the durable-write tracker and restart recovery, owned from boot (bundle-boot.ts). */
 	readonly boot: DispatchBoot;
 	core: DispatchCore;

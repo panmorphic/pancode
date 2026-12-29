@@ -21,7 +21,7 @@ interface DispatchDomainModule extends DomainModule<"dispatch"> {
 }
 
 export function createDispatchDomainModule(
-	options: DispatchBundleOptions = {},
+	options: DispatchBundleOptions,
 	mode: DispatchDomainModuleMode = {},
 ): DispatchDomainModule {
 	let loadEngine: () => Promise<unknown> = async () => {};
