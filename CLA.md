@@ -2,15 +2,15 @@
 
 The maintainer reviews this text before the contributor check is enabled, and until then nobody is asked to sign it.
 
-This agreement is between you, the person submitting a contribution, and Anthony Kougkas, who maintains PanCode and
-is the Licensor named in [LICENSE](LICENSE). It lets him keep offering PanCode under the Panmorphic License 1.0 and under
-the separate commercial license that Additional Condition 2 of LICENSE describes, with your work included. You sign it
+This agreement is between you, the person submitting a contribution, and Panmorphic LLC, which maintains PanCode and is
+the Licensor named in [LICENSE](LICENSE). It lets the Maintainer keep offering PanCode under the Panmorphic License 1.0 and
+under the separate commercial license that Additional Condition 2 of LICENSE describes, with your work included. You sign it
 once, and it then covers everything you contribute.
 
 ## 1. Words used here
 
 - **PanCode** is the software in the `PanStudio/pancode` repository, in any form and under any name it later takes.
-- **Maintainer** means Anthony Kougkas, and anyone to whom he transfers this agreement under section 9.
+- **Maintainer** means Panmorphic LLC, and anyone to whom it transfers this agreement under section 9.
 - **Contribution** means any code, documentation, data, image or other work you send to the Maintainer for inclusion
   in PanCode: by pull request, patch, issue, discussion, email or any other route. It includes contributions you made
   before signing. Something you mark plainly in writing as "not a contribution" when you send it is not one.
@@ -24,12 +24,12 @@ You keep the copyright in your Contributions. This agreement grants licenses; it
 You grant the Maintainer a perpetual, worldwide, non-exclusive, royalty-free, irrevocable license to use, reproduce,
 modify, adapt, publicly display, publicly perform, distribute and sublicense each Contribution and works based on it,
 in source or compiled form. The license lets the Maintainer offer your Contribution, as part of PanCode or otherwise,
-under any terms he chooses: the Panmorphic License 1.0, a commercial license as in Additional Condition 2 of LICENSE, an
+under any terms it chooses: the Panmorphic License 1.0, a commercial license as in Additional Condition 2 of LICENSE, an
 open source license, or other terms. No payment is owed to you for any of this.
 
 ## 4. Patent license
 
-You grant the Maintainer, and everyone who receives PanCode from him, a perpetual, worldwide, non-exclusive,
+You grant the Maintainer, and everyone who receives PanCode from the Maintainer, a perpetual, worldwide, non-exclusive,
 royalty-free, irrevocable license under any patent claim you can license that your Contribution, alone or as you
 combined it with PanCode, would infringe. The license covers making, having made, using, selling, offering for sale,
 importing and otherwise transferring the Contribution and PanCode as it includes the Contribution.
@@ -65,7 +65,7 @@ at present. If an organization owns what you create, obtain its permission as se
 ## 9. Transfer
 
 The Maintainer may transfer this agreement, with the licenses it grants, to a person or organization that takes over
-maintaining PanCode. The agreement then binds you to them as it bound you to him.
+maintaining PanCode. The agreement then binds you to them as it bound you to the Maintainer.
 
 ## 10. How you sign
 

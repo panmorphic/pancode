@@ -541,7 +541,7 @@ function head(
 				description: product.description,
 				inLanguage: "en",
 				publisher: { "@id": publisher["@id"] },
-				copyrightHolder: { "@id": founder["@id"] },
+				copyrightHolder: { "@id": publisher["@id"] },
 				copyrightYear: 2026,
 			},
 			{

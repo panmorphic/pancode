@@ -441,7 +441,7 @@
 			"more than one glowing element in view at a time"
 		]
 	},
-	"copyright": "Copyright 2026 Anthony Kougkas",
+	"copyright": "Copyright 2026 Panmorphic",
 	"voice": {
 		"naming": [
 			"PanCode is the product in prose, headings and metadata; pancode is the command, package, binary and paths, always in the mono face.",

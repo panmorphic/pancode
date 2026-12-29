@@ -172,8 +172,8 @@ export async function checkPolicy() {
 		errors.push("product.json hub: title missing or over 65 characters");
 	if (!product.hub?.description || product.hub.description.length < 70 || product.hub.description.length > 160)
 		errors.push("product.json hub: description must be 70 to 160 characters");
-	if (!partials.includes('© 2026 <a href="https://akougkas.io/">Anthony Kougkas</a>'))
-		errors.push("Footer must carry © 2026 Anthony Kougkas, with the name linked to akougkas.io");
+	if (!partials.includes('© 2026 <a href="https://panmorphic.io/">Panmorphic</a>'))
+		errors.push("Footer must carry © 2026 Panmorphic, with the name linked to panmorphic.io");
 	const captures = JSON.parse(await readFile(join(root, "content/captures.json"), "utf8")).captures;
 	for (const [id, item] of Object.entries(captures)) {
 		for (const key of ["alt", "caption", "interface", "version", "capturedAt", "source"])
