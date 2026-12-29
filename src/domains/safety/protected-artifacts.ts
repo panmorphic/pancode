@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import path from "node:path";
 import { artifactDefaultPath } from "../../core/artifact-paths.js";
+import { textCheckIdentity } from "../../core/call-fact.js";
 import { basenameToken, commandTokenIndex } from "../../core/command-token.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { heredocBodies, type ShellToken, shellCommandArguments, splitSegments } from "../../core/shell-scan.js";
@@ -385,7 +386,7 @@ const NPM_COMMAND_ALIASES: ReadonlyMap<string, string> = new Map([
 export function checkIdentity(name: string): string {
 	const steps = readCommand(name).checkSteps;
 	const [step] = steps;
-	if (steps.length !== 1 || step === undefined || !step.literal || step.grouped) return `text:${name}`;
+	if (steps.length !== 1 || step === undefined || !step.literal || step.grouped) return textCheckIdentity(name);
 	const [executable = "", first, ...rest] = step.argv.slice(step.command ?? 0);
 	const args = first === undefined ? [] : [(executable === "npm" && NPM_COMMAND_ALIASES.get(first)) || first, ...rest];
 	const run =
