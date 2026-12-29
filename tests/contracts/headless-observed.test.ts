@@ -519,6 +519,9 @@ test("only an attributable zero-exit && list settles individual checks, after an
 	};
 	for (const command of [
 		teamRerun,
+		"echo before; npm test",
+		"echo before\nnpm test",
+		"git diff HEAD~4 --stat 2>/dev/null || git diff 96769ce --stat; echo ---; npm test 2>&1 | tail -15",
 		"echo before && npm test && git status",
 		"git merge x && npm test",
 		"npm run lint && npm test | tail -12",
@@ -550,8 +553,7 @@ test("only an attributable zero-exit && list settles individual checks, after an
 		);
 	}
 	for (const command of [
-		"echo before; npm test",
-		"echo before\nnpm test",
+		"npm test; node --test b.js",
 		"echo before || npm test",
 		"echo before & npm test",
 		"! false && npm test",

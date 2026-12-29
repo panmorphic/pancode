@@ -95,7 +95,7 @@ const NO_OUTPUT_TARGET: CheckOutputReader = Object.assign(() => () => false, {
 
 /** What a bash command's own text says about the check it runs. */
 interface ShellCheckReading {
-	/** Separately attributable commands, read only for an already settled success. */
+	/** Separately attributable commands, read only for a fresh zero exit. */
 	passedMembers(): { name: string; identity: string }[];
 	/**
 	 * False when the call's exit status is only a later command's ({@link shellExitSpeaksForCommand}). A write on an
@@ -373,10 +373,14 @@ function shellCheckReading(
 	let outsideLockedEnv: boolean | undefined;
 	return {
 		passedMembers() {
-			if (base !== cwd || !command.includes("&&") || !this.failureAttributable) return [];
+			if (base !== cwd || !/&&|[;\n]/u.test(command) || !this.failureAttributable) return [];
+			const tail = /[;\n]/u.test(command) ? finalListAfterPlainSteps(command, declaredSteps, true) : null;
+			const list = tail?.trimEnd() ?? command;
+			if (tail === null ? !this.statusAttributable : !shellExitSpeaksForCommand(list)) return [];
+			const offset = tail === null ? 0 : readCommand(command).checkSteps.length - readCommand(list).checkSteps.length;
 			// A multi-step declaration describes the list, not a standalone check for each setup step.
 			const standalone = new Set(declaredRuns.flatMap((run) => (run.steps.length === 1 ? run.steps : [])));
-			return andListChecks(command, standalone).map((part) => ({
+			return andListChecks(list, standalone, offset).map((part) => ({
 				name: observedCheckName(part, base, cwd),
 				identity: observedCheckIdentity(part, base, cwd),
 			}));
