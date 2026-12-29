@@ -16,7 +16,7 @@ import { toolBaseActionClass } from "./action-classifier.js";
 import { type CheckOutputReader, classifyCall, validationCommandOf } from "./check-classifier.js";
 import { shellStatusMasked } from "./check-command-shape.js";
 import { captureProofSnapshot, readObservedProof } from "./checks/proof.js";
-import { isVerifyListing } from "./checks/surface.js";
+import { isVerifyListing, isVerifyQuery } from "./checks/surface.js";
 import { type CommandStepReading, readCommand, stepsOf } from "./command-reading.js";
 import { declaredVerifierCommands } from "./declared-checks.js";
 import type { SessionVerifier } from "./finish-contract.js";
@@ -448,9 +448,10 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 			const checkedAfterOwnMutation =
 				mutated && fact.outcome === "passed" && (!fact.check || fact.check.observedOnly || checkSettled);
 			const checkedRev = launchMutationCount + (checkedAfterOwnMutation ? 1 : 0);
+			const verifyQuery = effectiveTool === ToolNames.Verify && isVerifyQuery(effectiveArgs);
 			if (checkedRev === rev) {
 				toolsRanAt.set(effectiveTool, rev);
-				if (effectiveTool === ToolNames.Verify) verifyCallsRanAt.set(id, rev);
+				if (effectiveTool === ToolNames.Verify && !verifyQuery) verifyCallsRanAt.set(id, rev);
 				if (fact.of && call.tool !== effectiveTool) toolsRanAt.set(call.tool, rev);
 			}
 			const targets = new Set([...call.targetPaths, ...(fact.changes.kind === "none" ? [] : (fact.changes.paths ?? []))]);
@@ -483,6 +484,7 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 				for (const c of split.attributable) recordVerifyCmd(c, checkedRev);
 				for (const c of split.unattributable) unattributableVerifyCmds.add(c);
 			} else if (effectiveTool === ToolNames.Verify) {
+				if (verifyQuery) return;
 				recordVerifyCmd("tool:verify", checkedRev);
 				if (verifyCommand) {
 					const ran = validationCommandOf(ToolNames.Bash, { command: verifyCommand }, "grounding");

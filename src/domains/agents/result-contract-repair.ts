@@ -7,7 +7,12 @@ import {
 	STRUCTURED_HELPER_RESULT_MAX_BYTES,
 } from "./result-contract-allowance.js";
 import { COUNCIL_BALLOT_SHAPE, councilBallotShape } from "./result-contract-council.js";
-import { packetCiteExample, packetCitesRule } from "./result-contract-gate.js";
+import {
+	INITIAL_REVIEW_FAILURE_RULE,
+	packetCiteExample,
+	packetCitesRule,
+	REVIEW_FAILURE_RULE,
+} from "./result-contract-gate.js";
 import { MUTATION_FAILURE_RULE } from "./result-contract-schema.js";
 import type { ResultContract } from "./result-contract-types.js";
 
@@ -35,10 +40,10 @@ export function resultContractShape(contract: ResultContract): string {
 		case "verifier-report":
 			if (contract.assurance !== undefined)
 				return `{"verdict":"fail","assurance":"${contract.assurance}","checks":[{"name":"f.post","passed":false,"evidence":"specification source and argument, trace or missing proof evidence","obligation":{"target":"src/file.c:f","kind":"post","pre":"input contract","post":"output contract","formula":"verification condition","status":"unknown"}}]}. Every check requires an obligation; optional fields are invariant, hazard and check (an exact declared proof check ID). Statuses: mechanized, modeled, argued, assumed, refuted, unknown. Assurance is fixed at ${contract.assurance}. Assumed, refuted and unknown never pass. Machine claims require this run's matching native verify proof evidence on unchanged inputs; missing evidence must be unknown with passed=false, never an invented execution. Must fit within ${STRUCTURED_HELPER_RESULT_MAX_BYTES} UTF-8 bytes.`;
-			return `one of {"verdict":"pass","checks":[{"name":"npm run typecheck","passed":true,"evidence":"exit 0"}]} or {"verdict":"fail","checks":[{"name":"npm run typecheck","passed":false,"evidence":"exit 1"}]}; verdict legal values are pass | fail, checks[].passed legal values are true | false, and the JSON object must fit within ${STRUCTURED_HELPER_RESULT_MAX_BYTES} UTF-8 bytes`;
+			return `one of {"verdict":"pass","checks":[{"name":"npm run typecheck","passed":true,"evidence":"exit 0"}]} or {"verdict":"fail","checks":[{"name":"npm run typecheck","passed":false,"evidence":"exit 1"}]}; ${contract.initialReview ? INITIAL_REVIEW_FAILURE_RULE : REVIEW_FAILURE_RULE} The JSON object must fit within ${STRUCTURED_HELPER_RESULT_MAX_BYTES} UTF-8 bytes`;
 		case "review-verdict": {
 			if (contract.packet === undefined || contract.packet.length === 0)
-				return `one of {"verdict":"pass","checks":[{"name":"...","passed":true,"evidence":"what you inspected and observed"}]} or {"verdict":"fail","checks":[{"name":"...","passed":false,"evidence":"what you inspected and observed"}]}; the verdict must agree with every check and the JSON object must fit within ${STRUCTURED_HELPER_RESULT_MAX_BYTES} UTF-8 bytes`;
+				return `one of {"verdict":"pass","checks":[{"name":"...","passed":true,"evidence":"what you inspected and observed"}]} or {"verdict":"fail","checks":[{"name":"...","passed":false,"evidence":"what you inspected and observed"}]}; ${contract.initialReview ? INITIAL_REVIEW_FAILURE_RULE : REVIEW_FAILURE_RULE} The JSON object must fit within ${STRUCTURED_HELPER_RESULT_MAX_BYTES} UTF-8 bytes`;
 			const example = packetCiteExample(contract.packet);
 			return `one of {"verdict":"pass","checks":[{"name":"the change does what the task asks","passed":true,"evidence":"what you inspected and observed","cites":["${example}"]}]} or {"verdict":"fail","checks":[{"name":"...","passed":false,"evidence":"what you inspected and observed","cites":["${example}"]}]}; the verdict must agree with every check, the JSON object must fit within ${STRUCTURED_HELPER_RESULT_MAX_BYTES} UTF-8 bytes, and ${packetCitesRule(contract.packet)}`;
 		}
@@ -133,7 +138,11 @@ function resultContractReminderForm(contract: ResultContract): string | null {
 export function resultContractReminder(contract: ResultContract): string | null {
 	const form = resultContractReminderForm(contract);
 	if (form === null) return null;
-	return `[result contract: ${contract.kind}] When you finish, your final message is exactly one JSON object of the form ${form} and nothing else: no Markdown, code fences or commentary. Until then, keep working with the admitted tools.`;
+	const baseline =
+		(contract.kind === "review-verdict" || contract.kind === "verifier-report") && contract.initialReview
+			? ` ${INITIAL_REVIEW_FAILURE_RULE}`
+			: "";
+	return `[result contract: ${contract.kind}] When you finish, your final message is exactly one JSON object of the form ${form} and nothing else: no Markdown, code fences or commentary.${baseline} Until then, keep working with the admitted tools.`;
 }
 
 interface ResultContractRepairInput {

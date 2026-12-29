@@ -18,7 +18,7 @@ import { ToolNames } from "../../core/tool-names.js";
 import { isRecord } from "../../core/type-guards.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { createRedactionTally, redactSecretsText } from "../../lib/secrets/redact.js";
-import { isVerifyListing } from "../safety/index.js";
+import { isVerifyQuery } from "../safety/index.js";
 import type { CheckFreshness, RunEffects } from "../safety/run-effects.js";
 import type {
 	RunHostVerification,
@@ -61,12 +61,12 @@ export interface VerifyCallOutcome {
 /** What a started `verify` call's own arguments name, kept until its finish arrives. */
 export interface VerifyCallStart {
 	check: string | null;
-	/** The call names no check, so the tool only lists the declared checks ({@link isVerifyListing}). */
+	/** The call only lists checks or asks its runner for information ({@link isVerifyQuery}). */
 	listing: boolean;
 }
 
 export function verifyCallStart(args: unknown): VerifyCallStart {
-	return { check: verifyCheckIdentity(args), listing: isVerifyListing(args) };
+	return { check: verifyCheckIdentity(args), listing: isVerifyQuery(args) };
 }
 
 /** One finished `verify` call, tied to what its start named (still used by headless run records). */

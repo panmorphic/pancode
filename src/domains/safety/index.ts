@@ -54,7 +54,7 @@ export {
 } from "./checks/reproduce.js";
 export { runReproduce } from "./checks/reproduce-run.js";
 export { resolveVerifyCall, runnableChecksAtRoot, verifyResolutionArgv } from "./checks/resolve.js";
-export { isVerifyListing, prepareVerifyArguments } from "./checks/surface.js";
+export { isVerifyListing, isVerifyQuery, prepareVerifyArguments } from "./checks/surface.js";
 export { contractDeclaresTaskGates, extractTaskGates } from "./checks/task-gates.js";
 export { discoverDeclaredProjectEntriesAtRoot, parsePackageJson, pythonProposals } from "./checks/toolchain.js";
 export { discoverToolchainChecks } from "./checks/toolchain-checks.js";

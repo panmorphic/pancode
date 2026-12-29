@@ -243,6 +243,8 @@ export function fleetConnectionHash(host: SshHostEndpoint): string {
 
 interface FleetPreflightVerdict {
 	ok: boolean;
+	/** The checkout this exact host/project record verified. Launch still verifies it live. */
+	project?: FleetProjectVerification;
 	/** The record is under a day old and about this host entry and build, so a denial is what the host itself showed. */
 	current: boolean;
 	reason: string | null;
@@ -292,7 +294,7 @@ export function fleetPreflightVerdict(
 		(record.remoteBuild === null || sameFleetBuild(localBuild, record.remoteBuild) !== true)
 	)
 		return deny(`host '${host.id}' preflight did not verify this build of ${record.localVersion}; ${buildRepair(host)}`);
-	return { ok: true, current: true, reason: null };
+	return { ok: true, current: true, reason: null, ...(record.project ? { project: record.project } : {}) };
 }
 
 /** The sandbox the placed host recorded for this project, or null when it has no record. */

@@ -534,16 +534,14 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 			deps.requestRender();
 			return { consume: true };
 		}
-		if (isEscapeKey(data) && deps.cancelDictation?.()) {
+		if (isEscapeKey(data) && (deps.cancelDictation?.() || deps.cancelSteerDraft?.() || deps.closeFooter?.())) {
 			lastOwnerEscapeAt = deps.clock.now();
 			return { consume: true };
 		}
-		if (isEscapeKey(data) && deps.cancelSteerDraft?.()) {
-			lastOwnerEscapeAt = deps.clock.now();
-			return { consume: true };
-		}
-		if (isEscapeKey(data) && (deps.dismissSuggestion?.() || deps.closeFooter?.())) {
-			lastOwnerEscapeAt = deps.clock.now();
+		if (isEscapeKey(data) && deps.dismissSuggestion?.()) {
+			// An idle ghost is not an operator-opened surface. Its dismissal can also arm the worker stop.
+			const handled = !deps.isStreaming() && !deps.hasStoppableCommand?.() && deps.handleEscape?.(true);
+			if (!handled) lastOwnerEscapeAt = deps.clock.now();
 			return { consume: true };
 		}
 		if (deps.getOverlayState() === "closed" && !deps.isAutocompleteVisible() && deps.footerKey?.(data)) {

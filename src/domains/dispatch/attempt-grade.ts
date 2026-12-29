@@ -427,18 +427,42 @@ export async function gradeAttemptResult(rt: DispatchRuntime, attempt: Finalizin
 		answeredChecks = answered;
 		if (baselineFailures.size) observedRunEffects = { ...observedRunEffects, baselineFailures };
 	}
-	const resultContract = validateRecipeResult({
-		contract: appliedResultContract,
-		reachedTerminalResult: resultContractWasDue(graded.outcome, graded.outcomeCode, attempt.refusalLimit === "reported"),
-		output: finalText,
-		outputTruncated: capturedOutput?.truncated === true,
-		cwd: lifecycle.cwd,
-		networkAllowed:
-			workerHasNetworkPosture(lifecycle.admission) ||
-			lifecycle.connection.runtime.externalAgentLoop?.network === "externally-governed-unobserved",
-		observedRunEffects,
-		filesystem: nodeResultContractFilesystem(),
-	});
+	// A model can name a red, never establish the tree it ran on. Keep the failure in the worker facts and receipt.
+	const reds = observedRunEffects.failedWorkerChecks;
+	const taskGates = contractDeclaresTaskGates(appliedResultContract?.kind) ? extractTaskGates(req.task) : undefined;
+	let reviewBaseline: ((name: string) => boolean) | undefined;
+	if (
+		attempt.preparation?.onInitialReviewTree &&
+		lifecycle.readOnly &&
+		gradeContract.role === "checker" &&
+		gradeContract.toolLaneObserved &&
+		(attempt.spec.resultContract?.kind === "review-verdict" || attempt.spec.resultContract?.kind === "verifier-report") &&
+		attempt.spec.resultContract.initialReview &&
+		!req.gate &&
+		!observedRunEffects.mutationObserved &&
+		(await attempt.preparation.onInitialReviewTree(lifecycle.cwd))
+	) {
+		reviewBaseline = (name) => {
+			const label = name.trim();
+			const id = /\(verify check=([a-zA-Z0-9][\w.:-]*)\)$/u.exec(label)?.[1];
+			return reds?.has(id ? `verify ${id}` : label) === true;
+		};
+	}
+	const resultContract = validateRecipeResult(
+		{
+			contract: appliedResultContract,
+			reachedTerminalResult: resultContractWasDue(graded.outcome, graded.outcomeCode, attempt.refusalLimit === "reported"),
+			output: finalText,
+			outputTruncated: capturedOutput?.truncated === true,
+			cwd: lifecycle.cwd,
+			networkAllowed:
+				workerHasNetworkPosture(lifecycle.admission) ||
+				lifecycle.connection.runtime.externalAgentLoop?.network === "externally-governed-unobserved",
+			observedRunEffects,
+			filesystem: nodeResultContractFilesystem(),
+		},
+		reviewBaseline,
+	);
 	const resultValidation = resultContract?.applicable === true ? resultContract.validation : null;
 	// Same grounding E7 applied to mutatedPaths, one field over. The
 	// typed validators derive quality from the report's own words: the
@@ -468,7 +492,7 @@ export async function gradeAttemptResult(rt: DispatchRuntime, attempt: Finalizin
 		executedCheckingCalls: countCheckingCalls(attempt.workerFacts.calls),
 		toolLaneObserved: gradeContract.toolLaneObserved,
 		// The worker derived the same gates from the same task text.
-		...(contractDeclaresTaskGates(appliedResultContract?.kind) ? { taskGates: extractTaskGates(req.task).gates } : {}),
+		...(taskGates ? { taskGates: taskGates.gates } : {}),
 		readOnly: lifecycle.readOnly,
 	};
 	const validationGrounding = groundClaimedValidations(groundingInput);
@@ -540,14 +564,11 @@ export async function gradeAttemptResult(rt: DispatchRuntime, attempt: Finalizin
 		// A claim is unmet evidence only when no checking call ran at all; a name that matched no command lowers quality.
 		ungroundedChecks:
 			validationGrounding !== null && invalidatesQuality(validationGrounding) ? validationGrounding.ungrounded : [],
-		gateVerdict: gateVerdictFactsOf(appliedResultContract, finalText, (claim) =>
-			groundGateCheck(
-				{
-					executedCommands: freshness.verificationCommands,
-					verifyRuns: freshness.verifyRuns,
-				},
-				claim,
-			),
+		gateVerdict: gateVerdictFactsOf(
+			appliedResultContract,
+			finalText,
+			(claim) => groundGateCheck(groundingInput, claim),
+			resultValidation?.verifier,
 		),
 	};
 	grading.regrade();

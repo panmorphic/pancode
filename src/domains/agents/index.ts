@@ -50,6 +50,7 @@ export {
 	parseCouncilReport,
 } from "./result-contract-council.js";
 export { parseVerifierResult } from "./result-contract-gate.js";
+export { isHoareResultContract } from "./result-contract-types.js";
 export type { AgentSpec } from "./spec.js";
 export {
 	type AgentAudience,
