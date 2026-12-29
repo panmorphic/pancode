@@ -84,6 +84,17 @@ function project(checks: ReadonlyArray<{ id: string; command: string[] }>): stri
 	return realpathSync(root);
 }
 
+it("never takes an incomplete suite, runner crash or unrelated output as a Node test identity", () => {
+	const failed = "✖ failing tests:\n\ntest at suite.test.js:1:1\n✖ bug 1 (1.2ms)\n  AssertionError: 1 !== 2";
+	const summary = "ℹ fail 1\nℹ cancelled 0\nℹ duration_ms 10";
+	deepStrictEqual(outputLines(failed, [], "node"), []);
+	deepStrictEqual(
+		outputLines(`${summary}\n${failed.replace("AssertionError: 1 !== 2", "'test failed'")}`, [], "node"),
+		[],
+	);
+	deepStrictEqual(outputLines(`${summary}\nFAILED test.py::case`, [], "node"), []);
+});
+
 it("compares failures without package-manager update notices but keeps new diagnostics", () => {
 	const notices = [
 		"npm notice",

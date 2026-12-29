@@ -134,16 +134,16 @@ const UPDATE_TITLE = /│\s*Update available[!:]?\s+v?\d+\.\d+\.\d+\S*\s+(?:→|
  * Require a finished suite and one complete diagnostic per failure. A file-level crash, cancellation, or a partial
  * report cannot explain away a red. Keep assertion values (including digits) attached to the test that produced them.
  */
-function nodeTestFailures(output: string): string[] | null {
+function nodeTestFailures(output: string): string[] {
 	const tap = /^TAP version \d+\s*$/mu.test(output);
-	if (!tap && !/^✖ failing tests:$/mu.test(output)) return null;
+	if (!tap && !/^✖ failing tests:$/mu.test(output)) return [];
 	const summaries = [...output.matchAll(/^(?:#|ℹ) fail (\d+)\s*$/gmu)];
 	const failed = Number(summaries[0]?.[1]);
 	if (
 		summaries.length !== 1 ||
 		!failed ||
 		!/^(?:#|ℹ) duration_ms [\d.]+\s*$/mu.test(output) ||
-		/^(?:#|ℹ) (?:cancelled|skipped|todo) [1-9]|ERR_TEST_FAILURE|uncaughtException|unhandledRejection|Bail out!/mu.test(
+		/^(?:#|ℹ) (?:cancelled|skipped|todo) [1-9]|ERR_TEST_FAILURE|uncaughtException|unhandledRejection|Bail out!|^\s*['"]test failed['"]\s*$|^\s*signal: ['"]?SIG[A-Z]+/mu.test(
 			output,
 		)
 	)
@@ -176,17 +176,18 @@ function nodeTestFailures(output: string): string[] | null {
  * numbers, counts, durations) replaced except for worker test comparisons,
  * whitespace collapsed, and blank or passing-test lines dropped.
  */
-export function outputLines(output: string, roots: ReadonlyArray<string>, testFailures = false): string[] {
+export function outputLines(
+	output: string,
+	roots: ReadonlyArray<string>,
+	testFailures: "node" | "python" | false = false,
+): string[] {
 	const ordered = [...new Set(roots)].sort((left, right) => right.length - left.length);
 	const lines = new Set<string>();
 	const plain = redactCommandOutputSecrets(output).replace(ANSI_ESCAPE_RE, "");
 	let comparable = plain.replace(UPDATE_BOX, (box, body: string) => (UPDATE_TITLE.test(body) ? "" : box));
 	for (const root of ordered) comparable = comparable.split(root).join("<root>");
 	const rows = comparable.split(/\r?\n/u).filter((line) => !NPM_NOTICE.test(line.trimStart()));
-	if (testFailures) {
-		const node = nodeTestFailures(rows.join("\n"));
-		if (node !== null) return node;
-	}
+	if (testFailures === "node") return nodeTestFailures(rows.join("\n"));
 	for (let line of rows) {
 		line = line.replace(/\s+/gu, " ").trim();
 		if (testFailures) {

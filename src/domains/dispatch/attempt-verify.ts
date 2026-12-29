@@ -187,12 +187,14 @@ async function runRefusedPackageChecks(
 /** Only replay plain test invocations with stable, named failure output. No wrappers, fail-fast or plugin flags (#77). */
 function workerTestArgv(command: string): string[] | null {
 	// Workers often switch pytest's cache off; both host runs get a private one, so the flag changes nothing here.
-	const argv = shellLikeArgv(command.replace(/ -p no:cacheprovider(?= |$)/gu, ""), { rejectComments: true });
+	const cleaned = command.replace(/ -p no:cacheprovider(?= |$)/gu, "");
+	const argv = shellLikeArgv(cleaned, { rejectComments: true });
 	if (argv instanceof Error) return null;
-	if (nodeTestCommand(argv)) return argv;
+	if (nodeTestCommand(argv)) return cleaned === command ? argv : null;
 	const moduleFlag = argv[1] === "-B" ? 2 : 1;
 	const module = /^python3?$/u.test(argv[0] ?? "") && argv[moduleFlag] === "-m";
 	const [runner, ...args] = module ? argv.slice(moduleFlag + 1) : argv;
+	if (cleaned !== command && runner !== "pytest") return null;
 	if (runner !== "pytest" && !(runner === "unittest" && module)) return null;
 	if (args.some((arg) => !/^(?:-[qv]|discover|[\w.][\w./-]*\.py)$/u.test(arg) || arg.split("/").includes("..")))
 		return null;

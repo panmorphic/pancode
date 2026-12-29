@@ -172,10 +172,17 @@ export async function compareHostVerificationBase(input: {
 	let comparable: boolean | undefined;
 	for (const { check, declared } of candidates) {
 		if (input.signal?.aborted) break;
-		const suite = nodeTestCommand(declared.argv) && (!declared.argv[2] || /^test(?:[:.-]|$)/u.test(declared.argv[2]));
-		const testFailures = input.testOutputs !== undefined || suite;
-		if (suite && !input.testOutputs) comparable ??= comparableTestTree(worktree);
-		if (suite && comparable === false) {
+		const node = nodeTestCommand(declared.argv);
+		const testFailures =
+			input.testOutputs !== undefined
+				? node
+					? "node"
+					: "python"
+				: node && (!declared.argv[2] || /^test(?:[:.-]|$)/u.test(declared.argv[2]))
+					? "node"
+					: false;
+		if (testFailures && !input.testOutputs) comparable ??= comparableTestTree(worktree);
+		if (testFailures && comparable === false) {
 			check.baseComparison = {
 				status: "not_compared",
 				base: worktree.base,
@@ -576,7 +583,7 @@ export async function runHostVerification(input: {
 			...(input.slot !== undefined ? { slot: input.slot } : {}),
 		});
 		results.push(outcome.check);
-		if (outcome.check.exitCode === 1 && outcome.completeOutput !== undefined)
+		if (outcome.check.exitCode === 1 && outcome.completeOutput !== undefined && nodeTestCommand(resolvedCheck.argv))
 			completeFailures.set(outcome.check, outcome.completeOutput);
 	}
 	if (input.signal?.aborted) return { status: "skipped", reason: "canceled", checks: results };
@@ -912,7 +919,8 @@ export function createBatchVerificationGate(
 				const check = { ...shared.check, argv: [...shared.check.argv] };
 				if (shared.owner !== member.runId && check.evidenceRunId === undefined) check.evidenceRunId = shared.owner;
 				own.push(check);
-				if (check.exitCode === 1 && shared.completeOutput !== undefined) completeFailures.set(check, shared.completeOutput);
+				if (check.exitCode === 1 && shared.completeOutput !== undefined && nodeTestCommand(check.argv))
+					completeFailures.set(check, shared.completeOutput);
 				if (shared.check.exitCode === 0) continue;
 				if (chargedByKey.get(key)?.has(member.runId) === true) rejected = true;
 				else unimplicated = true;
