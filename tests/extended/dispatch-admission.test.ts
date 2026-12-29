@@ -72,7 +72,6 @@ import {
 	rebindDispatchReservationMember,
 	releaseDispatchReservation,
 	releaseDispatchReservationMemberAsync,
-	reservedPlanPeakSlots,
 	sweepDispatchReservationsAtStartup,
 } from "../../src/domains/dispatch/reservation-store.js";
 import { flushRunFeed, readRunFeed } from "../../src/domains/dispatch/run-feed.js";
@@ -1293,7 +1292,7 @@ describe("dispatch admission boundary", () => {
 		const ordered = createAdmissionQueue<string>({ maxSize: 8, now: () => 10 });
 		const orderedPending = [queued("b"), queued("a"), queued("urgent", 1)].map((request) => ordered.enqueue(request));
 		deepStrictEqual(
-			orderedPending.map(() => ordered.admitNext(10)?.requestId),
+			ordered.admitAvailable().map((request) => request.requestId),
 			["urgent", "b", "a"],
 		);
 		await Promise.all(orderedPending);
@@ -1307,7 +1306,7 @@ describe("dispatch admission boundary", () => {
 		const ids = Array.from({ length: 25 }, (_, i) => `req-${String(24 - i).padStart(2, "0")}`);
 		const pending = ids.map((id) => fifo.enqueue(queued(id)));
 		deepStrictEqual(
-			ids.map(() => fifo.admitNext(10)?.requestId),
+			fifo.admitAvailable().map((request) => request.requestId),
 			ids,
 		);
 		await Promise.all(pending);
@@ -1323,7 +1322,7 @@ describe("dispatch admission boundary", () => {
 			const pending = queue.enqueue(request);
 			wallClock += jump;
 			elapsed += 25;
-			strictEqual(queue.admitNext()?.requestId, request.requestId);
+			strictEqual(queue.admitAvailable()[0]?.requestId, request.requestId);
 			const admitted = await pending;
 			ok(admitted.state === "admitted");
 			deepStrictEqual([admitted.queueWaitMs, admitted.admittedAt, admitted.request], [25, wallClock, request]);
@@ -1334,12 +1333,12 @@ describe("dispatch admission boundary", () => {
 		strictEqual((await canceled).state, "canceled");
 		const retry = queue.enqueue({ ...queued("first"), queuedAt: wallClock, deadlineAt: wallClock + 1000 });
 		elapsed += 5;
-		queue.admitNext();
+		queue.admitAvailable();
 		const admitted = await retry;
 		ok(admitted.state === "admitted");
 		strictEqual(admitted.queueWaitMs, 5);
 		const expired = queue.enqueue({ ...queued("expired"), queuedAt: wallClock, deadlineAt: wallClock - 1 });
-		strictEqual(queue.admitNext(), null);
+		deepStrictEqual(queue.admitAvailable(), []);
 		strictEqual((await expired).state, "timed_out");
 	});
 
@@ -2759,7 +2758,7 @@ describe("dispatch admission boundary", () => {
 			const hosts = Object.fromEntries(slots.map((host) => [host.id, host.maxWorkers]));
 			const limits = () => ({ global, hosts, endpoints: {} });
 			const peer = createCapacityAdmissionController({ limits });
-			const controller = createCapacityAdmissionController({ limits, reservedPlanPeak: reservedPlanPeakSlots });
+			const controller = createCapacityAdmissionController({ limits });
 			if (count === 16) await peer.admit({ assignmentId: "other-session", hostId: "local" });
 			const tasks = Array.from({ length: count }, (_, i) => ({
 				memberId: `member-${i}`,
@@ -2858,6 +2857,27 @@ describe("dispatch admission boundary", () => {
 			strictEqual(controller.releaseAssignment("next"), true);
 		} finally {
 			controller.stop();
+		}
+	});
+
+	it("hands off a queued slot synchronously even while its lease delete is stalled", async () => {
+		const controller = createCapacityAdmissionController({ limits: () => localLimits(1) });
+		const gate = gateNextCapacityStoreWrite();
+		try {
+			await controller.admit({ assignmentId: "holder", hostId: "local" });
+			const next = controller.admit({ assignmentId: "waiting", hostId: "local" });
+			strictEqual(controller.queuedCount(), 1);
+			const release = controller.releaseAssignmentAsync("holder");
+			strictEqual(controller.queuedCount(), 0);
+			await gate.reached;
+			const { lease } = await next;
+			deepStrictEqual(storedLeaseIds(), [lease.leaseId]);
+			gate.open();
+			strictEqual(await release, false);
+			controller.release(lease.leaseId);
+		} finally {
+			gate.restore();
+			await controller.stop();
 		}
 	});
 
@@ -3072,6 +3092,22 @@ describe("dispatch admission boundary", () => {
 		}
 	});
 
+	it("retains the plan slot while a provisional lease becomes a named assignment", async () => {
+		const controller = createCapacityAdmissionController({ limits: () => localLimits(2), reservedPlanPeak: () => 1 });
+		try {
+			const plan = { hostId: "local", planId: "plan" };
+			const { lease } = await controller.admit({ ...plan, assignmentId: "pending" });
+			controller.rename(lease.leaseId, "final");
+			const sibling = controller.admit({ ...plan, assignmentId: "other" });
+			strictEqual(controller.queuedCount(), 1);
+			controller.releaseAssignment("final");
+			controller.release((await sibling).lease.leaseId);
+			strictEqual(controller.activePlanCount("plan"), 0);
+		} finally {
+			await controller.stop();
+		}
+	});
+
 	it("keeps a re-granted assignment's plan slot when its earlier release lands late", async () => {
 		const releaseErrors: string[] = [];
 		const controller = createCapacityAdmissionController({
@@ -3091,8 +3127,7 @@ describe("dispatch admission boundary", () => {
 			strictEqual(await settledWithin(sibling, 4), false, "the plan's one slot stays with the re-granted member");
 			strictEqual(controller.activePlanCount("plan"), 1);
 			deepStrictEqual(storedLeaseIds(), [second.lease.leaseId]);
-			// Releasing member frees the plan slot before its async delete lands, so sibling's armed pump timer can
-			// admit sibling first and delete member's lease through letGo (making this release resolve false).
+			// Sibling takes the plan slot and deletes the old lease in its grant, before the async delete lands.
 			await controller.releaseAssignmentAsync("member");
 			const granted = await sibling;
 			strictEqual(granted.lease.assignmentId, "sibling");

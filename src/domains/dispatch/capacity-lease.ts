@@ -1031,18 +1031,27 @@ export function withAdmissionLockSync<T>(fn: () => T, options: Pick<StateFileLoc
 		throw admissionLockRefusal(error);
 	}
 }
-/** The caller holds the capacity state lock; a throw leaves the stored state untouched. */
-export function acquireCapacityLeaseUnsafe(input: AcquireCapacityLeaseInput): CapacityLease {
+/** The caller holds the lock. Publish a grant to the pass's snapshot only once its write succeeds. */
+export function acquireCapacityLeaseUnsafe(
+	input: AcquireCapacityLeaseInput,
+	snapshot?: CapacityStateFile,
+): CapacityLease {
 	const nowMs = input.nowMs ?? Date.now();
-	const file = readLiveCapacityStateUnsafe(nowMs);
+	const file = snapshot ? { ...snapshot } : readLiveCapacityStateUnsafe(nowMs);
+	const commit = (lease: CapacityLease): CapacityLease => {
+		writeCapacityStateUnsafe(file);
+		if (snapshot) Object.assign(snapshot, file);
+		return clone(lease);
+	};
 	const letGo = input.letGo;
 	if (letGo !== undefined && letGo.size > 0) file.leases = file.leases.filter((lease) => !letGo.has(lease.leaseId));
 	const drain = activeCapacityDrainUnsafe(file, nowMs);
 	if (drain !== null) throw new Error(capacityDrainRefusal("admission", drain));
-	const existing = file.leases.find((lease) => lease.assignmentId === input.assignmentId);
-	if (existing) {
+	const current = file.leases.find((lease) => lease.assignmentId === input.assignmentId);
+	if (current) {
+		const existing = clone(current);
 		if (existing.hostId !== input.hostId || existing.endpointKey !== input.endpointKey) {
-			const without = { ...file, leases: file.leases.filter((lease) => lease !== existing) };
+			const without = { ...file, leases: file.leases.filter((lease) => lease !== current) };
 			assertCapacity(
 				without,
 				input.hostId,
@@ -1057,8 +1066,8 @@ export function acquireCapacityLeaseUnsafe(input: AcquireCapacityLeaseInput): Ca
 			else existing.endpointKey = input.endpointKey;
 		}
 		Object.assign(existing, leaseRenewal(nowMs, input.ttlMs ?? LEASE_TTL_MS));
-		writeCapacityStateUnsafe(file);
-		return clone(existing);
+		file.leases = file.leases.map((lease) => (lease === current ? existing : lease));
+		return commit(existing);
 	}
 	input.onAcquiredUnderLock?.(file);
 	assertCapacity(file, input.hostId, input.endpointKey, input.limits, input.reservation);
@@ -1075,9 +1084,8 @@ export function acquireCapacityLeaseUnsafe(input: AcquireCapacityLeaseInput): Ca
 		reservationOwnerId: input.reservation?.ownerId ?? null,
 		reservationMemberId: input.reservation?.memberId ?? null,
 	};
-	file.leases.push(lease);
-	writeCapacityStateUnsafe(file);
-	return clone(lease);
+	file.leases = [...file.leases, lease];
+	return commit(lease);
 }
 export function renameCapacityLeaseAssignment(leaseId: string, assignmentId: string): CapacityLease {
 	return withStateFileLockSync(capacityStateLockPath(), () => {
@@ -1195,7 +1203,7 @@ export function capacityLeaseUsageAsync(options?: { nowMs?: number }): Promise<R
 }
 
 /** The caller holds the capacity state lock for this read and any reclamation write. */
-export function capacityLeaseUsageUnsafe(options?: { nowMs?: number }): ReturnType<typeof capacityLeaseUsage> {
+function capacityLeaseUsageUnsafe(options?: { nowMs?: number }): ReturnType<typeof capacityLeaseUsage> {
 	const file = readCapacityUsageUnsafe();
 	if (reclaim(file, options?.nowMs ?? Date.now())) writeCapacityStateUnsafe(file);
 	return leaseUsage(file.leases);

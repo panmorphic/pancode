@@ -8,12 +8,8 @@ import {
 } from "../../core/state-file-lock.js";
 import { endpointLabel } from "../providers/endpoint-capacity.js";
 import { ReservationRolledBackError } from "./admission-error.js";
-import type { AcquireCapacityLeaseInput } from "./capacity-lease.js";
 import {
-	acquireCapacityLeaseUnsafe,
 	activeCapacityDrainUnsafe,
-	type CapacityLease,
-	type CapacityLimits,
 	type CapacityStateFile,
 	capacityDrainRefusal,
 	capacityStateLockPath,
@@ -340,23 +336,6 @@ export function createDispatchReservation(input: {
 	}, lock);
 }
 
-interface ReservationTransferInput {
-	ownerId: string;
-	memberId: string;
-	assignmentId: string;
-	hostId: string;
-	endpointKey?: string;
-	limits: CapacityLimits;
-	nowMs?: number;
-	ttlMs?: number;
-	letGo?: ReadonlySet<string>;
-}
-
-/** Atomically convert one held plan member into the assignment's durable lease; the caller holds the capacity state lock. */
-export function transferDispatchReservationToLeaseUnsafe(input: ReservationTransferInput): CapacityLease {
-	return acquireCapacityLeaseUnsafe(reservationTransferLease(input));
-}
-
 function activeReservationForMember(
 	records: DispatchReservationRecord[],
 	{ ownerId, memberId }: { ownerId: string; memberId: string },
@@ -369,52 +348,26 @@ function activeReservationForMember(
 	throw new Error(`dispatch: reservation '${ownerId}' is not active`);
 }
 
-function reservationTransferLease(input: ReservationTransferInput): AcquireCapacityLeaseInput {
-	const nowMs = input.nowMs ?? Date.now();
-	return {
-		assignmentId: input.assignmentId,
-		hostId: input.hostId,
-		...(input.endpointKey !== undefined ? { endpointKey: input.endpointKey } : {}),
-		limits: input.limits,
-		nowMs,
-		...(input.ttlMs !== undefined ? { ttlMs: input.ttlMs } : {}),
-		...(input.letGo !== undefined ? { letGo: input.letGo } : {}),
-		reservation: { ownerId: input.ownerId, memberId: input.memberId },
-		onAcquiredUnderLock: (state) => {
-			const record = activeReservationForMember(state.reservations, input);
-			const member = record.members.find((entry) => entry.memberId === input.memberId);
-			if (member?.status !== "held") throw new Error(`dispatch: reservation member '${input.memberId}' is not held`);
-			member.status = "consumed";
-			member.consumedAt = leaseInstant(nowMs);
-			refreshExpiry(record, nowMs);
-		},
-	};
+/** A refused grant must leave the pass's other candidates looking at the original held member. */
+export function consumeReservationMemberUnsafe(
+	state: CapacityStateFile,
+	input: { ownerId: string; memberId: string },
+	nowMs: number,
+): void {
+	const current = activeReservationForMember(state.reservations, input);
+	const record = copyRecord(current);
+	const member = record.members.find((entry) => entry.memberId === input.memberId);
+	if (member?.status !== "held") throw new Error(`dispatch: reservation member '${input.memberId}' is not held`);
+	member.status = "consumed";
+	member.consumedAt = leaseInstant(nowMs);
+	refreshExpiry(record, nowMs);
+	state.reservations = state.reservations.map((entry) => (entry === current ? record : entry));
 }
 
 /** Hosts that cannot probe a plan's owner judge it by its expiry; a live plan keeps it current. */
 function refreshExpiry(record: DispatchReservationRecord, nowMs: number): void {
 	const refreshed = nowMs + DEFAULT_RESERVATION_TTL_MS;
 	if (refreshed > Date.parse(record.expiresAt)) record.expiresAt = leaseInstant(refreshed);
-}
-
-/**
- * Extend the active plans behind renewed member leases, under the caller's capacity lock. A member can run
- * far longer than the plan's lifetime, and without this a sibling host expires the plan mid-run and its
- * next member is refused.
- */
-export function refreshReservationsForLeasesUnsafe(
-	state: CapacityStateFile,
-	leases: ReadonlyArray<{ reservationOwnerId: string | null }>,
-	nowMs: number,
-): void {
-	const owners = new Set(
-		leases.flatMap((lease) => (lease.reservationOwnerId === null ? [] : [lease.reservationOwnerId])),
-	);
-	if (owners.size === 0) return;
-	for (const record of state.reservations) {
-		if (record.status !== "active" || !owners.has(record.ownerId)) continue;
-		refreshExpiry(record, nowMs);
-	}
 }
 
 /** Plans this process created and has not seen settle; the admission heartbeat keeps their expiry current. */
@@ -426,17 +379,23 @@ export function ownsActiveReservations(): boolean {
 }
 
 /**
- * Extend every active plan this process owns, under the caller's capacity lock, whether or not one of its members
+ * Extend every active plan behind a renewed lease or owned by this process, whether or not one of its members
  * holds a lease now. A plan whose next member waits in the writer-set queue, or behind a long step between members,
  * holds no running lease, and another host judges it by this expiry alone. Plans that are no longer active leave the
  * owned set. True when `state` changed and the caller must write it.
  */
-export function refreshOwnedReservationsUnsafe(state: CapacityStateFile, nowMs: number): boolean {
-	if (ownedPlans.size === 0) return false;
+export function refreshOwnedReservationsUnsafe(
+	state: CapacityStateFile,
+	nowMs: number,
+	leases: ReadonlyArray<{ reservationOwnerId: string | null }> = [],
+): boolean {
+	const owners = new Set(ownedPlans);
+	for (const lease of leases) if (lease.reservationOwnerId !== null) owners.add(lease.reservationOwnerId);
+	if (owners.size === 0) return false;
 	const active = new Set<string>();
 	let changed = false;
 	for (const record of state.reservations) {
-		if (record.status !== "active" || !ownedPlans.has(record.ownerId)) continue;
+		if (record.status !== "active" || !owners.has(record.ownerId)) continue;
 		active.add(record.ownerId);
 		const before = record.expiresAt;
 		refreshExpiry(record, nowMs);
@@ -669,16 +628,10 @@ export function sweepDispatchReservationsAtStartup(nowMs = Date.now()): "swept" 
  * The concurrent peak a plan reserved, which is the widest wave it was admitted
  * against. Members settle as the plan runs, but the bound does not move.
  */
-export function reservedPlanPeakSlots(ownerId: string, onError?: (error: unknown) => void): number | undefined {
-	try {
-		const record = getDispatchReservation(ownerId);
-		if (record === null || record.status !== "active") return undefined;
-		return reservationAllocation(record.members).globalSlots;
-	} catch (error) {
-		// An unreadable store cannot bound a plan; capacity still bounds admission.
-		onError?.(error);
-		return undefined;
-	}
+export function reservedPlanPeakSlots(state: CapacityStateFile, ownerId: string): number | undefined {
+	const record = state.reservations.find((entry) => entry.ownerId === ownerId);
+	if (record?.status !== "active") return undefined;
+	return reservationAllocation(record.members).globalSlots;
 }
 
 /** Queue identity for a reserved member: its plan, ordered by reserved wave. */
@@ -686,32 +639,19 @@ export function planQueueSlot(
 	ownerId: string,
 	memberId: string,
 	onError?: (error: unknown) => void,
-): { planId: string; planOrder?: number } {
+): { planId: string; planOrder?: number; held: boolean } {
 	try {
-		const wave = getDispatchReservation(ownerId)?.members.find((member) => member.memberId === memberId)?.wave;
-		return { planId: ownerId, ...(wave !== undefined ? { planOrder: wave } : {}) };
+		const record = getDispatchReservation(ownerId);
+		const member = record?.members.find((entry) => entry.memberId === memberId);
+		return {
+			planId: ownerId,
+			...(member !== undefined ? { planOrder: member.wave } : {}),
+			held: record?.status === "active" && member?.status === "held",
+		};
 	} catch (error) {
 		// Plan identity still holds without wave order; ordering falls back to FIFO.
 		onError?.(error);
-		return { planId: ownerId };
-	}
-}
-
-/** True while `memberId` in active plan `ownerId` has not been consumed or released yet. */
-export function isReservationMemberHeld(
-	ownerId: string,
-	memberId: string,
-	onError?: (error: unknown) => void,
-): boolean {
-	try {
-		const record = getDispatchReservation(ownerId);
-		return (
-			record?.status === "active" &&
-			record.members.some((member) => member.memberId === memberId && member.status === "held")
-		);
-	} catch (error) {
-		onError?.(error);
-		return false;
+		return { planId: ownerId, held: false };
 	}
 }
 

@@ -31,11 +31,9 @@ import { fleetPreflightVerdict } from "./fleet-preflight.js";
 import { acquireLaunch, type LaunchAcquisition } from "./launch-acquisition.js";
 import {
 	createDispatchReservation,
-	isReservationMemberHeld,
 	planQueueSlot,
 	type ReservationCapacitySnapshot,
 	rebindDispatchReservationMember,
-	reservedPlanPeakSlots,
 	rollbackDispatchReservation,
 	wouldStartNextWave,
 } from "./reservation-store.js";
@@ -88,8 +86,6 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 			};
 		},
 		now,
-		reservedPlanPeak: (planId) =>
-			reservedPlanPeakSlots(planId, (error) => reportDispatchDiagnostic("read reserved plan peak", error)),
 		onRenewalError: (error) => reportDispatchDiagnostic("renew capacity leases", error),
 		onReleaseError: (leaseId, error) =>
 			reportDispatchDiagnostic(`release capacity lease ${leaseId}; retrying at the next heartbeat`, error),
@@ -337,22 +333,16 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 		// A retry whose earlier attempt this process never ran already consumed its member; a static loop repair
 		// starts at attempt >= 1 with the fleet root as parent while its plan member is still held.
 		const parentRunId = req.lineage?.parentRunId ?? null;
-		const consumesMember =
-			req.lineage === undefined ||
-			(assignmentId === req.runIdHint &&
-				(req.lineage.attempt === 0 ||
-					(parentRunId !== null && rt.control.controlAttempts.has(parentRunId)) ||
-					(req.reservation !== undefined &&
-						isReservationMemberHeld(req.reservation.ownerId, req.reservation.memberId, (error) =>
-							reportDispatchDiagnostic("read reservation member state", error),
-						))));
-		// A plan's queued members keep their wave order and their reserved peak.
-		const plan =
+		const { held, ...plan } =
 			req.reservation === undefined
-				? {}
+				? { held: false }
 				: planQueueSlot(req.reservation.ownerId, req.reservation.memberId, (error) =>
 						reportDispatchDiagnostic("read plan queue identity", error),
 					);
+		const consumesMember =
+			req.lineage === undefined ||
+			(assignmentId === req.runIdHint &&
+				(req.lineage.attempt === 0 || (parentRunId !== null && rt.control.controlAttempts.has(parentRunId)) || held));
 		signal?.throwIfAborted();
 		const admitted = await capacityAdmission.admit({
 			assignmentId,
