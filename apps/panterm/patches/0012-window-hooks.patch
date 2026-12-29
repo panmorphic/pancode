@@ -4,7 +4,7 @@ Date: Sun, 20 Dec 2026 08:00:00 -0600
 Subject: [PATCH] panterm: connect Rio application, context manager, main, router and watcher
 
 diff --git a/frontends/rioterm/src/application.rs b/frontends/rioterm/src/application.rs
-index bb22a63..fdc590b 100644
+index bb22a63..3f22eed 100644
 --- a/frontends/rioterm/src/application.rs
 +++ b/frontends/rioterm/src/application.rs
 @@ -1,8 +1,8 @@
@@ -863,10 +863,10 @@ index bb22a63..fdc590b 100644
 +        self.flush_control_redraws();
 +        let save_deadline =
 +            crate::panterm_workspace::Workspace::flush_due(&mut self.router);
-+        let sidebar_deadline = crate::sidebar_state::flush_due();
++        let mut sidebar_deadline = crate::sidebar_state::flush_due();
 +        let revision = crate::sidebar_state::revision();
 +        for route in self.router.routes.values_mut() {
-+            if route.window.screen.sidebar_changed(revision) {
++            if route.window.screen.sidebar_changed(revision, &mut sidebar_deadline) {
 +                route.request_overlay_redraw();
 +            }
 +        }

@@ -137,10 +137,10 @@ index 0000000..9ce0d13
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/badge.rs b/frontends/rioterm/src/renderer/island/panterm/badge.rs
 new file mode 100644
-index 0000000..dbb56b5
+index 0000000..f70192a
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/badge.rs
-@@ -0,0 +1,420 @@
+@@ -0,0 +1,401 @@
 +use super::*;
 +use crate::sidebar_tree::Summary;
 +
@@ -455,14 +455,11 @@ index 0000000..dbb56b5
 +        }
 +    }
 +
-+    /// Plan tab-row badges after mandatory trailing swatch and pin gutters:
-+    /// mandatory `Resume` for any offer, then an optional state word when
-+    /// measured room remains (`Idle` only on the active non-offered row).
 +    pub(super) fn plan_tab(
 +        &mut self,
 +        style: TabStyle,
 +        offered: bool,
-+        selected: bool,
++        minutes: u64,
 +        mut measure: impl FnMut(&str) -> f32,
 +    ) {
 +        if offered {
@@ -481,38 +478,22 @@ index 0000000..dbb56b5
 +            }
 +        }
 +
-+        let state_word = match style.status {
-+            TabStatus::Waiting => {
-+                Some(("Waiting", BadgeTone::Status(TabStatus::Waiting), true))
-+            }
-+            TabStatus::Failed => {
-+                Some(("Failed", BadgeTone::Status(TabStatus::Failed), true))
-+            }
-+            TabStatus::Working => {
-+                Some(("Working", BadgeTone::Status(TabStatus::Working), true))
-+            }
-+            TabStatus::Done => Some(("Done", BadgeTone::Status(TabStatus::Done), true)),
-+            TabStatus::Idle if selected && !offered => {
-+                Some(("Idle", BadgeTone::Muted, false))
-+            }
-+            TabStatus::Idle => None,
-+        };
-+
-+        if let Some((word, tone, pill)) = state_word {
-+            let w = if pill {
-+                Self::chip_width(measure(word))
++        if minutes > 0 && style.status != TabStatus::Idle {
++            let text = if minutes < 60 {
++                format!("{minutes}m")
 +            } else {
-+                measure(word)
++                format!("{}h", minutes / 60)
 +            };
++            let w = measure(&text);
 +            let soft_cap = (self.right - self.left - self.min_label).max(0.0);
 +            if w + BADGE_GAP <= soft_cap {
 +                let x = self.right - w;
 +                self.chips.push(PlannedBadge {
 +                    x,
 +                    width: w,
-+                    text: word.to_owned(),
-+                    tone,
-+                    pill,
++                    text,
++                    tone: BadgeTone::Status(style.status),
++                    pill: false,
 +                });
 +                self.right = (x - BADGE_GAP).max(self.left);
 +            }
@@ -5826,10 +5807,10 @@ index 0000000..44507ac
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/sidebar.rs b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
 new file mode 100644
-index 0000000..6ae4106
+index 0000000..cd8403f
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
-@@ -0,0 +1,4739 @@
+@@ -0,0 +1,4839 @@
 +//! Window-local sidebar layout. Keep one set of logical row rectangles for
 +//! painting, scrolling, pointer hit tests and drop feedback.
 +use super::badge::{
@@ -5873,6 +5854,7 @@ index 0000000..6ae4106
 +const GROUP_LABEL: f32 = 68.0;
 +const TAB_X: f32 = 40.0;
 +const GUIDE: f32 = 34.0;
++const DIRECT_OUTDENT: f32 = 18.0;
 +const INDENT: f32 = 12.0;
 +const CLIP_MARGIN: f32 = 9.0;
 +
@@ -6245,6 +6227,7 @@ index 0000000..6ae4106
 +
 +#[derive(Default)]
 +struct RowCache {
++    age_minutes: u64,
 +    label: TextFitSlot,
 +    secondary: TextFitSlot,
 +    badge_key: Option<BadgePlanKey>,
@@ -6271,6 +6254,16 @@ index 0000000..6ae4106
 +}
 +
 +impl Placed {
++    fn layout(&self, y: f32, width: f32) -> RowLayout {
++        let mut layout = RowLayout::for_row(&self.row, y, self.height, width);
++        if self.in_island.is_none()
++            && matches!(self.row, Project { .. } | GroupSubheader { .. } | Tab { .. })
++        {
++            layout.label_left -= DIRECT_OUTDENT;
++        }
++        layout
++    }
++
 +    fn bottom(&self) -> f32 {
 +        self.top + self.height
 +    }
@@ -6300,6 +6293,9 @@ index 0000000..6ae4106
 +
 +#[derive(Default)]
 +pub(crate) struct Sidebar {
++    states: std::collections::HashMap<TabId, (TabStatus, Instant)>,
++    age_deadline: Option<Instant>,
++    last_age_redraw: Option<Instant>,
 +    cache: DirectoryCache,
 +    projection: Projection,
 +    discovered_keys: Vec<ProjectKey>,
@@ -6337,6 +6333,19 @@ index 0000000..6ae4106
 +}
 +
 +impl Sidebar {
++    pub(crate) fn age_due(&mut self, now: Instant, deadline: &mut Option<Instant>) -> bool {
++        let Some(next) = self.age_deadline else {
++            return false;
++        };
++        if now >= next {
++            self.age_deadline = None;
++            self.last_age_redraw = Some(now);
++            return true;
++        }
++        *deadline = Some(deadline.map_or(next, |d| d.min(next)));
++        false
++    }
++
 +    pub(crate) fn shows_project(&self, key: &str) -> bool {
 +        self.rows
 +            .iter()
@@ -6516,7 +6525,7 @@ index 0000000..6ae4106
 +        if !row_drawable(row_y, placed.height, height) {
 +            return SidebarHit::None;
 +        }
-+        let layout = RowLayout::for_row(&placed.row, row_y, placed.height, width);
++        let layout = placed.layout(row_y, width);
 +        if !layout.interactive {
 +            return SidebarHit::None;
 +        }
@@ -7357,6 +7366,18 @@ index 0000000..6ae4106
 +        store: &mut S,
 +    ) -> Option<&Breadcrumb> {
 +        let active = tabs.tabs().get(tabs.current_index()).map(|g| g.tab_id);
++        // The clock follows the tab even while folded, parked or in strip mode.
++        for grid in tabs.tabs().iter().chain(tabs.hidden_tabs()) {
++            let status = grid.status();
++            let state = self.states.entry(grid.tab_id).or_insert((status, now));
++            if state.0 != status {
++                *state = (status, now);
++            }
++        }
++        if self.states.len() > tabs.tabs().len() + tabs.hidden_tabs().len() {
++            self.states.retain(|id, _| tabs.grid(*id).is_some());
++        }
++        self.age_deadline = None;
 +        let delta = self.projection.sync_from_tabs_at(
 +            tabs,
 +            &mut self.cache,
@@ -7492,6 +7513,7 @@ index 0000000..6ae4106
 +        }
 +
 +        let vis = self.visible_row_range(height);
++        let now = Instant::now();
 +        let scroll = self.scroll;
 +        let active = self.active;
 +        let scratch = &mut self.fit_scratch;
@@ -7504,7 +7526,7 @@ index 0000000..6ae4106
 +            if menu_occlusion.as_ref().is_some_and(|m| m.contains(&cy)) {
 +                continue;
 +            }
-+            let layout = RowLayout::for_row(&placed.row, y, placed.height, width);
++            let layout = placed.layout(y, width);
 +            match &placed.row {
 +                UngroupedHeader { tab_count } => {
 +                    let bkey = BadgePlanKey {
@@ -7749,13 +7771,29 @@ index 0000000..6ae4106
 +                    ..
 +                } => {
 +                    let selected = active == Some(*tab_id);
++                    let mut age = 0;
++                    if let Some(&(status, since)) = self.states.get(tab_id) {
++                        if status != TabStatus::Idle {
++                            let elapsed = now.saturating_duration_since(since).as_secs();
++                            let step = if elapsed < 3600 { 60 } else { 3600 };
++                            age = elapsed / step * step / 60;
++                            let mut next =
++                                since + Duration::from_secs((elapsed / step + 1) * step);
++                            if let Some(last) = self.last_age_redraw {
++                                next = next.max(last + Duration::from_secs(60));
++                            }
++                            self.age_deadline =
++                                Some(self.age_deadline.map_or(next, |d| d.min(next)));
++                        }
++                    }
 +                    let bkey = BadgePlanKey {
 +                        font_gen,
 +                        scale_bits: scale.to_bits(),
 +                        width_bits: width.to_bits(),
 +                        selected,
 +                    };
-+                    if placed.cache.badge_key != Some(bkey) {
++                    if placed.cache.badge_key != Some(bkey) || placed.cache.age_minutes != age {
++                        placed.cache.age_minutes = age;
 +                        let mut badges = Badges::new(
 +                            layout.badges_right,
 +                            layout.label_left,
@@ -7767,7 +7805,7 @@ index 0000000..6ae4106
 +                        if style.pinned {
 +                            badges.reserve_gutter(12.0);
 +                        }
-+                        badges.plan_tab(*style, *offered, selected, |s| {
++                        badges.plan_tab(*style, *offered, age, |s| {
 +                            measure(s, BADGE_FONT_SIZE, false)
 +                        });
 +                        placed.cache.label_budget = badges.budget();
@@ -8272,10 +8310,10 @@ index 0000000..6ae4106
 +                        self.sidebar.scroll,
 +                        height,
 +                        |r| matches!(r, Tab { .. } | GroupSubheader { .. }),
-+                        |g_top, g_bottom| {
++                        |guide, g_top, g_bottom| {
 +                            sl.rect(
 +                                None,
-+                                GUIDE,
++                                guide,
 +                                g_top,
 +                                1.0,
 +                                g_bottom - g_top,
@@ -8290,10 +8328,10 @@ index 0000000..6ae4106
 +                        self.sidebar.scroll,
 +                        height,
 +                        |r| matches!(r, Tab { grouped: true, .. }),
-+                        |g_top, g_bottom| {
++                        |guide, g_top, g_bottom| {
 +                            sl.rect(
 +                                None,
-+                                GUIDE + INDENT,
++                                guide + INDENT,
 +                                g_top,
 +                                1.0,
 +                                g_bottom - g_top,
@@ -8413,7 +8451,7 @@ index 0000000..6ae4106
 +        palette: Palette,
 +        text_occluded: bool,
 +    ) {
-+        let layout = RowLayout::for_row(&placed.row, y, placed.height, width);
++        let layout = placed.layout(y, width);
 +        let surface = if placed.in_island.is_some() {
 +            palette.raised
 +        } else {
@@ -8605,9 +8643,10 @@ index 0000000..6ae4106
 +                ..
 +            } => {
 +                if *collapsed && *active {
-+                    sl.rect(None, 16.0, cy - 8.0, 3.0, 16.0, palette.accent, 0.0, 8);
++                    let x = (layout.label_left - 32.0).max(2.0);
++                    sl.rect(None, x, cy - 8.0, 3.0, 16.0, palette.accent, 0.0, 8);
 +                }
-+                chevron(sl, 24.0, cy, *collapsed, palette.muted);
++                chevron(sl, layout.label_left - 20.0, cy, *collapsed, palette.muted);
 +                if let Some(add_rect) = layout.add_rect {
 +                    let plus_cx = add_rect.x + add_rect.w / 2.0;
 +                    let plus_cy = add_rect.y + add_rect.h / 2.0;
@@ -8668,7 +8707,7 @@ index 0000000..6ae4106
 +                        ..DrawOpts::default()
 +                    };
 +                    sl.text_mut()
-+                        .draw(32.0, cy - PROJECT_FONT / 2.0, icon, &icon_opts);
++                        .draw(layout.label_left - 14.0, cy - PROJECT_FONT / 2.0, icon, &icon_opts);
 +                    draw_planned_badges(sl, cy, &placed.cache.badges, palette);
 +                    if !placed.cache.label.text().is_empty() {
 +                        let label_opts = DrawOpts {
@@ -8678,7 +8717,7 @@ index 0000000..6ae4106
 +                            ..DrawOpts::default()
 +                        };
 +                        sl.text_mut().draw(
-+                            PROJECT_LABEL,
++                            layout.label_left,
 +                            cy - PROJECT_FONT / 2.0,
 +                            placed.cache.label.text(),
 +                            &label_opts,
@@ -8690,9 +8729,10 @@ index 0000000..6ae4106
 +                active, collapsed, ..
 +            } => {
 +                if *collapsed && *active {
-+                    sl.rect(None, 37.0, cy - 8.0, 3.0, 16.0, palette.accent, 0.0, 8);
++                    let x = layout.label_left - 31.0;
++                    sl.rect(None, x, cy - 8.0, 3.0, 16.0, palette.accent, 0.0, 8);
 +                }
-+                chevron(sl, 44.0, cy, *collapsed, palette.muted);
++                chevron(sl, layout.label_left - 24.0, cy, *collapsed, palette.muted);
 +                if !text_occluded {
 +                    let icon_opts = DrawOpts {
 +                        font_size: TAB_FONT,
@@ -8704,7 +8744,7 @@ index 0000000..6ae4106
 +                        ..DrawOpts::default()
 +                    };
 +                    sl.text_mut()
-+                        .draw(52.0, cy - TAB_FONT / 2.0, "\u{e725}", &icon_opts);
++                        .draw(layout.label_left - 16.0, cy - TAB_FONT / 2.0, "\u{e725}", &icon_opts);
 +                    draw_planned_badges(sl, cy, &placed.cache.badges, palette);
 +                    if !placed.cache.label.text().is_empty() {
 +                        let label_opts = DrawOpts {
@@ -8714,7 +8754,7 @@ index 0000000..6ae4106
 +                            ..DrawOpts::default()
 +                        };
 +                        sl.text_mut().draw(
-+                            GROUP_LABEL,
++                            layout.label_left,
 +                            cy - TAB_FONT / 2.0,
 +                            placed.cache.label.text(),
 +                            &label_opts,
@@ -8725,11 +8765,10 @@ index 0000000..6ae4106
 +            Tab {
 +                tab_id,
 +                style,
-+                grouped,
 +                ..
 +            } => {
 +                let selected = self.sidebar.active == Some(*tab_id);
-+                let x = TAB_X + if *grouped { INDENT } else { 0.0 };
++                let x = layout.label_left - 22.0;
 +                let row_fill = if selected {
 +                    palette.accent_soft
 +                } else if body_hot {
@@ -8904,30 +8943,31 @@ index 0000000..6ae4106
 +    scroll: f32,
 +    height: f32,
 +    predicate: impl Fn(&SidebarRow) -> bool,
-+    mut emit: impl FnMut(f32, f32),
++    mut emit: impl FnMut(f32, f32, f32),
 +) {
-+    let mut current: Option<(f32, f32)> = None;
++    let mut current: Option<(f32, f32, f32)> = None;
 +    for p in rows {
 +        let y = p.top - scroll;
 +        if !row_drawable(y, p.height, height) || !predicate(&p.row) {
 +            continue;
 +        }
 +        let bottom = y + p.height;
++        let x = if p.in_island.is_some() { GUIDE } else { GUIDE - DIRECT_OUTDENT };
 +        match current {
-+            Some((top, end)) if (end - y).abs() < 0.01 => {
-+                current = Some((top, bottom));
++            Some((gx, top, end)) if gx == x && (end - y).abs() < 0.01 => {
++                current = Some((x, top, bottom));
 +            }
-+            Some((top, end)) => {
-+                emit(top, end);
-+                current = Some((y, bottom));
++            Some((gx, top, end)) => {
++                emit(gx, top, end);
++                current = Some((x, y, bottom));
 +            }
 +            None => {
-+                current = Some((y, bottom));
++                current = Some((x, y, bottom));
 +            }
 +        }
 +    }
-+    if let Some((top, end)) = current {
-+        emit(top, end);
++    if let Some((x, top, end)) = current {
++        emit(x, top, end);
 +    }
 +}
 +
@@ -9528,6 +9568,47 @@ index 0000000..6ae4106
 +    }
 +
 +    #[test]
++    fn state_age_preserves_titles_and_only_schedules_visible_changes() {
++        let mut cm = test_tabs();
++        let mut sidebar = Sidebar::default();
++        let mut store = TestState::new(SidebarState::default(), 0);
++        let since = Instant::now() - Duration::from_secs(7201);
++        let mut frame = |sidebar: &mut Sidebar, cm: &ContextManager<VoidListener>, now, expanded| {
++            sidebar.sync_with_state(cm, now, expanded, 600.0, &mut store);
++            if expanded {
++                sidebar.prepare_visible_fits(248.0, 600.0, 1.5, None, false, fractional_measure);
++            }
++        };
++        cm.set_custom_title(0, Some("Rate limits per key".into()));
++        cm.contexts_mut()[0].style.status = TabStatus::Working;
++        frame(&mut sidebar, &cm, since, false);
++        assert!(sidebar.age_deadline.is_none());
++        frame(&mut sidebar, &cm, Instant::now(), true);
++        let row = &sidebar.rows.last().unwrap().cache;
++        assert_eq!(row.label.text(), "Rate limits per key");
++        assert_eq!(row.badges[0].text, "2h");
++        assert_eq!(sidebar.age_deadline, Some(since + Duration::from_secs(10800)));
++
++        cm.contexts_mut()[0].style.status = TabStatus::Waiting;
++        let waiting = Instant::now() - Duration::from_secs(182);
++        frame(&mut sidebar, &cm, waiting, true);
++        cm.set_custom_title(0, Some("Fix flaky login test".into()));
++        frame(&mut sidebar, &cm, Instant::now(), true);
++        let row = &sidebar.rows.last().unwrap().cache;
++        assert_eq!(row.label.text(), "Fix flaky login test");
++        assert_eq!(row.badges[0].text, "3m");
++        assert_eq!(sidebar.age_deadline, Some(waiting + Duration::from_secs(240)));
++        cm.contexts_mut()[0].style.status = TabStatus::Done;
++        frame(&mut sidebar, &cm, Instant::now(), true);
++        assert!(sidebar.rows.last().unwrap().cache.badges.is_empty());
++        assert!(sidebar.age_deadline.is_some());
++        cm.contexts_mut()[0].style.status = TabStatus::Idle;
++        frame(&mut sidebar, &cm, Instant::now(), true);
++        assert!(sidebar.rows.last().unwrap().cache.badges.is_empty());
++        assert!(sidebar.age_deadline.is_none());
++    }
++
++    #[test]
 +    fn pinned_grouped_offer_fits_at_min_width() {
 +        let cm = test_tabs();
 +        let tab_id = cm.tabs()[0].tab_id;
@@ -9566,7 +9647,7 @@ index 0000000..6ae4106
 +                    pinned: true,
 +                },
 +                true,
-+                true,
++                0,
 +                |s| fractional_measure(s, BADGE_FONT_SIZE, false),
 +            );
 +            assert!(badges.chips.iter().any(|c| c.text == "Resume"));
@@ -10204,7 +10285,7 @@ index 0000000..6ae4106
 +            sidebar.scroll,
 +            420.0,
 +            |r| matches!(r, Tab { .. } | GroupSubheader { .. }),
-+            |_, _| runs += 1,
++            |_, _, _| runs += 1,
 +        );
 +        assert_eq!(runs, 1);
 +
@@ -11102,10 +11183,10 @@ index 0000000..e0cf222
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/sidebar_input.rs b/frontends/rioterm/src/screen/panterm/sidebar_input.rs
 new file mode 100644
-index 0000000..9e5742b
+index 0000000..3816e61
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/sidebar_input.rs
-@@ -0,0 +1,1382 @@
+@@ -0,0 +1,1387 @@
 +//! Sidebar input runs before pane and float hit testing. State-changing drops
 +//! resolve their stable IDs again at release, never a cached row index.
 +use super::*;
@@ -11146,7 +11227,11 @@ index 0000000..9e5742b
 +        self.resize_top_or_bottom_line(self.ctx().len());
 +        self.mark_dirty();
 +    }
-+    pub(crate) fn sidebar_changed(&mut self, revision: u64) -> bool {
++    pub(crate) fn sidebar_changed(
++        &mut self,
++        revision: u64,
++        deadline: &mut Option<std::time::Instant>,
++    ) -> bool {
 +        let Some(strip) = &mut self.renderer.island else {
 +            return false;
 +        };
@@ -11156,7 +11241,8 @@ index 0000000..9e5742b
 +        let size = self.sugarloaf.window_size();
 +        let width = strip.sidebar.width(size.width / scale);
 +        let height = size.height / scale;
-+        if (width > 0.0 && strip.sidebar.autoscroll(width, height)) || changed {
++        let aged = width > 0.0 && strip.sidebar.age_due(std::time::Instant::now(), deadline);
++        if (width > 0.0 && strip.sidebar.autoscroll(width, height)) || changed || aged {
 +            self.mark_dirty();
 +            return true;
 +        }
