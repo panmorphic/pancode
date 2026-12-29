@@ -146,7 +146,7 @@ export function lintScriptFollowUpChecks(check: ResolvedCheck): ResolvedCheck[] 
 }
 
 /** Absolute paths of the files a task worktree changed against its base, or null when Git cannot say. */
-export function taskChangedPaths(worktree: { path: string; base: string }, includeDeleted = false): string[] | null {
+function taskChangedPaths(worktree: { path: string; base: string }, includeDeleted = false): string[] | null {
 	const git = (args: string[]) =>
 		gitExecFileSync(["-C", worktree.path, ...args], {
 			encoding: "utf8",
