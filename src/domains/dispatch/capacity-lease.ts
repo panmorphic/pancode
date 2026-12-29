@@ -101,8 +101,8 @@ export interface CapacityStateFile {
 	version: 2;
 	draining: CapacityDrain | null;
 	leases: CapacityLease[];
-	/** Fully validated and interpreted only by reservation-store.ts. */
-	reservations: unknown[];
+	/** Validated with the leases before any reader can count or transfer a member. */
+	reservations: DispatchReservationRecord[];
 	/** Main sessions' cache lanes; absent when there are none. */
 	cacheLanes?: MainCacheLaneRecord[];
 }
@@ -201,7 +201,7 @@ function validDrain(value: unknown): value is CapacityDrain {
 	);
 }
 /** The one reservation shape every current writer records; `reservation-store.ts` interprets it. */
-export function validReservationRecord(value: unknown): value is DispatchReservationRecord {
+function validReservationRecord(value: unknown): value is DispatchReservationRecord {
 	if (typeof value !== "object" || value === null) return false;
 	const record = value as Partial<DispatchReservationRecord>;
 	return (
@@ -228,6 +228,8 @@ export function validReservationRecord(value: unknown): value is DispatchReserva
 		Array.isArray(record.members) &&
 		record.members.every(
 			(member) =>
+				typeof member === "object" &&
+				member !== null &&
 				typeof member.memberId === "string" &&
 				Number.isInteger(member.wave) &&
 				typeof member.hostId === "string" &&
@@ -485,20 +487,68 @@ export function releaseCapacityLeaseAsync(leaseId: string): Promise<boolean> {
 	});
 }
 
-function reclaim(file: CapacityStateFile, nowMs: number): void {
+/** A proven-dead process cannot start its held members. An unobservable owner still gets its full TTL and clock skew. */
+export function expireReservationsUnsafe(
+	file: CapacityStateFile,
+	nowMs: number,
+	mode?: "startup" | Pick<LeaseOwner, "host" | "ownerPid" | "processBirthToken">,
+): number {
+	let expired = 0;
+	for (const [index, record] of file.reservations.entries()) {
+		if (record.status !== "active") continue;
+		if (typeof mode === "object") {
+			if (!sameLeaseOwner(record, mode)) continue;
+		} else {
+			const state = leaseOwnerState(record);
+			if (state === "unknown" && !leaseLapsed(record.expiresAt, nowMs, true)) continue;
+			// A healthy collective can outlive its planning estimate. Only boot sweeps our own previous plans.
+			if (state === "alive" && !(mode === "startup" && record.ownerPid === process.pid)) continue;
+		}
+		// Advisory readers share the parsed file. Never mutate a record in that snapshot.
+		if (expired === 0) file.reservations = file.reservations.slice();
+		expired++;
+		const settledAt = leaseInstant(nowMs);
+		file.reservations[index] = {
+			...record,
+			status: "expired",
+			settledAt,
+			members: record.members.map((member) =>
+				member.status === "released" ? member : { ...member, status: "released", releasedAt: settledAt },
+			),
+		};
+	}
+	return expired;
+}
+
+function reclaim(file: CapacityStateFile, nowMs: number): boolean {
+	const expired = expireReservationsUnsafe(file, nowMs);
+	const before = file.leases.length;
 	file.leases = file.leases.filter((lease) => leaseHeld(lease, nowMs));
-	if (file.cacheLanes === undefined) return;
+	let changed = expired > 0 || before !== file.leases.length;
+	if (file.cacheLanes === undefined) return changed;
 	const at = leaseInstant(nowMs);
 	const kept: MainCacheLaneRecord[] = [];
 	for (const record of file.cacheLanes) {
 		// A dead owner's lane becomes a hint for its conversation; a hint lasts as long as a cached prefix might, and
 		// holds no process, so it lapses at its end on every reader.
-		if (record.releasedAt === undefined && !leaseHeld(record, nowMs)) record.releasedAt = at;
-		if (record.releasedAt === undefined || Date.parse(record.releasedAt) + MAIN_CACHE_LANE_HINT_MS > nowMs)
+		if (record.releasedAt === undefined && !leaseHeld(record, nowMs)) {
+			kept.push({ ...record, releasedAt: at });
+			changed = true;
+		} else if (record.releasedAt === undefined || Date.parse(record.releasedAt) + MAIN_CACHE_LANE_HINT_MS > nowMs)
 			kept.push(record);
+		else changed = true;
 	}
 	setCacheLanes(file, kept);
+	return changed;
 }
+
+/** A transaction's private working copy. Publish reclamation with its changes, never through a second store read. */
+export function readLiveCapacityStateUnsafe(nowMs: number): CapacityStateFile {
+	const file = readCapacityStateUnsafe();
+	reclaim(file, nowMs);
+	return file;
+}
+
 function setCacheLanes(file: CapacityStateFile, records: MainCacheLaneRecord[]): void {
 	if (records.length > 0) file.cacheLanes = records;
 	else delete file.cacheLanes;
@@ -539,10 +589,7 @@ export function claimLeaseCacheLane(
 	options: { nowMs?: number } = {},
 ): Promise<number | null> {
 	return updateCapacityStateAsync((file) => {
-		const beforeLeases = file.leases.length;
-		const beforeLanes = file.cacheLanes?.length ?? 0;
-		reclaim(file, options.nowMs ?? Date.now());
-		const reclaimed = file.leases.length !== beforeLeases || (file.cacheLanes?.length ?? 0) !== beforeLanes;
+		const reclaimed = reclaim(file, options.nowMs ?? Date.now());
 		const lease = file.leases.find((entry) => entry.leaseId === leaseId);
 		if (lease === undefined) return { result: null, changed: reclaimed };
 		if (lease.cacheLane?.key === key) return { result: lease.cacheLane.lane, changed: reclaimed };
@@ -987,10 +1034,9 @@ export function withAdmissionLockSync<T>(fn: () => T, options: Pick<StateFileLoc
 /** The caller holds the capacity state lock; a throw leaves the stored state untouched. */
 export function acquireCapacityLeaseUnsafe(input: AcquireCapacityLeaseInput): CapacityLease {
 	const nowMs = input.nowMs ?? Date.now();
-	const file = readCapacityStateUnsafe();
+	const file = readLiveCapacityStateUnsafe(nowMs);
 	const letGo = input.letGo;
 	if (letGo !== undefined && letGo.size > 0) file.leases = file.leases.filter((lease) => !letGo.has(lease.leaseId));
-	reclaim(file, nowMs);
 	const drain = activeCapacityDrainUnsafe(file, nowMs);
 	if (drain !== null) throw new Error(capacityDrainRefusal("admission", drain));
 	const existing = file.leases.find((lease) => lease.assignmentId === input.assignmentId);
@@ -1151,9 +1197,7 @@ export function capacityLeaseUsageAsync(options?: { nowMs?: number }): Promise<R
 /** The caller holds the capacity state lock for this read and any reclamation write. */
 export function capacityLeaseUsageUnsafe(options?: { nowMs?: number }): ReturnType<typeof capacityLeaseUsage> {
 	const file = readCapacityUsageUnsafe();
-	const before = file.leases.length;
-	reclaim(file, options?.nowMs ?? Date.now());
-	if (before !== file.leases.length) writeCapacityStateUnsafe(file);
+	if (reclaim(file, options?.nowMs ?? Date.now())) writeCapacityStateUnsafe(file);
 	return leaseUsage(file.leases);
 }
 
@@ -1175,14 +1219,7 @@ export function observeCapacityUse(nowMs: number): {
 		: { version: 2, draining: null, leases: [], reservations: [] };
 	reclaim(file, nowMs);
 	const leased = leaseUsage(file.leases);
-	// The startup sweep's rule: a dead owner's plan holds nothing, and one that cannot be judged holds until its expiry.
-	const held = heldReservationUsage(
-		file.reservations.filter((record) => {
-			if (!validReservationRecord(record)) return true;
-			const state = leaseOwnerState(record);
-			return state === "unknown" ? !leaseLapsed(record.expiresAt, nowMs, true) : state === "alive";
-		}),
-	);
+	const held = heldReservationUsage(file.reservations);
 	const sum = (left: Readonly<Record<string, number>>, right: Readonly<Record<string, number>>) => {
 		const total = { ...left };
 		for (const [key, count] of Object.entries(right)) total[key] = (total[key] ?? 0) + count;
@@ -1197,7 +1234,7 @@ export function observeCapacityUse(nowMs: number): {
 	};
 }
 
-function leaseUsage(leases: ReadonlyArray<CapacityLease>): ReturnType<typeof capacityLeaseUsage> {
+export function leaseUsage(leases: ReadonlyArray<CapacityLease>): ReturnType<typeof capacityLeaseUsage> {
 	let global = 0;
 	const hosts: Record<string, number> = {};
 	const foreground = foregroundStreamUsage();

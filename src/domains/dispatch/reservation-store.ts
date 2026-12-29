@@ -16,7 +16,6 @@ import {
 	type CapacityLimits,
 	type CapacityStateFile,
 	capacityDrainRefusal,
-	capacityLeaseUsageUnsafe,
 	capacityStateLockPath,
 	compareReservationOrder,
 	countsInGlobalCap,
@@ -24,21 +23,16 @@ import {
 	countsOnThisHost,
 	describeEndpointCapacityHolders,
 	endpointCapacityRemedy,
+	expireReservationsUnsafe,
+	leaseUsage,
 	readCapacityStateRepairUnsafe,
 	readCapacityStateUnsafe,
+	readLiveCapacityStateUnsafe,
 	updateCapacityStateAsync,
-	validReservationRecord,
 	withAdmissionLockSync,
 	writeCapacityStateUnsafe,
 } from "./capacity-lease.js";
-import {
-	type LeaseOwner,
-	leaseInstant,
-	leaseLapsed,
-	leaseOwner,
-	leaseOwnerState,
-	sameLeaseOwner,
-} from "./lease-clock.js";
+import { type LeaseOwner, leaseInstant, leaseOwner } from "./lease-clock.js";
 
 /** The last plans to settle are kept, so a late member of one still learns how it ended; they hold no capacity. */
 const MAX_SETTLED_RESERVATIONS = 64;
@@ -129,29 +123,19 @@ function copyRecord(record: DispatchReservationRecord): DispatchReservationRecor
 	return { ...record, members: record.members.map((member) => ({ ...member })) };
 }
 
-function parseReservations(values: ReadonlyArray<unknown>): DispatchReservationRecord[] {
-	// The read already dropped every invalid record or refused the store; this guards in-memory state only.
-	if (!values.every(validReservationRecord)) throw new Error("dispatch admission store has invalid reservation records");
-	return values.map((record) => copyRecord(record));
-}
-
-function readStore(): DispatchReservationRecord[] {
-	return parseReservations(readCapacityStateUnsafe().reservations);
-}
-
-function replaceReservations(state: CapacityStateFile, records: ReadonlyArray<DispatchReservationRecord>): void {
+function trimSettledReservations(state: CapacityStateFile): void {
+	if (state.reservations.length <= MAX_SETTLED_RESERVATIONS) return;
 	const forgotten = new Set(
-		records
+		state.reservations
 			.filter((record) => record.status !== "active")
 			.sort((a, b) => (b.settledAt ?? "").localeCompare(a.settledAt ?? ""))
 			.slice(MAX_SETTLED_RESERVATIONS),
 	);
-	state.reservations = records.filter((record) => !forgotten.has(record)).map(copyRecord);
+	if (forgotten.size > 0) state.reservations = state.reservations.filter((record) => !forgotten.has(record));
 }
 
-function writeStore(records: ReadonlyArray<DispatchReservationRecord>): void {
-	const state = readCapacityStateUnsafe();
-	replaceReservations(state, records);
+function writeStore(state: CapacityStateFile): void {
+	trimSettledReservations(state);
 	writeCapacityStateUnsafe(state);
 }
 
@@ -324,18 +308,16 @@ export function createDispatchReservation(input: {
 	return withAdmissionLockSync(() => {
 		const nowMs = input.nowMs ?? Date.now();
 		const state = readCapacityStateUnsafe();
-		const records = expireRecords(parseReservations(state.reservations), nowMs, takeStartupSweep());
+		expireReservationsUnsafe(state, nowMs, takeStartupSweep() ? "startup" : undefined);
 		const drain = activeCapacityDrainUnsafe(state, nowMs);
 		if (drain !== null) {
-			replaceReservations(state, records);
-			writeCapacityStateUnsafe(state);
+			writeStore(state);
 			throw new Error(capacityDrainRefusal("reservation", drain));
 		}
 		const tasks = splitReservationWaves(input.tasks, input.capacity);
 		const planned = allocateReservation(tasks, input.capacity);
 		if (!planned.ok) {
-			replaceReservations(state, records);
-			writeCapacityStateUnsafe(state);
+			writeStore(state);
 			throw new Error(
 				planned.reason.startsWith("dispatch:") ? planned.reason : `dispatch: reservation denied: ${planned.reason}`,
 			);
@@ -351,8 +333,8 @@ export function createDispatchReservation(input: {
 			settledAt: null,
 			members: tasks.map((task) => ({ ...task, status: "held", consumedAt: null, releasedAt: null })),
 		};
-		replaceReservations(state, [record, ...records]);
-		writeCapacityStateUnsafe(state);
+		state.reservations.unshift(record);
+		writeStore(state);
 		ownedPlans.add(record.ownerId);
 		return copyRecord(record);
 	}, lock);
@@ -399,14 +381,12 @@ function reservationTransferLease(input: ReservationTransferInput): AcquireCapac
 		...(input.letGo !== undefined ? { letGo: input.letGo } : {}),
 		reservation: { ownerId: input.ownerId, memberId: input.memberId },
 		onAcquiredUnderLock: (state) => {
-			const records = expireRecords(parseReservations(state.reservations), nowMs, false);
-			const record = activeReservationForMember(records, input);
+			const record = activeReservationForMember(state.reservations, input);
 			const member = record.members.find((entry) => entry.memberId === input.memberId);
 			if (member?.status !== "held") throw new Error(`dispatch: reservation member '${input.memberId}' is not held`);
 			member.status = "consumed";
 			member.consumedAt = leaseInstant(nowMs);
 			refreshExpiry(record, nowMs);
-			state.reservations = records.map(copyRecord);
 		},
 	};
 }
@@ -431,20 +411,10 @@ export function refreshReservationsForLeasesUnsafe(
 		leases.flatMap((lease) => (lease.reservationOwnerId === null ? [] : [lease.reservationOwnerId])),
 	);
 	if (owners.size === 0) return;
-	let records: DispatchReservationRecord[];
-	try {
-		records = parseReservations(state.reservations);
-	} catch {
-		return; // a damaged plan store must not stop the leases renewing; admission reports it
-	}
-	let changed = false;
-	for (const record of records) {
+	for (const record of state.reservations) {
 		if (record.status !== "active" || !owners.has(record.ownerId)) continue;
-		const before = record.expiresAt;
 		refreshExpiry(record, nowMs);
-		changed ||= record.expiresAt !== before;
 	}
-	if (changed) state.reservations = records.map(copyRecord);
 }
 
 /** Plans this process created and has not seen settle; the admission heartbeat keeps their expiry current. */
@@ -463,15 +433,9 @@ export function ownsActiveReservations(): boolean {
  */
 export function refreshOwnedReservationsUnsafe(state: CapacityStateFile, nowMs: number): boolean {
 	if (ownedPlans.size === 0) return false;
-	let records: DispatchReservationRecord[];
-	try {
-		records = parseReservations(state.reservations);
-	} catch {
-		return false; // a damaged plan store must not stop the heartbeat; admission reports it
-	}
 	const active = new Set<string>();
 	let changed = false;
-	for (const record of records) {
+	for (const record of state.reservations) {
 		if (record.status !== "active" || !ownedPlans.has(record.ownerId)) continue;
 		active.add(record.ownerId);
 		const before = record.expiresAt;
@@ -479,7 +443,6 @@ export function refreshOwnedReservationsUnsafe(state: CapacityStateFile, nowMs: 
 		changed ||= record.expiresAt !== before;
 	}
 	for (const ownerId of [...ownedPlans]) if (!active.has(ownerId)) ownedPlans.delete(ownerId);
-	if (changed) state.reservations = records.map(copyRecord);
 	return changed;
 }
 
@@ -507,7 +470,8 @@ export function rebindDispatchReservationMember(input: {
 	// never meets this lock still held across a microtask.
 	return withStateFileLockSection(capacityStateLockPath(), () => {
 		const nowMs = input.nowMs ?? Date.now();
-		const records = expireRecords(readStore(), nowMs, false);
+		const state = readLiveCapacityStateUnsafe(nowMs);
+		const records = state.reservations;
 		const record = activeReservationForMember(records, input);
 		const member = record.members.find((entry) => entry.memberId === input.memberId);
 		if (!member) throw new Error(`dispatch: reservation '${input.ownerId}' has no member '${input.memberId}'`);
@@ -523,7 +487,7 @@ export function rebindDispatchReservationMember(input: {
 		}
 		const changedEndpoint = member.endpointKey !== input.endpointKey && input.endpointKey !== undefined;
 		const changedHost = member.hostId !== input.hostId;
-		const liveUsage = changedEndpoint || changedHost ? capacityLeaseUsageUnsafe({ nowMs }) : null;
+		const liveUsage = changedEndpoint || changedHost ? leaseUsage(state.leases) : null;
 		const others = records.filter(
 			(entry) =>
 				entry.status === "active" && entry.ownerId !== record.ownerId && compareReservationOrder(entry, record) < 0,
@@ -583,7 +547,7 @@ export function rebindDispatchReservationMember(input: {
 		if (input.endpointKey === undefined) delete member.endpointKey;
 		else member.endpointKey = input.endpointKey;
 		member.costUpperBoundUsd = Math.max(0, input.costUpperBoundUsd);
-		writeStore(records);
+		writeStore(state);
 		return copyRecord(record);
 	});
 }
@@ -594,8 +558,7 @@ export function releaseDispatchReservationMemberAsync(
 	nowMs = Date.now(),
 ): Promise<DispatchReservationRecord | null> {
 	return updateCapacityStateAsync((state) => {
-		const records = parseReservations(state.reservations);
-		const record = records.find((entry) => entry.ownerId === ownerId);
+		const record = state.reservations.find((entry) => entry.ownerId === ownerId);
 		if (!record) return { result: null, changed: false };
 		const member = record.members.find((entry) => entry.memberId === memberId);
 		if (record.status !== "active" || !member || member.status === "released")
@@ -606,7 +569,7 @@ export function releaseDispatchReservationMemberAsync(
 			record.status = "released";
 			record.settledAt = leaseInstant(nowMs);
 		}
-		replaceReservations(state, records);
+		trimSettledReservations(state);
 		return { result: copyRecord(record), changed: true };
 	});
 }
@@ -615,11 +578,14 @@ function settleDispatchReservation(
 	ownerId: string,
 	status: "released" | "rolled_back",
 	nowMs: number,
+	onlyUnconsumed = false,
 ): DispatchReservationRecord | null {
-	ownedPlans.delete(ownerId);
 	return withStateFileLockSync(capacityStateLockPath(), () => {
-		const records = readStore();
-		const record = records.find((entry) => entry.ownerId === ownerId);
+		const state = readCapacityStateUnsafe();
+		const record = state.reservations.find((entry) => entry.ownerId === ownerId);
+		if (record?.status === "active" && onlyUnconsumed && record.members.some((member) => member.status === "consumed"))
+			return copyRecord(record);
+		ownedPlans.delete(ownerId);
 		if (!record) return null;
 		if (record.status !== "active") return copyRecord(record);
 		const settledAt = leaseInstant(nowMs);
@@ -631,7 +597,7 @@ function settleDispatchReservation(
 		}
 		record.status = status;
 		record.settledAt = settledAt;
-		writeStore(records);
+		writeStore(state);
 		return copyRecord(record);
 	});
 }
@@ -650,45 +616,7 @@ export function rollbackUnconsumedDispatchReservation(
 	ownerId: string,
 	nowMs = Date.now(),
 ): DispatchReservationRecord | null {
-	const record = getDispatchReservation(ownerId);
-	if (record?.status !== "active") return record;
-	if (record.members.some((member) => member.status === "consumed")) return record;
-	return rollbackDispatchReservation(ownerId, nowMs);
-}
-
-function expireRecord(record: DispatchReservationRecord, settledAt: string): void {
-	for (const member of record.members) {
-		if (member.status === "released") continue;
-		member.status = "released";
-		member.releasedAt = settledAt;
-	}
-	record.status = "expired";
-	record.settledAt = settledAt;
-}
-
-function expireRecords(
-	records: DispatchReservationRecord[],
-	nowMs: number,
-	startup: boolean,
-): DispatchReservationRecord[] {
-	const settledAt = leaseInstant(nowMs);
-	for (const record of records) {
-		if (record.status !== "active") continue;
-		const state = leaseOwnerState(record);
-		// The startup sweep may not judge another host's plan, or one from a container not visible here; only its
-		// expiry past the skew tolerance does. The owner pushes the expiry out as it consumes members and on every
-		// heartbeat of a running member's lease, so only a lost owner's plan lapses.
-		if (state === "unknown") {
-			if (!leaseLapsed(record.expiresAt, nowMs, true)) continue;
-		} else if (
-			// A healthy collective may outlive its planning estimate. Reclaim only orphaned owners.
-			(state === "alive" && !(startup && record.ownerPid === process.pid)) ||
-			(!startup && !leaseLapsed(record.expiresAt, nowMs, false))
-		)
-			continue;
-		expireRecord(record, settledAt);
-	}
-	return records;
+	return settleDispatchReservation(ownerId, "rolled_back", nowMs, true);
 }
 
 /**
@@ -701,31 +629,17 @@ export function expireDispatchReservationsOwnedBy(owner: { host: string; pid: nu
 	return withStateFileLockSync(capacityStateLockPath(), () => {
 		if (owner.birth === null) return 0;
 		const dead = { host: owner.host, ownerPid: owner.pid, processBirthToken: owner.birth };
-		const records = readStore();
-		const settledAt = leaseInstant(Date.now());
-		let expired = 0;
-		for (const record of records) {
-			if (record.status !== "active" || !sameLeaseOwner(record, dead)) continue;
-			expireRecord(record, settledAt);
-			expired += 1;
-		}
-		if (expired > 0) writeStore(records);
+		const state = readCapacityStateUnsafe();
+		const expired = expireReservationsUnsafe(state, Date.now(), dead);
+		if (expired > 0) writeStore(state);
 		return expired;
 	});
 }
 
-function sweepReservationsUnsafe(startup: boolean, nowMs: number): number {
+function sweepReservationsUnsafe(nowMs: number): void {
 	// The startup sweep runs under the lock, so it is where invalid settled records leave the file.
-	const { state, dropped } = readCapacityStateRepairUnsafe();
-	const records = parseReservations(state.reservations);
-	const before = records.filter((record) => record.status === "active").length;
-	expireRecords(records, nowMs, startup);
-	const after = records.filter((record) => record.status === "active").length;
-	if (before !== after || dropped > 0) {
-		replaceReservations(state, records);
-		writeCapacityStateUnsafe(state);
-	}
-	return before - after;
+	const { state, dropped } = readCapacityStateRepairUnsafe(nowMs);
+	if (expireReservationsUnsafe(state, nowMs, "startup") > 0 || dropped > 0) writeStore(state);
 }
 
 /** Set while boot's startup sweep waits for the admission lock; the next plan admission runs it under its own lock. */
@@ -744,10 +658,10 @@ function takeStartupSweep(): boolean {
  * it into place) still refuses a damaged one as the locked sweep would.
  */
 export function sweepDispatchReservationsAtStartup(nowMs = Date.now()): "swept" | "deferred" {
-	const attempt = tryWithStateFileLockSync(capacityStateLockPath(), () => sweepReservationsUnsafe(true, nowMs));
+	const attempt = tryWithStateFileLockSync(capacityStateLockPath(), () => sweepReservationsUnsafe(nowMs));
 	startupSweepPending = !attempt.held;
 	if (attempt.held) return "swept";
-	parseReservations(readCapacityStateRepairUnsafe(nowMs).state.reservations);
+	readCapacityStateRepairUnsafe(nowMs);
 	return "deferred";
 }
 
@@ -802,6 +716,5 @@ export function isReservationMemberHeld(
 }
 
 export function getDispatchReservation(ownerId: string): DispatchReservationRecord | null {
-	const record = readStore().find((entry) => entry.ownerId === ownerId);
-	return record ? copyRecord(record) : null;
+	return readCapacityStateUnsafe().reservations.find((entry) => entry.ownerId === ownerId) ?? null;
 }

@@ -2800,6 +2800,48 @@ describe("dispatch admission boundary", () => {
 			}
 		});
 	}
+	it("reclaims both a dead session's lease and its unstarted member before the next launch, without a restart", async () => {
+		const limits = { global: 2, hosts: { blade: 2 }, endpoints: { shared: 2 } };
+		const { ownerId } = createDispatchReservation({
+			topology: "parallel",
+			tasks: ["launched", "waiting"].map((memberId) => ({
+				memberId,
+				hostId: "blade",
+				endpointKey: "shared",
+				wave: 0,
+				costUpperBoundUsd: 0,
+			})),
+			capacity: {
+				global: { active: 0, limit: 2 },
+				hosts: { blade: { active: 0, limit: 2 } },
+				endpoints: { shared: { active: 0, limit: 2 } },
+				budget: { currentUsd: 0, ceilingUsd: 0 },
+			},
+		});
+		const controller = createCapacityAdmissionController({ limits: () => limits });
+		const target = { hostId: "blade", endpointKey: "shared" };
+		try {
+			await controller.admit({ ...target, assignmentId: "launched", reservation: { ownerId, memberId: "launched" } });
+			withAdmissionLockSync(() => {
+				const state = readCapacityStateUnsafe();
+				// A process that disappeared before either TTL, not a live or unobservable peer.
+				for (const record of [...state.leases, ...state.reservations]) record.ownerPid = 2 ** 30;
+				writeCapacityStateUnsafe(state);
+			});
+			withAdmissionLockSync(() => {
+				for (const assignmentId of ["new-1", "new-2"]) acquireCapacityLeaseUnsafe({ ...target, assignmentId, limits });
+				const state = readCapacityStateUnsafe();
+				deepStrictEqual(
+					state.leases.map((lease) => lease.assignmentId),
+					["new-1", "new-2"],
+				);
+				strictEqual(state.reservations[0]?.status, "expired");
+			});
+		} finally {
+			await controller.stop();
+			releaseDispatchReservation(ownerId);
+		}
+	});
 	it("hands a slot to the next queued assignment when the holder is released early, and a second release is a no-op", async () => {
 		// A merge card waits on the operator after its worker exited; it releases the
 		// slot before waiting so other dispatches are not queued behind it.
