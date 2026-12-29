@@ -25,6 +25,7 @@ import { formatRouteTarget } from "../../src/core/routes.js";
 import { validateSettings } from "../../src/core/settings-validate.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { hostLedger, openPeerCollective } from "../../src/domains/agentives/index.js";
+import { createConnectionBreaker } from "../../src/domains/dispatch/connection-breaker.js";
 import type { DispatchPrefixGroup } from "../../src/domains/dispatch/contract.js";
 import {
 	claimCacheLane,
@@ -1122,6 +1123,74 @@ describe("engine utilities", () => {
 			{ PANCODE_CLIPBOARD_OSC52: "1" },
 		);
 	});
+});
+
+test("only the probe owner can settle a half-open route, even across cooldown changes", () => {
+	let now = 0;
+	let cooldown = 100;
+	const breaker = createConnectionBreaker({ monotonicNow: () => now, cooldownMs: () => cooldown, threshold: () => 1 });
+	breaker.record("route", "first", "failure", "connection-transient");
+	strictEqual(breaker.hasBlockedRoutes(), true);
+	now += cooldown;
+	strictEqual(breaker.hasBlockedRoutes(), false);
+	strictEqual(breaker.admit("route", "probe"), null);
+	breaker.record("route", "late", "success", "");
+	strictEqual(breaker.admit("route", "competing")?.kind, "probing");
+	breaker.record("route", "probe", "failure", "connection-rate-limit");
+	deepStrictEqual(breaker.blocked("route"), { kind: "open", remainingMs: 200, reason: "connection-rate-limit" });
+	now += 200;
+	strictEqual(breaker.admit("route", "probe2"), null);
+	cooldown = 0;
+	breaker.record("route", "probe2", "failure", "connection-transient");
+	strictEqual(breaker.blocked("route"), null);
+});
+
+test("a killed worker leaves its connection available, but a provider failure opens its breaker", async () => {
+	await isolateDispatchState();
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	settings.fleet.retry.maxRetries = 0;
+	const exits: SpawnedWorkerResult[] = [
+		{
+			exitCode: 1,
+			signal: "SIGKILL",
+			evidenceIncomplete: "the worker was terminated by SIGKILL before it finished its output",
+		},
+		{ exitCode: 1, signal: null, stderrTail: "[worker] provider error: 503 Service unavailable" },
+	];
+	const bundle = makeDispatchBundle(dispatchStubContext({ settings }), {
+		monotonicNow: () => 1000,
+		spawnWorker: () => {
+			const result = exits.shift();
+			ok(result);
+			return {
+				pid: 42,
+				promise: Promise.resolve(result),
+				heartbeatAt: { current: Date.now(), monotonic: 1000 },
+				events: (async function* () {
+					yield { type: "message_start" };
+				})(),
+				abort() {},
+			};
+		},
+	});
+	await bundle.extension.start();
+	try {
+		const request = {
+			agentId: "scout",
+			executionRole: "explorer",
+			task: "Inspect the fixture.",
+			requestOrigin: "internal",
+		} as const;
+		const killed = await (await bundle.contract.dispatch(request)).finalPromise;
+		strictEqual(killed.outcome, "failed");
+		deepStrictEqual(bundle.contract.routeBreakers?.(), []);
+		const second = await (await bundle.contract.dispatch(request)).finalPromise;
+		strictEqual(second.connectionId, killed.connectionId);
+		strictEqual(bundle.contract.routeBreakers?.()[0]?.reason, "connection-transient");
+	} finally {
+		await bundle.extension.stop?.();
+		restoreDispatchState();
+	}
 });
 
 describe("prefix stagger", () => {

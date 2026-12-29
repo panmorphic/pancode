@@ -54,6 +54,8 @@ interface ConnectionBreakerOptions {
 }
 
 export interface ConnectionBreaker {
+	/** Whether a cooling reroute can be necessary at all. Never claims a probe. */
+	hasBlockedRoutes(): boolean;
 	/** Read-only view: why a dispatch could not use the route now, or null. */
 	blocked(key: string): ConnectionBreakerBlock | null;
 	/** Admission: like blocked(), but a half-open route is claimed as owner's probe. */
@@ -71,7 +73,7 @@ interface RouteState {
 	/** Failure class of the latest breaker-affecting failure. */
 	lastReason: string;
 	/** Present once the route has tripped; absent while closed. */
-	open: { until: number; cooldownMs: number; reason: string; probeOwner: string | null } | null;
+	open: { until: number; cooldownMs: number; probeOwner: string | null } | null;
 }
 
 export function createConnectionBreaker(options: ConnectionBreakerOptions): ConnectionBreaker {
@@ -79,19 +81,25 @@ export function createConnectionBreaker(options: ConnectionBreakerOptions): Conn
 	const maxCooldownMs = MAX_CONNECTION_BREAKER_COOLDOWN_MS;
 
 	function blockOf(state: RouteState | undefined, owner: string | null): ConnectionBreakerBlock | null {
-		const open = state?.open;
-		if (!open) return null;
+		if (!state?.open) return null;
+		const { open } = state;
 		const remainingMs = open.until - options.monotonicNow();
-		if (remainingMs > 0) return { kind: "open", remainingMs, reason: open.reason };
+		if (remainingMs > 0) return { kind: "open", remainingMs, reason: state.lastReason };
 		if (open.probeOwner === null) {
 			if (owner !== null) open.probeOwner = owner;
 			return null;
 		}
 		if (open.probeOwner === owner) return null;
-		return { kind: "probing", reason: open.reason };
+		return { kind: "probing", reason: state.lastReason };
 	}
 
 	return {
+		hasBlockedRoutes() {
+			for (const state of routes.values()) {
+				if (blockOf(state, null) !== null) return true;
+			}
+			return false;
+		},
 		blocked: (key) => blockOf(routes.get(key), null),
 		admit: (key, owner) => blockOf(routes.get(key), owner),
 		snapshot() {
@@ -113,7 +121,7 @@ export function createConnectionBreaker(options: ConnectionBreakerOptions): Conn
 				}
 				const remainingMs = Math.max(0, open.until - now);
 				const phase = remainingMs > 0 ? "open" : open.probeOwner === null ? "half-open" : "probing";
-				rows.push({ key, state: phase, remainingMs, reason: open.reason, consecutiveFailures: state.failures });
+				rows.push({ key, state: phase, remainingMs, reason: state.lastReason, consecutiveFailures: state.failures });
 			}
 			return rows;
 		},
@@ -123,11 +131,13 @@ export function createConnectionBreaker(options: ConnectionBreakerOptions): Conn
 		},
 		record(key, owner, outcome, reason) {
 			const state = routes.get(key);
+			const probe = state?.open?.probeOwner === owner ? state.open : null;
 			if (outcome === "success") {
+				// A late success from before the trip cannot release another run's in-flight probe.
+				if (state?.open && state.open.probeOwner !== null && !probe) return;
 				routes.delete(key);
 				return;
 			}
-			const probe = state?.open?.probeOwner === owner ? state.open : null;
 			if (outcome === "neutral") {
 				// A failure that says nothing about the connection proves neither health
 				// nor sickness. A probe that ended this way frees the slot so the next
@@ -136,31 +146,32 @@ export function createConnectionBreaker(options: ConnectionBreakerOptions): Conn
 				return;
 			}
 			const baseMs = options.cooldownMs();
-			if (baseMs <= 0) return;
+			if (baseMs <= 0) {
+				// The operator disabled tripping while the probe was running.
+				if (probe) routes.delete(key);
+				return;
+			}
 			const now = options.monotonicNow();
 			// Only the closed path reads the count; an open route keeps counting so
 			// the snapshot reports the whole failure streak.
-			if (state?.open) state.failures += 1;
-			if (probe) {
-				probe.cooldownMs = Math.min(probe.cooldownMs * 2, Math.max(maxCooldownMs, baseMs));
-				probe.until = now + probe.cooldownMs;
-				probe.reason = reason;
-				probe.probeOwner = null;
-				return;
-			}
-			if (state?.open) {
-				// A run admitted before the route tripped failed late. It re-arms the
-				// window at the current backoff without doubling it and leaves any
-				// probe in flight to decide the route.
-				state.open.until = Math.max(state.open.until, now + state.open.cooldownMs);
-				state.open.reason = reason;
-				return;
-			}
 			const next: RouteState = state ?? { failures: 0, lastReason: reason, open: null };
 			next.failures += 1;
 			next.lastReason = reason;
+			if (probe) {
+				probe.cooldownMs = Math.min(probe.cooldownMs * 2, Math.max(maxCooldownMs, baseMs));
+				probe.until = now + probe.cooldownMs;
+				probe.probeOwner = null;
+				return;
+			}
+			if (next.open) {
+				// A run admitted before the route tripped failed late. It re-arms the
+				// window at the current backoff without doubling it and leaves any
+				// probe in flight to decide the route.
+				next.open.until = Math.max(next.open.until, now + next.open.cooldownMs);
+				return;
+			}
 			if (next.failures >= Math.max(1, options.threshold())) {
-				next.open = { until: now + baseMs, cooldownMs: baseMs, reason, probeOwner: null };
+				next.open = { until: now + baseMs, cooldownMs: baseMs, probeOwner: null };
 			}
 			routes.set(key, next);
 		},
