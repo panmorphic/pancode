@@ -15,6 +15,50 @@ import {
 	resolveHandoverTarget,
 } from "./control-model.js";
 
+const RELOAD_KEY = "pancode-control-reload";
+
+/** Consumed once per document, before any of the control query's observers can request a transfer. */
+function readReload() {
+	try {
+		const raw = sessionStorage.getItem(RELOAD_KEY);
+		sessionStorage.removeItem(RELOAD_KEY);
+		const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+		if (!raw || navigation?.type !== "reload") return null;
+		const saved = JSON.parse(raw) as Record<string, unknown> | null;
+		if (
+			saved?.path === location.pathname &&
+			typeof saved.tab === "string" &&
+			typeof saved.viewer === "string" &&
+			typeof saved.prefix === "string" &&
+			typeof saved.sessionId === "string" &&
+			typeof saved.grantId === "string"
+		)
+			return {
+				tab: saved.tab,
+				viewer: saved.viewer,
+				prefix: saved.prefix,
+				sessionId: saved.sessionId,
+				grantId: saved.grantId,
+			};
+	} catch {
+		// Without a confirmed reload and tab-local storage, leave reclaim to the button.
+	}
+	return null;
+}
+
+let reload = readReload();
+
+function transferControl(client: Client, id: string, body: SessionControlAction, reloadGrant?: string) {
+	return client.call(
+		routes.transferSessionControl,
+		{ params: { id }, query: {}, body },
+		undefined,
+		undefined,
+		undefined,
+		body.action === "handover" ? body.grantId : reloadGrant,
+	);
+}
+
 /**
  * Who holds input control of a live session, plus explicit holder-only handover and reclaim.
  * Updates arrive over the event stream (`session.control`). An owner that stays away for 30 s sends none, so every
@@ -26,7 +70,21 @@ export function useSessionControl(client: Client, sessionId: string, live: boole
 	const control = useQuery({
 		queryKey: ["session-control", sessionId],
 		queryFn: async () => {
-			const incoming = await client.call(routes.sessionControl, { params, query: {}, body: {} });
+			let incoming = await client.call(routes.sessionControl, { params, query: {}, body: {} });
+			if (reload && reload.prefix === client.prefix && reload.sessionId === sessionId && incoming.state !== "unknown") {
+				const previous = reload;
+				reload = null;
+				if (
+					incoming.sessionId === sessionId &&
+					incoming.state === "reserved" &&
+					incoming.canReclaim &&
+					previous.tab === client.credentials.clientId() &&
+					previous.viewer === incoming.you.clientId
+				) {
+					// The old grant is only a precondition. Only the server can issue the replacement.
+					incoming = await transferControl(client, sessionId, { action: "reclaim" }, previous.grantId).catch(() => incoming);
+				}
+			}
 			return mergeSessionControl(queries.getQueryData<SessionControl>(["session-control", sessionId]), incoming, "query");
 		},
 		enabled: live,
@@ -36,15 +94,7 @@ export function useSessionControl(client: Client, sessionId: string, live: boole
 		},
 	});
 	const transfer = useMutation({
-		mutationFn: (body: SessionControlAction) =>
-			client.call(
-				routes.transferSessionControl,
-				{ params, query: {}, body },
-				undefined,
-				undefined,
-				undefined,
-				body.action === "handover" ? body.grantId : undefined,
-			),
+		mutationFn: (body: SessionControlAction) => transferControl(client, sessionId, body),
 		onSuccess: (updated) => {
 			queries.setQueryData<SessionControl>(["session-control", sessionId], (current) =>
 				mergeSessionControl(current, updated, "transfer"),
@@ -141,6 +191,34 @@ export function ControlTransferControls({
 export function ControlBanner({ client, session }: { client: Client; session: SessionSnapshot }) {
 	const live = session.state === "open" || session.state === "parked";
 	const { state } = useSessionControl(client, session.id, live);
+	const queries = useQueryClient();
+	useEffect(() => {
+		// Write only on departure: a second tab opened while this one is live must not inherit a claim.
+		const leaving = () => {
+			const control = queries.getQueryData<SessionControl>(["session-control", session.id]);
+			const tab = client.credentials.clientId();
+			try {
+				sessionStorage.removeItem(RELOAD_KEY);
+				if (live && tab && control && controlState(control).kind === "yours") {
+					sessionStorage.setItem(
+						RELOAD_KEY,
+						JSON.stringify({
+							path: location.pathname,
+							tab,
+							viewer: control.you.clientId,
+							prefix: client.prefix,
+							sessionId: session.id,
+							grantId: control.grantId,
+						}),
+					);
+				}
+			} catch {
+				// The next page still has explicit reclaim.
+			}
+		};
+		window.addEventListener("pagehide", leaving);
+		return () => window.removeEventListener("pagehide", leaving);
+	}, [client, queries, session.id, live]);
 	const banner = live ? controlBanner(state) : null;
 	if (!banner) return null;
 	return (

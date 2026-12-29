@@ -123,7 +123,7 @@ import type { AppFiles } from "../state/files.js";
 import type { Entry } from "./child-entry.js";
 import { CANCEL_TIMEOUT_MS, crashNotice, STOP_FORCED, STOP_UNCONFIRMED } from "./child-lifecycle.js";
 import { type ChildRow, ChildrenFile } from "./children-file.js";
-import { type AcpClient, record } from "./client.js";
+import { type AcpClient, record, WorkStateRefusal } from "./client.js";
 import type { PermissionTimers } from "./permissions.js";
 import { projectSessionOverview } from "./session-overview.js";
 import { control, unboundControl } from "./supervisor/control-children.js";
@@ -444,17 +444,48 @@ export class Supervisor {
 		if (this.snapshot(id).state === "parked") await this.wake(id);
 		return {};
 	}
+	/** A plain send follows the live turn, not the page's last event. Only a definite refusal can reroute it. */
+	async sendText(id: string, text: string, control?: BoundHostGrant) {
+		const entry = this.active(id);
+		const turn = entry.turn;
+		// A slash command can own a visible turn without accepting ordinary prompt input.
+		const prompt = turn.kind === "running" && turn.message && !this.snapshot(id).turns.at(-1)?.prompt.startsWith("/");
+		if (turn.kind === "scheduled" || prompt) {
+			try {
+				const result = await this.steer(id, { text, mode: "next-slot" }, control);
+				if (!result.accepted) {
+					// A scheduled wake has no prompt to carry a stranded steer. Keep it in the supervisor's
+					// normal turn queue behind the wake instead of claiming the engine accepted a direction.
+					if (turn.kind === "scheduled" && !turn.stop && entry.turn === turn && !turn.behind)
+						return this.startTurn(id, text, [], [], control, "after-bracket");
+					throw new AppProblem("conflict", result.refusal ?? "This turn did not take the message.");
+				}
+				return { turnId: turn.turnId };
+			} catch (error) {
+				if (!(error instanceof WorkStateRefusal)) throw error;
+				// The engine can be idle before its final meter and prompt response reach the supervisor.
+				if (turn.kind === "running" && entry.turn.turnId === turn.turnId) await entry.prompt;
+				if (this.entries.get(id) !== entry) throw error;
+				if (entry.turn.kind === "scheduled" && entry.turn.turnId === turn.turnId) {
+					return this.startTurn(id, text, [], [], control, "after-bracket");
+				}
+			}
+		}
+		return this.startTurn(id, text, [], [], control, "plain");
+	}
 	startTurn(
 		id: string,
 		text: string,
 		images: ReadonlyArray<TurnImage> = [],
 		files: ReadonlyArray<TurnFile> = [],
 		control?: BoundHostGrant,
+		delivery?: "plain" | "after-bracket",
 	) {
 		const entry = this.entries.get(id);
 		if (!entry || entry.closing || this.snapshot(id).state !== "open")
 			throw new AppProblem("conflict", "Session is not available for a turn.");
-		requireFree(this, entry, "A turn is already running in this session.");
+		const behind = delivery === "after-bracket" && entry.turn.kind === "scheduled" && !entry.turn.behind;
+		if (!behind) requireFree(this, entry, "A turn is already running in this session.");
 		if (images.length > 0 && !entry.client.capabilities.images)
 			throw new AppProblem("conflict", "This PanCode build does not accept images with a request.");
 		if (files.length > 0 && !entry.client.capabilities.embeddedContext)
@@ -469,21 +500,45 @@ export class Supervisor {
 		entry.activeAt = performance.now();
 		const turnId = randomUUID();
 		const send = async (waited: boolean) => {
+			let grant = capturedControl;
 			try {
-				if (waited) entry.unsent = turnId;
-				const grant = waited ? await this.presentGrant(entry, turnId) : capturedControl;
+				if (waited) {
+					entry.unsent = turnId;
+					grant = await this.presentGrant(entry, turnId);
+				}
 				delete entry.unsent;
 				const { stopReason, usage, details } = await entry.client.prompt(id, text, images, files, grant);
 				finish(this, entry, turnId, stopReason, usage, null, new Date().toISOString(), details);
 			} catch (error) {
-				const problem = turnFailure(entry, error);
+				let problem = turnFailure(entry, error);
+				// A wake can win even after begin(). ACP refused before taking the text. Never retry an
+				// ambiguous transport error, a decision, a revoked grant or a turn the operator stopped.
+				const held = heldTurn(entry.turn, turnId);
+				if (
+					delivery &&
+					problem instanceof WorkStateRefusal &&
+					held?.kind === "running" &&
+					!held.stop &&
+					this.entries.get(id) === entry &&
+					!entry.closing
+				) {
+					try {
+						const result = await this.steer(id, { text, mode: "next-slot" }, grant);
+						if (result.accepted) {
+							finish(this, entry, turnId, "end_turn", null, null, new Date().toISOString());
+							return;
+						}
+					} catch (refusal) {
+						problem = turnFailure(entry, refusal);
+					}
+				}
 				if (!putBack(this, entry, turnId, problem)) failTurn(this, entry, turnId, problem);
 			}
 		};
 		entry.prompt = new Promise<void>((done) => {
 			const message: QueuedTurn = { kind: "queued", turnId, admit: () => void send(true), done };
 			// Past the limit the turn is recorded at once, so the request shows in the task, and sent when a slot frees.
-			if (runningTurns(this) >= this.turnCapacity) {
+			if (behind || runningTurns(this) >= this.turnCapacity) {
 				begin(this, entry, text, message, images.length, files.length);
 				this.waiting.push(entry);
 			} else {
