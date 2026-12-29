@@ -16,6 +16,7 @@ import {
 	readAgentLedgerFiles,
 } from "../../src/domains/agentives/index.js";
 import type { DispatchRequest } from "../../src/domains/dispatch/contract.js";
+import { createDispatchRunEventRegistry } from "../../src/domains/dispatch/dispatch-run-events.js";
 import { fleetEndDocument } from "../../src/domains/dispatch/fleet-end-document.js";
 import { writeFleetResult, writeFleetRootRecord } from "../../src/domains/dispatch/fleet-root-record.js";
 import { BATCH_RESULT_BYTES } from "../../src/domains/dispatch/handback.js";
@@ -597,6 +598,75 @@ describe("monitor and steer tools", () => {
 					deepStrictEqual(Array.isArray(runs) && runs.map((r) => [r.runId, r.assignmentId]), [[runId, initial.id]]);
 				}
 				match(errorMessage(await monitor.run({ action: "collect", target: [runId, "foreign"] })), /another session/);
+			} finally {
+				await f.stop();
+			}
+		});
+
+		it("shows only the terminal retry's tools while journaling the whole assignment once", async () => {
+			const f = await fixture(scratch);
+			try {
+				const { runId, events, finalPromise } = await f.contract.dispatch(f.request);
+				f.workers[0]?.finish();
+				const frames: unknown[] = [
+					{ type: "pancode_tool_finish", payload: { tool: "grep", outcome: "failed" } },
+					{ type: "attempt_start", runId, attempt: 1 },
+				];
+				for await (const event of events) frames.push(event);
+				const receipt = await finalPromise;
+				strictEqual(receipt.outcome, "succeeded");
+				for (const batch of [false, true]) {
+					const journal: string[] = [];
+					const runEvents = createDispatchRunEventRegistry({
+						journal: {
+							open() {},
+							append(id, entry) {
+								journal.push(`${id}:${entry.type}`);
+							},
+							result() {},
+							terminal() {},
+						},
+					});
+					const stream = (async function* () {
+						for (const event of frames)
+							yield batch ? { type: "batch_run_event", runId: "initial", agentId: "scout", event } : event;
+					})();
+					if (batch) {
+						await runEvents.registerBatch(
+							{ batchId: "batch-a", assignmentIds: ["initial"], events: stream, finalPromise: Promise.resolve([receipt]) },
+							["scout"],
+						).completion;
+					} else {
+						await runEvents.registerSingle({ runId: "initial", events: stream, finalPromise }, "scout").completion;
+					}
+					const monitor = createMonitorTool({
+						runEvents,
+						dispatch: {
+							...f.contract,
+							assignments: {
+								get: () => null,
+								getStored: () => ({
+									assignmentId: "initial",
+									attempts: ["initial", runId],
+									terminalRunId: runId,
+									status: "succeeded",
+								}),
+							},
+						},
+					});
+					const result = okResult(await monitor.run({ action: "tools", target: "initial" }));
+					strictEqual(result.details?.runId, runId);
+					strictEqual(result.details?.bufferAvailable, true);
+					strictEqual(result.details?.callCount, 1);
+					match(result.output, /pancode_tool_finish: read ok/);
+					doesNotMatch(result.output, /grep failed/);
+					const logical = runEvents.eventTail("initial")?.entries ?? [];
+					strictEqual(logical[0]?.detail, "grep failed");
+					deepStrictEqual(
+						journal,
+						logical.map((entry) => `initial:${entry.type}`),
+					);
+				}
 			} finally {
 				await f.stop();
 			}
