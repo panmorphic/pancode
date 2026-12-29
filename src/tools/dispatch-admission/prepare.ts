@@ -77,19 +77,12 @@ import {
 	reviewSettingsFromArgs,
 } from "./settings.js";
 
-function worktreeRefusal(
-	request: DispatchRequest,
-	mode: DispatchMode,
-	specs: ReturnType<DispatchToolDeps["getAgentSpecs"]>,
-	parentCheckout: string | null,
-): string | null {
+function worktreeRefusal(request: DispatchRequest, mode: DispatchMode, parentCheckout: string | null): string | null {
 	if (request.worktree !== true) return null;
 	if (mode === "compete")
 		return "worktree_compete_incompatible: compete gives every candidate its own worktree; drop worktree.";
 	if (parentCheckout === null)
 		return `worktree_non_git_checkout: ${noRepository(process.cwd())}, so there is nothing to branch a worktree from; drop worktree.`;
-	if (specs.find((candidate) => candidate.id === request.agentId)?.capabilityClass === "read-only")
-		return `worktree_read_only_agent: ${request.agentId} writes nothing, so it takes no worktree; drop worktree from this task.`;
 	return request.cwd !== undefined && relativePathEscapes(relative(parentCheckout, resolve(request.cwd)))
 		? `worktree_cwd_outside_checkout: cwd ${request.cwd} is outside the checkout ${parentCheckout}; drop worktree or name a cwd inside it.`
 		: null;
@@ -474,7 +467,7 @@ function prepareWithoutRefused(
 		resolveEachTask(args, parsed, (request) => {
 			const refusal =
 				taskForbidsWritesRefusal(request, writesArtifact) ??
-				(request.worktree && unborn ? WORKTREE_UNBORN_HEAD_MESSAGE : worktreeRefusal(request, mode, specs, parentCheckout));
+				(request.worktree && unborn ? WORKTREE_UNBORN_HEAD_MESSAGE : worktreeRefusal(request, mode, parentCheckout));
 			if (refusal !== null) throw new Error(`dispatch: ${refusal}`);
 		});
 		if (mode === "parallel" && args.writers !== 1) {

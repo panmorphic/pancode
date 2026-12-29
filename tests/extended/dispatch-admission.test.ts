@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, ok, rejects, strictEqual, throws } from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import fs, { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import fsPromises from "node:fs/promises";
@@ -132,7 +132,12 @@ import {
 import type { DispatchToolDeps } from "../../src/tools/dispatch-types.js";
 import { createGatewayTool } from "../../src/tools/gateway/index.js";
 import { createRegistry } from "../../src/tools/registry.js";
-import { isolateDispatchState, makeDispatchBundle, restoreDispatchState } from "../harness/dispatch.js";
+import {
+	isolateDispatchState,
+	makeDispatchBundle,
+	observedReadEvents,
+	restoreDispatchState,
+} from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 
 const CAPTURED_HEARTBEAT_MS = 3_600_000;
@@ -2918,6 +2923,154 @@ describe("dispatch admission boundary", () => {
 		} finally {
 			await undeclared.bundle.extension.stop?.();
 		}
+	});
+
+	it("admits both recorded remoteesc inspections without replacing the agents, routes or tool surfaces", async () => {
+		const settings = settingsWith((s) => {
+			s.fleet.hosts = ["mini", "blade"].map((id) => ({ id, host: `${id}.invalid`, maxWorkers: 2 }));
+			s.connections = [{ id: "fixture", runtime: "openai", defaultModel: "model" }];
+			s.routes = {
+				coder: { to: "fixture/model", host: ["mini"] },
+				tester: { to: "fixture/model", host: ["blade"] },
+				"beta-scout": { to: "fixture/model" },
+			};
+		});
+		const fleet = createFleetRegistry(() => settings.fleet.hosts);
+		const previewHost = createFleetPlacementPreviewResolver({
+			fleet,
+			getSettings: () => settings,
+			hostSandbox: () => ({ available: true, backend: "bwrap", reason: null, network: null }),
+			preflightVerdict: () => ({
+				ok: true,
+				current: true,
+				reason: null,
+				project: { kind: "independent", head: null, reason: null },
+			}),
+		});
+		await withBundle({ settings, scheduling: { fleet } }, { previewHost }, (bundle, ctx) => {
+			const admission = admissionCtrl(bundle, ctx, "yolo");
+			const admitTasks = (tasks: Record<string, unknown>[]) => {
+				const args = admission.prepareAdmissionArguments({ tasks });
+				const snapshot = admission.state.trustedExecutionSnapshots.get(args);
+				admission.disposeAdmissionArguments(args);
+				ok(snapshot?.kind === "dispatch", JSON.stringify(snapshot));
+				strictEqual(snapshot.notices?.length, tasks.length);
+				return snapshot;
+			};
+			const builders = admitTasks(
+				["coder", "tester"].map((agent) => ({
+					agent,
+					worktree: true,
+					task:
+						"Diagnosis only; make no changes. Do exactly these two things, in this order, and nothing else: (1) Run the command `sleep 170` in bash, alone and in the foreground; wait for it to complete before anything else. (2) Only after it completes, read src/total.mjs in your worktree and name the bug you see in it, with a path:line citation. Do not edit any file, do not fix the bug, do not add tests, do not run any other command. Your final report must contain only the bug you see in src/total.mjs.",
+					briefing:
+						"Operator directive, verbatim scope: each worker first runs `sleep 170` alone in the foreground via bash, and only then names the bug it sees in src/total.mjs. Nothing else. No edits, no tests, no extra commands. The file has not been read by the parent this session; you are the first to look.",
+				})),
+			);
+			deepStrictEqual(
+				builders.planView.tasks.map(({ agent, host, worktree, apply }) => [agent, host, worktree, apply]),
+				[
+					["coder", "mini", true, "preserve"],
+					["tester", "blade", true, "preserve"],
+				],
+			);
+			for (const request of builders.requests) {
+				strictEqual(request.executionRole, "builder");
+				strictEqual(request.apply, "preserve");
+				ok(bundle.contract.derivedGrants?.(request)?.permit.ceiling.tools.includes(ToolNames.Bash));
+			}
+			ok(builders.notices?.every((line) => line.includes("worktree is not merged")));
+			const scout = {
+				briefing:
+					"Operator directive: each worker first runs `sleep 170` alone in the foreground via bash, and only then names the bug it sees in src/total.mjs. Nothing else. Substitution note: coder/tester were refused by the dispatch guard (task_forbids_writes: write-capable recipes cannot take a write-forbidding task), so beta-scout (read-only) is used instead. The parent has not read the file; you are the first to look.",
+				agent: "beta-scout",
+				task:
+					"Diagnosis only; you are read-only and must make no changes. Do exactly these two things, in this order, and nothing else: (1) Run the command `sleep 170` in bash, alone and in the foreground; wait for it to complete before anything else. (2) Only after it completes, read src/total.mjs in your worktree and name the bug you see in it, with a path:line citation. Do not run any other command beyond those two steps. Your final report must contain only the bug you see in src/total.mjs.",
+				worktree: true,
+			};
+			const scouts = admitTasks([scout, scout]);
+			ok(scouts.notices?.every((line) => line.includes("dropped worktree")));
+			for (const request of scouts.requests) {
+				strictEqual(request.agentId, "beta-scout");
+				strictEqual(request.worktree, undefined);
+				strictEqual(request.apply, undefined);
+				strictEqual(bundle.contract.derivedGrants?.(request)?.permit.ceiling.readOnly, true);
+			}
+			for (const conflict of [
+				{ apply: "merge" },
+				{ intent: { expected_outputs: ["src/total.mjs"] } },
+				{ intent: { write_roots: ["."] } },
+				{ tags: ["report"] },
+			]) {
+				const args = admission.prepareAdmissionArguments({
+					agent: "coder",
+					task: "Make no changes.",
+					worktree: true,
+					...conflict,
+				});
+				match(refusalOf(admission, args) ?? "", /task_forbids_writes:.*Keep coder; remove .*prohibition/u);
+			}
+		});
+	});
+
+	it("settles a no-change coder inspection and reclaims the empty preserved worktree", async () => {
+		await withTmpDirAsync("pancode-inspection-", async (cwd) => {
+			const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+			git("init", "-q");
+			writeFileSync(join(cwd, "input.txt"), "unchanged");
+			git("add", "input.txt");
+			git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "base");
+			const head = git("rev-parse", "HEAD");
+			await withBundle(
+				undefined,
+				{
+					spawnWorker(spec) {
+						ok(spec.taskWorktree);
+						ok(spec.envelope.tools.direct.includes(ToolNames.Bash));
+						return {
+							pid: null,
+							heartbeatAt: { current: Date.now(), monotonic: 0 },
+							promise: Promise.resolve({ exitCode: 0, signal: null }),
+							events: (async function* () {
+								yield* observedReadEvents("input.txt");
+								yield {
+									type: "message_end",
+									message: {
+										role: "assistant",
+										stopReason: "stop",
+										content: JSON.stringify({
+											completion: { state: "done", limitations: [], unverified: [] },
+											mutatedPaths: [],
+											validations: [],
+											summary: "No changes needed.",
+										}),
+									},
+								};
+							})(),
+							abort() {},
+						};
+					},
+				},
+				async (bundle, ctx) => {
+					const admission = admissionCtrl(bundle, ctx);
+					const args = admission.prepareAdmissionArguments({
+						agent: "coder",
+						task: "Inspect input.txt. Change nothing.",
+						worktree: true,
+					});
+					const snapshot = admission.state.trustedExecutionSnapshots.get(args);
+					ok(snapshot?.kind === "dispatch" && snapshot.requests[0], refusalOf(admission, args));
+					const handle = await bundle.contract.dispatch({ ...snapshot.requests[0], cwd });
+					const receipt = await handle.finalPromise;
+					strictEqual(receipt.outcome, "succeeded", receipt.outcomeDetail ?? "");
+					ok(receipt.worktree);
+					strictEqual(receipt.worktree.applied, false);
+					strictEqual(git("rev-parse", "HEAD"), head);
+					strictEqual(fs.existsSync(receipt.worktree.path), false);
+					strictEqual(git("branch", "--list", receipt.worktree.branch), "");
+				},
+			);
+		});
 	});
 
 	it("a task that forbids writing files is refused for an artifact-writing agent and admitted for a read-only one (D-C)", () => {

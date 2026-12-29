@@ -576,10 +576,10 @@ function dispatchRequestFromArgs(
 		return { ok: false, message: "gate_and_intent_verification_conflict: gate cannot combine with intent.verification" };
 	}
 	const noWrites = forbidsFileWrites(task);
-	if (noWrites && (declaresWrites(args) || request.worktree || request.storeTags)) {
+	if (noWrites && (declaresWrites(args) || request.apply === "merge" || request.storeTags)) {
 		return {
 			ok: false,
-			message: "task_forbids_writes: the task forbids writing any file but declares writes. Dispatch a read-only agent.",
+			message: `task_forbids_writes: the task forbids writing any file. Keep ${agentId}; remove ${request.apply === "merge" ? 'apply: "merge"' : "the declared writes (write_roots, expected_outputs, tags, review or compete)"}, or remove the prohibition only if the operator authorizes changes.`,
 		};
 	}
 	const repairs: string[] = [];
@@ -625,8 +625,9 @@ function dispatchRequestFromArgs(
 	// A verification agent (such as debugger) that explicitly declares no writes or read-only diagnosis intent
 	// without asking for checks, worktree, or store grants runs read-only so parallel read-only debuggers do not
 	// hit writer_set_conflict.
+	const capabilityClass = options.resolveFacts?.(agentId)?.capabilityClass;
 	const explicitReadOnlyVerification =
-		options.resolveFacts?.(agentId)?.capabilityClass === "verification" &&
+		capabilityClass === "verification" &&
 		request.worktree !== true &&
 		request.storeTags === undefined &&
 		!declaresWrites(args) &&
@@ -684,13 +685,23 @@ function dispatchRequestFromArgs(
 			return { ok: false, message: error instanceof Error ? error.message : String(error) };
 		}
 	}
+	// Isolation keeps a builder's normal tools without letting the host merge its scratch edits.
+	if (request.worktree && capabilityClass === "read-only") {
+		Reflect.deleteProperty(request, "worktree");
+		Reflect.deleteProperty(request, "apply");
+		repairs.push("dropped worktree: true because this agent is read-only");
+	} else if (request.worktree && noWrites) {
+		request.inspectionWorktree = true;
+		request.apply = "preserve";
+		repairs.push("the task forbids writes, so its worktree is not merged (apply: preserve)");
+	}
 	// Council seats always run read-only; marking readOnly here ensures both admission preview
 	// (the plan card's scope line) and execution drop any write/artifact grant.
 	// Explicitly read-only verification runs likewise drop write scope before writer_set_conflict runs.
 	if (
 		(args.mode === "council" && !declaresWrites(args)) ||
 		explicitReadOnlyVerification ||
-		(noWrites && options.resolveFacts?.(agentId)?.capabilityClass === "workspace-edit")
+		(noWrites && !request.worktree && capabilityClass === "workspace-edit")
 	) {
 		request.readOnly = true;
 	}

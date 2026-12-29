@@ -14,7 +14,7 @@ const READ_ONLY_TASK = new RegExp(
 	"iu",
 );
 const CHANGE_NOTHING =
-	/\b(?:change|edit|modify|write|touch)\s+nothing(?!\s+(?:else|but|except|outside|other)\b)(?=\s*(?:[.;:!,)]|$))/iu;
+	/\b(?:(?:change|edit|modify|write|touch)\s+nothing|make\s+no\s+changes)(?!\s+(?:else|but|except|outside|other)\b)(?=\s*(?:[.;:!,)]|$))/iu;
 
 /**
  * A request that forbids writing any file at all, stated in its own prose:

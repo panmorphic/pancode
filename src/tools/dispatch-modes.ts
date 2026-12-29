@@ -58,6 +58,7 @@ async function landPipeline(
 	if (input.explicitPreserve !== true && deps.dispatch.landKeptTask !== undefined) {
 		let lastPreservedIndex = -1;
 		for (let i = runs.length - 1; i >= 0; i -= 1) {
+			if (requests[i]?.inspectionWorktree) continue;
 			const wt = runs[i]?.receipt.worktree;
 			if (wt !== undefined && wt.applied !== true && wt.commit !== undefined && (wt.changedPaths?.length ?? 0) > 0) {
 				lastPreservedIndex = i;
@@ -80,6 +81,7 @@ async function landPipeline(
 			// When the final chained stage lands the whole chain, clean up earlier stage branches/worktrees (208).
 			if (landing.outcome === "landed") {
 				for (let i = 0; i < lastPreservedIndex; i += 1) {
+					if (requests[i]?.inspectionWorktree) continue;
 					const earlierWt = runs[i]?.receipt.worktree;
 					if (earlierWt === undefined || earlierWt.applied === true || earlierWt.branch === undefined) continue;
 					try {
