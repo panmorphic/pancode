@@ -372,6 +372,11 @@ function textGrantsTrust(text: string, depth = 0): boolean {
 	return false;
 }
 
+// PanCode loads nothing from `.pancode/worktrees/<id>/` itself, so a hand-made copy gains nothing over the project;
+// nested `.pancode`, scripts, hooks, and `package.json` still match on the rest, links/`..` are caught by `canonical`,
+// and other case does not match and stays refused.
+const COPY = /^(?:.*?[\\/])?\.pancode[\\/]worktrees[\\/][^\\/]+[\\/](?=[^\\/])/u;
+
 /**
  * True when a `write` or `edit` call writes a trust-grant command into an executable target (scripts, Makefile, hooks,
  * package.json, `.envrc`, `.pancode/**`, or a shebang file, resolving symlinks; case-insensitive). For `edit`, projects
@@ -396,8 +401,10 @@ export function writeEditTrustGrant(call: ClassifierCall, callCwd?: string): boo
 	const targetOnDisk = canonical ?? resolved;
 	const snippetShebang = snippets.some((snippet) => snippet.trimStart().startsWith("#!")) ? "#!" : undefined;
 	const executable =
-		isExecutableTrustTarget(filePath, snippetShebang) ||
-		(canonical !== null && isExecutableTrustTarget(canonical, snippetShebang)) ||
+		(canonical === null
+			? isExecutableTrustTarget(filePath, snippetShebang)
+			: isExecutableTrustTarget(filePath.replace(COPY, ""), snippetShebang) ||
+				isExecutableTrustTarget(canonical.replace(COPY, ""), snippetShebang)) ||
 		(isEdit && readFileHead(targetOnDisk, 2) === "#!");
 	if (!executable) return false;
 	if (isEdit) {
