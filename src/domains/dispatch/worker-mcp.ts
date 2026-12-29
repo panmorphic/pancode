@@ -199,10 +199,11 @@ export interface WorkerMcpNetworkWithheld {
 }
 
 interface WorkerMcpWriteScope {
-	/** Where the run writes: its write boundaries, else its tree root; empty for a read-only run. */
+	/** Where this run can write, plus the launch tree if an earlier step could have written there. */
 	writeRoots: ReadonlyArray<string>;
 	/** The tree the worker starts project servers in: its task worktree, else its cwd. */
 	launchRoot: string;
+	inherited: boolean;
 }
 
 /**
@@ -280,15 +281,17 @@ function networkWithheldReason(server: ResolvedMcpServer, scope: WorkerMcpWriteS
 	];
 	for (const root of scope.writeRoots) {
 		const hit = places.find((candidate) => overlaps(root, candidate.dir));
-		if (hit !== undefined) return `this run's write root ${root} overlaps ${hit.label(hit.dir)}`;
+		if (hit === undefined) continue;
+		if (scope.inherited && root === scope.launchRoot)
+			return `an earlier step or attempt may have written in ${root}, which overlaps ${hit.label(hit.dir)}`;
+		return `this run's write root ${root} overlaps ${hit.label(hit.dir)}`;
 	}
 	return null;
 }
 
 /**
- * Drop the network grant of every attested server whose code this run can
- * write, so the worker starts it under its own network policy. A read-only
- * run passes no write roots and keeps every grant.
+ * Drop the network grant of every attested server whose code this run or a predecessor
+ * could write, so the worker starts it under its own network policy.
  */
 export function withholdWritableMcpNetwork(
 	attestation: WorkerMcpAttestation,

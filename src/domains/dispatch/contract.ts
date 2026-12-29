@@ -151,6 +151,8 @@ export interface DispatchRequest extends JobSpec {
 	taskWorktreeBase?: string;
 	/** Host-only root operator HEAD commit that a chained stage's branch lands against; never model-authored. */
 	taskWorktreeLandBase?: string;
+	/** Host-known predecessor work, including previews before a branch or commit exists. Only narrows MCP egress. */
+	mayInheritWorktree?: true;
 	/**
 	 * A compete candidate's own checkout, the checkout it was cut from, and the commit it started at. Host verification
 	 * compares a candidate's failing check against that base, as it does a task worktree's. Set by compete only; never

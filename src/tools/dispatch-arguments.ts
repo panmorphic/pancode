@@ -686,6 +686,9 @@ export function dispatchRequestsFromArgs(
 			walk,
 		);
 		if (parsed.ok) {
+			// Preview precedes the predecessor commit. The host already knows which worktrees can inherit it.
+			if ((isPipeline || args.mode === "sequential") && parsed.request.worktree && requests.some((r) => r.worktree))
+				parsed.request.mayInheritWorktree = true;
 			requests.push(parsed.request);
 			positions.push(index + 1);
 			continue;
