@@ -148,7 +148,7 @@ export interface FleetRunPreviewInput {
 		/** The compiled step task; a route preview validates the request it would send, and an empty task is refused. */
 		task: string;
 		scope: "readonly" | "workspace";
-		mayInheritWorktree?: true;
+		checkoutExposure?: "inherited";
 		/** The scope the step's run declares, so the route is resolved for the request the run sends. */
 		intent?: DispatchIntent;
 		route?: string | ReadonlyArray<string>;
@@ -274,7 +274,7 @@ export function compileFleetRunPreview(input: FleetRunPreviewInput): FleetRunPre
 					executionRole: step.executionRole,
 					task: step.task,
 					scope: step.scope,
-					...(plan.isolation === "worktree" ? { mayInheritWorktree: true } : {}),
+					...(plan.isolation === "worktree" ? { checkoutExposure: "inherited" } : {}),
 					...fleetStepIntent(step.writes, intent),
 					...(ledger !== undefined ? { ledger } : {}),
 					...(step.route !== undefined ? { route: step.route } : {}),
@@ -464,7 +464,7 @@ export function fleetRouteResolver(
 			executionRole: step.executionRole,
 			cwd: step.cwd,
 			task: step.task,
-			...(step.mayInheritWorktree ? { mayInheritWorktree: true } : {}),
+			...(step.checkoutExposure ? { checkoutExposure: step.checkoutExposure } : {}),
 			// The origin fleet run dispatches each step under, so the audience gate a run applies refuses here too.
 			requestOrigin: "user",
 			...(step.intent !== undefined ? { intent: step.intent } : {}),

@@ -387,7 +387,7 @@ function buildRequests(
 			reservation: { ownerId, memberId: `candidate-${pos + 1}` },
 			candidateWorktree: { root, path: w.path, base: baseline },
 			// A climb starts later rounds at the prior winner, not the operator's original baseline.
-			...(contest && baseline !== contest.tooling ? { mayInheritWorktree: true } : {}),
+			...(contest && baseline !== contest.tooling ? { checkoutExposure: "inherited" } : {}),
 			...(team > 1 && compete.select ? { submissionSelect: compete.select } : {}),
 			protectedArtifactRemap: { sourceRoot: root, workerRoot: w.path },
 			gate,
