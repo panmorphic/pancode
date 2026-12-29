@@ -19,7 +19,7 @@ import {
 	readLedgerSource,
 	releaseHostLedger,
 } from "../agentives/index.js";
-import { readRunRecord, readSettledRun, telemetryJournalPath, telemetryRunDirectory } from "../telemetry/index.js";
+import { readRunRecord, readVerifiedRun, telemetryJournalPath, telemetryRunDirectory } from "../telemetry/index.js";
 import { SETTLEMENT_DIGEST } from "./attempt-ledger.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import {
@@ -128,7 +128,7 @@ export async function recoverAgentLedgers(runs: RunRegistry, stateDir: string, s
 			try {
 				// Before the result, which ends the root: no later start looks at it again.
 				if (busy() || !sameOrphan(record)) continue;
-				await sealRootJournal(record.rootId, stateDir);
+				await sealRootJournal(record, stateDir);
 				if (busy() || !sameOrphan(record)) continue;
 				writeFleetResult(record.rootId, ownerGoneFleetDocument(record));
 				sealed += 1;
@@ -146,15 +146,13 @@ async function recoverCollectives(
 	runs: RunRegistry,
 	stateDir: string,
 ): Promise<void> {
-	const hasPendingSeat = (view: CollectiveView) =>
-		view.close === undefined &&
-		target.collectives.has(view.id) &&
-		view.attempts.some((attempt) => attempt.end === undefined);
+	// The last attempt.end can be durable while collective.close is not. Only the close ends recovery.
+	const needsClose = (view: CollectiveView) => view.close === undefined && target.collectives.has(view.id);
 	// Ordinary history rarely needs a writer. A dead root needs the writer's integrity and torn-tail
 	// checks even when it died before joining its first run.
 	if (target.roots.size === 0) {
 		const views = foldLedger(readLedgerSource(ledgerId).entries).collectives;
-		if (!views.some(hasPendingSeat)) return;
+		if (!views.some(needsClose)) return;
 	}
 	const ledger = await hostLedger(ledgerId);
 	try {
@@ -172,7 +170,7 @@ async function recoverCollectives(
 					continue;
 				}
 			} else {
-				if (!hasPendingSeat(view)) continue;
+				if (!needsClose(view)) continue;
 				const owner = rootId === undefined ? null : readFleetRootRecord(rootId);
 				if (owner !== null) {
 					const state = fleetRootState(owner);
@@ -203,8 +201,8 @@ async function recoverCollectives(
 }
 
 /**
- * End each open attempt on a collective whose run is no longer open, with that run's settled outcome, or abandoned when
- * none landed. Returns whether any attempt's run is still open.
+ * A joined worker's attempt.end is immutable, so a failed or still-pending seal must defer both that end and
+ * collective.close. A code step records on its root instead and has no worker settlement to cite.
  */
 function endSettledAttempts(ledger: AgentLedger, view: CollectiveView, runs: RunRegistry, stateDir: string): boolean {
 	let live = false;
@@ -225,13 +223,18 @@ function endSettledAttempts(ledger: AgentLedger, view: CollectiveView, runs: Run
 			live = true;
 			continue;
 		}
-		const settled = readSettledRun(stateDir, attempt.run)?.settled;
+		const code = view.members.some((member) => member.join?.role === "code" && member.join.run === attempt.run);
+		const settled = code ? undefined : readVerifiedRun(stateDir, attempt.run)?.settled;
+		if (!code && (!settled || !SETTLEMENT_DIGEST.test(settled.digest))) {
+			live = true;
+			continue;
+		}
 		endSeat(ledger, view.id, {
 			member: attempt.member,
 			attempt: attempt.id,
 			run: attempt.run,
-			outcome: settled?.outcome ?? row?.outcome ?? "abandoned",
-			...(settled !== undefined && SETTLEMENT_DIGEST.test(settled.digest) ? { settlement: settled.digest } : {}),
+			outcome: settled?.outcome ?? "abandoned",
+			...(settled ? { settlement: settled.digest } : {}),
 		});
 	}
 	return live;
@@ -246,16 +249,17 @@ export async function sealGoneFleetRootJournal(rootId: string, stateDir = pancod
 	const record = readFleetRootRecord(rootId);
 	if (record === null || fleetRootState(record) !== "orphaned") return;
 	try {
-		await sealRootJournal(rootId, stateDir);
+		await sealRootJournal(record, stateDir);
 	} catch (error) {
 		reportDispatchDiagnostic(`seal the journal of the orphaned fleet root ${rootId}`, error);
 	}
 }
 
-async function sealRootJournal(rootId: string, stateDir: string): Promise<void> {
+async function sealRootJournal(record: FleetRootRecord, stateDir: string): Promise<void> {
+	const { rootId } = record;
 	const directory = telemetryRunDirectory(stateDir, rootId);
 	if (!existsSync(telemetryJournalPath(directory))) return;
-	await sealTerminalRunJournal(directory, null);
+	await sealTerminalRunJournal(directory, null, record);
 	// A competing start can still own the journal lock. Leave the root recoverable until its seal actually lands.
 	if (readRunRecord(stateDir, rootId)?.seal?.status !== "verified") throw new Error("root journal seal did not verify");
 }

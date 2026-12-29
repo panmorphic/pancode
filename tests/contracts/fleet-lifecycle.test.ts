@@ -10,7 +10,9 @@ import { pancodeStateDir } from "../../src/core/xdg.js";
 import {
 	assignSeat,
 	closeCollective,
+	endSeat,
 	hostLedger,
+	joinSeat,
 	openPeerCollective,
 	readCollective,
 } from "../../src/domains/agentives/index.js";
@@ -20,7 +22,11 @@ import { readFleetResult, writeFleetRootRecord } from "../../src/domains/dispatc
 import { executeFleetRun } from "../../src/domains/dispatch/fleet-run.js";
 import { launchDispatchPlan } from "../../src/domains/dispatch/launch-dispatch-plan.js";
 import { recoverAgentLedgers } from "../../src/domains/dispatch/ledger-recovery.js";
+import { settleUnfinishedRun } from "../../src/domains/dispatch/run-settlement.js";
+import { openRunTelemetry } from "../../src/domains/dispatch/run-telemetry.js";
 import { newRunId, openRunRegistry } from "../../src/domains/dispatch/state.js";
+import { openCallJournal } from "../../src/domains/telemetry/call-journal.js";
+import { readRunJournalRecords, readRunRecord, readVerifiedRun } from "../../src/domains/telemetry/index.js";
 import {
 	isolateDispatchState,
 	makeDispatchBundle,
@@ -30,15 +36,158 @@ import {
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { isolatePancodeEnvForTest } from "../harness/scratch-env.js";
 
-function orphanRoot(rootId: string, pid = 2_147_483_647): void {
-	const record = writeFleetRootRecord({ rootId, playbook: "test", cwd: process.cwd() });
+function orphanRoot(rootId: string, pid = 2_147_483_647, session: string | null = null): void {
+	const record = writeFleetRootRecord({ rootId, playbook: "test", cwd: process.cwd(), session });
 	writeFileSync(
 		join(pancodeStateDir(), "fleet-runs", "owners", `${rootId}.json`),
 		JSON.stringify({ ...record, pid, owner: { ...record.owner, pid } }),
 	);
 }
 
+async function orphanedWorkerSeat() {
+	const sessionId = "recovery-session";
+	const { collective, tasks } = await openPeerCollective({
+		ledger: sessionId,
+		origin: "dispatch parallel",
+		tasks: [{ title: "work", brief: "work" }],
+	});
+	const ledger = await hostLedger(sessionId);
+	const seat = assignSeat(ledger, { id: sessionId, collective, task: tasks[0] ?? "t1" });
+	const runs = openRunRegistry();
+	const run = runs.create({
+		agentId: "scout",
+		executionRole: "explorer",
+		task: "work",
+		connectionId: "test",
+		wireModelId: "m1",
+		runtimeId: "openai",
+		runtimeKind: "http",
+		sessionId,
+		cwd: process.cwd(),
+		ledgerLocator: { ledger: sessionId, collective, member: seat.member },
+	});
+	ok(run.owner);
+	const parentRunId = "recovery-parent";
+	const row = runs.update(run.id, {
+		status: "running",
+		owner: { ...run.owner, pid: 2_147_483_647 },
+		lineage: { rootRunId: parentRunId, parentRunId, depth: 1, attempt: 0 },
+	});
+	ok(row);
+	joinSeat(ledger, collective, {
+		...seat,
+		run: run.id,
+		agent: run.agentId,
+		role: "worker",
+		host: "local",
+		route: { connection: run.connectionId, model: run.wireModelId },
+		capabilities: {
+			hostFacts: true,
+			readBoard: false,
+			propose: false,
+			peerData: false,
+			directive: false,
+			abort: true,
+		},
+	});
+	await Promise.all([runs.persist(), ledger.flush()]);
+	const context = { sessionId, runId: run.id, parentRunId, agent: { role: "worker" as const, id: run.id } };
+	const directory = telemetryRunDirectory(pancodeStateDir(), run.id);
+	const view = () => readCollective(sessionId, collective);
+	return { runs, row, context, directory, ledger, seat, collective, view };
+}
+
+async function restartDispatch(): Promise<void> {
+	const bundle = makeDispatchBundle(dispatchStubContext());
+	try {
+		await bundle.extension.start();
+	} finally {
+		await bundle.extension.stop?.();
+	}
+}
+
 describe("fleet lifecycle boundary", () => {
+	it("seals a header-only orphan as its coordinator without inventing a worker settlement", async (t) => {
+		await isolatePancodeEnvForTest(t);
+		const stateDir = pancodeStateDir();
+		const rootId = "fleet-header";
+		const sessionId = "recovery-session";
+		orphanRoot(rootId, 2_147_483_647, sessionId);
+		const context = { sessionId, runId: rootId, agent: { role: "coordinator" as const, id: rootId } };
+		const writer = await openCallJournal({
+			directory: telemetryRunDirectory(stateDir, rootId),
+			context,
+			writer: { pancodeVersion: "test", piVersion: "test" },
+		});
+		await writer.close();
+		await restartDispatch();
+		const result = readFleetResult(rootId);
+		deepStrictEqual(result?.completion, { state: "stopped", stopReason: "owner_gone" });
+		strictEqual(readRunRecord(stateDir, rootId)?.seal?.status, "verified");
+		await restartDispatch();
+		deepStrictEqual(readFleetResult(rootId), result);
+		deepStrictEqual(
+			readRunJournalRecords(stateDir, rootId).map(({ k, ctx }) => ({ k, ctx })),
+			[{ k: "run.sealed", ctx: context }],
+		);
+	});
+
+	for (const stage of ["before opening the journal", "after only the header"]) {
+		it(`recovers a joined worker killed ${stage} with one verified stalled settlement`, async (t) => {
+			await isolatePancodeEnvForTest(t);
+			const { row, context, directory, view } = await orphanedWorkerSeat();
+			if (stage === "after only the header") await (await openRunTelemetry(context, directory)).close();
+			await restartDispatch();
+			const settled = readVerifiedRun(pancodeStateDir(), row.id)?.settled;
+			ok(settled);
+			strictEqual(settled.outcome, "stalled");
+			strictEqual(view()?.attempts[0]?.end?.settlement, settled.digest);
+			ok(view()?.close);
+			await restartDispatch();
+			const records = readRunJournalRecords(pancodeStateDir(), row.id).filter((record) => record.k === "run.settled");
+			deepStrictEqual(
+				records.map((record) => record.ctx),
+				[context],
+			);
+		});
+	}
+
+	it("defers a joined seat until seal and closes a collective left open after the final attempt.end", async (t) => {
+		await isolatePancodeEnvForTest(t);
+		const { runs, row, context, directory, ledger, seat, collective, view } = await orphanedWorkerSeat();
+		const journal = await openRunTelemetry(context, directory);
+		const endedAt = new Date().toISOString();
+		try {
+			await journal.settle(
+				settleUnfinishedRun(row, {
+					terminal: { terminalReason: "completed" },
+					outcome: "succeeded",
+					detail: "finished",
+					endedAt,
+					processExitCode: 0,
+				}),
+			);
+			runs.update(row.id, { status: "completed", outcome: "succeeded", endedAt, exitCode: 0 });
+			await runs.persist();
+			await recoverAgentLedgers(runs, pancodeStateDir(), { reservedRunIds: new Set(), repaired: new Set([row.id]) });
+			strictEqual(view()?.attempts[0]?.end, undefined);
+			strictEqual(view()?.close, undefined);
+		} finally {
+			await journal.close();
+		}
+		const settlement = readVerifiedRun(pancodeStateDir(), row.id)?.settled.digest;
+		ok(settlement);
+		endSeat(ledger, collective, { ...seat, run: row.id, outcome: "succeeded", settlement });
+		await ledger.flush();
+		const end = view()?.attempts[0]?.end;
+		await restartDispatch();
+		const closed = view()?.close;
+		ok(closed);
+		await restartDispatch();
+		deepStrictEqual(view()?.close, closed);
+		deepStrictEqual(view()?.attempts[0]?.end, end);
+	});
+
 	it("requires a real red gate baseline and cancels the command before launch or while it runs", async (t) => {
 		const home = await isolatePancodeEnvForTest(t);
 		const workspaceRoot = join(home.dir, "project");

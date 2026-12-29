@@ -55,8 +55,8 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 		});
 		// Each abandoned run's record lands before its terminal row does, as a live run's does.
 		const sealing = Promise.all(
-			recovery.unsealed.map(({ runId, settlement }) =>
-				trackDurableWrite(sealTerminalRunJournal(telemetryRunDirectory(stateDir, runId), settlement)).catch((error) =>
+			recovery.unsealed.map(({ runId, settlement, row }) =>
+				trackDurableWrite(sealTerminalRunJournal(telemetryRunDirectory(stateDir, runId), settlement, row)).catch((error) =>
 					reportDispatchDiagnostic(`seal the journal of run ${runId}`, error),
 				),
 			),

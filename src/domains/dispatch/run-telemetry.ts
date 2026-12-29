@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { writeDiagnostic } from "../../core/diagnostics.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
+import { canonicalizePath } from "../../core/path-canonical.js";
 import {
 	emptySandboxLaunchTally,
 	type SandboxLaunchTally,
@@ -10,7 +12,7 @@ import {
 } from "../../core/sandbox/launch-record.js";
 import { StateFileLockTimeoutError, stateLockIsAbandoned } from "../../core/state-file-lock.js";
 import type { RunOwnerTelemetryContext, TelemetryContext } from "../../core/telemetry/context.js";
-import { isRunOwnerTelemetryContext } from "../../core/telemetry/context.js";
+import { isRunOwnerTelemetryContext, mainAgent, workerAgent } from "../../core/telemetry/context.js";
 import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
 import type { EventPayload } from "../../core/telemetry/events.js";
 import { readWorkerTelemetryFrame } from "../../core/telemetry/forwarder.js";
@@ -25,11 +27,14 @@ import {
 	repairSealedScopeDescriptors,
 	SealedScopeError,
 	telemetryJournalPath,
+	telemetryRunDirectory,
 } from "../telemetry/index.js";
+import type { FleetRootRecord } from "./fleet-root-record.js";
 import type { RunEventJournalBody } from "./run-event-journal.js";
 import type { RunFeedPosition } from "./run-feed.js";
 import type { RunSettlement } from "./run-settlement.js";
 import { runSettledRecord } from "./run-settlement.js";
+import type { RunEnvelope } from "./types.js";
 
 export interface RunTelemetryJournal {
 	context: RunOwnerTelemetryContext;
@@ -127,8 +132,38 @@ export function openRunTelemetry(context: RunOwnerTelemetryContext, directory: s
  * settles, so its journal is sealed as it stands: the seal proves the command results in it and says nothing about how
  * the root ended. A journal whose writer another live process holds is left to that owner, which seals it itself (#434).
  */
-export function sealTerminalRunJournal(directory: string, settlement: RunSettlement | null): Promise<void> {
-	return completeRunJournal(directory, settlement, true);
+export function sealTerminalRunJournal(
+	directory: string,
+	settlement: RunSettlement | null,
+	source?: RunEnvelope | FleetRootRecord,
+): Promise<void> {
+	return completeRunJournal(directory, settlement, true, source);
+}
+
+/** The fleet root is the coordinator driving its steps; its own records act for it (#434). */
+function fleetCoordinator(runId: string, sessionId: string | null): TelemetryContext {
+	return { runId, sessionId, agent: { role: "coordinator", id: runId } };
+}
+
+/** The row can land before the journal opens or while it holds only segment.open, which names no agent. */
+function emptyJournalOwner(directory: string, source: RunEnvelope | FleetRootRecord): TelemetryContext {
+	const runId = "rootId" in source ? source.rootId : source.id;
+	const stateDir = pancodeStateDir();
+	if (
+		directory !== telemetryRunDirectory(stateDir, runId) ||
+		canonicalizePath(directory) !== telemetryRunDirectory(realpathSync(stateDir), runId)
+	)
+		throw new Error("refusing to recover a run outside its own telemetry scope");
+	if ("rootId" in source) return fleetCoordinator(runId, source.session ?? null);
+	const { sessionId, lineage } = source;
+	const context = {
+		runId,
+		sessionId,
+		agent: source.agentId === "main-agent" ? mainAgent(sessionId ?? runId) : workerAgent(runId),
+		...(lineage?.parentRunId ? { parentRunId: lineage.parentRunId } : {}),
+	};
+	if (!isRunOwnerTelemetryContext(context)) throw new Error("invalid run owner in recovery row");
+	return context;
 }
 
 /**
@@ -149,6 +184,7 @@ async function completeRunJournal(
 	directory: string,
 	settlement: RunSettlement | null,
 	ownerMayLive = false,
+	source?: RunEnvelope | FleetRootRecord,
 ): Promise<void> {
 	const { openCallJournal, readCallJournal } = await import("../telemetry/call-journal.js");
 	const read = await readCallJournal(directory);
@@ -166,10 +202,24 @@ async function completeRunJournal(
 		}
 	}
 	const contexts = read.records.map(({ record }) => record.ctx);
+	// Never interpret damaged or unknown records as an empty journal. Only a worker settlement can
+	// create a missing scope; a fleet root with no events must at least have a readable header.
+	if (
+		source &&
+		contexts.length === 0 &&
+		read.skipped === 0 &&
+		read.damaged === 0 &&
+		("rootId" in source ? read.writer !== undefined && settlement === null : settlement !== null)
+	) {
+		contexts.push(emptyJournalOwner(directory, source));
+	}
 	const owner = contexts.find(isRunOwnerTelemetryContext);
 	if (owner !== undefined && settledRecords.length === 0 && settlement === null) return;
 	const context = owner ?? contexts.find(({ agent, runId }) => agent.role === "coordinator" && agent.id === runId);
-	if (!context) return;
+	if (!context) {
+		if (settlement) throw new Error("run journal has no recoverable owner");
+		return;
+	}
 	// The run's owner is gone, so this one record gets a writer of its own rather than the run's owned journal.
 	let writer: CallJournal;
 	try {
@@ -298,10 +348,7 @@ export async function openFleetRootTelemetry(
 ): Promise<FleetRootTelemetry> {
 	if (fleetRoots.has(rootId)) throw new Error(`fleet root ${rootId} already owns its journal`);
 	const { openCallJournal } = await import("../telemetry/call-journal.js");
-	// The fleet root is the coordinator driving its steps; its own records act for it (#434).
-	const agent = { role: "coordinator", id: rootId } as const;
-	const context: TelemetryContext =
-		sessionId === null ? { sessionId: null, runId: rootId, agent } : { sessionId, runId: rootId, agent };
+	const context = fleetCoordinator(rootId, sessionId);
 	const writer = await openCallJournal({ directory, context, writer: await pancodeWriterVersions() });
 	fleetRoots.set(rootId, context);
 	let closing: Promise<void> | undefined;
