@@ -60,9 +60,12 @@ describe("mailed task settlement", () => {
 		});
 	});
 	afterEach(async () => {
-		await child.close();
-		await lead.close();
-		scratch.restore();
+		try {
+			await child.close();
+			await lead.close();
+		} finally {
+			scratch.restore();
+		}
 	});
 
 	async function assign(taskId: string, dependsOn: string[] = []) {
@@ -168,10 +171,11 @@ describe("mailed task settlement", () => {
 		const key = "session:lead\nfinished";
 		child.settled(key, evidence(key, "passed"), null);
 		await child.close();
-		await t.waitFor(() => lead.tasks().assigned.every((task) => task.state !== "waiting"));
-		deepStrictEqual(
-			lead.tasks().assigned.map((task) => task.state),
-			["done", "failed"],
+		await t.waitFor(() =>
+			deepStrictEqual(
+				lead.tasks().assigned.map((task) => task.state),
+				["done", "failed"],
+			),
 		);
 		const receipts = heldLedger("lead")?.mail.filter(({ rec }) => rec.kind === "in" && rec.env.kind === "task.status");
 		strictEqual(receipts?.length, 2);
