@@ -4,7 +4,7 @@ import { deepStrictEqual, ok, rejects, strictEqual, throws } from "node:assert/s
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { describe, it } from "node:test";
+import { describe, it, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { shellQuote } from "../../src/core/shell-quote.js";
@@ -29,6 +29,7 @@ import { readFleetResult, writeFleetRootRecord } from "../../src/domains/dispatc
 import { executeFleetRun } from "../../src/domains/dispatch/fleet-run.js";
 import { launchDispatchPlan } from "../../src/domains/dispatch/launch-dispatch-plan.js";
 import { recoverAgentLedgers } from "../../src/domains/dispatch/ledger-recovery.js";
+import { resolveRunLimits } from "../../src/domains/dispatch/run-limits.js";
 import { settleUnfinishedRun } from "../../src/domains/dispatch/run-settlement.js";
 import { openRunTelemetry } from "../../src/domains/dispatch/run-telemetry.js";
 import { type DispatchPlanState, newRunId, openRunRegistry } from "../../src/domains/dispatch/state.js";
@@ -118,15 +119,47 @@ async function restartDispatch(): Promise<void> {
 }
 
 describe("fleet lifecycle boundary", () => {
-	it("a live SSH council seat blocks relaunch and its verified attach result survives a missing step verdict", {
-		skip: process.platform !== "linux",
-	}, async (t) => {
+	const linux = { skip: process.platform !== "linux" };
+	it(
+		"a live SSH council seat blocks relaunch and its verified attach result survives a missing step verdict",
+		linux,
+		(t) => interruptedSshSeat(t, "text"),
+	);
+	it("restores a helper-only answer after SIGKILL between durable staging and settlement", linux, (t) =>
+		interruptedSshSeat(t, "helper"),
+	);
+	it("keeps the remote helper copy without sealing when the admitted network posture rejects it", linux, (t) =>
+		interruptedSshSeat(t, "denied"),
+	);
+	it("does not substitute ordinary final text for a missing required helper submission", linux, (t) =>
+		interruptedSshSeat(t, "missing"),
+	);
+
+	async function interruptedSshSeat(t: TestContext, handoff: "text" | "helper" | "denied" | "missing") {
 		const home = await isolatePancodeEnvForTest(t);
 		const stateDir = pancodeStateDir();
 		const sessionId = "remote-council";
 		const group = "council-test";
 		const runId = newRunId();
 		const host = { id: "mini", host: "mini.invalid", kind: "ssh" as const };
+		const contract = { kind: "research-report" as const };
+		const data = { source: "external", findings: [{ claim: "the original answer", evidence: "source A" }] };
+		const helper =
+			handoff === "text"
+				? undefined
+				: {
+						contract,
+						networkAllowed: handoff === "helper",
+						gitHelpers: false,
+						scratchRoots: [],
+					};
+		const answer =
+			helper && handoff !== "missing"
+				? { type: "pancode_helper_result", payload: { version: 1, kind: contract.kind, data } }
+				: {
+						type: "message_end",
+						message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "the original answer" }] },
+					};
 		const step = {
 			id: "member-1",
 			task: "inspect",
@@ -134,7 +167,7 @@ describe("fleet lifecycle boundary", () => {
 			executionRole: "seat",
 			dependencies: [],
 			scope: "readonly",
-			expectedResultContract: "text-report",
+			expectedResultContract: helper ? contract.kind : "text-report",
 			requestedAuthority: "read-only",
 			approvedAuthority: "read-only",
 		} as const;
@@ -229,28 +262,54 @@ describe("fleet lifecycle boundary", () => {
 				const spec=JSON.parse(line);
 				const spool=openWorkerDetachSpool({...spec.detach,attempt:0,pid:process.pid,specDigest:workerSpecDigest(spec),stateDir,scheduleSweeper:false});
 				const first=spool.appendBulk(JSON.stringify({type:"message_end",message:{role:"assistant",stopReason:"toolUse",content:"checking"}}));
-				spool.appendBulk(JSON.stringify({type:"message_end",message:{role:"assistant",stopReason:"stop",content:[{type:"text",text:"the original answer"}]}}));
+				spool.appendBulk(JSON.stringify(${JSON.stringify(answer)}));
 				await spool.finish(0);
 				await new Promise(resolve=>process.stdout.write(first,resolve));
 				process.exit(255);
 			});
 		`,
 		);
-		const worker = createSshWorkerTransport(host, { sshBinary }).spawn({
-			specVersion: 1,
-			settingsFingerprint: "b".repeat(64),
-			runtimeId: "openai",
-			connection: { id: "test" },
-			wireModelId: "fixture",
-			envelope: { tools: { direct: [], gateway: [] }, write: { mode: "none", roots: [], commandsBounded: false } },
-			telemetryContext: { sessionId, runId, agent: { role: "worker", id: runId } },
-		} as unknown as WorkerSpec);
+		const worker = createSshWorkerTransport(host, { sshBinary }).spawn(
+			{
+				...(helper ? { helperResult: true, resultContract: contract } : {}),
+				specVersion: 1,
+				settingsFingerprint: "b".repeat(64),
+				runtimeId: "openai",
+				connection: { id: "test" },
+				wireModelId: "fixture",
+				envelope: { tools: { direct: [], gateway: [] }, write: { mode: "none", roots: [], commandsBounded: false } },
+				telemetryContext: { sessionId, runId, agent: { role: "worker", id: runId } },
+			} as unknown as WorkerSpec,
+			helper
+				? {
+						deliveryContext: {
+							helper,
+							sessionId,
+							project: { id: runId, root: process.cwd(), kind: "workspace", baseline: null },
+							attempt: 0,
+							agentId: step.agentId,
+							executionRole: step.executionRole,
+							origin: null,
+							protectedPaths: [],
+							limits: resolveRunLimits({
+								role: "seat",
+								wallMs: 60000,
+								deadlineAt: Date.now() + 60000,
+								responseSeconds: 10,
+								toolCeiling: 5,
+								maxRetries: 0,
+								refusals: 1,
+							}),
+						},
+					}
+				: {},
+		);
 		await worker.promise;
 		// Simulate the dead coordinator's last durable snapshot: joined, but no started-id save or verdict yet.
 		const delivery = updateHomeDeliveryRecord(stateDir, runId, (d) => ({ ...d, phase: "live", reasonCode: null }));
 		const log = join(homeDeliveryPaths(stateDir, runId).deliveryStageDir(delivery.deliveryId), "records.ndjson");
 		strictEqual(readFileSync(log, "utf8").trim().split("\n").length, 1);
-		// Kill the reattaching coordinator with the last line torn, before its sync or receipt.
+		// Interrupt ordinary text mid-write, but leave the helper fully synced and kill just before settlement.
 		const interrupted = spawnSync(
 			process.execPath,
 			[
@@ -264,8 +323,8 @@ describe("fleet lifecycle boundary", () => {
 				import {openRunRegistry} from "${new URL("../../src/domains/dispatch/state.ts", import.meta.url).href}";
 				const deps=${JSON.stringify({ stateDir, sshBinary, hosts: [host] })};
 				deps.fault=(point,ctx)=>{
-					if(point!=="stage.publish.fsync")return;
-					truncateSync(ctx.path,statSync(ctx.path).size-5);
+					if(point!==${JSON.stringify(helper ? "journal.checkpoint" : "stage.publish.fsync")})return;
+					if(point==="stage.publish.fsync")truncateSync(ctx.path,statSync(ctx.path).size-5);
 					process.kill(process.pid,"SIGKILL");
 				};
 				await recoverPendingDeliveries(openRunRegistry(),deps,new Set([${JSON.stringify(runId)}]));
@@ -274,7 +333,9 @@ describe("fleet lifecycle boundary", () => {
 			{ encoding: "utf8", timeout: 30_000 },
 		);
 		strictEqual(interrupted.signal, "SIGKILL", interrupted.stderr);
-		strictEqual(readFileSync(log, "utf8").endsWith("\n"), false);
+		strictEqual(readFileSync(log, "utf8").endsWith("\n"), !!helper);
+		const spool = join(home.dir, "remote", "runs", `remote-${runId}`, "bulk.ndjson");
+		ok(existsSync(spool));
 		const find = () => findResumablePlans(sessionId, process.cwd());
 		deepStrictEqual(await find(), []);
 		throws(
@@ -282,7 +343,20 @@ describe("fleet lifecycle boundary", () => {
 			/unresolved/,
 		);
 		const recovery = await recoverPendingDeliveries(runs, { stateDir, sshBinary, hosts: [host] }, new Set([runId]));
+		strictEqual(readFileSync(launches, "utf8"), "start\n");
+		if (handoff === "denied" || handoff === "missing") {
+			strictEqual(recovery.incomplete, 1, JSON.stringify(recovery));
+			ok(recovery.results[0]?.reason?.includes("helper result"));
+			strictEqual(
+				readRunJournalRecords(stateDir, runId).some((rec) => rec.k === "run.settled"),
+				false,
+			);
+			ok(existsSync(spool));
+			deepStrictEqual(await find(), []);
+			return;
+		}
 		strictEqual(recovery.confirmed, 1, JSON.stringify(recovery));
+		strictEqual(existsSync(spool), false);
 		deepStrictEqual(
 			readFileSync(log, "utf8")
 				.trim()
@@ -294,11 +368,15 @@ describe("fleet lifecycle boundary", () => {
 		ok(resumed);
 		const replay = resumed.replayed.get(step.id);
 		strictEqual(replay?.terminalRunId, runId);
-		strictEqual(replay?.output, "the original answer");
-		strictEqual(replay?.runDigest, readVerifiedRun(stateDir, runId)?.settled.digest);
+		const verified = readVerifiedRun(stateDir, runId);
+		ok(verified?.result?.state === "resolved");
+		if (helper) {
+			deepStrictEqual(verified.result.value.output?.structured, { version: 1, kind: contract.kind, data });
+			deepStrictEqual(JSON.parse(replay?.output ?? ""), data);
+		} else strictEqual(replay?.output, "the original answer");
+		strictEqual(replay?.runDigest, verified.settled.digest);
 		strictEqual(resumed.replayed.size, 1);
-		strictEqual(readFileSync(launches, "utf8"), "start\n");
-	});
+	}
 
 	it("checks one ledger once for a session of pruned rows without reopening its closed collective", async (t) => {
 		await isolatePancodeEnvForTest(t);

@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { relative, resolve as resolvePath } from "node:path";
-import { outputLimitCutOffToolCallIds } from "../../core/assistant-output.js";
 import { boundedExternalDiagnostic } from "../../core/external-diagnostic.js";
 import { sha256Hex } from "../../core/hash.js";
 import { formatCheckCommand, MAX_REFUSED_PACKAGE_CHECKS } from "../../core/host-verification.js";
@@ -49,7 +48,6 @@ import {
 	type RunTokenMeter,
 	readStringArrayOrNull,
 	readStringOrNull,
-	recordWorkerRunEffect,
 } from "./worker-event-fold.js";
 
 export type WorkerFoldEvent = {
@@ -345,7 +343,7 @@ export function foldAttemptEvent(rt: DispatchRuntime, attempt: DriverFoldingAtte
 	if (event.type === "pancode_tool_finish" && event.payload && typeof event.payload.tool === "string") {
 		recordToolCompletion(attempt.inFlightTools, event.payload);
 	}
-	stream.fold(raw, endedFact);
+	stream.fold(raw);
 }
 
 const announcedThinkingWarnings = new Set<string>();
@@ -354,10 +352,15 @@ export function createNativeAttemptStream(rt: DispatchRuntime, attempt: SpawnedA
 	const { context } = rt;
 	const { escalationCounts, grantAttempt, lifecycle, req, toolStats } = attempt;
 	const { holdPermission, resolvePermission } = attempt.spawned;
-	const workerFacts = createWorkerFactFold(lifecycle.cwd, lifecycle.settings?.safety.scratchRoots ?? []);
+	const workerFacts = createWorkerFactFold(
+		lifecycle.cwd,
+		lifecycle.settings?.safety.scratchRoots ?? [],
+		attempt.runEffects,
+		{ helperResult: attempt.spec.helperResult === true, acceptsFacts: attempt.acceptsOutcomeCodeEvents },
+	);
 	attempt.workerFacts = workerFacts;
 
-	const foldNativeDriverEvent: DriverStream["fold"] = (raw, endedFact) => {
+	const foldNativeDriverEvent: DriverStream["fold"] = (raw) => {
 		if (
 			attempt.refusalLimit === "reached" &&
 			(durableAssistantTextFromEvent(raw).trim().length > 0 || (isRecord(raw) && raw.type === "pancode_helper_result"))
@@ -377,11 +380,6 @@ export function createNativeAttemptStream(rt: DispatchRuntime, attempt: SpawnedA
 		const event = raw as WorkerFoldEvent;
 		if (event.type === "pancode_tool_start" && event.payload && typeof event.payload.tool === "string") {
 			recordCallStart(attempt.inFlightCalls, event.payload);
-			if (typeof event.payload.toolCallId === "string") attempt.reachedTool.add(event.payload.toolCallId);
-			else attempt.startsCarryIds = false;
-		}
-		if (event.type === "message_end" && event.message?.role === "assistant") {
-			for (const id of outputLimitCutOffToolCallIds(event.message)) attempt.outputLimitCalls.add(id);
 		}
 		if (event.type === "tool_execution_start" && event.toolCallId && event.toolName) {
 			trackPackageCheckStart(attempt, event.toolCallId, event.toolName, event.args);
@@ -441,15 +439,12 @@ export function createNativeAttemptStream(rt: DispatchRuntime, attempt: SpawnedA
 			}
 		}
 		if (isRecord(event)) {
-			recordWorkerRunEffect(attempt.runEffects, event, attempt.spec.helperResult === true, endedFact);
 			if (
 				event.type === "tool_execution_end" &&
 				lifecycle.runtimeKind === "http" &&
-				attempt.startsCarryIds &&
 				event.isError === true &&
 				event.toolCallId &&
-				!attempt.reachedTool.has(event.toolCallId) &&
-				!attempt.outputLimitCalls.has(event.toolCallId) &&
+				workerFacts.refusedBeforeStart(event.toolCallId) &&
 				event.toolName !== INTERNAL_HELPER_RESULT_TOOL
 			) {
 				recordToolFinish(toolStats, {
@@ -744,10 +739,7 @@ export function createNativeAttemptStream(rt: DispatchRuntime, attempt: SpawnedA
 			? { prelude: routeWarnings.map((message) => ({ type: "route_warning", level: "warning", message })) }
 			: {}),
 		fold: foldNativeDriverEvent,
-		observeFinishFact: (event) =>
-			attempt.acceptsOutcomeCodeEvents
-				? workerFacts.observe(event, attempt.reachedTool, attempt.outputLimitCalls)
-				: undefined,
+		observeFinishFact: workerFacts.observe,
 		...(remoteHostId !== null ? { progress: (ev: unknown) => hostComponentRemedyEvent(ev, remoteHostId) } : {}),
 	};
 }

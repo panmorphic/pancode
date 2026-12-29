@@ -24,7 +24,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
+import { setImmediate, setTimeout as sleep } from "node:timers/promises";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { type RunOwnerTelemetryContext, workerAgent } from "../../core/telemetry/context.js";
 import { readWorkerTelemetryRecord } from "../../core/telemetry/forwarder.js";
@@ -108,6 +108,8 @@ import {
 } from "./transport.js";
 import type { RunOutcome, RunResultDraft } from "./types.js";
 import { createDeliveryDrain } from "./worker-channel/delivery-drain.js";
+import { replayHelperEffects } from "./worker-event-fold.js";
+import { helperCaptureOptions } from "./worker-helper-result.js";
 
 const ATTACH_EXIT_REFUSED = 2;
 const ATTACH_EXIT_CONFLICT = 3;
@@ -277,6 +279,7 @@ async function replayUnjournaledTelemetry(
 	runContext: RunOwnerTelemetryContext;
 	runJournal: Awaited<ReturnType<typeof openRunTelemetry>>;
 	output: RunResultDraft["output"];
+	helperSubmitted: boolean;
 }> {
 	const telemetryDir = telemetryRunDirectory(rt.stateDir, rt.runId);
 	const existingRecords = readRunJournalRecords(rt.stateDir, rt.runId);
@@ -305,35 +308,52 @@ async function replayUnjournaledTelemetry(
 					...(rt.seed.parentRunId !== null ? { parentRunId: rt.seed.parentRunId } : {}),
 				};
 
+	const { cwd, helper } = rt.seed;
+	const effects = helper && replayHelperEffects(cwd, helper);
+	const output = createWorkerOutputCapture(helper && effects ? helperCaptureOptions(cwd, helper, effects.snapshot) : {});
+	let helperSubmitted = false;
 	const runJournal = await openRunTelemetry(runContext, telemetryDir);
-	const output = createWorkerOutputCapture();
-	for (const rec of reconstructed.bulkRecords) {
-		const trimmed = rec.plaintext.toString("utf8").trim();
-		if (trimmed.length === 0) continue;
-		const parsed = parseBulkFrame(trimmed);
-		if (!parsed.ok) continue;
-		// Use the live worker's bounded answer fold. Tool-use preambles are not council answers.
-		const frame = parsed.value;
-		if (isRecord(frame) && (frame.type === "result" || frame.type === "text") && typeof frame.text === "string")
-			output.observe({ type: "message_end", message: { role: "assistant", content: frame.text } });
-		else if (isRecord(frame) && frame.type === "text_delta")
-			output.observe({ type: "message_update", assistantMessageEvent: frame });
-		else output.observe(frame);
-		const telemetryRec = readWorkerTelemetryRecord(parsed.value, runContext);
-		if (telemetryRec === null) continue;
-		if (seenRecordIds.has(telemetryRec.id)) continue;
-		if (telemetryRec.k === "call.started" && seenCallStarted.has(telemetryRec.data.callId)) continue;
-		if (telemetryRec.k === "call.settled" && seenCallSettled.has(telemetryRec.data.callId)) continue;
-		rt.deps.fault?.("journal.append", { runId: rt.runId, recordId: telemetryRec.id, kind: telemetryRec.k });
-		if (runJournal.worker(parsed.value)) {
-			seenRecordIds.add(telemetryRec.id);
-			if (telemetryRec.k === "call.started") seenCallStarted.add(telemetryRec.data.callId);
-			else if (telemetryRec.k === "call.settled") seenCallSettled.add(telemetryRec.data.callId);
+	try {
+		let yieldAt = performance.now() + 50;
+		for (const rec of reconstructed.bulkRecords) {
+			if (performance.now() >= yieldAt) {
+				await setImmediate();
+				yieldAt = performance.now() + 50;
+			}
+			const trimmed = rec.plaintext.toString("utf8").trim();
+			if (trimmed.length === 0) continue;
+			const parsed = parseBulkFrame(trimmed);
+			if (!parsed.ok) continue;
+			// Use the live worker's bounded answer fold. Tool-use preambles are not council answers.
+			const frame = parsed.value;
+			if (isRecord(frame)) {
+				if (frame.type === "pancode_helper_result") helperSubmitted = true;
+				effects?.observe(frame);
+			}
+			if (isRecord(frame) && (frame.type === "result" || frame.type === "text") && typeof frame.text === "string")
+				output.observe({ type: "message_end", message: { role: "assistant", content: frame.text } });
+			else if (isRecord(frame) && frame.type === "text_delta")
+				output.observe({ type: "message_update", assistantMessageEvent: frame });
+			else output.observe(frame);
+			const telemetryRec = readWorkerTelemetryRecord(parsed.value, runContext);
+			if (telemetryRec === null) continue;
+			if (seenRecordIds.has(telemetryRec.id)) continue;
+			if (telemetryRec.k === "call.started" && seenCallStarted.has(telemetryRec.data.callId)) continue;
+			if (telemetryRec.k === "call.settled" && seenCallSettled.has(telemetryRec.data.callId)) continue;
+			rt.deps.fault?.("journal.append", { runId: rt.runId, recordId: telemetryRec.id, kind: telemetryRec.k });
+			if (runJournal.worker(parsed.value)) {
+				seenRecordIds.add(telemetryRec.id);
+				if (telemetryRec.k === "call.started") seenCallStarted.add(telemetryRec.data.callId);
+				else if (telemetryRec.k === "call.settled") seenCallSettled.add(telemetryRec.data.callId);
+			}
 		}
+		await runJournal.flush();
+		rt.deps.fault?.("journal.checkpoint", { runId: rt.runId });
+		return { runContext, runJournal, output: output.snapshot(), helperSubmitted };
+	} catch (error) {
+		await runJournal.close().catch(() => undefined);
+		throw error;
 	}
-	await runJournal.flush();
-	rt.deps.fault?.("journal.checkpoint", { runId: rt.runId });
-	return { runContext, runJournal, output: output.snapshot() };
 }
 
 function buildRecoveredSettlement(input: {
@@ -500,6 +520,7 @@ async function sendReceiptForSealedDelivery(
 	const receiptRes = await deliverSignedHomeReceipt({
 		stateDir: rt.stateDir,
 		runId: rt.runId,
+		helperKind: rt.seed.helper?.contract.kind ?? null,
 		claim: rt.claim,
 		sendReceipt: (frame) => sendReceiptFn(rt.pinnedHost, frame),
 		opts: rt.deliveryOpts,
@@ -684,7 +705,19 @@ async function completeFromFinalMeta(
 	if (existingCheck !== null) return existingCheck;
 
 	// Replay any unjournaled worker telemetry frames idempotently before computing usage or settling.
-	const { runJournal, output } = await replayUnjournaledTelemetry(rt, verified.reconstructed);
+	const { runJournal, output, helperSubmitted } = await replayUnjournaledTelemetry(rt, verified.reconstructed);
+	// A terminal helper has no following answer. Never trade its only copy for a seal over a preamble or empty text.
+	const helperRequired = rt.seed.helper && verified.meta.exitCode === 0 && !verifiedDelivery.cancelRequested;
+	if ((helperSubmitted || helperRequired) && !output?.structured) {
+		await runJournal.close();
+		safeUpdateDelivery(rt, (current) => ({ ...current, phase: "incomplete", reasonCode: "helper_result_unverified" }));
+		return {
+			runId: rt.runId,
+			deliveryId: delivery.deliveryId,
+			status: "incomplete",
+			reason: "SSH helper result missing or not validated against the admitted contract; remote copy retained",
+		};
+	}
 
 	// Import & reconcile work artifacts locally when work delivery + return sidecar exist.
 	let workApplyPhase: "none" | "applied" | "held" = "none";

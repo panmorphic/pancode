@@ -79,6 +79,7 @@ export type SendHomeReceiptFn = (
 export interface DeliverSignedHomeReceiptInput {
 	stateDir: string;
 	runId: string;
+	helperKind: string | null;
 	sendReceipt: SendHomeReceiptFn;
 	claim?: DeliveryClaimHandle;
 	opts?: HomeDeliveryOptions;
@@ -243,6 +244,7 @@ function buildSignedHomeReceipt(
 	stateDir: string,
 	runId: string,
 	delivery: HomeDeliveryRecord,
+	helperKind: string | null,
 ): BuildSignedHomeReceiptResult {
 	if (delivery.runId !== runId) {
 		return { ok: false, reason: "delivery record runId disagrees with requested runId" };
@@ -253,6 +255,14 @@ function buildSignedHomeReceipt(
 	const verification = verifyLocalSealedDelivery(stateDir, runId, delivery.deliveryId, delivery.rootDigest);
 	if (!verification.ok) {
 		return { ok: false, reason: `local seal verification failed before signing: ${verification.reason}` };
+	}
+	// A restart after settlement skips replay. Check the answer in the sealed object, not the in-memory capture.
+	const { settled, result } = verification.verifiedRun;
+	if (helperKind !== null && settled.outcome === "succeeded") {
+		const output = result?.state === "resolved" ? result.value.output : null;
+		if (output?.state !== "final" || output.truncated || output.structured?.kind !== helperKind) {
+			return { ok: false, reason: "cannot sign home receipt without the sealed helper answer" };
+		}
 	}
 
 	let privateKeyPem: string;
@@ -318,7 +328,7 @@ export async function deliverSignedHomeReceipt(
 	}
 
 	opts?.fault?.("seal.readback", { runId, deliveryId: current.deliveryId });
-	const built = buildSignedHomeReceipt(stateDir, runId, current);
+	const built = buildSignedHomeReceipt(stateDir, runId, current, input.helperKind);
 	if (!built.ok) {
 		return { ok: false, phase: current.phase, reason: built.reason };
 	}

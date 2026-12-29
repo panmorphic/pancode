@@ -107,6 +107,7 @@ import { createLedgerPager, type WorkerLedgerLink } from "./worker-channel/ledge
 import { createLineReader } from "./worker-channel/line-reader.js";
 import type { WorkerChannelScope } from "./worker-channel/scope.js";
 import { createStdinLane } from "./worker-channel/stdin-lane.js";
+import type { WorkerHelperContext } from "./worker-helper-result.js";
 import {
 	approvedIdentityForSpec,
 	WORKER_QUARANTINE_MAX_BYTES,
@@ -176,6 +177,7 @@ export interface VerifiedDeliverySnapshot {
 
 /** Precomputed v1 SSH delivery metadata passed from `attempt-spawn.ts` into `transport.ts` (#41). */
 export interface SshDeliverySpawnContext {
+	helper?: WorkerHelperContext;
 	sessionId: string | null;
 	project: HomeDeliveryProjectSnapshot;
 	attempt: number;

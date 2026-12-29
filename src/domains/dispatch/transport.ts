@@ -524,6 +524,10 @@ function prepareDetachableDelivery(input: {
 	nowMs: number;
 }): ActiveDeliveryContext {
 	const { host, spec, runId, cwd, opts, deliveryContext, nowMs } = input;
+	const helper = deliveryContext?.helper;
+	if ((spec.helperResult === true) !== (helper !== undefined)) {
+		throw new Error("SSH helper delivery requires the admitted host validation context");
+	}
 	const stateDir = opts?.stateDir ?? pancodeStateDir();
 	const deliveryOpts = opts?.deliveryOptions;
 	const deliveryId = randomBytes(16).toString("hex");
@@ -653,6 +657,7 @@ function prepareDetachableDelivery(input: {
 		deadlineMs,
 		cancelRequested: false,
 		resultContractKind: spec.resultContract?.kind ?? null,
+		...(helper ? { helper } : {}),
 		checkIds: [],
 		baseline: projectSnapshot.baseline,
 		parentRunId: spec.telemetryContext?.parentRunId ?? null,
@@ -762,6 +767,7 @@ function buildDeliveryHandle(input: {
 			return deliverSignedHomeReceipt({
 				stateDir: ctx.stateDir,
 				runId: ctx.runId,
+				helperKind: ctx.sshSpec.helperResult ? (ctx.sshSpec.resultContract?.kind ?? null) : null,
 				claim: ctx.claim,
 				sendReceipt: (frame) => sendSshDeliveryReceipt(host, frame, sshBinary),
 				...(ctx.deliveryOpts !== undefined ? { opts: ctx.deliveryOpts } : {}),
