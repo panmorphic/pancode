@@ -5,7 +5,7 @@ import { resolveGuardrail } from "../../core/guardrails.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { forkParentSessionId } from "../session/fork-journal.js";
 import { activeRunAborted } from "./active-run-state.js";
-import { AdmissionCanceledError } from "./admission-error.js";
+import { AdmissionCanceledError, admissionAbortReason } from "./admission-error.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { ActiveRun } from "./bundle-types.js";
 import type { AbortReason, DispatchRequest } from "./contract.js";
@@ -22,14 +22,6 @@ interface ControlAttempt {
 	reservation: DispatchRequest["reservation"];
 	maxRetries: number;
 	receipt?: RunResult;
-}
-
-class ControlCancellation extends AdmissionCanceledError {
-	readonly reason: AbortReason | undefined;
-	constructor(reason?: AbortReason) {
-		super(reason?.detail);
-		this.reason = reason;
-	}
 }
 
 export function createControlRoots(rt: DispatchRuntime) {
@@ -62,11 +54,10 @@ export function createControlRoots(rt: DispatchRuntime) {
 	}
 	function recordCancellation(root: string, reason?: AbortReason): void {
 		// The signal keeps the first stop even when it was an operator cancel with no detail.
-		cancellationFor(root).abort(new ControlCancellation(reason));
+		cancellationFor(root).abort(new AdmissionCanceledError(reason));
 	}
 	function cancellationReason(root: string): AbortReason | undefined {
-		const stop = cancellations.get(root)?.signal.reason;
-		return stop instanceof ControlCancellation ? stop.reason : undefined;
+		return admissionAbortReason(cancellations.get(root)?.signal);
 	}
 	function clearCancellation(root: string): void {
 		if (!controlAttempts.has(root)) cancellations.delete(root);

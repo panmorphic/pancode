@@ -18,6 +18,7 @@ import {
 	resolveModelDestination,
 } from "../safety/information-flow.js";
 import { createRunEffectsRecorder, gitRunsConfiguredHelpersAsync } from "../safety/run-effects.js";
+import { admissionAbortReason } from "./admission-error.js";
 import { workerHasNetworkPosture } from "./admission-scope.js";
 import { type AttemptLedgerSeat, followSeat } from "./attempt-ledger.js";
 import type { DriverSpawned, PreparedAttempt } from "./attempt-state.js";
@@ -381,9 +382,14 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 			const onTurnAbort = (): void => {
 				if (attempt.followerWorker !== null) return;
 				const runId = attempt.envelope?.id;
-				if (runId !== undefined && rt.runs.active.has(runId)) rt.contract.contract.abort(runId);
+				// The guard wakes admissions before it visits live ids. This may be the first (and binding) stop.
+				const reason = admissionAbortReason(turnSignal);
+				if (runId !== undefined && rt.runs.active.has(runId)) rt.contract.contract.abort(runId, reason);
 				else
-					rt.control.recordCancellation(runId !== undefined ? rt.control.controlRootOf(runId) : launch.lease.assignmentId);
+					rt.control.recordCancellation(
+						runId !== undefined ? rt.control.controlRootOf(runId) : launch.lease.assignmentId,
+						reason,
+					);
 			};
 			turnSignal?.addEventListener("abort", onTurnAbort, { once: true });
 			worker = startAfterPrefixHold(
