@@ -27,9 +27,16 @@ import { validateCodeReport } from "../../src/domains/agents/result-contract-cod
 import { normalizeAgentSpec, resolveAgentToolCompatibility } from "../../src/domains/agents/spec.js";
 import { computeSettingsFingerprint } from "../../src/domains/config/settings-fingerprint.js";
 import {
+	createDeliveryStager,
+	reconstructContiguousCursors,
+	recoverStageLog,
+} from "../../src/domains/dispatch/delivery-stage.js";
+import {
+	acquireDeliveryClaim,
 	homeDeliveryPaths,
 	readHomeReceiptPrivateKeyPem,
 	readOwnedRegularFileSync,
+	releaseDeliveryClaim,
 	unwrapHomeToken,
 } from "../../src/domains/dispatch/delivery-state.js";
 import { isDeterministicOutcomeCode } from "../../src/domains/dispatch/failure-classification.js";
@@ -63,6 +70,8 @@ import type { SafetyDecision } from "../../src/domains/safety/contract.js";
 import { workerPermissionCacheKey } from "../../src/engine/worker-escalation.js";
 import {
 	DELIVERY_TTL_MS,
+	deriveDeliveryKeys,
+	encryptDeliveryRecord,
 	generateReceiptKeyPair,
 	SHA256_HEX_RE,
 	signHomeReceipt,
@@ -83,7 +92,7 @@ import {
 } from "../../src/lib/worker-wire/protocol.js";
 import { evaluateSpoolExpiry, type SpoolClock, sweepExpiredRemoteSpools } from "../../src/worker/detach-expiry.js";
 import { openWorkerDetachSpool, runWorkerReap } from "../../src/worker/detach-spool.js";
-import { projectWorkerEventForStdout } from "../../src/worker/event-projection.js";
+import { createRemoteEventSink, projectWorkerEventForStdout } from "../../src/worker/event-projection.js";
 import { createOrderedSteerHandler, createWorkerStdinDemux } from "../../src/worker/stdin-demux.js";
 import { makeDispatchBundle } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
@@ -241,6 +250,37 @@ describe("worker boundary", () => {
 		strictEqual(toolSignatureOf(["write", "read"]), sha256Hex(JSON.stringify(["read", "write"])));
 		strictEqual(endpointIdentityHash(undefined), sha256Hex("pancode.endpoint:none"));
 		strictEqual(endpointIdentityHash("https://example.test/v1/"), sha256Hex("pancode.endpoint:https://example.test:/v1"));
+	});
+
+	it("batches remote increments without delaying the first token or crossing content and evidence boundaries", (t) => {
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		const sent: unknown[] = [];
+		const sink = createRemoteEventSink((event) => sent.push(event));
+		const delta = (delta: string, contentIndex = 0, type = "text_delta") => ({
+			type: "message_update",
+			assistantMessageEvent: { type, contentIndex, delta },
+		});
+		sink.emit(delta("first"));
+		for (let i = 0; i < 100; i++) sink.emit(delta("x"));
+		deepStrictEqual(sent, [delta("first")]);
+		t.mock.timers.tick(100);
+		deepStrictEqual(sent.splice(0), [delta("first"), delta("x".repeat(100))]);
+		sink.emit(delta("a"));
+		sink.emit(delta("b", 1));
+		sink.emit(delta("c", 1));
+		sink.emit(delta("d", 1, "toolcall_delta"));
+		sink.emit(delta("e", 1, "toolcall_delta"));
+		const end = { type: "message_end" };
+		sink.emit(end);
+		sink.flush();
+		deepStrictEqual(sent, [
+			delta("a"),
+			delta("b", 1),
+			delta("c", 1),
+			delta("d", 1, "toolcall_delta"),
+			delta("e", 1, "toolcall_delta"),
+			end,
+		]);
 	});
 
 	it("projects incremental events and preserves terminal evidence under backpressure", () => {
@@ -651,6 +691,54 @@ describe("worker channel facts", () => {
 
 	const DETACH_SPOOL_MOD = fileURLToPath(new URL("../../src/worker/detach-spool.ts", import.meta.url));
 	const TSX_LOADER_PATH = fileURLToPath(import.meta.resolve("tsx"));
+
+	it("publishes one durable batch before acknowledging originals or repeats and fences a failed sync", async (t) => {
+		const env = await isolatePancodeEnv();
+		t.after(() => env.restore());
+		const stateDir = join(env.dir, "state");
+		const runId = "group-commit";
+		const deliveryId = "b".repeat(32);
+		const keys = deriveDeliveryKeys("a".repeat(64), deliveryId);
+		const lock = acquireDeliveryClaim({ stateDir, runId, deliveryId });
+		ok(lock.acquired);
+		t.after(() => releaseDeliveryClaim(lock.claim));
+		const dir = homeDeliveryPaths(stateDir, runId).deliveryStageDir(deliveryId);
+		mkdirSync(dir, { recursive: true, mode: 0o700 });
+		const frame = (seq: number) => ({
+			type: "delivery_record" as const,
+			deliveryId,
+			lane: "bulk" as const,
+			file: "bulk.ndjson" as const,
+			record: encryptDeliveryRecord({ key: keys.bulk, deliveryId, lane: "bulk", seq, plaintext: `line ${seq}` }).envelope,
+		});
+		const input = { stateDir, runId, deliveryId, keys, claim: lock.claim };
+		const trace: string[] = [];
+		const stage = createDeliveryStager({
+			...input,
+			fault(point) {
+				if (point === "stage.publish.durable") trace.push("durable");
+				if (point === "stage.publish.fsync" && trace.length) throw new Error("disk failed");
+			},
+		});
+		const first = frame(1);
+		await Promise.all(
+			[first, first, frame(2)].map(async (record) => {
+				const result = await stage(record);
+				trace.push(`${result.status}:${result.seq}`);
+			}),
+		);
+		deepStrictEqual(trace, ["durable", "staged:1", "duplicate:1", "staged:2"]);
+		await rejects(stage(frame(3)), /disk failed/);
+		await rejects(stage(frame(4)), /disk failed/);
+		await recoverStageLog(input);
+		const prior = await reconstructContiguousCursors(stateDir, runId, deliveryId, keys);
+		strictEqual(prior.bulkSeq, 3);
+		const resume = createDeliveryStager(input, prior);
+		strictEqual((await resume(first)).status, "duplicate");
+		strictEqual((await resume(frame(1))).status, "conflict");
+		mkdirSync(join(dir, "bulk"));
+		await rejects(recoverStageLog(input), /delivery lost.*older build/);
+	});
 
 	const makeNodeShim = (dir: string, name: string, body: string): string => {
 		const script = join(dir, `${name}.mjs`);

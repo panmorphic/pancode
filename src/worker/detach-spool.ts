@@ -83,9 +83,9 @@ import {
 } from "./detach-expiry.js";
 import {
 	acceptReceiptAndPurgeSpool,
-	appendEncryptedInboxRecord,
 	assertOwnedSpoolDir,
 	completeReceiptCleanupIfNeeded,
+	createInboxAppender,
 	createRemoteSpoolWriter,
 	type RemoteSpoolPaths,
 	readFinalSpoolMeta,
@@ -1008,6 +1008,9 @@ async function handleAttachReplayHandshake(input: {
 
 	// Accept allowlisted inbound control frames only; reject `attach_ack`, `admit`, etc.
 	const stdinLoop = (async () => {
+		const append = createInboxAppender({ paths, deliveryId: req.deliveryId, keys, storeOptions });
+		let pending: Promise<void> | undefined;
+		let queuedBytes = 0;
 		try {
 			for await (const rawLine of lines) {
 				if (rawLine.length === 0) continue;
@@ -1027,19 +1030,21 @@ async function handleAttachReplayHandshake(input: {
 				if (typeof frame.type !== "string" || !ALLOWED_ATTACH_INBOX_TYPES.has(frame.type)) {
 					continue;
 				}
-				try {
-					await appendEncryptedInboxRecord({
-						paths,
-						deliveryId: req.deliveryId,
-						keys,
-						plaintextLine: `${rawLine}\n`,
-						storeOptions,
-					});
-				} catch {
-					// Inbox may have frozen during finalization; stop accepting new inbound controls.
-				}
+				const line = `${rawLine}\n`;
+				const bytes = Buffer.byteLength(line);
+				queuedBytes += bytes;
+				pending = append(line).then(
+					() => {
+						queuedBytes -= bytes;
+					},
+					() => {
+						closeReadline();
+					},
+				);
+				if (queuedBytes >= WORKER_STDIN_FRAME_MAX_BYTES) await pending;
 			}
 		} finally {
+			await pending;
 			stdinClosed = true;
 		}
 	})();

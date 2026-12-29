@@ -8,18 +8,15 @@ import { PROJECT_IGNORE } from "../../core/project-ignore.js";
 import { runCommandVector } from "../../core/safe-exec.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
 import { shellQuote } from "../../core/shell-quote.js";
-import { canonicalDeliveryJson, deriveDeliveryKeys } from "../../lib/worker-wire/delivery-codec.js";
-import { WORK_MAX_SINGLE_FILE_BYTES, type WorkManifest } from "../../lib/worker-wire/delivery-work.js";
+import { canonicalDeliveryJson } from "../../lib/worker-wire/delivery-codec.js";
+import { WORK_MAX_SINGLE_FILE_BYTES } from "../../lib/worker-wire/delivery-work.js";
 import { type DeliveryGitRunner, returnStagedWork, verifyReturnedCommit } from "./delivery-return.js";
-import { assembleStagedWorkArtifacts, reconstructContiguousCursors } from "./delivery-stage.js";
+import type { VerifiedStageWork } from "./delivery-stage.js";
 import {
 	type DeliveryFaultHook,
 	type HomeDeliveryIo,
-	homeDeliveryPaths,
 	readHomeReceiptPrivateKeyPem,
 	readHomeWorkReturnSidecar,
-	readOwnedRegularFileSync,
-	unwrapHomeToken,
 	updateHomeDeliveryRecord,
 } from "./delivery-state.js";
 import type { SshHostEndpoint } from "./transport.js";
@@ -131,7 +128,7 @@ export interface ImportStagedFleetChangesInput {
 	worktree: TaskWorktree;
 	writeRoots: ReadonlyArray<string>;
 	protectedPaths: ReadonlyArray<string>;
-	expectedManifest?: WorkManifest;
+	work: VerifiedStageWork | null;
 	allowMutate?: boolean;
 	holdReason?: string;
 	runGit?: DeliveryGitRunner;
@@ -302,20 +299,12 @@ export async function importFleetChanges(
 
 /**
  * Import v1 SSH delivery work strictly from verified local encrypted spool artifacts
- * (`runs/<runId>/stage/<deliveryId>/work/*.rec`) with zero post-run SSH Git fetches and
+ * (`runs/<runId>/stage/<deliveryId>/records.ndjson`) with zero post-run SSH Git fetches and
  * zero automatic remote checkout deletion (#41, Part 2).
  */
 export async function importStagedFleetChanges(input: ImportStagedFleetChangesInput): Promise<FleetChangeImport> {
-	const paths = homeDeliveryPaths(input.stateDir, input.runId);
+	if (!input.work) throw new Error("SSH work return: verified work payloads are missing");
 	const privateKeyPem = readHomeReceiptPrivateKeyPem(input.stateDir, input.runId);
-	const wrappedToken = readOwnedRegularFileSync(paths.tokenPath).toString("utf8");
-	const token = unwrapHomeToken({
-		privateKeyPem,
-		runId: input.runId,
-		deliveryId: input.deliveryId,
-		wrappedText: wrappedToken,
-	});
-	const keys = deriveDeliveryKeys(token, input.deliveryId);
 	const sidecar = readHomeWorkReturnSidecar(input.stateDir, input.runId, input.deliveryId, privateKeyPem);
 	if (sidecar === null) {
 		throw new Error("SSH work return: frozen stage/return.enc work-return policy is missing");
@@ -332,16 +321,10 @@ export async function importStagedFleetChanges(input: ImportStagedFleetChangesIn
 		throw new Error("SSH work return: local task worktree identity disagrees with frozen stage/return.enc");
 	}
 
-	const assembled = assembleStagedWorkArtifacts(
-		reconstructContiguousCursors(input.stateDir, input.runId, input.deliveryId, keys),
-		input.deliveryId,
-		input.expectedManifest,
-	);
-
 	const { imported, reconciled, work } = await returnStagedWork({
 		...input,
 		policy: sidecar.policy,
-		...assembled,
+		...input.work,
 	});
 
 	updateHomeDeliveryRecord(

@@ -91,7 +91,7 @@ import {
 	writeDetachTerminalMarker,
 } from "./control-lane.js";
 import type { WorkerDetachSpool } from "./detach-spool.js";
-import { projectWorkerEventForStdout } from "./event-projection.js";
+import { createRemoteEventSink, projectWorkerEventForStdout } from "./event-projection.js";
 import { startWorkerHeartbeat } from "./heartbeat.js";
 import { createWorkerAgentLedgerPort } from "./ledger-mirror.js";
 import { observeHostIdentity, observeWorkerResourceFacts } from "./resource-facts.js";
@@ -554,6 +554,8 @@ async function main(): Promise<number> {
 
 	// Each extension hook call waits for the orchestrator's answer on stdin.
 	// The channel closing answers none of them, so each fails by its own policy.
+	const remoteEvents = spec.detach === undefined ? null : createRemoteEventSink(emitEvent);
+	const emitBulk = remoteEvents?.emit ?? emitEvent;
 	const pendingHooks = new Map<
 		string,
 		{ resolve: (effects: ReadonlyArray<WorkerHookEffect>) => void; reject: (error: Error) => void }
@@ -589,7 +591,7 @@ async function main(): Promise<number> {
 					reject(error);
 				},
 			});
-			emitEvent({
+			emitBulk({
 				type: WORKER_HOOK_REQUEST_EVENT,
 				payload: { ...request, workspaceRoot: hookWorkspaceRoot, requestId },
 			});
@@ -686,7 +688,7 @@ async function main(): Promise<number> {
 		// carries the full cumulative message twice (top-level + assistantMessageEvent
 		// .partial), which reserializes quadratically on stdout. No worker-stdout
 		// consumer reads those cumulative snapshots (see event-projection.ts).
-		handle = startWorkerRun(input, (event) => emitEvent(projectWorkerEventForStdout(event)));
+		handle = startWorkerRun(input, (event) => emitBulk(projectWorkerEventForStdout(event)));
 		const runHandle = handle;
 		// The demux buffers lines that landed before the runtime handle existed.
 		// Single-shot subprocesses expose no steer method, and an SDK query can race
@@ -696,10 +698,10 @@ async function main(): Promise<number> {
 			createOrderedSteerHandler(
 				(text) => runHandle.steer?.(text) ?? false,
 				({ text, sequence }) =>
-					emitEvent({ type: "pancode_steer_received", payload: { chars: text.trim().length, sequence } }),
+					emitBulk({ type: "pancode_steer_received", payload: { chars: text.trim().length, sequence } }),
 				(reason, { sequence }) => {
 					writeWorkerDiagnostic(`dropped steer: ${reason}`);
-					emitEvent({ type: "pancode_steer_rejected", payload: { sequence, reason: reason.slice(0, 400) } });
+					emitBulk({ type: "pancode_steer_rejected", payload: { sequence, reason: reason.slice(0, 400) } });
 				},
 			),
 		);
@@ -746,6 +748,7 @@ async function main(): Promise<number> {
 		// The unref'd heartbeat stays live through the last pipe write. Backpressure
 		// on the answer must not look like a dead worker to the host watchdog.
 		if (detachSpool !== null) {
+			remoteEvents?.flush();
 			finalExitCode = await finalizeDetachDelivery({
 				detachSpool,
 				finalExitCode,

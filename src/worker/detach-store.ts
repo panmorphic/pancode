@@ -59,6 +59,7 @@ import {
 	type RunningSpoolMeta,
 } from "../lib/worker-wire/delivery-codec.js";
 import { type DeliveryIo, resolveDeliveryIo } from "../lib/worker-wire/delivery-io.js";
+import { appendDeliveryBatch, groupDeliveryWrites } from "../lib/worker-wire/delivery-log.js";
 import type { WorkSummary } from "../lib/worker-wire/delivery-work.js";
 import { DETACH_RUN_ID_RE } from "../lib/worker-wire/spec-contract.js";
 import { observeProcessStartId, type SpoolClock, sampleSpoolClock, systemSpoolClock } from "./detach-expiry.js";
@@ -534,50 +535,41 @@ export function revalidateAndResyncFinalSpool(
 }
 
 /**
- * Append one authenticated plaintext control line from `--attach` into `inbox.ndjson`
- * under the per-run spool lock. Returns false if `meta.json` has already finalized
- * (inbox frozen).
+ * Serialize inbound controls with finalization. Only the attach inbox has multiple
+ * writers; the worker's output descriptors already append until a single sync at freeze.
  */
-export async function appendEncryptedInboxRecord(input: {
+export function createInboxAppender(input: {
 	paths: RemoteSpoolPaths;
 	deliveryId: string;
 	keys: DeliveryKeys;
-	plaintextLine: string;
 	storeOptions?: SpoolStoreOptions;
-}): Promise<{ accepted: boolean; seq: number }> {
+}) {
 	const io = resolveSpoolIo(input.storeOptions?.io);
 	const fault = input.storeOptions?.fault;
-	return withSpoolLockAsync(input.paths, io, () => {
-		if (existsSync(input.paths.metaPath)) {
-			return { accepted: false, seq: 0 };
-		}
-		assertOwnedSpoolDir(input.paths.dir);
-		const currentSpan = measureEncryptedSpoolFile(input.paths.inbox, 1);
-		const nextSeq = currentSpan.count + 1;
-		const { line } = encryptDeliveryRecord({
-			key: input.keys.inbox,
-			deliveryId: input.deliveryId,
-			lane: "inbox",
-			seq: nextSeq,
-			plaintext: input.plaintextLine,
-		});
-		const buf = Buffer.from(line, "utf8");
-		const fd = io.openSync(
-			input.paths.inbox,
-			fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_APPEND | O_NOFOLLOW,
-			0o600,
-		);
-		try {
-			fault?.("inbox.accept", { seq: nextSeq, bytes: buf.byteLength });
-			fault?.("record.append", { file: "inbox.ndjson", lane: "inbox", seq: nextSeq });
-			writeAllSync(io, fd, buf);
-			fault?.("record.fsync", { file: "inbox.ndjson", lane: "inbox", seq: nextSeq });
-			io.fsyncFileSync(fd);
-		} finally {
-			io.closeSync(fd);
-		}
-		return { accepted: true, seq: nextSeq };
-	});
+	return groupDeliveryWrites<string>((lines) =>
+		withSpoolLockAsync(input.paths, io, async () => {
+			if (existsSync(input.paths.metaPath)) return;
+			assertOwnedSpoolDir(input.paths.dir);
+			const span = measureEncryptedSpoolFile(input.paths.inbox);
+			const records = lines.map((plaintext, index) => {
+				const seq = span.count + index + 1;
+				const { line } = encryptDeliveryRecord({
+					key: input.keys.inbox,
+					deliveryId: input.deliveryId,
+					lane: "inbox",
+					seq,
+					plaintext,
+				});
+				const buf = Buffer.from(line);
+				fault?.("inbox.accept", { seq, bytes: buf.byteLength });
+				fault?.("record.append", { file: "inbox.ndjson", lane: "inbox", seq });
+				return buf;
+			});
+			await appendDeliveryBatch(input.paths.inbox, span.bytes, records, () =>
+				fault?.("record.fsync", { file: "inbox.ndjson", lane: "inbox", seq: span.count + records.length }),
+			);
+		}),
+	);
 }
 
 /** Record an authenticated conflict quarantine without extending the delivery's original TTL. */

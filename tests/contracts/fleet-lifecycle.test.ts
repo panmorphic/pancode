@@ -21,7 +21,7 @@ import {
 } from "../../src/domains/agentives/index.js";
 import type { PlaybookCommand } from "../../src/domains/agents/playbook-commands.js";
 import { recoverPendingDeliveries } from "../../src/domains/dispatch/delivery-recovery.js";
-import { updateHomeDeliveryRecord } from "../../src/domains/dispatch/delivery-state.js";
+import { homeDeliveryPaths, updateHomeDeliveryRecord } from "../../src/domains/dispatch/delivery-state.js";
 import { compileExecutionPlan, type ExecutionPlanAgentStep } from "../../src/domains/dispatch/execution-plan.js";
 import { findResumablePlans, openDispatchPlan } from "../../src/domains/dispatch/fleet-resume.js";
 import { readFleetResult, writeFleetRootRecord } from "../../src/domains/dispatch/fleet-root-record.js";
@@ -227,9 +227,10 @@ describe("fleet lifecycle boundary", () => {
 			createInterface({input:process.stdin}).once("line",async line=>{
 				const spec=JSON.parse(line);
 				const spool=openWorkerDetachSpool({...spec.detach,attempt:0,pid:process.pid,specDigest:workerSpecDigest(spec),stateDir,scheduleSweeper:false});
-				spool.appendBulk(JSON.stringify({type:"message_end",message:{role:"assistant",stopReason:"toolUse",content:"checking"}}));
+				const first=spool.appendBulk(JSON.stringify({type:"message_end",message:{role:"assistant",stopReason:"toolUse",content:"checking"}}));
 				spool.appendBulk(JSON.stringify({type:"message_end",message:{role:"assistant",stopReason:"stop",content:[{type:"text",text:"the original answer"}]}}));
 				await spool.finish(0);
+				await new Promise(resolve=>process.stdout.write(first,resolve));
 				process.exit(255);
 			});
 		`,
@@ -245,7 +246,11 @@ describe("fleet lifecycle boundary", () => {
 		} as unknown as WorkerSpec);
 		await worker.promise;
 		// Simulate the dead coordinator's last durable snapshot: joined, but no started-id save or verdict yet.
-		updateHomeDeliveryRecord(stateDir, runId, (d) => ({ ...d, phase: "live", reasonCode: null }));
+		const delivery = updateHomeDeliveryRecord(stateDir, runId, (d) => ({ ...d, phase: "live", reasonCode: null }));
+		const log = join(homeDeliveryPaths(stateDir, runId).deliveryStageDir(delivery.deliveryId), "records.ndjson");
+		strictEqual(readFileSync(log, "utf8").trim().split("\n").length, 1);
+		// A crash during the next append must request the torn suffix again, not the sealed prefix.
+		appendFileSync(log, '{"deliveryId":"');
 		const find = () => findResumablePlans(sessionId, process.cwd());
 		deepStrictEqual(await find(), []);
 		throws(
@@ -254,6 +259,13 @@ describe("fleet lifecycle boundary", () => {
 		);
 		const recovery = await recoverPendingDeliveries(runs, { stateDir, sshBinary, hosts: [host] }, new Set([runId]));
 		strictEqual(recovery.confirmed, 1, JSON.stringify(recovery));
+		deepStrictEqual(
+			readFileSync(log, "utf8")
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line).record.seq),
+			[1, 2],
+		);
 		const [resumed] = await find();
 		ok(resumed);
 		const replay = resumed.replayed.get(step.id);
