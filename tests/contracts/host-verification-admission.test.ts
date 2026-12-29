@@ -20,6 +20,7 @@ import {
 	createBatchVerificationGate,
 	runHostVerification,
 } from "../../src/domains/dispatch/host-verification.js";
+import { outputLines } from "../../src/domains/dispatch/host-verification-replay.js";
 import { lintFormatScopeArgv } from "../../src/domains/dispatch/host-verification-scope.js";
 import { mergeGateVerdict } from "../../src/domains/dispatch/merge-gate.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispatch/worker-spawn.js";
@@ -80,6 +81,26 @@ function project(checks: ReadonlyArray<{ id: string; command: string[] }>): stri
 	git("commit", "-qm", "fixture");
 	return realpathSync(root);
 }
+
+it("compares failures without package-manager update notices but keeps new diagnostics", () => {
+	const notices = [
+		"npm notice",
+		"npm notice New major version of npm available! 10.0.0 -> 11.0.0",
+		"npm notice Changelog: https://github.com/npm/cli/releases/tag/v11.0.0",
+		"npm notice To update run: npm install -g npm@11.0.0",
+		"npm WARN update-notifier update check failed",
+		"╭─────────────────────────────────────────╮",
+		"│   Update available! 9.0.0 → 10.0.0.    │",
+		"│   Run pnpm self-update to update.      │",
+		"╰─────────────────────────────────────────╯",
+	].join("\n");
+	const failure = "FAIL src/format.test.mjs";
+	deepStrictEqual(outputLines(`${failure}\n${notices}`, []), outputLines(failure, []));
+	deepStrictEqual(outputLines(`${notices}\nnpm warn deprecated fixture\nFAIL new test`, []), [
+		"npm warn deprecated fixture",
+		"FAIL new test",
+	]);
+});
 
 it("runs repeated declarations once per checkout and records the same tested tree in a batch", async () => {
 	const root = project([]);
