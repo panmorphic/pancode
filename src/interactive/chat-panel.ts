@@ -403,7 +403,7 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 	const cache = createChatCache(scope);
 	const { markDirty, invalidateEntryCache, clearRenderCaches } = cache;
 	const workers = createChatWorkers(scope);
-	const { telemetryShown, markSettledDispatch, findSpawningCall, workerInsertionIndex } = workers;
+	const { markSettledDispatch, findSpawningCall, workerInsertionIndex } = workers;
 	const receipts = createChatReceipts(scope);
 	const { forgetPromptRecall } = receipts;
 	const segments = createChatSegments(scope);
@@ -464,6 +464,7 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 			const state = placed.result?.stillRunning === true ? (options.adoptLiveWorker?.(placed.runId) ?? placed) : placed;
 			const existing = workerEntries.get(state.assignmentId);
 			if (existing !== undefined) {
+				workers.following.add(existing);
 				// The reducer mutated the same state object this entry already holds,
 				// so nothing is re-linked; only the cached render is now stale.
 				invalidateEntryCache(existing);
@@ -485,8 +486,9 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 				role: "worker",
 				state,
 				at: stamp(),
-				telemetryShown: telemetryShown(state, options.getTelemetry?.() ?? null),
+				telemetryShown: "",
 			};
+			workers.refreshWorker(entry, options.getTelemetry?.() ?? null, options.fleetOwnsLiveProgress?.() === true);
 			workerEntries.set(state.assignmentId, entry);
 			const groupKey = workerGroupKey(state);
 			if (groupKey !== undefined) {
@@ -560,6 +562,7 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 			scope.runStartedAt = undefined;
 			scope.pendingPrompt = undefined;
 			workerEntries.clear();
+			workers.following.clear();
 			dispatchGroups.clear();
 			receipts.reset();
 			queueTail.reset();

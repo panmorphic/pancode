@@ -18,6 +18,7 @@ import { activePath, findLastEntry } from "../../domains/session/tree/active-pat
 import { sealCompletion, unattendedTurn } from "../../tools/finish.js";
 import { extractText, hasStructuredToolCall, toolNamesFromAgentState } from "../chat-loop/messages.js";
 import type { TurnMiddleware } from "../turn-middleware.js";
+import { turnEntryIndex } from "../turn-record.js";
 import type { AgentRuntime } from "../turn-state.js";
 import type { createReminderBuffer } from "./buffer.js";
 import type { createEffectAppliers } from "./effects.js";
@@ -32,7 +33,7 @@ export function turnCallFacts(
 	cwd: string,
 ) {
 	const branch = activePath(entries, leaf ?? undefined);
-	const start = branch.findLastIndex((row) => row.turnId === userTurnId);
+	const start = turnEntryIndex(branch, userTurnId);
 	const calls: CallFact[] = [];
 	if (start >= 0) {
 		for (let index = start + 1; index < branch.length; index++) {

@@ -5,6 +5,15 @@ import { isRecord } from "../core/type-guards.js";
 import type { SessionEntry } from "../domains/session/entries.js";
 import { openPointsForTurnEnd, visibleQuestions } from "../domains/session/open-points.js";
 
+/** A live turn and its parent are at the tail, even on a long resumed branch. */
+export function turnEntryIndex(branch: readonly SessionEntry[], turnId: string | null): number {
+	if (turnId === null) return -1;
+	for (let index = branch.length - 1; index >= 0; index--) {
+		if (branch[index]?.turnId === turnId) return index;
+	}
+	return -1;
+}
+
 function isTurnEnd(value: unknown): value is TurnEnd {
 	return (
 		isRecord(value) &&

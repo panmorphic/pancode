@@ -15,6 +15,8 @@ export interface RouteFirstOutput {
 	slowestMs: number;
 }
 
+export type RouteHistory = RouteFirstOutput | null | (() => RouteFirstOutput | null);
+
 /** One call is a data point. It takes two before PanCode says what is usual for a route. */
 const USUAL_MIN_CALLS = 2;
 
@@ -89,7 +91,7 @@ export function silenceNoteForms(
 	status: AgentStatus,
 	now: number,
 	retry: RetrySettings,
-	history: RouteFirstOutput | null | (() => RouteFirstOutput | null),
+	history: RouteHistory,
 	tier?: RuntimeTier,
 ): readonly string[] | null {
 	const phase = status.phase === "stuck" ? status.resumePhase : status.phase;

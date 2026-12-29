@@ -25,7 +25,7 @@ import { isPantermControlAvailable } from "../../lib/panterm/control.js";
 import { directPantermWorkspacePaneId } from "../../lib/panterm/workspace-recovery.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
 import type { VoiceSlashAction } from "../../session-control/slash-command-types.js";
-import { visibleTurnRecord } from "../../session-control/turn-record.js";
+import { turnEntryIndex, visibleTurnRecord } from "../../session-control/turn-record.js";
 import { resumeDispatchPlan } from "../../tools/dispatch-detach.js";
 import type { ApplicationInputResult } from "../application-controller.js";
 import { toggleContextBoard } from "../context-board.js";
@@ -59,7 +59,7 @@ function turnRecordLines(branch: readonly SessionEntry[]): string[] {
 	const list = (label: string, items?: readonly string[]) => {
 		if (items?.length) lines.push(`${label}: ${items.join("; ")}`);
 	};
-	const row = reply.kind === "ref" ? branch.findLast((e) => e.turnId === reply.turnId) : null;
+	const row = reply.kind === "ref" ? branch[turnEntryIndex(branch, reply.turnId)] : null;
 	const text = row?.kind === "message" && isRecord(row.payload) ? row.payload.text : null;
 	lines.push(
 		`reply: ${reply.kind === "ref" ? reply.turnId : reply.reason}${typeof text === "string" ? ` · ${text.slice(0, 120)}` : ""}`,
@@ -78,8 +78,8 @@ function turnRecordLines(branch: readonly SessionEntry[]): string[] {
 	lines.push(
 		`effects: ${effects.kind}${effects.kind !== "none" && effects.paths ? ` · ${effects.paths.join(", ")}` : ""}`,
 	);
-	const start = branch.findLastIndex((e) => e.turnId === record.turnId);
-	const last = branch.findLastIndex((e) => e.turnId === record.parentTurnId);
+	const start = turnEntryIndex(branch, record.turnId);
+	const last = turnEntryIndex(branch, record.parentTurnId);
 	if (start >= 0 && last > start) {
 		for (const fact of callFactsIn(branch.slice(start + 1, last + 1))) {
 			const check = fact.check;

@@ -11,7 +11,7 @@ import type {
 	WorkerApprovalDecider,
 	WorkerProgressSnapshot,
 } from "../domains/telemetry/worker-progress.js";
-import { type RouteFirstOutput, usualFirstOutput } from "./footer/silence-note.js";
+import { type RouteHistory, usualFirstOutput } from "./footer/silence-note.js";
 import { TIER_THRESHOLDS_MS } from "./status/watchdog.js";
 import type { PancodeToken } from "./theme/index.js";
 import { GLYPH, pancodeTheme } from "./theme/index.js";
@@ -101,7 +101,7 @@ function workerSilenceForms(
 		"phase" | "currentAction" | "awaitingApproval" | "quietSinceMs" | "evidenceAtMs" | "settled"
 	>,
 	now = Date.now(),
-	history: RouteFirstOutput | null = null,
+	history: RouteHistory = null,
 ): readonly string[] | null {
 	if (progress.settled || progress.quietSinceMs !== undefined || progress.awaitingApproval === true) return null;
 	if (progress.currentAction !== null && progress.currentAction !== undefined) return null;
@@ -112,7 +112,7 @@ function workerSilenceForms(
 	if (silentMs < TIER_THRESHOLDS_MS.tier2) return null;
 	const silent = formatWaitClock(silentMs);
 	const claim = phase === "waiting" ? `no output for ${silent}` : `no new output for ${silent}`;
-	const known = phase === "waiting" ? usualFirstOutput(history) : null;
+	const known = phase === "waiting" ? usualFirstOutput(typeof history === "function" ? history() : history) : null;
 	// A sub-second first output reads `0s` on the wait clock, which says nothing true.
 	const slowest = known === null ? "" : known.slowestMs < 1000 ? "under 1s" : formatWaitClock(known.slowestMs);
 	const longer = known !== null && silentMs > known.slowestMs;
@@ -186,7 +186,7 @@ export function dockedWorkerApprovalRun(): string | null {
 /** The silence form that fits `room`, or the widest one with no room given. */
 export function workerSilenceWords(
 	progress: Parameters<typeof workerSilenceForms>[0],
-	options: { now?: number; room?: number; history?: RouteFirstOutput | null } = {},
+	options: { now?: number; room?: number; history?: RouteHistory } = {},
 ): string | null {
 	const forms = workerSilenceForms(progress, options.now, options.history ?? null);
 	if (forms === null) return null;
@@ -403,7 +403,7 @@ export function workerActivityWords(
 		| "evidenceAtMs"
 		| "settled"
 	>,
-	options: { now?: number; room?: number; history?: RouteFirstOutput | null } = {},
+	options: { now?: number; room?: number; history?: RouteHistory } = {},
 ): string {
 	const quiet = workerQuietWords(progress, options.now);
 	if (quiet !== null) return quiet;

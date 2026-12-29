@@ -23,7 +23,7 @@ import { visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { builtinToolClass, classActs } from "../tools/presentation.js";
 import type { FleetPlanRunView } from "./fleet-plan-runs.js";
-import type { RouteFirstOutput } from "./footer/silence-note.js";
+import type { RouteHistory } from "./footer/silence-note.js";
 import type { CommitPlacement } from "./renderers/worker-answer.js";
 import type { PancodeTheme, PancodeToken } from "./theme/index.js";
 import { fitUnits, GLYPH, pancodeTheme, spinnerFrame, verbText } from "./theme/index.js";
@@ -31,6 +31,18 @@ import { shortSessionId } from "./theme/labels.js";
 import { finishedActionFault, workerActionParts } from "./worker-activity.js";
 
 export type DispatchBoardStatus = TelemetryRunSummary["status"];
+
+/** Live and durable rows read the same quantities from one run DTO, never the whole session's run list. */
+export function runRecordUsage(record: RunTelemetryV1 | null): DispatchRunUsage {
+	if (record === null) return { kind: "unavailable" };
+	return {
+		kind: "ready",
+		prompt: record.tokens.prompt,
+		output: record.tokens.output,
+		total: record.row.tokens,
+		usd: record.row.usd,
+	};
+}
 
 export interface DispatchRetryPresentation {
 	attempt: number;
@@ -83,7 +95,7 @@ export interface DispatchBoardRow {
 	/** The run's first call's TTFT as the read model displays it; null before that call settles (#434). */
 	ttft: string | null;
 	/** This session's worker calls on the run's route, for saying whether a silent wait is unusual; running rows only. */
-	routeFirstOutput?: RouteFirstOutput | null;
+	routeFirstOutput?: RouteHistory;
 	outcomeCode?: RunOutcomeCode | null;
 	outcomeDetail?: string | null;
 	/** Fleet host id; absent renders as the local host. */

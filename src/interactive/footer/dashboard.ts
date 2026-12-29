@@ -102,8 +102,6 @@ export interface FooterDashboardRenderState {
 	backgroundShells?: ReadonlyArray<BackgroundShell>;
 	/** Route readiness data for idle blocker/fault display on Row 1. */
 	readiness?: HarnessRouteReadinessData | null;
-	/** Timestamp of the most recent parent turn that settled cleanly (`end_turn`). */
-	lastCleanTurnSettledAt?: number | null;
 }
 
 export interface FooterDashboardPanel extends Omit<FooterPanel, "view"> {

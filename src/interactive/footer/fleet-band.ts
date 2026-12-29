@@ -179,20 +179,23 @@ function isOwnRow(row: DispatchBoardRow): boolean {
 	return row.foreign !== true && row.earlier !== true;
 }
 
-export function createFleetFailureReview(
-	facts: Pick<HarnessFactsSource, "settledWorkerRows" | "currentRevision">,
-): FleetFailureReview {
+export function createFleetFailureReview(facts: Pick<HarnessFactsSource, "settledWorkerRows">): FleetFailureReview {
 	const acknowledged = new Set<string>();
-	let unread: { revision: number; counts: FleetAttentionCounts } | null = null;
+	let unread: { rows: readonly DispatchBoardRow[]; counts: FleetAttentionCounts } | null = null;
 	const isUnread = (row: DispatchBoardRow): boolean =>
 		isOwnRow(row) && settledFailure(row) && !acknowledged.has(row.runId);
 	return {
 		unreadAttention() {
-			const revision = facts.currentRevision;
-			if (unread?.revision === revision) return unread.counts;
-			const rows = facts.settledWorkerRows().filter(isUnread);
-			const partials = rows.filter(isPartialWorkRow).length;
-			unread = { revision, counts: { failures: rows.length - partials, partials } };
+			const rows = facts.settledWorkerRows();
+			if (unread?.rows === rows) return unread.counts;
+			let failures = 0;
+			let partials = 0;
+			for (const row of rows) {
+				if (!isUnread(row)) continue;
+				if (isPartialWorkRow(row)) partials++;
+				else failures++;
+			}
+			unread = { rows, counts: { failures, partials } };
 			return unread.counts;
 		},
 		acknowledgeFailure(row) {

@@ -50,7 +50,7 @@ import {
 	WORKER_PROGRESS_CARD_ROWS,
 	wallTokenRate,
 } from "./dispatch-row-model.js";
-import type { RouteFirstOutput } from "./footer/silence-note.js";
+import type { RouteHistory } from "./footer/silence-note.js";
 import { cutRowWithEllipsis } from "./overlay-frame.js";
 import { liveWorkerAnswerText, presentSettledWorkerAnswer, workerPreviewLines } from "./renderers/worker-answer.js";
 import type { PancodeTheme } from "./theme/index.js";
@@ -95,7 +95,7 @@ export function progressActionLine(
 	theme: PancodeTheme,
 	progress: WorkerProgressSnapshot,
 	contentWidth: number,
-	history: RouteFirstOutput | null,
+	history: RouteHistory,
 ): string | null {
 	const phase = progressPhaseUnit(theme, progress);
 	const current = progress.currentAction;

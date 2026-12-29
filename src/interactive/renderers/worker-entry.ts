@@ -43,7 +43,7 @@ import {
 import { builtinToolClass, classActs } from "../../tools/presentation.js";
 import { cardRail, cardRows } from "../card.js";
 import { councilLabelText } from "../council-grid.js";
-import type { RouteFirstOutput } from "../footer/silence-note.js";
+import type { RouteHistory } from "../footer/silence-note.js";
 import { actionKeyLabel } from "../keybinding-manager.js";
 import { fitUnits, GLYPH, joinFacts, pancodeTheme, type SemanticRole, verbText } from "../theme/index.js";
 import type { TranscriptDetailPolicy } from "../transcript-detail.js";
@@ -86,7 +86,7 @@ const meta = (text: string): string => theme.fg("toolMetadata", text);
 type WorkerEntryState = StreamWorkerEntryState & {
 	telemetry?: RunTelemetryV1 | null;
 	/** This session's worker calls on the run's route, for saying whether a silent wait is unusual. */
-	routeFirstOutput?: RouteFirstOutput | null;
+	routeFirstOutput?: RouteHistory;
 	cacheOwner?: StreamWorkerEntryState;
 };
 
@@ -174,7 +174,7 @@ const SEPARATOR = ` ${GLYPH.sep} `;
 
 export interface WorkerEntryRenderOptions {
 	telemetry?: RunTelemetryV1 | null;
-	routeFirstOutput?: RouteFirstOutput | null;
+	routeFirstOutput?: RouteHistory;
 	nowMs?: number;
 	detail?: TranscriptDetailPolicy;
 	terminalRows?: number;
