@@ -890,7 +890,7 @@ export function createAppInput(scope: ApplicationScope) {
 		stopLivePromptsCache,
 		commandClipboard,
 	} = scope.appPresentation;
-	const { eventProjection, recordFeature, openOperatorWaits, cancelOperatorWaits } = scope.appProjection;
+	const { eventProjection, recordFeature, hasOperatorWaits, cancelOperatorWaits } = scope.appProjection;
 	const { steerReceipts, editorSubmit, interactiveTickers, suspendTerminalAsync } = scope.appEditor;
 	const {
 		cancelSelectedDispatch,
@@ -1031,18 +1031,19 @@ export function createAppInput(scope: ApplicationScope) {
 	// An external SIGTSTP (kill -TSTP, a job-control stop) suspends as Ctrl+Z does, so the terminal leaves raw,
 	// mouse and keyboard-protocol modes first and gets them back on fg. Pi listens only while the TUI owns the terminal.
 	if (process.platform !== "win32") tui.setSuspendSignalHandler(suspendProcess);
-	let workerStop: { at: number; stop: () => void; timer: ReturnType<typeof setTimeout> } | null = null;
 	const clearStop = (stopped = false): false => {
-		if (!workerStop) return false;
-		clearTimeout(workerStop.timer);
-		workerStop = null;
-		scope.workerStopArmed = false;
+		if (!scope.workerStop) return false;
+		clearTimeout(scope.workerStop.timer);
+		delete scope.workerStop;
 		if (stopped) notify("info", "Workers stopped.", "escape-workers");
 		footer.refresh();
 		tui.requestRender();
 		return false;
 	};
-	const hasStoppableCommand = () => editorSubmit.hasActiveEditorBash() || openOperatorWaits().length > 0;
+	const unsubscribeWorkerStop = deps.bus.subscribe("session.parked", () => {
+		clearStop();
+	});
+	const hasStoppableCommand = () => editorSubmit.hasActiveEditorBash() || hasOperatorWaits();
 	const openTurnRecord = (): void => {
 		const lines = turnRecordLines(
 			activePath(deps.readSessionEntries?.() ?? deps.session?.readEntries() ?? [], deps.session?.leafId() ?? undefined),
@@ -1204,27 +1205,30 @@ export function createAppInput(scope: ApplicationScope) {
 		cancelActiveRun,
 		handleEscape: (pressed) => {
 			if (!pressed) return clearStop();
-			if (workerStop && Date.now() - workerStop.at <= APPLICATION_DOUBLE_TAP_MS) {
-				const { stop } = workerStop;
+			if (scope.workerStop && Date.now() - scope.workerStop.at <= APPLICATION_DOUBLE_TAP_MS) {
+				const { stop } = scope.workerStop;
 				clearStop(true);
 				stop();
 				if (deps.chat.turnPhase().kind !== "idle") cancelActiveRun();
 				return true;
 			}
+			// A delayed expiry callback must not disarm a new pair of presses.
+			clearStop();
 			const stop = deps.backgroundWork?.backgroundDispatch?.();
 			if (!stop) return false;
-			scope.workerStopArmed = `Workers still running ${GLYPH.sep} Esc again stops them`;
 			const timer = setTimeout(clearStop, APPLICATION_DOUBLE_TAP_MS).unref();
-			workerStop = { at: Date.now(), stop, timer };
+			scope.workerStop = { at: Date.now(), stop, timer };
 			footer.refresh();
 			tui.requestRender();
 			setTimeout(() => detachedBatchWake.poke(), 150).unref();
 			return true;
 		},
 		continueInterruptedPlan() {
-			const item = scope.resumablePlans?.shift();
+			if (deps.chat.turnPhase().kind !== "idle") return false;
+			const item = scope.resumablePlans?.[0];
 			if (!item || item.record.dispatch.sessionId !== (deps.session?.current()?.id ?? deps.chat.getSessionId()))
 				return false;
+			scope.resumablePlans?.shift();
 			notify("info", `Continuing ${item.record.fleet} (${item.replayed.size} kept).`, "dispatch:resume");
 			footer.refresh();
 			tui.requestRender();
@@ -1268,6 +1272,8 @@ export function createAppInput(scope: ApplicationScope) {
 				deps.chat.dispose();
 			},
 			disposeSubscriptions: () => {
+				unsubscribeWorkerStop();
+				clearTimeout(scope.workerStop?.timer);
 				clearTimeout(scope.updateTimer);
 				updateAbort.abort();
 				clearTimeout(scope.operatorTimer);

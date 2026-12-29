@@ -485,14 +485,27 @@ export function createAppProjection(scope: ApplicationScope) {
 	// never orphans the first. A huge `@file.pdf` could otherwise hold Enter for
 	// two 60 s poppler timeouts with no way out; Esc, Ctrl+C and shutdown abort
 	// it, and the status line names the file while it is read.
-	const submitExpansions = new Set<AbortController>();
+	// Attachment reads and out-of-turn commands share the same Esc, Ctrl+C and shutdown boundary.
+	const operatorWaits = new Map<AbortController, "command" | "expansion">();
+	const beginWait = (kind: "command" | "expansion") => {
+		const controller = new AbortController();
+		operatorWaits.set(controller, kind);
+		return { signal: controller.signal, end: () => void operatorWaits.delete(controller) };
+	};
+	const beginStoppable = () => beginWait("command");
+	const hasOperatorWaits = () => operatorWaits.size > 0;
+	const cancelOperatorWaits = (): boolean => {
+		const waits = [...operatorWaits.keys()];
+		operatorWaits.clear();
+		for (const wait of waits) wait.abort();
+		return waits.length > 0;
+	};
 	const SUBMIT_EXPANSION_STATUS = "submit:expanding";
 	const expandSubmitCancellable = async (text: string): Promise<InteractiveSubmitExpansion> => {
-		const controller = new AbortController();
-		submitExpansions.add(controller);
+		const wait = beginWait("expansion");
 		try {
 			const expansion = await expandInteractiveSubmitAsync(text, deps.resources, process.cwd(), {
-				signal: controller.signal,
+				signal: wait.signal,
 				...(deps.mcpSubmit ? { mcp: deps.mcpSubmit } : {}),
 				onExtract: (shortPath) =>
 					notifications.add({
@@ -503,25 +516,12 @@ export function createAppProjection(scope: ApplicationScope) {
 					}),
 			});
 			// A cancel that lands after the last read still wins; the operator asked for nothing to be sent.
-			controller.signal.throwIfAborted();
+			wait.signal.throwIfAborted();
 			return expansion;
 		} finally {
-			submitExpansions.delete(controller);
-			if (submitExpansions.size === 0) notifications.dismiss(SUBMIT_EXPANSION_STATUS);
+			wait.end();
+			if (![...operatorWaits.values()].includes("expansion")) notifications.dismiss(SUBMIT_EXPANSION_STATUS);
 		}
-	};
-	// `/oracle`, `/council` and `/poll` wait on their workers outside any turn, so Esc and Ctrl+C stop them here.
-	const stoppableCommands = new Set<AbortController>();
-	const beginStoppable = (): { signal: AbortSignal; end(): void } => {
-		const controller = new AbortController();
-		stoppableCommands.add(controller);
-		return { signal: controller.signal, end: () => void stoppableCommands.delete(controller) };
-	};
-	const openOperatorWaits = () => [...submitExpansions, ...stoppableCommands].filter((wait) => !wait.signal.aborted);
-	const cancelOperatorWaits = (): boolean => {
-		const waits = openOperatorWaits();
-		for (const wait of waits) wait.abort();
-		return waits.length > 0;
 	};
 	const arcadeNeedsOperator = (): boolean =>
 		scope.overlayLifecycle?.getState() === "permission-confirm" || dockTop(tui)?.frame.dockAwaitingInput?.() === true;
@@ -582,7 +582,7 @@ export function createAppProjection(scope: ApplicationScope) {
 		recordFeature,
 		expandSubmitCancellable,
 		beginStoppable,
-		openOperatorWaits,
+		hasOperatorWaits,
 		cancelOperatorWaits,
 		noticeArcadePaused,
 		openArcadeEgg,
