@@ -61,6 +61,8 @@ interface DispatchWriteRecordDowngrade {
 }
 
 export interface DispatchBoardRow {
+	/** Scheduler step only: there is no run to cancel yet. */
+	waitingStep?: true;
 	runId: string;
 	sessionId?: string | null;
 	/** Logical work item shared across retries and failovers (`RunLineage.rootRunId`). */
@@ -253,6 +255,7 @@ export function isDispatchBoardRowSteerable(row: DispatchBoardRow): boolean {
 
 /** Dispatch abort owns active workers and retry timers. */
 export function isDispatchBoardRowCancellable(row: DispatchBoardRow): boolean {
+	if (row.waitingStep) return false;
 	// A plan stops through the stop its runner holds, which only the process that started it has.
 	if (row.plan !== undefined) return row.plan.state === "running" && row.plan.stoppable === true;
 	return row.status === "running" || row.status === "stale" || row.status === "enqueued" || row.status === "retrying";

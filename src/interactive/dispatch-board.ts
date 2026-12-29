@@ -318,7 +318,7 @@ function tableWindowLines(
 	detailExpanded: boolean,
 	maxLines?: number,
 ): TableSlice {
-	const counts: Record<AgentHubGroup, number> = { "needs-input": 0, running: 0, completed: 0 };
+	const counts: Record<AgentHubGroup, number> = { "needs-input": 0, running: 0, queued: 0, completed: 0 };
 	for (const item of items) counts[itemAgentGroup(item)] += 1;
 	const firstEarlier = items.findIndex(itemFromEarlierSession);
 	const slice = (start: number, count: number, options: { header: boolean; groups: boolean; earlier: boolean }) => {
@@ -1390,7 +1390,7 @@ export function createDispatchBoardView(
 	/** The selected row when it is one worker run; a plan or a council is several, and each has its own row or detail. */
 	const tabRow = (): DispatchBoardRow | null => {
 		const row = visibleSelected(rows());
-		return row !== null && row.plan === undefined && row.council === undefined ? row : null;
+		return row !== null && !row.waitingStep && row.plan === undefined && row.council === undefined ? row : null;
 	};
 	const steer = createInlineSteerController({
 		rows,

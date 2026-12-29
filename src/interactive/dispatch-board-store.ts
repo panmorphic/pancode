@@ -4,7 +4,10 @@
 /** The dispatch board store: telemetry runs and fleet plans folded into ordered board rows. */
 import { factRef } from "../core/telemetry/dto-refs.js";
 import { fleetNodeTaskBrief } from "../domains/dispatch/fleet-node-prompt.js";
+import type { WaitingStep } from "../domains/dispatch/live-collectives.js";
 import type { TelemetryContract, TelemetryRunSummary, TelemetryView } from "../domains/telemetry/contract.js";
+import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
+import { redactSecretString } from "../lib/secrets/redaction.js";
 import { withCouncilSiblings } from "./dispatch-board-items.js";
 import { planProgressText } from "./dispatch-plan-card.js";
 import {
@@ -203,6 +206,7 @@ export function createDispatchBoardStore(
 	readRecordedUsage?: (runId: string) => DispatchRunUsage,
 	/** The active session id so a resumed session's runs group under this session rather than earlier sessions. */
 	currentSessionId?: () => string | null,
+	readWaiting?: () => readonly WaitingStep[],
 ): {
 	rows(): ReadonlyArray<DispatchBoardRow>;
 	activeRows(): ReadonlyArray<DispatchBoardRow>;
@@ -263,6 +267,8 @@ export function createDispatchBoardStore(
 	};
 
 	interface ProjectionMemo {
+		waiting: readonly WaitingStep[];
+		waitingRows: DispatchBoardRow[];
 		storeRevision: number;
 		view: TelemetryView | null;
 		activeSession: string | null;
@@ -287,8 +293,11 @@ export function createDispatchBoardStore(
 		const plansRevision = plans.revision;
 		const history = includeHistory ? loadEarlierRuns() : null;
 		const prev = memo;
+		const waiting = readWaiting?.() ?? [];
 		if (
 			prev !== null &&
+			prev.waiting.length === waiting.length &&
+			waiting.every((step, index) => step === prev.waiting[index]) &&
 			prev.storeRevision === storeRevision &&
 			prev.view === view &&
 			prev.activeSession === activeSession
@@ -356,6 +365,24 @@ export function createDispatchBoardStore(
 			prev.historyEnriched !== undefined &&
 			(history === null || (prev.historyLoaded === history && prev.historyLength === history.length));
 		memo = {
+			waiting,
+			waitingRows: waiting.map((step) => ({
+				waitingStep: true,
+				runId: `waiting:${step.key}`,
+				sessionId: step.sessionId,
+				agentId: step.agentId,
+				taskSummary: redactSecretString(sanitizeCallTargetText(step.task)).slice(0, 240),
+				status: "enqueued",
+				runtimeKind: "http",
+				runtimeId: "-",
+				connectionId: "-",
+				wireModelId: "-",
+				host: "-",
+				elapsedMs: 0,
+				usage: UNAVAILABLE,
+				ttft: null,
+				lastContextTokens: null,
+			})),
 			storeRevision,
 			view,
 			activeSession,
@@ -418,7 +445,7 @@ export function createDispatchBoardStore(
 				.map((plan) => fleetPlanRow(planWithWorkers(plan, target.byRun), now, target.activeSession));
 			target.plansRevision = plans.revision;
 			// This session's runs (including resumed runs from the same session) lead; runs from earlier sessions follow.
-			target.rows = orderedBySession([...target.all, ...planRows, ...historyRows(target)]);
+			target.rows = orderedBySession([...target.all, ...target.waitingRows, ...planRows, ...historyRows(target)]);
 			return target.rows;
 		},
 		activeRows: () => (current.runs.length === 0 ? emptyRows : ensureProjection(false).active),
@@ -428,7 +455,7 @@ export function createDispatchBoardStore(
 			const live = plans
 				.live()
 				.filter((plan) => activeSession === null || typeof plan.sessionId !== "string" || plan.sessionId === activeSession);
-			if (current.runs.length === 0 && live.length === 0) return emptyRows;
+			if (current.runs.length === 0 && live.length === 0 && !readWaiting?.().length) return emptyRows;
 			const target = ensureProjection(false, activeSession);
 			if (target.liveRows !== undefined) return target.liveRows;
 			// One projection per frame: the active rows and their settled council siblings are both read from it,
@@ -438,6 +465,7 @@ export function createDispatchBoardStore(
 				all.filter((row) => !isTerminalStatus(row.status)),
 				all,
 			);
+			sessionWorkers.push(...target.waitingRows.filter((row) => isSessionRow(row, activeSession)));
 			if (live.length === 0) {
 				target.liveRows = sessionWorkers;
 				return sessionWorkers;

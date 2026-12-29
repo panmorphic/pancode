@@ -234,23 +234,25 @@ export function withCouncilSiblings(
 	];
 }
 
-/** Agents hub section buckets in priority order: Needs input -> Running -> Completed. */
-export type AgentHubGroup = "needs-input" | "running" | "completed";
+export type AgentHubGroup = "needs-input" | "running" | "queued" | "completed";
 
 const AGENT_GROUP_ORDER: Readonly<Record<AgentHubGroup, number>> = {
 	"needs-input": 0,
 	running: 1,
-	completed: 2,
+	queued: 2,
+	completed: 3,
 };
 
 const AGENT_GROUP_LABEL: Readonly<Record<AgentHubGroup, string>> = {
 	"needs-input": "Needs input",
 	running: "Running",
+	queued: "Queued",
 	completed: "Completed",
 };
 
 function rowAgentGroup(row: DispatchBoardRow): AgentHubGroup {
 	if (rowNeedsInput(row)) return "needs-input";
+	if (row.status === "enqueued") return "queued";
 	if (!isTerminalStatus(row.status)) return "running";
 	return "completed";
 }
@@ -268,7 +270,7 @@ export function itemAgentGroup(item: DispatchBoardItem): AgentHubGroup {
 }
 
 /**
- * Board order with councils folded in place and grouped by Needs input -> Running -> Completed.
+ * Board order with councils folded in place and grouped by Needs input -> Running -> Queued -> Completed.
  * Within each group, rows preserve their existing relative order.
  */
 export function dispatchBoardItems(
@@ -320,7 +322,7 @@ export function boardRule(theme: PancodeTheme, token: PancodeToken, label: strin
 	return theme.fg(token, `${text}${rule.repeat(Math.max(0, width - visibleWidth(text)))}`);
 }
 
-/** Section header rule for Needs input / Running / Completed inside the Agents hub table. */
+/** Section header rule inside the Agents hub table. */
 export function agentGroupRule(theme: PancodeTheme, group: AgentHubGroup, count: number, width: number): string {
 	const token = group === "needs-input" ? "attention" : group === "running" ? "action" : "annotation";
 	return boardRule(theme, token, `${AGENT_GROUP_LABEL[group]}${SEP}${count}`, width);

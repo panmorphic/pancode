@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { shellQuote } from "../../src/core/shell-quote.js";
 import { withStateFileLock } from "../../src/core/state-file-lock.js";
+import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import { telemetryJournalPath, telemetryRunDirectory } from "../../src/core/telemetry/paths.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
 import {
@@ -29,6 +30,7 @@ import { readFleetResult, writeFleetRootRecord } from "../../src/domains/dispatc
 import { executeFleetRun } from "../../src/domains/dispatch/fleet-run.js";
 import { launchDispatchPlan } from "../../src/domains/dispatch/launch-dispatch-plan.js";
 import { recoverAgentLedgers } from "../../src/domains/dispatch/ledger-recovery.js";
+import { createLiveCollectiveRegistry } from "../../src/domains/dispatch/live-collectives.js";
 import { resolveRunLimits } from "../../src/domains/dispatch/run-limits.js";
 import { settleUnfinishedRun } from "../../src/domains/dispatch/run-settlement.js";
 import { openRunTelemetry } from "../../src/domains/dispatch/run-telemetry.js";
@@ -37,6 +39,8 @@ import { createSshWorkerTransport } from "../../src/domains/dispatch/transport.j
 import type { WorkerSpec } from "../../src/domains/dispatch/worker-spawn.js";
 import { openCallJournal } from "../../src/domains/telemetry/call-journal.js";
 import { readRunJournalRecords, readRunRecord, readVerifiedRun } from "../../src/domains/telemetry/index.js";
+import { createTelemetryProjection } from "../../src/domains/telemetry/projection.js";
+import { createDispatchBoardStore } from "../../src/interactive/dispatch-board-store.js";
 import {
 	isolateDispatchState,
 	makeDispatchBundle,
@@ -640,17 +644,25 @@ describe("fleet lifecycle boundary", () => {
 		}
 	});
 
-	it("aborts and drains a dispatched worker before releasing its plan when registration or startup throws", async (t) => {
+	it("shows a waiting task until startup fails, then aborts and drains before releasing the plan", async (t) => {
 		await isolatePancodeEnvForTest(t);
+		const collectives = createLiveCollectiveRegistry(() => new AbortController().signal);
+		const projection = createTelemetryProjection(createTelemetryHub(), {});
+		const board = createDispatchBoardStore(projection, undefined, undefined, undefined, undefined, collectives.waiting);
+		t.after(() => {
+			board.unsubscribe();
+			projection.stop();
+		});
 		const plan = compileExecutionPlan({
 			topology: "parallel",
 			rootTask: "inspect",
 			maxWorkers: 1,
 			onFailure: "stop",
-			steps: [
-				{
-					id: "one",
-					task: "inspect",
+			steps: ["one", "two"].map(
+				(id): ExecutionPlanAgentStep => ({
+					kind: "agent",
+					id,
+					task: `inspect ${id}`,
 					agentId: "coder",
 					executionRole: "explorer",
 					scope: "readonly",
@@ -658,8 +670,8 @@ describe("fleet lifecycle boundary", () => {
 					requestedAuthority: "read-only",
 					approvedAuthority: "read-only",
 					dependencies: [],
-				},
-			],
+				}),
+			),
 		});
 		for (const failure of ["register", "start"]) {
 			const order: string[] = [];
@@ -676,6 +688,11 @@ describe("fleet lifecycle boundary", () => {
 				reservationOwnerId: "owner",
 				dispatch: {
 					async dispatch() {
+						deepStrictEqual(
+							board.rows().map((row) => [row.status, row.taskSummary]),
+							[["enqueued", "inspect two"]],
+						);
+						deepStrictEqual(board.liveRows(), board.rows());
 						return { runId, events: (async function* () {})(), finalPromise };
 					},
 					abort(id) {
@@ -704,6 +721,7 @@ describe("fleet lifecycle boundary", () => {
 					},
 				},
 				hooks: {
+					collectives,
 					requestForStep: () => ({ agentId: "coder", executionRole: "explorer", task: "inspect", requestOrigin: "user" }),
 					register(handle) {
 						if (failure === "register") throw new Error("register EIO");
@@ -721,6 +739,7 @@ describe("fleet lifecycle boundary", () => {
 				},
 			});
 			await rejects(launch, new RegExp(`${failure} EIO`));
+			deepStrictEqual(board.rows(), []);
 			deepStrictEqual(order, [
 				"abort",
 				"exit",

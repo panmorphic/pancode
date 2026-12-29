@@ -70,7 +70,7 @@ export interface InteractivePresentationDeps {
 	getLifecycleHint?: () => string | null;
 	bus: TelemetryHub;
 	providers: ProvidersContract;
-	dispatch: Pick<DispatchContract, "snapshot">;
+	dispatch: Pick<DispatchContract, "snapshot" | "collectives">;
 	telemetry: TelemetryContract;
 	/** Present when the composition owns the telemetry domain; the run board then reads live dispatch state. */
 	telemetryRunReaders?: TelemetryRunReaderBinder;

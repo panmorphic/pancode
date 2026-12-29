@@ -370,9 +370,10 @@ export function createDispatchTakeoverController(
 
 	return {
 		active: () => current !== null,
-		canOpen: (row) => feedWired && row !== null && row.plan === undefined && row.council === undefined,
+		canOpen: (row) =>
+			feedWired && row !== null && !row.waitingStep && row.plan === undefined && row.council === undefined,
 		open(row): boolean {
-			if (row === null || row.plan !== undefined || row.council !== undefined) return false;
+			if (row === null || row.waitingStep || row.plan !== undefined || row.council !== undefined) return false;
 			const live = !isTerminalStatus(row.status);
 			current = createDispatchTakeoverState(row.runId, live, live);
 			const folded = ensureCache().fold(row.runId);
