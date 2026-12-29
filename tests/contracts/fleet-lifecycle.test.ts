@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -17,6 +17,7 @@ import {
 import { compileExecutionPlan } from "../../src/domains/dispatch/execution-plan.js";
 import { readFleetResult, writeFleetRootRecord } from "../../src/domains/dispatch/fleet-root-record.js";
 import { executeFleetRun } from "../../src/domains/dispatch/fleet-run.js";
+import { launchDispatchPlan } from "../../src/domains/dispatch/launch-dispatch-plan.js";
 import { recoverAgentLedgers } from "../../src/domains/dispatch/ledger-recovery.js";
 import { newRunId, openRunRegistry } from "../../src/domains/dispatch/state.js";
 import {
@@ -37,6 +38,98 @@ function orphanRoot(rootId: string, pid = 2_147_483_647): void {
 }
 
 describe("fleet lifecycle boundary", () => {
+	it("aborts and drains a dispatched worker before releasing its plan when registration or startup throws", async (t) => {
+		await isolatePancodeEnvForTest(t);
+		const plan = compileExecutionPlan({
+			topology: "parallel",
+			rootTask: "inspect",
+			maxWorkers: 1,
+			onFailure: "stop",
+			steps: [
+				{
+					id: "one",
+					task: "inspect",
+					agentId: "coder",
+					executionRole: "explorer",
+					scope: "readonly",
+					expectedResultContract: "mutation-report",
+					requestedAuthority: "read-only",
+					approvedAuthority: "read-only",
+					dependencies: [],
+				},
+			],
+		});
+		for (const failure of ["register", "start"]) {
+			const order: string[] = [];
+			const runId = newRunId();
+			let finish!: () => void;
+			const finalPromise = new Promise<never>((_, reject) => {
+				finish = () => {
+					order.push("exit");
+					reject(new Error("aborted"));
+				};
+			});
+			const launch = launchDispatchPlan({
+				plan,
+				reservationOwnerId: "owner",
+				dispatch: {
+					async dispatch() {
+						return { runId, events: (async function* () {})(), finalPromise };
+					},
+					abort(id) {
+						strictEqual(id, runId);
+						order.push("abort");
+						setImmediate(finish);
+						return undefined;
+					},
+					async drainMember(id) {
+						strictEqual(id, runId);
+						order.push("drain");
+					},
+					reservations: {
+						get: () => null,
+						prepare() {
+							throw new Error("already reserved");
+						},
+						rollbackUnconsumed() {
+							order.push("rollback");
+							return null;
+						},
+						release() {
+							order.push("release");
+							return null;
+						},
+					},
+				},
+				hooks: {
+					requestForStep: () => ({ agentId: "coder", executionRole: "explorer", task: "inspect", requestOrigin: "user" }),
+					register(handle) {
+						if (failure === "register") throw new Error("register EIO");
+						return handle.finalPromise
+							.then((receipt) => ({ receipt }))
+							.finally(() => {
+								order.push("completion");
+							});
+					},
+					onStarted() {
+						throw new Error("start EIO");
+					},
+					onDispatchError: () => "admission refused",
+					complete: () => ({}),
+				},
+			});
+			await rejects(launch, new RegExp(`${failure} EIO`));
+			deepStrictEqual(order, [
+				"abort",
+				"exit",
+				...(failure === "start" ? ["completion"] : []),
+				"drain",
+				"rollback",
+				"release",
+			]);
+		}
+	});
+
 	it("reserves each preflighted route once and starts dependents before unrelated playbook peers settle", async (t) => {
 		const home = await isolatePancodeEnvForTest(t);
 		const workspaceRoot = join(home.dir, "project");

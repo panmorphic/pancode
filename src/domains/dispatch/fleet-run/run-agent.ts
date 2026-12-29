@@ -184,6 +184,7 @@ export async function registerFleetAgent(
 	handle: WorkerHandle,
 ) {
 	const waveIndex = fleetPlanWaveIndex(fleet.livePlan, step.id);
+	drainEvents(handle);
 	fleet.stepDispatched({
 		stepId: step.id,
 		kind: "agent",
@@ -191,7 +192,6 @@ export async function registerFleetAgent(
 		assignmentId: handle.runId,
 		agentId: step.agentId,
 	});
-	drainEvents(handle);
 	const receipt = await fleet.collectMemberReceipts(handle.runId, await handle.finalPromise, step.id);
 	return { receipt, assignmentId: handle.runId, waveIndex };
 }

@@ -169,28 +169,32 @@ function awaitCollectiveDecisions(handle: LiveCollectiveHandle, signal: AbortSig
 // Host checks must see the same settled checkout and the same batch attribution as dispatchBatch.
 function checkedLaunch(deps: RegisteredDispatchToolDeps, preparation: DispatchPreparationOptions) {
 	const requests: DispatchRequest[] = [];
-	const registered = Promise.resolve().then(async () => {
-		const handle = await deps.dispatch.dispatchBatch(requests, preparation);
-		return deps.runEvents.registerBatch(
-			handle,
-			requests.map((req) => req.agentId),
-			fallbackProgressBus(deps),
-		);
-	});
+	const dispatched = Promise.resolve().then(() => deps.dispatch.dispatchBatch(requests, preparation));
+	let registered: Promise<ReturnType<typeof deps.runEvents.registerBatch>> | undefined;
 	return async (request: DispatchRequest) => {
 		const index = requests.push(request) - 1;
-		const batch = await registered;
-		const runId = batch.assignmentIds[index] as string;
-		const completion = batch.completion.then(({ receipts, summaries }) => {
-			const receipt = receipts[index] as RunResult;
-			const summary = summaries.get(receipt.runId) ?? {
-				count: 0,
-				lastAssistantText: "",
-				terminalAttemptRunId: receipt.runId,
-			};
-			return { receipt, summary };
-		});
-		return { runId, completion };
+		const handle = await dispatched;
+		return {
+			runId: handle.assignmentIds[index] as string,
+			finalPromise: handle.finalPromise,
+			async register() {
+				registered ??= dispatched.then((batch) =>
+					deps.runEvents.registerBatch(
+						batch,
+						requests.map((req) => req.agentId),
+						fallbackProgressBus(deps),
+					),
+				);
+				const { receipts, summaries } = await (await registered).completion;
+				const receipt = receipts[index] as RunResult;
+				const summary = summaries.get(receipt.runId) ?? {
+					count: 0,
+					lastAssistantText: "",
+					terminalAttemptRunId: receipt.runId,
+				};
+				return { receipt, summary };
+			},
+		};
 	};
 }
 
@@ -421,7 +425,7 @@ export function startToolPlan(
 							succeeded: true,
 							integrityValid: true,
 						};
-						return { assignmentId: runId, result: Promise.resolve(result) };
+						return { assignmentId: runId, result: async () => result };
 					}
 					return "council sealing unavailable";
 				},
@@ -511,8 +515,8 @@ export function startToolPlan(
 					const member = { runId, assignmentId: runId, agentId: request.agentId };
 					live.set(runId, member);
 					startedIds[step.id] = runId;
-					fleet?.save(collective);
 					guard.adopt(runId);
+					fleet?.save(collective);
 					hooks?.onStepStarted?.(step, request, runId);
 					const deadline = hooks?.stepDeadline?.(step, request);
 					let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
@@ -525,11 +529,11 @@ export function startToolPlan(
 					nextRun.fire();
 					nextRun = createBackgroundSwitch();
 					markInitial(step.id, member);
-					return () => {
-						if (deadlineTimer !== undefined) clearTimeout(deadlineTimer);
-						live.delete(runId);
-						hooks?.onRunSettled?.(runId);
-					};
+					return deadlineTimer === undefined ? undefined : () => clearTimeout(deadlineTimer);
+				},
+				onFinished(runId) {
+					live.delete(runId);
+					hooks?.onRunSettled?.(runId);
 				},
 				complete({ step, upstream }, { receipt, summary, pendingGate }, succeeded) {
 					const landBase =
@@ -555,7 +559,12 @@ export function startToolPlan(
 						...(partial ? { partialWork: receipt.outcomeDetail ?? receipt.failureMessage ?? "worker_partial_work" } : {}),
 					};
 				},
-				alreadyCanceled: guard.isExpired,
+				cancelIfExpired(id) {
+					if (!guard.isExpired()) return false;
+					// Late handles may still be waiting to register; keep the guard's original timeout or parent cause.
+					guard.adopt(id);
+					return true;
+				},
 			},
 		});
 	const done = (fleet ? fleet.ready.then(execute) : execute()).finally(() => {
