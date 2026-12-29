@@ -134,6 +134,7 @@ export function createHubModalFlows(ctx: HubModalFlowsContext): HubModalFlows {
 		}
 		const actions = hubRowActions(subject, ctx.view);
 		const allowed: Record<HubOperation, boolean> = {
+			allow: actions.enable,
 			install: actions.install,
 			update: actions.update,
 			enable: actions.enable,

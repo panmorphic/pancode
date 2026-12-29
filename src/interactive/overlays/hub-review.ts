@@ -241,6 +241,7 @@ function stepFacts(
 
 /** What Enter does on each operation's review, in the words of the change itself. */
 const APPLY_CONSEQUENCE: Record<HubActionPlan["request"]["operation"], string> = {
+	allow: "turns on the selected lines for this installed copy",
 	install: "makes exactly this change",
 	update: "replaces the installed copy with this one",
 	enable: "turns this copy back on",
@@ -360,6 +361,7 @@ export function hubRefreshSummary(refresh: HubRefreshResult): string {
 }
 
 const PAST_TENSE: Record<HubStepOutcome["operation"], string> = {
+	allow: "Reviewed permissions for",
 	install: "Installed",
 	update: "Updated",
 	enable: "Enabled",

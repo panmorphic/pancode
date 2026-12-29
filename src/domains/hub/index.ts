@@ -14,11 +14,9 @@ export type { ResourceDiagnostic } from "./collision.js";
 export type { HubContract, ResourceList } from "./contract.js";
 export { discoverHub } from "./hub.js";
 export {
-	allowHubLines,
 	applyHubAction,
 	type HubActionPlan,
 	type HubActionRequest,
-	type HubAllowResult,
 	type HubApplyResult,
 	type HubExtensionRefresh,
 	type HubOffEntry,
@@ -32,7 +30,6 @@ export {
 	type HubStepVerification,
 	hubImportOutcome,
 	hubRefreshTouch,
-	inspectInstalledHubCard,
 	planHubAction,
 	releaseHubAction,
 	retryHubRefresh,

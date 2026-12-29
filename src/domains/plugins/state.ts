@@ -52,7 +52,6 @@ import {
 } from "./listing.js";
 import { extensionBaseDir, packageBaseDir, pluginBaseDir, pluginDataDir } from "./paths.js";
 import type {
-	InstalledPlugin,
 	PackageLineApprovals,
 	PluginDiagnostic,
 	PluginDiagnosticCode,
@@ -515,7 +514,12 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 	});
 }
 
-function setEnabled(id: string, enabled: boolean, options: PluginMutationOptions): PluginMutationResult {
+export function changePluginState(
+	id: string,
+	operation: "allow" | "enable" | "disable",
+	options: PluginMutationOptions & Pick<PluginInstallOptions, "approvals">,
+): PluginMutationResult {
+	const enabled = operation !== "disable";
 	const isExtension = options.kind === "extension";
 	const noun = isExtension ? "extension" : "plugin";
 	if (!isPackageId(id, options.kind)) return errResult(`invalid ${noun} id`);
@@ -533,13 +537,28 @@ function setEnabled(id: string, enabled: boolean, options: PluginMutationOptions
 		if (enabled && (!entry.valid || !entry.compatible))
 			throw new Error(`${noun} ${id} cannot be enabled: ${entry.diagnostics.map((item) => item.message).join("; ")}`);
 		if (!isExtension && !enabled && entry.enabled) refuseBrokenDependents(cwd, { scope, id, operation: "disable" });
+		const saved = state.installed[stateKey];
+		let grants: Pick<PluginMutationResult, "contentDigest" | "allow"> = {};
+		if (isExtension && enabled && options.approvals && saved) {
+			if (entry.trustBlocked) throw new Error(`${noun} ${id} requires workspace trust before approval`);
+			const reviewed = readPackageManifest(entry.rootPath);
+			if (!reviewed.candidate.valid || reviewed.candidate.contentDigest !== saved.contentDigest)
+				throw new Error(`${noun} ${id} files changed on disk since install; inspect drift before allowing`);
+			const allow = { ...saved.allow, ...approvedLines(reviewed, entry.rootPath, options.approvals) };
+			saved.allow = allow;
+			if (allow.program && reviewed.envelope) saved.envelopeDigest = reviewed.envelope;
+			grants = { contentDigest: saved.contentDigest, allow };
+		}
+		if (operation === "allow") {
+			if (entry.trustBlocked || !entry.enabled) throw new Error(`${noun} ${id} must be trusted and enabled first`);
+			if (grants.allow) writeInstallState(scope, cwd, state, bytes, invalid);
+			return { ...grants, diagnostics: [] };
+		}
 		state.disabled = state.disabled.filter((value) => value !== stateKey);
 		if (!enabled) state.disabled.push(stateKey);
 		writeInstallState(scope, cwd, state, bytes, invalid);
-		const updated = listInstalledPackages(cwd, listOpts).find((item) => item.id === id);
-		const saved = state.installed[stateKey];
 		emitReceipt(
-			enabled ? "enable" : "disable",
+			operation,
 			entry.kind ?? options.kind ?? "plugin",
 			id,
 			entry.version,
@@ -549,14 +568,9 @@ function setEnabled(id: string, enabled: boolean, options: PluginMutationOptions
 			saved?.source ?? entry.rootPath,
 			options.lifecycle,
 		);
-		return { ...(updated ? { plugin: updated } : {}), diagnostics: [] };
+		return { ...grants, diagnostics: [] };
 	});
 }
-
-export const enablePlugin = (id: string, options: PluginMutationOptions = {}): PluginMutationResult =>
-	setEnabled(id, true, options);
-export const disablePlugin = (id: string, options: PluginMutationOptions = {}): PluginMutationResult =>
-	setEnabled(id, false, options);
 
 function mutateRecord(
 	scope: PluginScope,
@@ -624,44 +638,6 @@ function approvedLines(
 		...(runtime?.permissions.net && grant.network ? { network: true } : {}),
 		...(grant.model && (runtime?.services?.model || runtime?.services?.embedding) ? { model: true } : {}),
 	};
-}
-
-export function recordPackageLineApprovals(
-	copy: InstalledPlugin,
-	grant: NonNullable<PluginInstallOptions["approvals"]>,
-	cwd = process.cwd(),
-): PluginInstallRecord {
-	const { id, scope, kind = "plugin" } = copy;
-	const key = installStateKey(id, kind);
-	const root = path.join(packageBaseDir(kind, scope, cwd), id);
-	return withPluginScopeLock(scope, cwd, () => {
-		let out: PluginInstallRecord | undefined;
-		mutateRecord(
-			scope,
-			cwd,
-			key,
-			kind,
-			(record) => {
-				const reviewed = readPackageManifest(root);
-				if (
-					!reviewed.candidate.valid ||
-					!isDeepStrictEqual(record, copy.record) ||
-					reviewed.candidate.contentDigest !== record.contentDigest
-				)
-					throw new Error(`${kind}:${id} files changed on disk since install; inspect drift before allowing`);
-				const allow = { ...record.allow, ...approvedLines(reviewed, root, grant) };
-				out = {
-					...record,
-					...(allow.program && reviewed.envelope ? { envelopeDigest: reviewed.envelope } : {}),
-					allow,
-				};
-				return out;
-			},
-			true,
-		);
-		if (!out) throw new Error(`${kind}:${id} was not updated`);
-		return out;
-	});
 }
 
 /**

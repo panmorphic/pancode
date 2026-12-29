@@ -274,11 +274,7 @@ export function buildStepCardLines(input: HubCardStepInput, options: { detail?: 
 }
 
 /** Exact CLI command to turn on one or more refused lines later. */
-export function hubAllowCommand(
-	ref: string,
-	lines: ReadonlyArray<HubApprovalLine>,
-	scope?: "user" | "project",
-): string {
+function hubAllowCommand(ref: string, lines: ReadonlyArray<HubApprovalLine>, scope?: "user" | "project"): string {
 	const flag = scope ? ` --${scope}` : "";
 	return `pancode hub allow ${ref} ${lines.join(",")}${flag}`;
 }

@@ -40,7 +40,6 @@ import {
 	syncHub,
 } from "../domains/hub/hub.js";
 import {
-	allowHubLines,
 	applyHubAction,
 	HUB_OPERATIONS,
 	type HubActionPlan,
@@ -448,7 +447,8 @@ async function runLifecycleStep(
 	options: HubCommandOptions,
 	allowPrompt = true,
 ): Promise<{ plan: HubActionPlan; apply: HubApplyResult; ok: boolean; changelog: string | null }> {
-	const allow = parsed.allow === undefined ? [] : approvalLines(parsed.allow);
+	const raw = operation === "allow" ? (parsed.positional[1] ?? "") : parsed.allow;
+	const allow = raw === undefined ? [] : approvalLines(raw);
 	const plan = planHubAction({
 		operation,
 		ref,
@@ -465,7 +465,7 @@ async function runLifecycleStep(
 		!parsed.json &&
 		plan.applicable &&
 		!parsed.yes &&
-		parsed.allow === undefined &&
+		raw === undefined &&
 		!startedUnderPancodeAgent() &&
 		process.stdin.isTTY &&
 		process.stdout.isTTY
@@ -478,7 +478,10 @@ async function runLifecycleStep(
 		}
 	}
 	const apply = applyHubAction(plan, { dryRun: parsed.dryRun, allow, selections });
-	const ok = apply.failed === 0 && (apply.dryRun || plan.applicable);
+	const ok =
+		apply.failed === 0 &&
+		(apply.dryRun || plan.applicable) &&
+		(operation !== "allow" || !apply.off?.some((entry) => entry.lines.some((line) => allow.includes(line))));
 	const target = plan.steps.at(-1);
 	const written = apply.outcomes.find(
 		(outcome) =>
@@ -505,7 +508,14 @@ async function runLifecycleStep(
 			const where = `${outcome.identity.ref} (${outcome.identity.scope})`;
 			const because = step?.requiredBy?.length ? `; required by ${step.requiredBy.join(", ")}` : "";
 			if (outcome.status === "committed") {
-				const past = operation === "install" ? "installed" : operation === "update" ? "updated" : `${operation}d`;
+				const past =
+					operation === "allow"
+						? "reviewed"
+						: operation === "install"
+							? "installed"
+							: operation === "update"
+								? "updated"
+								: `${operation}d`;
 				printOk(
 					`${past} ${where}${step?.source ? ` at ${step.destination} (sha256 ${step.source.sha256})` : ""}${
 						outcome.recovery?.packageBackup ? `; recovery ${outcome.recovery.packageBackup}` : ""
@@ -1275,16 +1285,6 @@ async function executeHubCommand(
 			return results.some((item) => item.status !== "clean") || diagnostics.length > 0 ? 1 : 0;
 		}
 		if (!ref) throw new Error("name a package");
-		if (parsed.command === "allow") {
-			const result = allowHubLines({ ...options, ref, lines: approvalLines(parsed.positional[1] ?? "") });
-			if (json) emit(result);
-			else {
-				if (result.allowed.length) printOk(`${result.ref} (${result.scope}): allowed ${result.allowed.join(", ")}`);
-				for (const line of [...result.notes, ...hubOffMessages([{ ...result, lines: result.off }])])
-					process.stdout.write(`${line}\n`);
-			}
-			return result.ok ? 0 : 1;
-		}
 		if (parsed.command === "register") {
 			const entry = registerHubEntry(ref, { ...options, force: parsed.force });
 			if (parsed.json) emit({ ok: true, entry });

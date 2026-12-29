@@ -83,14 +83,12 @@ export { validateSkin } from "./skin-schema.js";
 export { type OfferedStarter, offeredStarters } from "./starters.js";
 export {
 	assignExtensionModel,
-	disablePlugin,
-	enablePlugin,
+	changePluginState,
 	installExtension,
 	installPlugin,
 	observePluginCopy,
 	PluginWriterRefusal,
 	readPluginInstallRecord,
-	recordPackageLineApprovals,
 	recordPluginEgressPresetsAdded,
 	removePlugin,
 	repairPluginInstallRecords,

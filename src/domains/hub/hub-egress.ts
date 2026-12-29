@@ -19,7 +19,6 @@ import {
 	type InstalledPlugin,
 	listInstalledPlugins,
 	readPluginInstallRecord,
-	readPluginManifest,
 	recordPluginEgressPresetsAdded,
 } from "../plugins/index.js";
 import type { HubActionPlan, HubItemIdentity, HubPlanStep, HubStepOutcome, HubStepReview } from "./hub-actions.js";
@@ -89,22 +88,8 @@ export function formatEgressPresetList(entries: ReadonlyArray<HubEgressPresetEnt
 
 /** Egress presets declared by one step's staged or installed manifest, with exact origins. */
 export function reviewStepEgressPresets(
-	step: HubPlanStep,
-	sourceRoot: string | undefined,
-	installed: ReadonlyArray<InstalledPlugin>,
+	declared: readonly EgressPresetName[] | undefined,
 ): HubEgressPresetEntry[] | undefined {
-	if (step.refusal || step.identity.kind === "extension") return undefined;
-	const declared =
-		step.operation === "install" || step.operation === "update"
-			? sourceRoot
-				? readPluginManifest(sourceRoot).manifest?.pancode.egressPresets
-				: undefined
-			: installed.find(
-					(item) =>
-						item.id === step.identity.name &&
-						(item.kind ?? "plugin") === step.identity.kind &&
-						item.scope === step.identity.scope,
-				)?.manifest?.pancode.egressPresets;
 	return declared?.length ? presetEntries(declared) : undefined;
 }
 
@@ -166,7 +151,7 @@ export function planHubEgress(input: {
 
 	const grantSteps = activeSteps.filter((step) => {
 		if ((reviewFor(step)?.egressPresets?.length ?? 0) === 0) return false;
-		if (step.operation === "install" || step.operation === "enable") return true;
+		if (step.operation === "install" || step.operation === "enable" || step.operation === "allow") return true;
 		if (step.operation !== "update") return false;
 		// Updating a disabled copy keeps it disabled, so it must not request egress grants until enabled.
 		const copy = input.installed.find(
@@ -249,7 +234,7 @@ export function capturePreRemovalEgressAdded(plan: HubActionPlan): Map<HubRequir
 }
 
 /** Add missing user-settings egress presets for one or more user-scope plugins and record ownership. */
-export function grantPluginEgressPresets(
+function grantPluginEgressPresets(
 	owners: ReadonlyArray<{ name: string; presets: ReadonlyArray<EgressPresetName> }>,
 	cwd: string,
 	kept: ReadonlyArray<HubKeptEgressPreset> = [],
@@ -423,7 +408,10 @@ export function applyHubEgress(
 		(outcome) =>
 			outcome.identity.scope === "user" &&
 			outcome.identity.kind !== "extension" &&
-			(outcome.operation === "install" || outcome.operation === "update" || outcome.operation === "enable"),
+			(outcome.operation === "install" ||
+				outcome.operation === "update" ||
+				outcome.operation === "enable" ||
+				outcome.operation === "allow"),
 	);
 	const owners = committedUserGrant
 		.map((outcome) => ({

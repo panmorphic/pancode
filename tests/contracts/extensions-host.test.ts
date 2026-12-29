@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { deepStrictEqual, equal, ok, throws } from "node:assert/strict";
+import { deepStrictEqual, equal, match, ok } from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { it } from "node:test";
 import type { Interview } from "@pancode/sdk/extension";
 import { requestedHubLines } from "../../src/core/views/hub-card.js";
-import { allowHubLines, applyHubAction, planHubAction } from "../../src/domains/hub/index.js";
+import { applyHubAction, planHubAction } from "../../src/domains/hub/index.js";
 import { listInstalledPackages } from "../../src/domains/plugins/index.js";
 import { runParkedInterview } from "../../src/tools/extension-interview.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -48,7 +48,10 @@ it("approves an installed program later, keeps independent grants and reopens on
 	equal(result.committed, 1, JSON.stringify(result.outcomes));
 	deepStrictEqual(result.off?.[0]?.lines, ["program", "network"]);
 	equal(copy()?.loadable, false);
-	deepStrictEqual(allowHubLines({ cwd, ref, lines: ["program"] }).off, ["network"]);
+	deepStrictEqual(
+		applyHubAction(planHubAction({ operation: "allow", cwd, ref }), { allow: ["program"] }).off?.[0]?.lines,
+		["network"],
+	);
 	ok(copy()?.loadable);
 	equal(copy()?.modelDenied, undefined);
 	ok(copy()?.networkDenied);
@@ -69,7 +72,11 @@ it("approves an installed program later, keeps independent grants and reopens on
 	const installed = copy();
 	ok(installed);
 	writeFileSync(join(installed.rootPath, "extension.mjs"), "changed after install");
-	throws(() => allowHubLines({ cwd, ref, lines: ["program"] }), /drift/);
+	match(
+		applyHubAction(planHubAction({ operation: "allow", cwd, ref }), { allow: ["program"] }).outcomes[0]?.error?.message ??
+			"",
+		/drift/,
+	);
 });
 
 it("binds project trust to the selected lines, including grants made after install", async (t) => {
@@ -82,9 +89,9 @@ it("binds project trust to the selected lines, including grants made after insta
 	const result = applyHubAction(planHubAction({ operation: "install", ref: source, scope: "project", cwd }));
 	equal(result.committed, 1, JSON.stringify(result.outcomes));
 	equal(copy()?.loadable, false);
-	allowHubLines({ cwd, ref, lines: ["program"] });
+	applyHubAction(planHubAction({ operation: "allow", cwd, ref }), { allow: ["program"] });
 	ok(copy()?.loadable);
-	allowHubLines({ cwd, ref, lines: ["network"] });
+	applyHubAction(planHubAction({ operation: "allow", cwd, ref }), { allow: ["network"] });
 	ok(copy()?.loadable);
 	const file = join(cwd, ".pancode", "plugins", "state.json");
 	const state = JSON.parse(readFileSync(file, "utf8"));

@@ -22,7 +22,7 @@ import type {
 } from "../extensions/types.js";
 import { evaluatePancodeCompatibility } from "./compatibility.js";
 import { parsePluginManifest, readPluginManifest } from "./discovery.js";
-import { passDerived, passPluginCandidate } from "./discovery-pass.js";
+import { passDerived, passPluginCandidate, withPluginDiscoveryPass } from "./discovery-pass.js";
 import { loadManifestFromRoot } from "./extension-discovery.js";
 import type { HubEntryKind, HubRequirementRef } from "./hub-types.js";
 import {
@@ -464,7 +464,7 @@ function blockUntrustedProject(
 ): void {
 	const project = entries.filter((e) => e.scope === "project");
 	if (!project.length) return;
-	const trust = projectPackageTrust(cwd);
+	const trust = passDerived(`package-trust\0${cwd}`, () => projectPackageTrust(cwd));
 	const suffix =
 		kind === "extension"
 			? "review with pancode config trust plugins"
@@ -567,6 +567,15 @@ export function newlyBrokenDependents(
 const keepDefault = (e: PrecedenceItem) =>
 	e.effective || e.trustBlocked || e.consentPending || !e.valid || !e.compatible;
 
+/** Both namespaces live in the same state file; only discovery shares its read, never a writer. */
+function listingScopes(cwd: string, scope?: PluginScope) {
+	const scopes: PluginScope[] = scope ? [scope] : ["user", "project"];
+	return scopes.map((scope) => ({
+		scope,
+		read: passDerived(`package-state\0${cwd}\0${scope}`, () => readPluginInstallState(scope, cwd)),
+	}));
+}
+
 /**
  * Precedence and workspace trust depend on nothing but same-id peers and the
  * scope, so filtering by id avoids hashing unrelated trees without changing the result.
@@ -575,9 +584,8 @@ export function listInstalledPlugins(
 	cwd = process.cwd(),
 	options: PluginListOptions & { id?: string } = {},
 ): InstalledPlugin[] {
-	const scopes: PluginScope[] = options.scope ? [options.scope] : ["user", "project"];
-	const entries = scopes.flatMap((scope) =>
-		scanScope("plugin", scope, cwd, readPluginInstallState(scope, cwd), options.id),
+	const entries = listingScopes(cwd, options.scope).flatMap(({ scope, read }) =>
+		scanScope("plugin", scope, cwd, read, options.id),
 	);
 	blockUntrustedProject(entries, "plugin", cwd);
 	resolvePrecedence(entries);
@@ -592,9 +600,8 @@ export function listExtensionRecords(
 	overlay?: ExtensionSessionOverlay,
 	servedPlugins?: ServedPluginReader,
 ): InstalledExtensionRecord[] {
-	const scopes: PluginScope[] = options.scope ? [options.scope] : ["user", "project"];
-	const records = scopes.flatMap((scope) =>
-		scanScope("extension", scope, cwd, readPluginInstallState(scope, cwd), options.id),
+	const records = listingScopes(cwd, options.scope).flatMap(({ scope, read }) =>
+		scanScope("extension", scope, cwd, read, options.id),
 	);
 	blockUntrustedProject(
 		records.map((r) => r.entry),
@@ -646,27 +653,29 @@ export function listInstalledPackages(
 	options: PluginListOptions & { id?: string } = {},
 	servedPlugins?: ServedPluginReader,
 ): InstalledPlugin[] {
-	const plugins = options.kind === "extension" ? [] : listInstalledPlugins(cwd, options);
-	const extensions =
-		options.kind && options.kind !== "extension"
-			? []
-			: passDerived(`hub-extensions\0${cwd}\0${servedPlugins ? "served" : ""}\0${JSON.stringify(options)}`, () =>
-					listExtensionRecords(cwd, options, undefined, servedPlugins).map(({ entry, record }): InstalledPlugin => {
-						if (entry.scope === "dev") throw new Error(`dev extension ${entry.id} is not an installed package`);
-						const { provenance, overriddenBy, ...rest } = entry;
-						return {
-							...rest,
-							scope: entry.scope,
-							...(provenance ? { provenance: { ...provenance, scope: entry.scope } } : {}),
-							...(overriddenBy && overriddenBy !== "dev" ? { overriddenBy } : {}),
-							kind: "extension",
-							resources: {},
-							manifest: extensionManifest(entry),
-							trust: "trusted",
-							...(record ? { record } : {}),
-							extension: entry,
-						};
-					}),
-				);
-	return [...plugins, ...extensions];
+	return withPluginDiscoveryPass(() => {
+		const plugins = options.kind === "extension" ? [] : listInstalledPlugins(cwd, options);
+		const extensions =
+			options.kind && options.kind !== "extension"
+				? []
+				: passDerived(`hub-extensions\0${cwd}\0${servedPlugins ? "served" : ""}\0${JSON.stringify(options)}`, () =>
+						listExtensionRecords(cwd, options, undefined, servedPlugins).map(({ entry, record }): InstalledPlugin => {
+							if (entry.scope === "dev") throw new Error(`dev extension ${entry.id} is not an installed package`);
+							const { provenance, overriddenBy, ...rest } = entry;
+							return {
+								...rest,
+								scope: entry.scope,
+								...(provenance ? { provenance: { ...provenance, scope: entry.scope } } : {}),
+								...(overriddenBy && overriddenBy !== "dev" ? { overriddenBy } : {}),
+								kind: "extension",
+								resources: {},
+								manifest: extensionManifest(entry),
+								trust: "trusted",
+								...(record ? { record } : {}),
+								extension: entry,
+							};
+						}),
+					);
+		return [...plugins, ...extensions];
+	});
 }
