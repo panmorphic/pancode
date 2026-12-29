@@ -12,6 +12,7 @@ import { WORKER_CONTEXT_SPLICE_TOKENS } from "../domains/context/worker/contract
 import { BATCH_RESULT_BYTES } from "../domains/dispatch/handback.js";
 import { DISPATCH_BRIEFING_MAX_BYTES } from "../domains/dispatch/validation.js";
 import { StringEnum } from "../engine/ai.js";
+import { parseJsonStringArg } from "./dispatch-arguments.js";
 
 /**
  * Which optional blocks of the `dispatch` argument schema a session advertises.
@@ -47,9 +48,28 @@ export function dispatchSchemaCompositionFor(fleet: FleetShape): DispatchSchemaC
 	};
 }
 
+const TARGET_FIELDS = ["host", "route"] as const;
+
+// Some grammar-driven models omit per-task pins when offered a union. Carry lists
+// through the attached string schema as JSON, then restore them for canonical validation.
+function encodeTargetLists(args: Record<string, unknown>): Record<string, unknown> {
+	let encoded: Record<string, unknown> | undefined;
+	for (const key of TARGET_FIELDS) {
+		const value = args[key];
+		if (!Array.isArray(value)) continue;
+		encoded ??= { ...args };
+		encoded[key] = JSON.stringify(value);
+	}
+	return encoded ?? args;
+}
+
 /** The compact schema drops an empty or whitespace-only `task` and decodes off-schema JSON fields. */
 export const COORDINATOR_DISPATCH_ARGUMENTS = {
-	prepare: (args: Record<string, unknown>): Record<string, unknown> => args,
+	prepare(args: Record<string, unknown>): Record<string, unknown> {
+		const call = encodeTargetLists(args);
+		if (!Array.isArray(call.tasks)) return call;
+		return { ...call, tasks: call.tasks.map((item: unknown) => (isRecord(item) ? encodeTargetLists(item) : item)) };
+	},
 	restore(args: Record<string, unknown>): Record<string, unknown> {
 		// Fields described on demand, not attached, reach a grammar parser untyped, so it sends them as strings (cf1h-D4).
 		const fields = offSchemaFields();
@@ -72,6 +92,7 @@ const HostTargetSchema = Type.Union([Type.String(), Type.Array(Type.String(), { 
 
 /** Ordinary delegation on the permanent surface. Advanced composition is described on demand. */
 export function coordinatorDispatchParameters() {
+	const targets = { host: Type.Optional(Type.String()), route: Type.Optional(Type.String()) };
 	const intent = Type.Object({
 		// No description: intent renders twice here and every request resends it.
 		// An absolute outside read root and the Scout's outside cwd are taught on demand by the admission
@@ -82,8 +103,7 @@ export function coordinatorDispatchParameters() {
 		verification: Type.Optional(DispatchVerificationSchema),
 	});
 	return Type.Object({
-		host: Type.Optional(HostTargetSchema),
-		route: Type.Optional(RouteTargetSchema),
+		...targets,
 		list: Type.Optional(Type.Boolean({ description: "List recipes and tools." })),
 		agent: Type.Optional(Type.String({ description: "Recipe id from Agents/list." })),
 		task: Type.Optional(
@@ -115,8 +135,7 @@ export function coordinatorDispatchParameters() {
 				Type.Union([
 					Type.String(),
 					Type.Object({
-						host: Type.Optional(HostTargetSchema),
-						route: Type.Optional(RouteTargetSchema),
+						...targets,
 						agent: Type.Optional(Type.String()),
 						task: Type.String(),
 						briefing: Type.Optional(Type.String()),
@@ -282,6 +301,9 @@ export const usesOffSchemaFields = (args: Record<string, unknown>): boolean =>
 /** Decode each off-schema string whose field refuses a string and whose JSON is that field's valid value; any other stays for canonical refusal. */
 function decodeOffSchema(args: Record<string, unknown>, fields: ReadonlyMap<string, TSchema>): Record<string, unknown> {
 	const decoded = { ...args };
+	for (const key of TARGET_FIELDS) {
+		if (typeof args[key] === "string") decoded[key] = parseJsonStringArg(args[key]);
+	}
 	for (const [key, schema] of fields) {
 		const text = args[key];
 		if (typeof text !== "string" || Value.Check(schema, text)) continue;

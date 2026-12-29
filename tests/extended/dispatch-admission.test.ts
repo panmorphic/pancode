@@ -101,12 +101,14 @@ import { quotaSharedStatePath } from "../../src/domains/quota/shared-state.js";
 import { credentialFingerprint } from "../../src/domains/quota/types.js";
 import { isSubset, READONLY_SCOPE, WORKSPACE_SCOPE } from "../../src/domains/safety/scope.js";
 import { createSchedulingBundle } from "../../src/domains/scheduling/extension.js";
+import { validateEngineToolArguments } from "../../src/engine/ai.js";
 import { stripTerminalSequences } from "../../src/engine/tui.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { planLimits, planRouteSources, readDispatchPlan } from "../../src/interactive/dispatch-plan-summary.js";
 import { islandParts } from "../../src/interactive/permission-card-rows.js";
 import type { AutonomyLevel } from "../../src/lib/autonomy/autonomy.js";
 import type { WorkerSpec } from "../../src/lib/worker-wire/spec-contract.js";
+import { wireParameterSchema } from "../../src/tools/agent-tools.js";
 import { builtin } from "../../src/tools/builtin-tool-catalog.js";
 import { createDispatchTool } from "../../src/tools/dispatch.js";
 import {
@@ -119,7 +121,11 @@ import { dispatchRequestsFromArgs, taskForbidsWritesRefusal } from "../../src/to
 import { normalizeDispatchAdmission } from "../../src/tools/dispatch-normalize.js";
 import { describeDispatchPlan } from "../../src/tools/dispatch-plan.js";
 import type { DispatchPlaybookPort } from "../../src/tools/dispatch-playbook.js";
-import { COORDINATOR_DISPATCH_ARGUMENTS } from "../../src/tools/dispatch-schema.js";
+import {
+	buildDispatchParameters,
+	COORDINATOR_DISPATCH_ARGUMENTS,
+	coordinatorDispatchParameters,
+} from "../../src/tools/dispatch-schema.js";
 import type { DispatchToolDeps } from "../../src/tools/dispatch-types.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { isolateDispatchState, makeDispatchBundle, restoreDispatchState } from "../harness/dispatch.js";
@@ -422,6 +428,33 @@ describe("dispatch admission boundary", () => {
 				errors: ["allowedCandidates must be a non-empty array of exact {agentId, connection, model, host} tuples"],
 			},
 		);
+	});
+
+	it("advertises scalar pins but preserves ordered host and route lists through both dispatch validators", () => {
+		const wire = wireParameterSchema(coordinatorDispatchParameters());
+		const canonical = buildDispatchParameters();
+		for (const fields of [wire.properties, wire.properties.tasks.items.anyOf[1].properties]) {
+			deepStrictEqual(fields.host, { type: "string" });
+			deepStrictEqual(fields.route, { type: "string" });
+		}
+		const args = {
+			host: ["mini", "local"],
+			route: ["main", "backup"],
+			tasks: [
+				"Inspect the parser",
+				{ task: "Inspect the tests", host: ["dynamo", "mini"], route: ["fast", "slow"] },
+				{ task: "Inspect the docs", host: "local", route: "main" },
+			],
+		};
+		const call = { type: "toolCall" as const, id: "pins", name: "dispatch" };
+		const validate = (parameters: typeof wire | typeof canonical, input: Record<string, unknown>) =>
+			validateEngineToolArguments(
+				{ name: call.name, description: "", parameters },
+				{ ...call, arguments: input },
+			) as Record<string, unknown>;
+		const prepared = COORDINATOR_DISPATCH_ARGUMENTS.prepare(structuredClone(args));
+		const restored = COORDINATOR_DISPATCH_ARGUMENTS.restore(validate(wire, prepared));
+		deepStrictEqual(validate(canonical, restored), args);
 	});
 
 	it("carries council, review and compete routes under the route key from the call and the settings roster", () => {
