@@ -14,7 +14,7 @@ import { councilJudgeAgentId } from "../domains/dispatch/execution-role.js";
 import * as prompts from "../domains/dispatch/gate-role-prompts.js";
 import type { CouncilPlanResumeState } from "../domains/dispatch/state.js";
 import type { RunResult } from "../domains/dispatch/types.js";
-import { councilMemberPersona, withCouncilMemberRoute } from "./dispatch-arguments.js";
+import { councilJudgeScope, councilMemberPersona, withGateSeatRoute } from "./dispatch-arguments.js";
 import { newGateGroupId, sessionLedgerId } from "./dispatch-call.js";
 import type * as detach from "./dispatch-detach.js";
 import * as gatePlan from "./dispatch-gate-plan.js";
@@ -302,7 +302,7 @@ export async function runCouncil(input: CouncilInput): Promise<ToolResult> {
 			throw new Error(`dispatch: resolved council plan has no member task at position ${position}`);
 		const agentId = m.agent ?? base.agentId;
 		const req: DispatchRequest = {
-			...withCouncilMemberRoute(seatBase, m),
+			...withGateSeatRoute(seatBase, m),
 			...RO,
 			...councilMemberPersona(specs.get(agentId), council.synthesis, base.systemPrompt),
 			agentId,
@@ -323,8 +323,7 @@ export async function runCouncil(input: CouncilInput): Promise<ToolResult> {
 	if (council.synthesis === "judge") {
 		const j = council.judge;
 		const req: DispatchRequest = {
-			...gatePlan.gateDeciderScope(base, j, intent()),
-			toolProfile: RO.toolProfile,
+			...councilJudgeScope(base, j, intent()),
 			agentId: councilJudgeAgentId(j?.agent, base.agentId),
 			executionRole: "judge",
 			task: `Synthesize the council answers for this task:\n\n${base.task}`,

@@ -21,7 +21,11 @@ import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import { type AgentRoleFactsResolver, withRunRole } from "../domains/dispatch/execution-role.js";
 import { COUNCIL_ADVISER_PROMPT, COUNCIL_VOTER_PROMPT } from "../domains/dispatch/gate-role-prompts.js";
 import { answerBudgetForBatch, BATCH_RESULT_BYTES } from "../domains/dispatch/handback.js";
-import type { DispatchIntent } from "../domains/dispatch/intent.js";
+import {
+	type DispatchIntent,
+	narrowDispatchIntentToReadOnly,
+	withDispatchIntentWriteRoots,
+} from "../domains/dispatch/intent.js";
 import { dispatchIntentScopeWidening } from "../domains/dispatch/intent-compatibility.js";
 import { mergeOperatorNamedChecks } from "../domains/dispatch/operator-checks.js";
 import { DispatchPathWalk } from "../domains/dispatch/path-scope.js";
@@ -43,18 +47,60 @@ export const dispatchPathRepairs = new WeakMap<DispatchRequest, string[]>();
  */
 const COUNCIL_DEFAULT_AGENT_ID = "scout";
 
-/** A seat pin replaces the batch default for preview and for a run without a resolved plan. */
-export function withCouncilMemberRoute(
-	base: DispatchRequest,
-	member: DispatchCouncilSettings["members"][number],
-): DispatchRequest {
-	if (member.host === undefined && member.route === undefined) return base;
-	const { routeFree: _free, ...request } = base;
+type GateSeatRoute = Pick<DispatchRequest, "route" | "host" | "hosts">;
+
+function seatRoute(seat?: GateSeatRoute) {
+	const hosts = seat?.hosts ?? (seat?.host ? [seat.host] : undefined);
 	return {
-		...request,
-		...(member.route !== undefined ? { route: member.route } : {}),
-		...(member.host !== undefined ? { host: member.host, hosts: [member.host] } : {}),
+		...(seat?.route !== undefined ? { route: Array.isArray(seat.route) ? [...seat.route] : seat.route } : {}),
+		...(seat?.host !== undefined ? { host: seat.host } : {}),
+		...(hosts ? { hosts: [...hosts] } : {}),
 	};
+}
+
+/** A seat's ordered host list must replace a single call pin, which would otherwise win placement. */
+export function withGateSeatRoute(base: DispatchRequest, seat?: GateSeatRoute): DispatchRequest {
+	if (!seat || (seat.host === undefined && seat.hosts === undefined && seat.route === undefined)) return base;
+	const { routeFree: _free, host, hosts, ...request } = base;
+	const placement =
+		seat.host !== undefined || seat.hosts !== undefined
+			? seat
+			: { ...seat, ...(host ? { host } : {}), ...(hosts ? { hosts } : {}) };
+	return { ...request, ...seatRoute(placement) };
+}
+
+/** A decider inherits the caller's limits and read scope, never the builder's writes, checks or route. */
+export function gateDeciderScope(
+	base: DispatchRequest,
+	seat: GateSeatRoute | undefined,
+	scope = narrowDispatchIntentToReadOnly(base.intent ?? withDispatchIntentWriteRoots(undefined, [])),
+) {
+	const keys = [
+		"budget",
+		"record",
+		"cwd",
+		"turnConstraints",
+		"plan",
+		"parentToolCallId",
+		"rootRequestOrigin",
+		"decisionRefs",
+	] as const;
+	return {
+		...Object.fromEntries(keys.filter((key) => base[key] !== undefined).map((key) => [key, base[key]])),
+		readOnly: true as const,
+		intent: scope.verification.length ? { ...scope, verification: [] } : scope,
+		...seatRoute(seat),
+	};
+}
+
+/** A council's judge stays with the coordinator unless the judge itself names a host. */
+export function councilJudgeScope(
+	base: DispatchRequest,
+	judge: DispatchCouncilSettings["judge"],
+	scope?: DispatchIntent,
+) {
+	const seat = judge?.host || judge?.hosts?.length ? judge : { ...judge, host: "local" };
+	return { ...gateDeciderScope(base, seat, scope), toolProfile: "council-read-only" as const };
 }
 
 /**

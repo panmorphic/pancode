@@ -24,6 +24,7 @@ import { git, gitErrorOutput, gitFailureReason } from "../domains/dispatch/workt
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import { buildCompeteJudgePacket, renderCompeteJudgeTask } from "./compete-judge-task.js";
 import type { ContestUnit } from "./contest-unit.js";
+import { gateDeciderScope, withGateSeatRoute } from "./dispatch-arguments.js";
 import * as call from "./dispatch-call.js";
 import * as detach from "./dispatch-detach.js";
 import * as gatePlan from "./dispatch-gate-plan.js";
@@ -381,7 +382,7 @@ function buildRequests(
 			...(w.provenance ? { worktree: w.provenance } : {}),
 		};
 		const raw: DispatchRequest = {
-			...plan.withCompeteCandidateRoute(base, compete.candidateRoutes, w.index),
+			...withGateSeatRoute(base, compete.candidateRoutes?.[w.index - 1]),
 			task,
 			cwd: w.path,
 			reservation: { ownerId, memberId: `candidate-${pos + 1}` },
@@ -406,7 +407,7 @@ function buildRequests(
 	const jReq = plan.withResolvedPlanTaskPin(
 		{
 			agentId: gateDeciderAgentId(j?.agent),
-			...gatePlan.gateDeciderScope(base, j),
+			...gateDeciderScope(base, j),
 			executionRole: "judge",
 			task: JUDGE_STUB,
 			systemPrompt: pr.JUDGE_GATE_PROMPT,

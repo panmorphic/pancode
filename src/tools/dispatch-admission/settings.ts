@@ -31,10 +31,6 @@ const COMPETE_MIN_TEAM = 1;
 const COMPETE_MAX_TOTAL_WORKERS = 8;
 const COUNCIL_LABEL = /^[a-z][a-z0-9_-]{0,31}$/u;
 
-export function councilRemoteHostMessage(field: string, host: string): string {
-	return `council_member_remote_host: ${field} '${host}' is not local. Council seats run only on this machine; set host: "local" and use route to select a model, or dispatch the remote task outside council mode.`;
-}
-
 function judgeSettingsFromArgs(
 	raw: Record<string, unknown>,
 ): { ok: true; judge: NonNullable<DispatchCompeteSettings["judge"]> } | { ok: false; message: string } {
@@ -98,8 +94,6 @@ export function councilSettingsFromArgs(
 			}
 			const parsedHost = parseDispatchHostArg(raw.host);
 			if (!parsedHost.ok) return { ok: false, message: `council_member_invalid: members[${index}].${parsedHost.message}` };
-			const remote = parsedHost.hosts?.find((host) => host !== "local");
-			if (remote !== undefined) return { ok: false, message: councilRemoteHostMessage(`members[${index}].host`, remote) };
 			const agent = stringArg(raw, "agent");
 			const parsedRoute = parseDispatchRouteArg(raw.route);
 			if (!parsedRoute.ok) {
@@ -122,7 +116,8 @@ export function councilSettingsFromArgs(
 			}
 			members.push({
 				label,
-				...(parsedHost.hosts !== undefined ? { host: "local" as const } : {}),
+				...(parsedHost.host !== undefined ? { host: parsedHost.host } : {}),
+				...(parsedHost.hosts !== undefined ? { hosts: parsedHost.hosts } : {}),
 				...(route !== undefined ? { route } : {}),
 				...(agent ? { agent } : {}),
 			});

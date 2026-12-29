@@ -35,15 +35,17 @@ import {
 import { confineGrantOnlyWriters, writerSetConflict } from "../../domains/dispatch/writer-set.js";
 import type { ResolvedPlanTask } from "../dispatch-admission.js";
 import {
+	councilJudgeScope,
 	councilMemberPersona,
 	type DispatchRejectedTask,
 	type dispatchRequestsFromArgs,
+	gateDeciderScope,
 	RefusedTasksError,
 	resolveEachTask,
 	stringArg,
 	taskForbidsWritesRefusal,
 	timeoutMsArg,
-	withCouncilMemberRoute,
+	withGateSeatRoute,
 } from "../dispatch-arguments.js";
 import {
 	admitCollectiveAddition,
@@ -53,11 +55,7 @@ import {
 	sealDependencyPlan,
 } from "../dispatch-dependency-plan.js";
 import { normalizeDispatchAdmission } from "../dispatch-normalize.js";
-import {
-	dispatchPlanTopology,
-	type ResolvedDispatchPlanArtifact,
-	withCompeteCandidateRoute,
-} from "../dispatch-plan.js";
+import { dispatchPlanTopology, type ResolvedDispatchPlanArtifact } from "../dispatch-plan.js";
 import { admitPlaybookCall } from "../dispatch-playbook.js";
 import { unknownDispatchFieldRefusal } from "../dispatch-schema.js";
 import {
@@ -80,7 +78,6 @@ import {
 	COMPETE_SINGLE_TASK_MESSAGE,
 	competeSelectFromArgs,
 	competeSettingsFromArgs,
-	councilRemoteHostMessage,
 	councilSettingsFromArgs,
 	REVIEW_SINGLE_TASK_MESSAGE,
 	reviewSettingsFromArgs,
@@ -249,7 +246,7 @@ function resolveCouncilBatchTasks(input: {
 		for (const [index, member] of council.members.entries()) {
 			if (downSeats.some((seat) => seat.label === member.label)) continue;
 			const memberRequest: DispatchRequest = {
-				...withCouncilMemberRoute(base, member),
+				...withGateSeatRoute(base, member),
 				...(member.agent !== undefined ? { agentId: member.agent } : {}),
 				executionRole: "seat",
 				readOnly: true,
@@ -277,12 +274,6 @@ function resolveCouncilBatchTasks(input: {
 				downSeats.push({ label: member.label, reason });
 				continue;
 			}
-			if (task.host !== "local" || task.hostKind !== "local") {
-				return {
-					ok: false,
-					rejected: shapeRejection(args, councilRemoteHostMessage(`members[${index}].host (${member.label})`, task.host)),
-				};
-			}
 			task.council = {
 				label: member.label,
 				...(member.color ? { color: member.color } : {}),
@@ -299,23 +290,14 @@ function resolveCouncilBatchTasks(input: {
 	}
 	if (council.synthesis === "judge") {
 		const judgeRequest: DispatchRequest = {
+			...councilJudgeScope(base, council.judge),
 			agentId: councilJudgeAgentId(council.judge?.agent, base.agentId),
-			...(base.budget === undefined ? {} : { budget: base.budget }),
-			...(base.record === undefined ? {} : { record: base.record }),
 			executionRole: "judge",
 			task: "Plan-time capability check for council synthesis.",
 			systemPrompt: COUNCIL_JUDGE_PROMPT,
-			readOnly: true,
-			toolProfile: "council-read-only",
 			gate: { role: "synthesis", group: "plan-preview", cycle: council.rounds, subjects },
-			...(council.judge?.host ? { host: council.judge.host } : {}),
-			...(council.judge?.hosts ? { hosts: [...council.judge.hosts] } : {}),
-			...(council.judge?.route !== undefined ? { route: council.judge.route } : {}),
 		};
 		const judgeTask = resolveTask(judgeRequest, "synthesis", 1);
-		if (judgeTask.host !== "local" || judgeTask.hostKind !== "local") {
-			return { ok: false, rejected: shapeRejection(args, councilRemoteHostMessage("judge.host", judgeTask.host)) };
-		}
 		judgeTask.council = {
 			label: "synthesis",
 			round: council.rounds,
@@ -601,18 +583,12 @@ function prepareWithoutRefused(
 				tasks.push(
 					resolveTask(
 						{
+							...gateDeciderScope(base, reviewResult.review),
 							agentId: seat.agentId,
-							...(base.budget === undefined ? {} : { budget: base.budget }),
-							...(base.record === undefined ? {} : { record: base.record }),
 							executionRole: "reviewer",
 							task: renderDispatchReviewerTask(base.task, subject.runId, cycle, base.intent),
 							systemPrompt: seat.systemPrompt,
-							readOnly: true,
 							gate: { role: "reviewer", group: "plan-preview", cycle, subjects: [subject] },
-							...(base.cwd !== undefined ? { cwd: base.cwd } : {}),
-							...(reviewResult.review.host !== undefined ? { host: reviewResult.review.host } : {}),
-							...(reviewResult.review.hosts !== undefined ? { hosts: [...reviewResult.review.hosts] } : {}),
-							...(reviewResult.review.route !== undefined ? { route: reviewResult.review.route } : {}),
 						},
 						"reviewer",
 						cycle,
@@ -637,7 +613,7 @@ function prepareWithoutRefused(
 						resolveTask(
 							withRunRole(
 								{
-									...withCompeteCandidateRoute(base, compete.candidateRoutes, candidate),
+									...withGateSeatRoute(base, compete.candidateRoutes?.[candidate - 1]),
 									task: candidateTask,
 									gate: { role: "candidate", group: "plan-preview", cycle: candidate },
 								},
@@ -653,21 +629,15 @@ function prepareWithoutRefused(
 			tasks.push(
 				resolveTask(
 					{
+						...gateDeciderScope(base, compete.judge),
 						agentId: gateDeciderAgentId(compete.judge?.agent),
-						...(base.budget === undefined ? {} : { budget: base.budget }),
-						...(base.record === undefined ? {} : { record: base.record }),
 						executionRole: "judge",
 						task:
 							compete.select !== undefined
 								? `Plan-time capability check for the ${compete.candidates}-candidate tie-breaker judge (winner selected by host check '${compete.select.check}', metric '${compete.select.metric}', direction ${compete.select.direction}; judge runs only on an exact tie).`
 								: `Plan-time capability check for the ${compete.candidates}-candidate judge.`,
 						systemPrompt: JUDGE_GATE_PROMPT,
-						readOnly: true,
 						gate: { role: "judge", group: "plan-preview", cycle: 1, subjects },
-						...(base.cwd !== undefined ? { cwd: base.cwd } : {}),
-						...(compete.judge?.host !== undefined ? { host: compete.judge.host } : {}),
-						...(compete.judge?.hosts !== undefined ? { hosts: [...compete.judge.hosts] } : {}),
-						...(compete.judge?.route !== undefined ? { route: compete.judge.route } : {}),
 					},
 					"judge",
 					1,

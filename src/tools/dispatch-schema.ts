@@ -490,7 +490,7 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 						Type.Array(CouncilMemberSchema, {
 							minItems: 2,
 							maxItems: 5,
-							description: "Explicit council members, 2 to 5; host must be local. Set per-member route for model diversity.",
+							description: "2 to 5 read-only council members. Set each member's host and model route independently.",
 						}),
 					),
 					synthesis: Type.Optional(StringEnum(["none", "judge", "vote"] as const, { description: "Council synthesis." })),
