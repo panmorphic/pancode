@@ -354,7 +354,7 @@ async function spawnResolvedCheck(
 	const numeric = resolvedCheck.kind === "numeric-compare" ? resolvedCheck.numeric : undefined;
 	const inputs = (numeric?.inputs ?? []).map((absolute) => ({ path: absolute, absolute }));
 	// Hashed before the command runs and again after it, so the verdict names the bytes the command read.
-	const inputsBefore = await hashJudgedInputs(inputs);
+	const inputsBefore = inputs.length === 0 ? [] : await hashJudgedInputs(inputs);
 	if (inputsBefore instanceof Error) {
 		return {
 			check: {
@@ -531,10 +531,11 @@ async function spawnResolvedCheck(
 	};
 }
 
-/** Identity shared by memo reuse and batch deduplication, including the declared judgment and its input files. */
+/**
+ * Identity shared by memo reuse and batch deduplication. A judged check carries its sealed reference or baseline
+ * digest; only the judge reads the live file, after execution, and a judged verdict never enters the memo.
+ */
 export function checkDedupeKey(resolvedCheck: ResolvedCheck): string {
-	const numeric = resolvedCheck.numeric;
-	const perf = resolvedCheck.perf;
 	return sha256Hex(
 		JSON.stringify({
 			check: resolvedCheck.check,
@@ -544,36 +545,8 @@ export function checkDedupeKey(resolvedCheck: ResolvedCheck): string {
 			timeoutMs: resolvedCheck.timeoutMs,
 			kind: resolvedCheck.kind ?? "command",
 			reproduce: resolvedCheck.reproduce,
-			numeric:
-				numeric === undefined
-					? undefined
-					: {
-							reference: numeric.reference,
-							referenceDigest: sha256Hex(JSON.stringify(readJudgedFile(numeric.reference) ?? null)),
-							sealedReference: numeric.referenceSha256,
-							tolerance: numeric.tolerance,
-							inputs: numeric.inputs,
-							provenance: numeric.provenance,
-							seed: numeric.seed,
-							repeat: numeric.repeat,
-						},
-			perf:
-				perf === undefined
-					? undefined
-					: {
-							budget:
-								perf.budget === undefined
-									? undefined
-									: {
-											wallTimeMs: perf.budget.wallTimeMs,
-											tolerance: perf.budget.tolerance,
-										},
-							baseline: perf.baseline,
-							baselineDigest:
-								perf.baseline === undefined ? undefined : sha256Hex(JSON.stringify(readJudgedFile(perf.baseline) ?? null)),
-							sealedBaseline: perf.baselineSha256,
-							tolerance: perf.tolerance,
-						},
+			numeric: resolvedCheck.numeric,
+			perf: resolvedCheck.perf,
 		}),
 	);
 }

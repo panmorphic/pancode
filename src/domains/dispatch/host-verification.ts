@@ -482,6 +482,11 @@ function candidateBrokenPath(
 	return undefined;
 }
 
+/** A repeated declaration is one check, not another execution or another receipt row. */
+function distinctTaskChecks(request: Pick<DispatchRequest, "resolvedVerification" | "taskWorktree">) {
+	return new Map(taskChecks(request).map((check) => [checkDedupeKey(check), check]));
+}
+
 export async function runHostVerification(input: {
 	runId: string;
 	request: Pick<DispatchRequest, "resolvedVerification" | "taskWorktree" | "candidateWorktree">;
@@ -502,7 +507,7 @@ export async function runHostVerification(input: {
 	const env = input.env ?? process.env;
 	const results: RunHostVerificationCheck[] = [];
 	const brokenPaths: string[] = [];
-	for (const [index, resolvedCheck] of taskChecks(input.request).entries()) {
+	for (const resolvedCheck of distinctTaskChecks(input.request).values()) {
 		if (input.signal?.aborted) break;
 		const broken =
 			input.request.candidateWorktree === undefined
@@ -525,7 +530,7 @@ export async function runHostVerification(input: {
 		}
 		const outcome = await runResolvedCheck({
 			runId: input.runId,
-			index,
+			index: results.length,
 			resolvedCheck,
 			stateDir,
 			env,
@@ -769,16 +774,13 @@ export function createBatchVerificationGate(
 			(member) =>
 				!member.signal?.aborted && member.workerSuccessful && (member.request.resolvedVerification?.length ?? 0) > 0,
 		);
-		const memberChecks = new Map(contributors.map((member) => [member, taskChecks(member.request)]));
+		const memberChecks = new Map(contributors.map((member) => [member, distinctTaskChecks(member.request)]));
 		const distinct = new Map<
 			string,
 			{ resolvedCheck: ResolvedCheck; declarers: BatchVerificationParticipant[]; index: number }
 		>();
-		const checkKeys = new Map<ResolvedCheck, string>();
-		for (const member of contributors) {
-			for (const resolvedCheck of memberChecks.get(member) ?? []) {
-				const key = checkDedupeKey(resolvedCheck);
-				checkKeys.set(resolvedCheck, key);
+		for (const [member, checks] of memberChecks) {
+			for (const [key, resolvedCheck] of checks) {
 				const existing = distinct.get(key);
 				if (existing) existing.declarers.push(member);
 				else distinct.set(key, { resolvedCheck, declarers: [member], index: distinct.size });
@@ -814,6 +816,7 @@ export function createBatchVerificationGate(
 					runId: owner.runId,
 					index: entry.index,
 					resolvedCheck: entry.resolvedCheck,
+					taskWorktree: owner.request.taskWorktree !== undefined,
 					signal: shared.signal,
 					stateDir,
 					env,
@@ -856,16 +859,15 @@ export function createBatchVerificationGate(
 		attribution.sort((first, second) => (first.check < second.check ? -1 : first.check > second.check ? 1 : 0));
 		for (const entry of wave) {
 			const member = entry.participant;
-			if (member.signal?.aborted || !contributors.includes(member)) {
+			const checks = memberChecks.get(member);
+			if (member.signal?.aborted || checks === undefined) {
 				entry.settle(nothingToRun(member));
 				continue;
 			}
 			const own: RunHostVerificationCheck[] = [];
 			let rejected = false;
 			let unimplicated = false;
-			for (const resolvedCheck of memberChecks.get(member) ?? []) {
-				const key = checkKeys.get(resolvedCheck);
-				if (key === undefined) throw new Error("host verification: declared check has no batch identity");
+			for (const key of checks.keys()) {
 				const shared = ran.get(key);
 				if (shared === undefined) continue;
 				own.push(

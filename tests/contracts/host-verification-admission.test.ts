@@ -15,7 +15,11 @@ import { mutationReportFailures, validateMutation } from "../../src/domains/agen
 import type { ObservedRunEffects, ResultContract } from "../../src/domains/agents/result-contract-types.js";
 import { stopSisterRepositoryRefreshes } from "../../src/domains/context/sister-repository.js";
 import type { DispatchContract } from "../../src/domains/dispatch/contract.js";
-import { compareHostVerificationBase, runHostVerification } from "../../src/domains/dispatch/host-verification.js";
+import {
+	compareHostVerificationBase,
+	createBatchVerificationGate,
+	runHostVerification,
+} from "../../src/domains/dispatch/host-verification.js";
 import { lintFormatScopeArgv } from "../../src/domains/dispatch/host-verification-scope.js";
 import { mergeWithheldDetail } from "../../src/domains/dispatch/merge-gate.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispatch/worker-spawn.js";
@@ -76,6 +80,41 @@ function project(checks: ReadonlyArray<{ id: string; command: string[] }>): stri
 	git("commit", "-qm", "fixture");
 	return realpathSync(root);
 }
+
+it("runs repeated declarations once per checkout and records the same tested tree in a batch", async () => {
+	const root = project([]);
+	const log = join(dirname(root), "executions");
+	const check = {
+		check: "unit",
+		argv: [process.execPath, "-e", `require("node:fs").appendFileSync(${JSON.stringify(log)}, "x")`],
+		cwd: root,
+		timeoutMs: 5_000,
+	};
+	const request = {
+		taskWorktree: { path: root, root, base: "HEAD", branch: "main", runId: "fixture", ownerToken: "fixture" },
+		resolvedVerification: [check, { ...check, kind: "command" as const }],
+	};
+	const single = await runHostVerification({ runId: "single", workerSuccessful: true, request });
+	strictEqual(single?.status, "verified");
+	strictEqual(single.checks.length, 1);
+	const content = single.checks[0]?.tree?.content;
+	ok(content);
+	strictEqual(readFileSync(log, "utf8"), "x");
+
+	const gate = createBatchVerificationGate();
+	gate.live("first");
+	gate.live("second");
+	const batch = await Promise.all(
+		["first", "second"].map((runId) => gate.arrive({ runId, workerSuccessful: true, request })),
+	);
+	strictEqual(readFileSync(log, "utf8"), "xx");
+	for (const member of batch) {
+		strictEqual(member?.status, "verified");
+		strictEqual(member.checks.length, 1);
+		strictEqual(member.checks[0]?.tree?.content, content);
+	}
+	strictEqual(batch[1]?.checks[0]?.evidenceRunId, "first");
+});
 
 it("refuses a dispatch whose host check the direct verify call would not admit, and verifies the task worktree", async () => {
 	// Command strings are policy data only: the refused dispatch never runs them.
