@@ -160,6 +160,11 @@ export function bashShellPath(): string | null {
 	return resolved;
 }
 
+/** Clears the cached bash resolution after a boot-time PATH publication (e.g. zsh window recovery on NixOS). */
+export function resetBashShellPathCache(): void {
+	resolved = undefined;
+}
+
 /** What this computer lacks of bash and git, what PanCode cannot do without it and how to get it; null with both. */
 export function missingBashOrGit(): string | null {
 	const missing = [

@@ -13,6 +13,7 @@ import { formatBootTrace } from "../../core/boot-trace.js";
 import type { PancodeSettings } from "../../core/config.js";
 import { setAutonomousCommitProcess } from "../../core/git-commit-attribution.js";
 import { consumeLauncherNotice } from "../../core/launcher-notice.js";
+import { waitForWindowPathRecovery } from "../../core/launcher-window.js";
 import { ensureProjectIgnore } from "../../core/project-ignore.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
 import { mainRoute } from "../../core/route-layers.js";
@@ -248,6 +249,12 @@ async function initBootPreamble(options: BootOptions, wrapText: typeof wrapTextW
 		}
 	}
 	timer.mark("install check");
+
+	// Publish a direct PanTerm window's recovered PATH into process.env.PATH once before any boot-time probe, domain
+	// discovery, MCP/hook host, login env snapshot, or early worker warm-up reads it. Stage 0 has already painted on
+	// leased TUI launches, so waiting here never delays first paint.
+	await waitForWindowPathRecovery(lease?.abortSignal);
+	await bootPhaseBoundary?.();
 
 	// Every surface reads the sandbox probe right after boot: a headless run's first prompt, ACP's session/new
 	// autonomyPosture, and the interactive footer as Stage 1 hydrates. Starting it here overlaps the bwrap probe with

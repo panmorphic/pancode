@@ -14,6 +14,7 @@ import { GLYPH } from "../../core/glyphs.js";
 import { sameDirectory } from "../../core/leading-cd.js";
 import { activatedNativeSwitch } from "../../core/running-build.js";
 import { assertSafeId } from "../../core/safe-id.js";
+import { LAUNCHER_WINDOW_ENV } from "../../core/terminal-host.js";
 import { sanitizeCallTargetText } from "../call-target/call-target.js";
 import type { LiveSessionRecord } from "../heartbeat/heartbeat.js";
 import { listLiveSessions, liveSessionsDir, liveSessionView, ownerOnThisHost } from "../heartbeat/heartbeat.js";
@@ -111,7 +112,7 @@ export function pantermTabLaunch(
 		if (user !== null) wslArgs.push("-u", user);
 		if (tab.cwd.length > 0) wslArgs.push("--cd", tab.cwd);
 		// GNU env stops reading options at the first NAME=value, so a `--` after them would run as the command.
-		wslArgs.push("--exec", "env", "TERM_PROGRAM=PanTerm", "COLORTERM=truecolor", ...command);
+		wslArgs.push("--exec", "env", "TERM_PROGRAM=PanTerm", "COLORTERM=truecolor", `${LAUNCHER_WINDOW_ENV}=1`, ...command);
 		return { cwd: "", title, program: "wsl.exe", args: wslArgs };
 	}
 	return { cwd: tab.cwd, title, program: command[0] as string, args: command.slice(1) };
