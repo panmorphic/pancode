@@ -102,17 +102,7 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 			buildDispatchWorkerSpec(
 				{
 					// An independent host returns only this stage's delta. The home claim keeps the chain's landing base.
-					req:
-						remoteTree && (remoteTree.startCommit || req.fleetWorktree)
-							? {
-									...req,
-									taskWorktree: {
-										...remoteTree,
-										root: req.fleetWorktree?.root ?? remoteTree.root,
-										base: remoteTree.startCommit ?? remoteTree.base,
-									},
-								}
-							: req,
+					req: remoteTree?.startCommit ? { ...req, taskWorktree: { ...remoteTree, base: remoteTree.startCommit } } : req,
 					...(sharedStoreGrant !== null ? { sharedStoreGrant } : {}),
 					...(ledgerMember !== undefined ? { ledgerMember } : {}),
 					role: lifecycle.runRole,

@@ -86,7 +86,7 @@ async function importAttemptRemoteChanges(input: {
 }> {
 	const { remoteReturn, placedId, sshDelivery, verifiedDelivery } = input;
 	const mappedProtectedPaths = input.protectedArtifactPaths.map((artifactPath) => {
-		const rel = relative(remoteReturn.fleetWorktree?.root ?? remoteReturn.worktree.root, artifactPath);
+		const rel = relative(remoteReturn.worktree.root, artifactPath);
 		return relativePathEscapes(rel) ? artifactPath : resolvePath(remoteReturn.worktree.path, rel);
 	});
 	try {

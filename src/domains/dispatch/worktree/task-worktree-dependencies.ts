@@ -170,12 +170,12 @@ export async function shareWorktreeDependencies(
 	fleetWorktree?: TaskWorktree,
 ): Promise<SharedWorktreeDependencies> {
 	if (worktree.ownerToken !== undefined) assertOwnership(worktree as TaskWorktree);
-	// A step's claim lives in the playbook tree, but the installed environments belong to the project.
+	// Both sibling claims must still belong to the project that supplies the dependencies.
 	if (fleetWorktree) {
-		if (worktree.root !== fleetWorktree.path) throw new Error("step does not belong to this playbook worktree");
+		if (worktree.root !== fleetWorktree.root) throw new Error("step does not belong to this playbook project");
 		assertOwnership(fleetWorktree);
 	}
-	const checkout = fleetWorktree?.root ?? worktree.root;
+	const checkout = worktree.root;
 	const [canonicalPath, packageDirs] = await Promise.all([realpath(worktree.path), workspacePackageDirs(checkout)]);
 	const readOnlyRoots = new Set<string>();
 	let sharedVenv = false;

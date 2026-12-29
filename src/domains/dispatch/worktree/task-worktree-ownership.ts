@@ -85,6 +85,15 @@ export function checkTaskWorktreeHead(worktree: TaskWorktree): TaskHeadCheck {
 	return runGitSteps(taskWorktreeHeadSteps(worktree));
 }
 
+/** A playbook step and its destination are sibling claims, never permission to land on the project branch. */
+export function fleetStepDestination(step: TaskWorktree, fleet: TaskWorktree): string {
+	if (step.root !== fleet.root || step.sourceBranch !== fleet.branch || step.runId === fleet.runId)
+		throw new Error(`task worktree ${step.runId} does not belong to playbook worktree ${fleet.runId}`);
+	const head = checkTaskWorktreeHead(fleet);
+	if (!head.ok) throw new Error(head.detail);
+	return fleet.path;
+}
+
 export function* taskWorktreeHeadSteps(worktree: TaskWorktree): GitSteps<TaskHeadCheck> {
 	assertOwnership(worktree);
 	return yield* checkoutHeadSteps(worktree);
