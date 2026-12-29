@@ -11,7 +11,6 @@ import { type ApplyIntentRecord, readApplyIntent, recordDeliveryLandingIntent } 
 import { updateHomeDeliveryRecord } from "./delivery-state.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { lifecycleMergeRoots } from "./envelope-stage.js";
-import { grade } from "./grading.js";
 import { mergeCardCauseNote } from "./merge-card.js";
 import { landCardClause, partialResultDetail, taskWorktreeCommitMessage } from "./merge-gate.js";
 import { accountUnappliedTaskWorktree, snapshotUnappliedTaskWorktree } from "./run-finish.js";
@@ -45,7 +44,6 @@ export async function landAttemptWorktree(
 	const { activeRun, lifecycle, req } = attempt;
 	const {
 		appliedResultContract,
-		applyGrade,
 		assuranceFact,
 		assuranceHeld,
 		authoredPaths,
@@ -53,7 +51,7 @@ export async function landAttemptWorktree(
 		capturedOutput,
 		detailNotes,
 		failedVerification,
-		gradeContract,
+		graded,
 		gradeFacts,
 		hostVerification,
 		mergeGateInput,
@@ -68,7 +66,7 @@ export async function landAttemptWorktree(
 	if (
 		req.taskWorktree !== undefined &&
 		!activeRunAborted(activeRun.state) &&
-		(settling.finalOutcome === "succeeded" || failedVerification || cappedPartial || assuranceHeld)
+		(graded.outcome === "succeeded" || failedVerification || cappedPartial || assuranceHeld)
 	) {
 		const authorship =
 			appliedResultContract !== null && resultValidation?.conformance !== "fail"
@@ -160,7 +158,7 @@ export async function landAttemptWorktree(
 					code: "merge_withheld",
 					detail: `merge withheld: ${withheldVerdict?.reason ?? "its report"}; ${worktreeReceipt.detail}`,
 				};
-			else if (settling.finalOutcome !== "succeeded") attempt.failureMessage = notedDetail() ?? attempt.failureMessage;
+			else if (graded.outcome !== "succeeded") attempt.failureMessage = notedDetail() ?? attempt.failureMessage;
 		} else if (worktreeReceipt.reason !== undefined) {
 			landingFailure = {
 				code: null,
@@ -373,18 +371,18 @@ export async function landAttemptWorktree(
 		if (mergeGateInput !== null)
 			gradeFacts.assurance = { ...assuranceFact, ...(operatorMerged ? { operatorAccepted: true } : {}) };
 		gradeFacts.landing = { failure: landingFailure };
-		applyGrade(grade(gradeContract, gradeFacts));
+		settling.regrade();
 	}
-	settling.finalDetail = landingFailure !== null ? settling.finalDetail : preLandingDetail;
-	if (landingFailure !== null) attempt.failureMessage = settling.finalDetail ?? attempt.failureMessage;
+	if (landingFailure === null) graded.detail = preLandingDetail;
+	else attempt.failureMessage = graded.detail ?? attempt.failureMessage;
 	if (req.taskWorktree !== undefined && worktreeReceipt === undefined) {
 		worktreeReceipt = snapshotUnappliedTaskWorktree(req.taskWorktree, req.apply ?? "merge");
 		accounted ??= accountUnappliedTaskWorktree(req.taskWorktree, authoredPaths);
 		// An already failed run whose HEAD also moved says so, so the
 		// operator knows the preserved branch lacks the work (F5).
 		if (worktreeReceipt.detail !== undefined) {
-			settling.finalDetail = [settling.finalDetail, worktreeReceipt.detail].filter(Boolean).join("; ");
-			attempt.failureMessage = settling.finalDetail;
+			graded.detail = [graded.detail, worktreeReceipt.detail].filter(Boolean).join("; ");
+			attempt.failureMessage = graded.detail;
 		}
 	}
 	const sshDeliveryAfterLand = attempt.worker.delivery;

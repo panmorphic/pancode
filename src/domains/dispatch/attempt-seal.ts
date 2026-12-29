@@ -45,7 +45,6 @@ import { cloneValidationGrounding } from "./validation-grounding.js";
 import { discardIdleTaskWorktree, recordTaskWorktreeRemote } from "./worktree/task-worktree.js";
 import { LEFT_UNCOMMITTED_LIST_LIMIT } from "./worktree/worktree-commit.js";
 import type { WriteBoundaryAttributionDowngrade } from "./write-boundary.js";
-import { recordedLimitationsFromEntries } from "./write-root-requests.js";
 
 /** Build the DriverSettlement for a native worker attempt after grade, verify, and land. */
 export function prepareNativeSettlement(
@@ -57,11 +56,16 @@ export function prepareNativeSettlement(
 	const sshDelivery = attempt.worker.delivery;
 	let worktreeReceipt = settling.worktreeReceipt;
 	const { checkoutBaseline, envelope, lifecycle, placed, remoteReturn, req } = attempt;
-	const { claimReleased, evidence, hostVerification, observedRunEffects, result, verifiedDelivery } = settling;
-
-	if (settling.graded.qualityGateFailure) evidence.qualityGateFailure = true;
-	if (settling.graded.retryObligation !== null) evidence.obligationUnmet = settling.graded.retryObligation;
-	const recordedLimitationCalls = recordedLimitationsFromEntries(attempt.finishContractEntries, settling.hostRemovals);
+	const {
+		claimReleased,
+		evidence,
+		graded,
+		hostVerification,
+		observedRunEffects,
+		recordedLimitationCalls,
+		result,
+		verifiedDelivery,
+	} = settling;
 	const checkoutChanges: RunResultDraft["checkoutChanges"] =
 		checkoutBaseline !== null && settling.checkoutDelta !== null
 			? {
@@ -119,7 +123,7 @@ export function prepareNativeSettlement(
 	}
 	let acceptedSlates: AcceptedWorkerSlates = [];
 	const acceptedPaths =
-		settling.finalOutcome !== "succeeded"
+		graded.outcome !== "succeeded"
 			? []
 			: req.taskWorktree !== undefined
 				? worktreeReceipt?.applied === true
@@ -142,16 +146,14 @@ export function prepareNativeSettlement(
 	return {
 		evidence,
 		classifiedResult: result,
-		finalOutcome: settling.finalOutcome,
-		finalDetail: settling.finalDetail,
+		graded,
 		obligation: settling.gradeContract.obligation,
-		gradedRules: settling.graded.rules,
 		assurance: settling.assurance,
 		worktreeReceipt,
 		accounted: settling.accounted,
 		claimReleased,
 		discardIdleWorktree:
-			idleBuilderOutcome(attempt.outcomeCode) &&
+			idleBuilderOutcome(graded.outcomeCode) &&
 			evidence.obligationUnmet === undefined &&
 			!rt.retry.writeRootPark.isStaged(envelope.id),
 		receipt: (failureClass) => {
@@ -159,14 +161,14 @@ export function prepareNativeSettlement(
 			if (failureClass === "deterministic-task" && placed.kind !== "local") {
 				if (attempt.failureMessage !== undefined)
 					attempt.failureMessage = hostComponentRemedy(attempt.failureMessage, placed.id);
-				if (settling.finalDetail !== null) settling.finalDetail = hostComponentRemedy(settling.finalDetail, placed.id);
+				if (graded.detail !== null) graded.detail = hostComponentRemedy(graded.detail, placed.id);
 				if (typeof receiptResult.stderrTail === "string")
 					receiptResult = { ...receiptResult, stderrTail: hostComponentRemedy(receiptResult.stderrTail, placed.id) };
 			}
 			const payload = attempt.buildReceiptPayload(
 				receiptResult,
-				settling.finalOutcome,
-				settling.finalDetail,
+				graded.outcome,
+				graded.detail,
 				settling.capturedOutput,
 				settling.sealedResultContractFact,
 				settling.validationGrounding === null ? null : cloneValidationGrounding(settling.validationGrounding),
@@ -255,7 +257,7 @@ export function prepareNativeSettlement(
 				complete: toolTelemetryComplete && observedRunEffects.writeRecordComplete,
 				downgrades,
 			});
-			if (settling.finalOutcome === "succeeded" && !rt.retry.writeRootPark.isStaged(envelope.id))
+			if (graded.outcome === "succeeded" && !rt.retry.writeRootPark.isStaged(envelope.id))
 				rt.runs.releaseMemberCapacityDurably(rt.control.controlRootOf(envelope.id));
 			if (sealedWorktree?.applied === true && req.taskWorktree !== undefined) {
 				try {
@@ -294,7 +296,7 @@ export function prepareNativeSettlement(
 			}
 		},
 		afterConnectionOutcome: (_receipt, failureClass) => {
-			rt.heartbeat.recordHostChannelOutcome(attempt.activeRun, settling.finalOutcome, failureClass, settling.finalDetail);
+			rt.heartbeat.recordHostChannelOutcome(attempt.activeRun, graded.outcome, failureClass, graded.detail);
 			if (result.remoteCleanupIncomplete === true) attempt.activeRun.remoteCleanupIncomplete = true;
 		},
 		afterJournalClosed: async () => {
@@ -319,7 +321,7 @@ export function prepareNativeSettlement(
 			// The idle tree kept above goes once no retry will run in it.
 			if (
 				!continues &&
-				idleBuilderOutcome(attempt.outcomeCode) &&
+				idleBuilderOutcome(graded.outcomeCode) &&
 				evidence.obligationUnmet !== undefined &&
 				req.taskWorktree !== undefined &&
 				sealedWorktree?.applied !== true &&
@@ -348,35 +350,29 @@ export async function sealAttemptReceipt(
 		const { context } = rt;
 		const { recordConnectionOutcome } = rt.core;
 		const { activeRun, admission, callUsage, closeRunJournal, envelope, req, runRegistryRef } = attempt;
-		const status = runStatusForOutcome(settlement.finalOutcome);
+		const { graded } = settlement;
+		const status = runStatusForOutcome(graded.outcome);
 		const failureClass = classifyFailure(
 			settlement.evidence,
 			settlement.classifiedResult,
-			settlement.finalOutcome,
-			attempt.outcomeCode,
+			graded.outcome,
+			graded.outcomeCode,
 			attempt.providerErrorMessage,
 		);
 		const contextOverflow = isContextOverflowFailure(
 			failureClass,
 			settlement.classifiedResult,
-			attempt.outcomeCode,
+			graded.outcomeCode,
 			attempt.providerErrorMessage,
 		);
-		const receiptDraft = buildBaseReceiptDraft(
-			rt,
-			attempt,
-			exited,
-			status,
-			settlement.finalOutcome,
-			settlement.receipt(failureClass),
-		);
+		const receiptDraft = buildBaseReceiptDraft(rt, attempt, exited, status, graded, settlement.receipt(failureClass));
 		receiptDraft.verdict = {
 			version: 1,
 			obligation: settlement.obligation,
-			rules: settlement.gradedRules,
+			rules: graded.rules,
 			assurance: settlement.assurance ?? receiptAssurance(receiptDraft),
 		};
-		const terminal = resolveRunTerminalReason(settlement.evidence, attempt.outcomeCode);
+		const terminal = resolveRunTerminalReason(settlement.evidence, graded.outcomeCode);
 		attempt.resolvedTerminal = terminal;
 		Object.assign(receiptDraft, runSettlementReceiptFields(terminal, callUsage?.snapshot()));
 		const worktreeReceipt = sealTaskWorktreeReceipt(
@@ -389,9 +385,9 @@ export async function sealAttemptReceipt(
 		);
 		const ledgerPatch: Partial<RunEnvelope> = {
 			status,
-			outcome: settlement.finalOutcome,
-			outcomeCode: attempt.outcomeCode,
-			outcomeDetail: receiptDraft.outcomeDetail ?? settlement.finalDetail,
+			outcome: graded.outcome,
+			outcomeCode: graded.outcomeCode,
+			outcomeDetail: receiptDraft.outcomeDetail ?? graded.detail,
 			...(exited.steering.length > 0 ? { steering: exited.steering.map((entry) => ({ ...entry })) } : {}),
 			endedAt: exited.endedAt,
 			exitCode: receiptDraft.exitCode,
@@ -415,13 +411,7 @@ export async function sealAttemptReceipt(
 		if (settlement.persistLedgerSync) await runRegistryRef.persist();
 		else void rt.runs.persistLedgerInBackground(runRegistryRef, envelope.id);
 		if (worktreeReceipt?.applied !== true && req.taskWorktree !== undefined && !settlement.claimReleased) {
-			settleUnappliedTaskWorktree(
-				{ context },
-				req,
-				settlement.finalOutcome,
-				settlement.accounted,
-				settlement.discardIdleWorktree,
-			);
+			settleUnappliedTaskWorktree({ context }, req, graded.outcome, settlement.accounted, settlement.discardIdleWorktree);
 		}
 		// Record a remote checkout only if the local worktree claim survived settlement.
 		await settlement.afterSeal?.(receipt, worktreeReceipt);
@@ -437,7 +427,7 @@ export async function sealAttemptReceipt(
 		attempt.connectionOutcomeRecorded = true;
 		settlement.afterConnectionOutcome?.(receipt, failureClass);
 		// A terminal event's readers show the sealed record, so the seal lands first with the feed's last rows in it.
-		rt.runs.journalBridge?.closeFeed(settlement.finalOutcome, receipt.outcomeDetail, {
+		rt.runs.journalBridge?.closeFeed(graded.outcome, receipt.outcomeDetail, {
 			runId: envelope.id,
 			agentId: req.agentId,
 			exitCode: receipt.exitCode,
@@ -447,12 +437,12 @@ export async function sealAttemptReceipt(
 		rt.runs.active.delete(envelope.id);
 		rt.runs.accumulateFinalizedTotals(receipt);
 		attempt.terminalEventEmitted = true;
-		emitTerminalDispatchEvent({ context }, finalizing, receipt, settlement.finalOutcome);
+		emitTerminalDispatchEvent({ context }, finalizing, receipt, graded.outcome);
 		const continues = rt.retry.completeAssignmentAttempt(
 			activeRun,
 			receipt,
-			settlement.finalOutcome,
-			receipt.outcomeDetail ?? settlement.finalDetail,
+			graded.outcome,
+			receipt.outcomeDetail ?? graded.detail,
 			failureClass,
 			contextOverflow,
 			settlement.evidence.obligationUnmet,

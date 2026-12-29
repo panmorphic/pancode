@@ -51,7 +51,6 @@ export async function startAttemptSettlement<TState>(
 				capturedOutput: attempt.outputCapture.snapshot(),
 			};
 			const settlement = await driver.settle(attempt, driverState, exited);
-			moveActiveRun(activeRun, { type: "seal" });
 			return await sealAttemptReceipt(rt, attempt, finalizing, exited, settlement);
 		} catch (error) {
 			try {

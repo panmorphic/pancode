@@ -8,7 +8,13 @@ import { workerSandboxReceipt } from "../../core/sandbox/worker-policy.js";
 import { readPiMonoVersion } from "../../engine/pi-mono-names.js";
 import { runtimeConnectionSnapshot } from "../providers/index.js";
 import { classify as classifyAction } from "../safety/action-classifier.js";
-import type { DriverExited, DriverReceiptPayload, DriverRunningAttempt, RunningAttempt } from "./attempt-state.js";
+import type {
+	DriverExited,
+	DriverReceiptPayload,
+	DriverRunningAttempt,
+	DriverSettlement,
+	RunningAttempt,
+} from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { routeMoveFields, runProvenanceFields } from "./bundle-support.js";
 import { envelopeForPermit } from "./envelope.js";
@@ -52,7 +58,7 @@ export function buildBaseReceiptDraft(
 	attempt: DriverRunningAttempt,
 	exited: DriverExited,
 	status: RunStatus,
-	outcome: RunOutcome,
+	graded: DriverSettlement["graded"],
 	payload: DriverReceiptPayload,
 ): RunResultDraft {
 	const { admission, envelope, req, tokenMeter } = attempt;
@@ -79,8 +85,8 @@ export function buildBaseReceiptDraft(
 		...(admission.routeFrom !== undefined ? { routeFrom: admission.routeFrom } : {}),
 		...(admission.routeSkipped.length > 0 ? { routeSkipped: [...admission.routeSkipped] } : {}),
 		...routeMoveFields(req, admission.connectionId, admission.wireModelId),
-		outcome,
-		outcomeCode: attempt.outcomeCode,
+		outcome: graded.outcome,
+		outcomeCode: graded.outcomeCode,
 		outcomeDetail: payload.outcomeDetail,
 		lineage: publishedLineage(attempt.lineage, attempt.hostRun),
 		identity: attempt.identity,

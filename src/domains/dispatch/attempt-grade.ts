@@ -13,9 +13,9 @@ import {
 import { nodeResultContractFilesystem } from "../agents/result-contract-filesystem.js";
 import type { ActionClass } from "../safety/action-classifier.js";
 import { contractDeclaresTaskGates, extractTaskGates } from "../safety/index.js";
-import { activeRunAborted, stopEvidence } from "./active-run-state.js";
+import { activeRunAborted, moveActiveRun, stopEvidence } from "./active-run-state.js";
 import { workerHasNetworkPosture } from "./admission-scope.js";
-import type { AttemptSettlementState, DriverExited, FinalizingAttempt } from "./attempt-state.js";
+import type { DriverExited, DriverRunningAttempt, FinalizingAttempt } from "./attempt-state.js";
 import { confirmWorkerFailures } from "./attempt-verify.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
@@ -135,12 +135,39 @@ async function importAttemptRemoteChanges(input: {
 	}
 }
 
-export async function gradeAttemptResult(
-	rt: DispatchRuntime,
-	attempt: FinalizingAttempt,
-	settling: AttemptSettlementState,
-	exited: DriverExited,
+/** Both drivers carry one verdict as verification, landing and late cancellation add facts. */
+export function startAttemptGrade(
+	attempt: DriverRunningAttempt,
+	evidence: RunTerminationEvidence,
+	gradeContract: GradeContract,
+	gradeFacts: GradeFacts,
 ) {
+	const evaluate = (): GradeVerdict => {
+		const next = grade(gradeContract, gradeFacts);
+		if (next.messageChanged && next.detail !== null) attempt.failureMessage = next.detail;
+		return next;
+	};
+	const graded = evaluate();
+	const regrade = (): void => {
+		Object.assign(graded, evaluate());
+	};
+	// Host verification and attended landing can outlive the worker by minutes (#20).
+	const refreshCancellation = (): void => {
+		if (!activeRunAborted(attempt.activeRun.state) || evidence.abortedByOperator) return;
+		Object.assign(evidence, stopEvidence(attempt.activeRun.state));
+		gradeFacts.termination = resolveRunOutcome(evidence);
+		regrade();
+	};
+	const sealGrade = (): void => {
+		refreshCancellation();
+		moveActiveRun(attempt.activeRun, { type: "seal" });
+		if (graded.qualityGateFailure) evidence.qualityGateFailure = true;
+		if (graded.retryObligation !== null) evidence.obligationUnmet = graded.retryObligation;
+	};
+	return { graded, regrade, refreshCancellation, sealGrade };
+}
+
+export async function gradeAttemptResult(rt: DispatchRuntime, attempt: FinalizingAttempt, exited: DriverExited) {
 	const { getProtectedArtifactState, recordingJournal, safety } = rt.core;
 	const {
 		activeRun,
@@ -170,7 +197,7 @@ export async function gradeAttemptResult(
 	const verifiedDelivery = sshDelivery?.getVerifiedMeta() ?? null;
 	const missingDelivery = sshDelivery !== undefined && verifiedDelivery === null && rawResult.exitCode === 0;
 	const result: SpawnedWorkerResult = missingDelivery ? { ...rawResult, channelFailure: "ssh_link" } : rawResult;
-	const { capturedOutput, drained, endedAt, steering } = exited;
+	const { capturedOutput, drained } = exited;
 	recordingJournal.gap(envelope.id, result.droppedDisplayFrames ?? 0);
 	const malformedFrames = malformedWorkerStdoutLineCount(result);
 	const lostCallFrames = malformedFrames + (result.evidenceIncomplete !== undefined ? 1 : 0);
@@ -361,22 +388,13 @@ export async function gradeAttemptResult(
 		finishGateEngaged: finishContract?.rigor === "high" && finishContract.assessment.kind === "engage",
 		blockedWrites: blockedWriteAttempts(toolStats, classifyTool, mutatedPathCount),
 	};
-	settling.graded = grade(gradeContract, gradeFacts);
-	const applyGrade = (next: GradeVerdict): void => {
-		settling.graded = next;
-		settling.finalOutcome = next.outcome;
-		attempt.outcomeCode = next.outcomeCode;
-		settling.finalDetail = next.detail;
-		if (next.messageChanged && next.detail !== null) attempt.failureMessage = next.detail;
-	};
-	settling.finalOutcome = settling.graded.outcome;
-	settling.finalDetail = settling.graded.detail;
-	applyGrade(settling.graded);
+	const grading = startAttemptGrade(attempt, evidence, gradeContract, gradeFacts);
+	const { graded } = grading;
 	// A write worker that stopped to ask for wider write roots changed
 	// nothing; whether the assignment continues is the request's decision.
 	let writeRootRequest: string | null = null;
 	const askedWriteRoots =
-		settling.finalOutcome === "succeeded" && gradeContract.role === "builder" && mutatedPathCount === 0
+		graded.outcome === "succeeded" && gradeContract.role === "builder" && mutatedPathCount === 0
 			? writeRootRequestFromEntries(finishContractEntries)
 			: null;
 	if (askedWriteRoots !== null) {
@@ -387,7 +405,7 @@ export async function gradeAttemptResult(
 	}
 	const finalText = capturedOutput?.state === "final" ? capturedOutput.text : null;
 	if (
-		settling.finalOutcome === "succeeded" &&
+		graded.outcome === "succeeded" &&
 		gradeContract.role === "builder" &&
 		appliedResultContract?.kind === "mutation-report" &&
 		observedRunEffects.mutationObserved
@@ -405,11 +423,7 @@ export async function gradeAttemptResult(
 	}
 	const resultContract = validateRecipeResult({
 		contract: appliedResultContract,
-		reachedTerminalResult: resultContractWasDue(
-			settling.finalOutcome,
-			attempt.outcomeCode,
-			attempt.refusalLimit === "reported",
-		),
+		reachedTerminalResult: resultContractWasDue(graded.outcome, graded.outcomeCode, attempt.refusalLimit === "reported"),
 		output: finalText,
 		outputTruncated: capturedOutput?.truncated === true,
 		cwd: lifecycle.cwd,
@@ -529,7 +543,7 @@ export async function gradeAttemptResult(
 			),
 		),
 	};
-	applyGrade(grade(gradeContract, gradeFacts));
+	grading.regrade();
 	let sealedResultContractFact: RunResultContractFact | null =
 		resultContract === null
 			? null
@@ -537,7 +551,7 @@ export async function gradeAttemptResult(
 				? { ...resultContract.fact, quality: "unmeasured" }
 				: resultContract.fact;
 	// FX-19: a run owing evidence it did not gather grades fail, so retry and summaries count it.
-	if (settling.graded.qualityFail && sealedResultContractFact !== null)
+	if (graded.qualityFail && sealedResultContractFact !== null)
 		sealedResultContractFact = { ...sealedResultContractFact, quality: "fail" };
 	if (validationGrounding !== null && validationGrounding.ungrounded.length > 0)
 		detailNotes.push(describeUngroundedValidations(validationGrounding));
@@ -545,31 +559,21 @@ export async function gradeAttemptResult(
 		sealedResultContractFact = { ...sealedResultContractFact, quality: "unmeasured" };
 		detailNotes.push(observationNote);
 	}
-	settling.sealedResultContractFact = sealedResultContractFact;
-	// Host verification and attended landing can outlive the worker by minutes (#20).
-	const refreshCancellation = (): void => {
-		if (!activeRunAborted(activeRun.state) || evidence.abortedByOperator) return;
-		Object.assign(evidence, stopEvidence(activeRun.state));
-		gradeFacts.termination = resolveRunOutcome(evidence);
-		applyGrade(grade(gradeContract, gradeFacts));
-	};
 	return {
-		refreshCancellation,
+		...grading,
+		sealedResultContractFact,
 		result,
 		verifiedDelivery,
 		finalCallUsage,
-		endedAt,
 		evidence,
 		observedRunEffects,
 		authoredPaths,
-		hostRemovals,
+		recordedLimitationCalls: openLimitationCalls,
 		detailNotes,
 		appliedResultContract,
 		gradeContract,
 		gradeFacts,
 		reportsNoTask: report?.reportsNoTask ?? false,
-		applyGrade,
-		steering,
 		capturedOutput,
 		finalText,
 		resultValidation,

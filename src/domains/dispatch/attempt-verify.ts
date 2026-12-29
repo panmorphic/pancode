@@ -32,7 +32,6 @@ import {
 	snapshotCheckoutSince,
 } from "./checkout-changes.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
-import { grade } from "./grading.js";
 import { compareHostVerificationBase, hostVerificationRejection, runHostVerification } from "./host-verification.js";
 import { checkedTree } from "./host-verification-memo.js";
 import { failsTheSameOnBase, unavailableHostChecks } from "./host-verification-note.js";
@@ -280,7 +279,8 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	const { checkoutBaseline, envelope, lifecycle, req, settlement } = attempt;
 	const {
 		appliedResultContract,
-		applyGrade,
+		graded,
+		regrade,
 		detailNotes,
 		finalText,
 		gradeContract,
@@ -303,14 +303,14 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	// A structured handback may have no assistant text for the finish window, and a subprocess has no tool
 	// trail. Only reject a contradictory done when the host can also account for the absence of work (#83).
 	const work = gradeFacts.work;
-	if (settling.reportsNoTask && work?.completion?.state === "done" && settling.finalOutcome === "succeeded") {
+	if (settling.reportsNoTask && work?.completion?.state === "done" && graded.outcome === "succeeded") {
 		work.noTaskAndNoChange =
 			req.taskWorktree !== undefined
 				? !taskWorktreeHoldsWork(req.taskWorktree)
 				: checkoutBaseline !== null
 					? observedNoCheckoutChanges
 					: gradeContract.toolLaneObserved && !observedRunEffects.mutationObserved;
-		applyGrade(grade(gradeContract, gradeFacts));
+		regrade();
 	}
 	const isReviewOrVerificationRole =
 		req.executionRole === "reviewer" ||
@@ -359,7 +359,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 		runId: envelope.id,
 		signal,
 		request,
-		workerSuccessful: settling.finalOutcome === "succeeded",
+		workerSuccessful: graded.outcome === "succeeded",
 		...(hostVerificationSandboxPolicy !== undefined ? { shellSandbox: hostVerificationSandboxPolicy } : {}),
 		...(sharedVenv ? { env: { ...process.env, UV_OFFLINE: "1", UV_NO_SYNC: "1" } } : {}),
 		onDiagnostic: (error: unknown) => reportDispatchDiagnostic(`write host verification memo for ${envelope.id}`, error),
@@ -418,20 +418,20 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 			? `untracked files this run left in the checkout: ${strayFiles.slice(0, 5).join(", ")}${strayFiles.length > 5 ? `, and ${strayFiles.length - 5} more` : ""}`
 			: null;
 	const hostRejection = hostVerificationRejection(hostVerification);
-	const workerSucceeded = settling.finalOutcome === "succeeded";
+	const workerSucceeded = graded.outcome === "succeeded";
 	gradeFacts.host = {
 		rejection: hostRejection === null ? null : { code: hostRejection.outcomeCode, detail: hostRejection.detail },
 	};
-	applyGrade(grade(gradeContract, gradeFacts));
+	regrade();
 	detailNotes.push(...unavailableHostChecks(hostVerification?.checks));
 	// A run in the current tree has no merge to withhold, so a change that
 	// deletes existing test cases fails the run instead; the edits stay for
 	// the operator to judge (flywheel F-D1). A task that asks for the removal is exempt.
-	if (checkoutBefore !== null && settling.finalOutcome === "succeeded" && !taskRequestsTestRemoval(req.task)) {
+	if (checkoutBefore !== null && graded.outcome === "succeeded" && !taskRequestsTestRemoval(req.task)) {
 		gradeFacts.removedTests = removedTestCases(
 			await changedCheckoutDiff(checkoutBefore, checkoutAfter, (path) => isTestFilePath(path) || path.endsWith(".rs")),
 		);
-		applyGrade(grade(gradeContract, gradeFacts));
+		regrade();
 	}
 	if (strayNote !== null) {
 		detailNotes.push(strayNote);
@@ -441,7 +441,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	if (baselineFailures?.size)
 		detailNotes.push(`already failing before the change: ${[...baselineFailures.values()].map(boundedCheck).join("; ")}`);
 	// The detail the operator reads so far: the graded words, then the notes beside them.
-	const notedDetail = (): string | null => [settling.finalDetail, ...detailNotes].filter(Boolean).join("; ") || null;
+	const notedDetail = (): string | null => [graded.detail, ...detailNotes].filter(Boolean).join("; ") || null;
 	// Assurance is the one value the merge gate, the exit code and a parent's finish contract read (4.8).
 	const { checks, typedValidations, verification: assuranceVerification } = attempt.workerVerification(baselineFailures);
 	const assuranceQuality = { typedValidations, resultContract: sealedResultContractFact };
@@ -462,7 +462,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	const reviewDoubt = rt.options?.workerAskJudge?.seat()?.reviewDoubt;
 	if (
 		gradeContract.role === "builder" &&
-		settling.finalOutcome === "succeeded" &&
+		graded.outcome === "succeeded" &&
 		checks.allPassingSelfWritten &&
 		hostVerification?.status !== "verified" &&
 		failedChecks.length === 0
@@ -516,7 +516,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 		!reviewFailed &&
 		req.taskWorktree !== undefined &&
 		(req.apply ?? "merge") === "merge" &&
-		settling.finalOutcome === "succeeded" &&
+		graded.outcome === "succeeded" &&
 		taskWorktreeHoldsWork(req.taskWorktree)
 			? {
 					assurance,
@@ -540,20 +540,19 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	// held by the merge gate, which reads the same assurance, and graded with its landing below.
 	if (mergeGateInput === null) {
 		gradeFacts.assurance = assuranceFact;
-		applyGrade(grade(gradeContract, gradeFacts));
+		regrade();
 	}
 	// Its branch is kept like any failed verification, committed for the operator's one land command.
-	const assuranceHeld = req.taskWorktree !== undefined && attempt.outcomeCode === "assurance_compromised";
+	const assuranceHeld = req.taskWorktree !== undefined && graded.outcomeCode === "assurance_compromised";
 	// Any worktree run whose worker finished cleanly but failed host verification or post-worker grading
 	// commits its edits onto its preserved branch (whether apply is merge or preserve) so every
 	// finished worktree worker hands back one committed shape (#94).
-	const failedVerification = req.taskWorktree !== undefined && workerSucceeded && settling.finalOutcome !== "succeeded";
+	const failedVerification = req.taskWorktree !== undefined && workerSucceeded && graded.outcome !== "succeeded";
 	// A worker stopped at its tool-call cap, or one that reported it did not
 	// finish, commits what it changed on its preserved branch as a partial
 	// result: never merged, never dropped.
 	const cappedPartial =
-		!workerSucceeded &&
-		preservesPartialResult(attempt.outcomeCode, req.taskWorktree !== undefined, settling.finalOutcome);
+		!workerSucceeded && preservesPartialResult(graded.outcomeCode, req.taskWorktree !== undefined, graded.outcome);
 
 	return {
 		hypothesisBindings,

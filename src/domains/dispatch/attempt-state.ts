@@ -54,10 +54,7 @@ import type {
 	RunHostIdentity,
 	RunKind,
 	RunLineage,
-	RunOutcome,
-	RunOutcomeCode,
 	RunResult,
-	RunResultContractFact,
 	RunResultDraft,
 	RunResultOutput,
 	RunSteeringProvenance,
@@ -126,7 +123,6 @@ export interface NativeAttemptState {
 	providerErrorMessage: string | null;
 	providerWait?: { delayMs: number; remainingMs: number };
 	externalTelemetry: RunResultDraft["externalTelemetry"];
-	outcomeCode: RunOutcomeCode | null;
 	reportedRepairRounds: number | undefined;
 	trustedFlow: FlowRestrictionSet | null;
 	reportedUntrustedOutcome: boolean;
@@ -252,10 +248,8 @@ export interface DriverReceiptPayload {
 export interface DriverSettlement {
 	evidence: RunTerminationEvidence;
 	classifiedResult: SpawnedWorkerResult;
-	finalOutcome: RunOutcome;
-	finalDetail: string | null;
+	graded: GradeVerdict;
 	obligation: Obligation;
-	gradedRules: GradeVerdict["rules"];
 	assurance?: NonNullable<RunResultDraft["verdict"]>["assurance"];
 	worktreeReceipt: RunResultDraft["worktree"];
 	accounted: TaskWorktreePreview | undefined;
@@ -301,13 +295,6 @@ export type RunningAttempt = SpawnedAttempt & DriverRunningAttempt;
 export type FinalizingAttempt = RunningAttempt & ReturnType<typeof createAttemptReceiptDraft>;
 
 /** The settlement of a native attempt after its worker exits: grade, host verification, landing, seal. */
-export interface AttemptSettlementState {
-	graded: GradeVerdict;
-	finalOutcome: RunOutcome;
-	finalDetail: string | null;
-	sealedResultContractFact: RunResultContractFact | null;
-}
-
-export type GradedSettlement = AttemptSettlementState & Awaited<ReturnType<typeof gradeAttemptResult>>;
+export type GradedSettlement = Awaited<ReturnType<typeof gradeAttemptResult>>;
 export type VerifiedSettlement = GradedSettlement & Awaited<ReturnType<typeof verifyAttemptOnHost>>;
 export type LandedSettlement = VerifiedSettlement & Awaited<ReturnType<typeof landAttemptWorktree>>;

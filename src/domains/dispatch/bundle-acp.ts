@@ -12,10 +12,11 @@ import { isBuiltinClaudeAcp, resolveClaudeLaunchCredential } from "../providers/
 import { recordOnlyAcpPermit } from "../safety/worker-permit.js";
 import { resolveAcpContinuation } from "./acp-continuation.js";
 import { resolveAcpDelegationLifecycle } from "./acp-delegation-lifecycle.js";
-import { stopEvidence } from "./active-run-state.js";
+import { activeRunAborted, moveActiveRun, stopEvidence } from "./active-run-state.js";
 import { DispatchAdmissionError } from "./admission-error.js";
 import { acpToolActionClass } from "./admission-scope.js";
 import { emitPermissionAudit, foldAttemptToolDecision, type WorkerFoldEvent } from "./attempt-fold.js";
+import { startAttemptGrade } from "./attempt-grade.js";
 import type {
 	AttemptDriver,
 	DriverAdmission,
@@ -41,7 +42,7 @@ import {
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { workerOutputCaptureBytes } from "./event-pump.js";
 import { dispatchResultContract, withAttemptRole } from "./execution-role.js";
-import { type GradeContract, type GradeFacts, grade } from "./grading.js";
+import type { GradeContract, GradeFacts } from "./grading.js";
 import { sealedAnswerBudgetBytes } from "./handback.js";
 import { assertAcpWorkerIsolationAdmitted } from "./model-route-binding.js";
 import { resolveObligation } from "./obligation.js";
@@ -414,21 +415,10 @@ async function settleAcp(
 			gateVerdict: null,
 		},
 	};
-	let graded = grade(gradeContract, gradeFacts);
-	let finalOutcome = graded.outcome;
-	let finalDetail = graded.detail;
-	const applyGrade = (next: typeof graded): void => {
-		graded = next;
-		if (next.qualityGateFailure) evidence.qualityGateFailure = true;
-		finalOutcome = next.outcome;
-		finalDetail = next.detail;
-		attempt.outcomeCode = next.outcomeCode;
-		if (next.messageChanged && next.detail !== null) attempt.failureMessage = next.detail;
-	};
-	applyGrade(graded);
+	const { graded, regrade, sealGrade } = startAttemptGrade(attempt, evidence, gradeContract, gradeFacts);
 	let worktreeReceipt: RunResultDraft["worktree"];
 	let accounted: TaskWorktreePreview | undefined;
-	if (req.taskWorktree !== undefined && finalOutcome === "succeeded") {
+	if (req.taskWorktree !== undefined && graded.outcome === "succeeded") {
 		const needsCard = attendedMergeNeedsLandCard(
 			req.apply,
 			rt.options?.operatorAsk?.available() === true,
@@ -439,9 +429,11 @@ async function settleAcp(
 			acpRecipe !== null && acpRecipe.capabilityClass !== "verification" && acpRecipe.capabilityClass !== "read-only"
 				? acpRecipe.id
 				: undefined;
+		const apply = needsCard ? "preserve" : (req.apply ?? "merge");
+		if (apply === "merge") moveActiveRun(attempt.activeRun, { type: "seal" });
 		worktreeReceipt = await applyTaskWorktree({
 			worktree: req.taskWorktree,
-			apply: needsCard ? "preserve" : (req.apply ?? "merge"),
+			apply,
 			protectedPaths: rt.core.getProtectedArtifactState().artifacts.map((artifact) => artifact.path),
 			...(commitAgentId !== undefined ? { agentId: commitAgentId } : {}),
 			authoredPaths: null,
@@ -451,6 +443,7 @@ async function settleAcp(
 		});
 		if (
 			needsCard &&
+			!activeRunAborted(attempt.activeRun.state) &&
 			worktreeReceipt.reason === undefined &&
 			worktreeReceipt.commit !== undefined &&
 			(worktreeReceipt.changedPaths?.length ?? 0) > 0
@@ -461,6 +454,8 @@ async function settleAcp(
 				await rt.grants.landKeptTask({
 					ref: req.taskWorktree.branch,
 					cwd: req.taskWorktree.root,
+					signal: rt.control.cancellationFor(rt.control.controlRootOf(attempt.envelope.id)).signal,
+					onLanding: () => moveActiveRun(attempt.activeRun, { type: "seal" }),
 					...(commitAgentId !== undefined ? { agentId: commitAgentId } : {}),
 				}),
 			);
@@ -471,17 +466,18 @@ async function settleAcp(
 					? null
 					: { code: null, detail: worktreeReceipt.detail ?? worktreeReceipt.reason },
 		};
-		applyGrade(grade(gradeContract, gradeFacts));
+		regrade();
 		if (worktreeReceipt.reason === WORKTREE_COMMIT_REFUSED)
-			finalDetail = [finalDetail, worktreeReceipt.detail].filter(Boolean).join("; ");
+			graded.detail = [graded.detail, worktreeReceipt.detail].filter(Boolean).join("; ");
 	}
 	if (req.taskWorktree !== undefined && worktreeReceipt === undefined) {
 		worktreeReceipt = snapshotUnappliedTaskWorktree(req.taskWorktree, req.apply ?? "merge");
 		if (worktreeReceipt.detail !== undefined) {
-			finalDetail = [finalDetail, worktreeReceipt.detail].filter(Boolean).join("; ");
-			attempt.failureMessage = finalDetail;
+			graded.detail = [graded.detail, worktreeReceipt.detail].filter(Boolean).join("; ");
+			attempt.failureMessage = graded.detail;
 		}
 	}
+	sealGrade();
 	const init = result.delegation.initialize;
 	const agentInfo = init?.agentInfo;
 	const finalToolStats = snapshotToolStats(toolStats);
@@ -494,16 +490,14 @@ async function settleAcp(
 			signal: null,
 			...(attempt.failureMessage ? { stderrTail: attempt.failureMessage } : {}),
 		},
-		finalOutcome,
-		finalDetail,
+		graded,
 		obligation: gradeContract.obligation,
-		gradedRules: graded.rules,
 		worktreeReceipt,
 		accounted,
 		persistLedgerSync: true,
 		receipt: () => ({
 			rawExitCode: result.exitCode,
-			outcomeDetail: finalDetail,
+			outcomeDetail: graded.detail,
 			failureMessage: result.failureMessage ?? attempt.failureMessage,
 			finalToolStats,
 			toolActivity: summarizeToolActivity(toolStats, acpToolActionClass),
