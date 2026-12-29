@@ -24,7 +24,6 @@ import { createChatToolEvents } from "./chat-panel/tool-events.js";
 import { createChatWorkers } from "./chat-panel/workers.js";
 import { changeSettledCall } from "./chat-tool-rows.js";
 import {
-	type LiveTextRender,
 	type ReplayBlockRenderer,
 	type TranscriptEntry,
 	type UserTurnStatus,
@@ -138,10 +137,6 @@ export interface ChatPanel extends Component {
 	 */
 	workerStates(): ReadonlyArray<WorkerEntryState>;
 	inspectionArtifacts(): ViewArtifact[];
-	/** Whether the current preset shows supplied reasoning, for stream pacing. */
-	isThinkingExpanded(): boolean;
-	/** The newest layout of the reply's open text segment; null once it settles or before its first frame. */
-	liveTextRender(): LiveTextRender | null;
 	/** The frame `render` would return, as the row pieces it is made of, laid out first around `viewport`. */
 	renderRegions(
 		width: number,
@@ -536,18 +531,6 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 		},
 		inspectionArtifacts(): ViewArtifact[] {
 			return collectInspectionArtifacts(scope);
-		},
-		isThinkingExpanded(): boolean {
-			return currentDetail().reasoningRows > 0;
-		},
-		liveTextRender(): LiveTextRender | null {
-			for (let index = transcript.length - 1; index >= 0; index -= 1) {
-				const entry = transcript[index];
-				if (entry?.role !== "assistant") continue;
-				const tail = entry.segments[entry.segments.length - 1];
-				return tail?.kind === "text" && !tail.finalized ? (tail.liveRender ?? null) : null;
-			}
-			return null;
 		},
 		reset(): void {
 			transcript.length = 0;

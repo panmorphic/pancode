@@ -1305,16 +1305,16 @@ describe("project settings save", () => {
 					resolveEditor: () => "editor",
 					editExternally: () => ({ ok: true, text }),
 				});
-			edit("interface:\n  outputDetail: compact\n  smoothStreaming: off");
+			edit("interface:\n  outputDetail: compact\n  exitSummary: off");
 			match(notices.at(-1) ?? "", /^warning: Project settings are untrusted/);
 			strictEqual(readFileSync(teamFile, "utf8"), "interface:\n  outputDetail: compact\n");
 			approveProjectSettings(workspace);
-			edit("interface:\n  outputDetail: compact\n  smoothStreaming: off");
+			edit("interface:\n  outputDetail: compact\n  exitSummary: off");
 			match(notices.at(-1) ?? "", /^success: Saved/);
 			strictEqual(captureProjectSurface(workspace, "settings").verdict, "trusted");
 			const effective = readLayeredSettings(workspace).settings;
 			strictEqual(effective.interface.outputDetail, "compact");
-			strictEqual(effective.interface.smoothStreaming, "off");
+			strictEqual(effective.interface.exitSummary, "off");
 		} finally {
 			home.restore();
 		}
@@ -1332,11 +1332,11 @@ describe("project settings save", () => {
 				suspendTerminal: (run) => run(),
 				notice: (level, line) => notices.push(`${level}: ${line}`),
 				resolveEditor: () => "editor",
-				editExternally: () => ({ ok: true, text: "interface:\n  smoothStreaming: off" }),
+				editExternally: () => ({ ok: true, text: "interface:\n  exitSummary: off" }),
 			});
 			match(notices.at(-1) ?? "", /^success: Saved/);
 			strictEqual(captureProjectSurface(workspace, "settings").verdict, "trusted");
-			strictEqual(readLayeredSettings(workspace).settings.interface.smoothStreaming, "off");
+			strictEqual(readLayeredSettings(workspace).settings.interface.exitSummary, "off");
 		} finally {
 			home.restore();
 		}

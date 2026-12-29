@@ -1341,7 +1341,7 @@ export function createAppInput(scope: ApplicationScope) {
 					.finally(() => chatRenderer.dispose())
 					.then(async () => {
 						// The regular screen's last frame stays in scrollback above the exit summary.
-						if (releaseRegularDock(presentation.root)) await shell.commitCurrentFrame(300);
+						if (releaseRegularDock(presentation.root)) await shell.commitCurrentFrame();
 					});
 				return settlement;
 			};

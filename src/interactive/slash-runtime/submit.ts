@@ -121,10 +121,9 @@ export function createSlashSubmit(scope: Pick<SlashRuntimeScope, "deps" | "cwd" 
 				...(!willQueue
 					? {
 							onPreparationVisible: async () => {
-								// If an earlier FIFO ticket acquired the stream while we waited, skip the fresh-submit flush.
+								// If an earlier FIFO ticket acquired the stream while we waited, skip the preparation frame.
 								if (deps.chat.isStreaming()) return;
 								stamp("preparation-start");
-								deps.beforeSemanticSubmit?.();
 								await deps.settleVisibleFrame?.("submit-preparing");
 								stamp("preparation-commit");
 							},

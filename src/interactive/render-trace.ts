@@ -10,6 +10,8 @@ import type { TuiRenderObserver, TuiRenderPhase } from "../engine/tui.js";
 const RENDER_TRACE_VERSION = 2;
 
 export type RenderInputAction = "editor" | "overlay" | "scroll" | "submit" | "no-visual-change";
+/** Sequence linking a visible delta to its application in the panel. */
+export type StreamIngress = number;
 type VisibleEventKind = "text" | "thinking";
 /** One chat submit between Enter and admission; request dispatch and first token sit outside this process's view of it. */
 export type SubmitPhase =
@@ -86,14 +88,6 @@ type RenderTraceRecord =
 			graphemeStart: number;
 			graphemeEnd: number;
 			bytes: number;
-	  }
-	| {
-			type: "queue";
-			version: typeof RENDER_TRACE_VERSION;
-			eventSeq: number;
-			action: "admit" | "dequeue";
-			at: number;
-			depth: number;
 	  }
 	| {
 			type: "panel";
@@ -359,9 +353,8 @@ export interface RenderTrace extends TuiRenderObserver {
 	}): void;
 	recordRootRows(rows: readonly string[]): void;
 	beginGeneration(): void;
-	recordVisibleEvent(fields: { kind: VisibleEventKind; contentIndex: number; delta: string }): number;
-	recordQueue(eventSeq: number, action: "admit" | "dequeue"): void;
-	recordPanelApplied(eventSeq: number): void;
+	recordVisibleEvent(fields: { kind: VisibleEventKind; contentIndex: number; delta: string }): StreamIngress;
+	recordPanelApplied(eventSeq: StreamIngress): void;
 	recordInputIngress(action: RenderInputAction, bytes: number, visualExpected?: boolean): number;
 	recordSubmitPhase(submitSeq: number, phase: SubmitPhase): void;
 	beginComponentRender(): unknown;
@@ -434,7 +427,6 @@ export function createRenderTrace(
 	let generation = 0;
 	let panelHighWater = 0;
 	let inputHighWater = 0;
-	let queueDepth = 0;
 	let currentFrame: FrameState | null = null;
 	let pendingPanel: FrameState["panel"] = null;
 	let previousRootRows: string[] | null = null;
@@ -503,17 +495,6 @@ export function createRenderTrace(
 				bytes: Buffer.byteLength(fields.delta, "utf8"),
 			});
 			return eventSeq;
-		},
-		recordQueue(sequence, action): void {
-			queueDepth = Math.max(0, queueDepth + (action === "admit" ? 1 : -1));
-			writer?.enqueue({
-				type: "queue",
-				version: RENDER_TRACE_VERSION,
-				eventSeq: sequence,
-				action,
-				at: at(),
-				depth: queueDepth,
-			});
 		},
 		recordPanelApplied(sequence): void {
 			panelHighWater = Math.max(panelHighWater, sequence);

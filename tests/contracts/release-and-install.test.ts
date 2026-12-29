@@ -508,8 +508,6 @@ describe("stale-build-replaced", () => {
 					settle: async () => {},
 					complete: noop,
 					commitCurrentFrame: async () => null,
-					hasObservedBackpressure: () => false,
-					setStreamPacingActive: noop,
 					nextCommittedFrame: async () => null,
 				},
 				termination: {

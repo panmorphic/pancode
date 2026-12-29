@@ -169,7 +169,6 @@ export function createEditorInterrupt(deps: EditorSubmitDeps, submitEditorText: 
 				if (flushQueue && flushed && deps.chat.queueEntries()[0]?.id !== flushed.id) return;
 				const taken = flushed ? deps.chat.removeQueuedEntry(flushed.id, "sent-now") : null;
 				if (flushed && taken === null) return;
-				deps.beforeSemanticBoundary?.("send-now-wait");
 				try {
 					await deps.chat.submit(submitted.text, { ...common, queueFront: true, ...(taken ? { queued: taken } : {}) });
 				} catch (err) {
@@ -203,7 +202,6 @@ export function createEditorInterrupt(deps: EditorSubmitDeps, submitEditorText: 
 			} else if (flushed) taken = deps.chat.removeQueuedEntry(flushed.id, "sent-now");
 			if (flushed && batch === null && taken === null) return;
 			deps.collapseLaunchpadBeforeSubmit?.();
-			deps.beforeSemanticBoundary?.("interrupt-submit");
 			if (batch !== null) {
 				const batchPaths = [...new Set(batch.entries.flatMap((queued) => queued.referencedPaths ?? []))];
 				await deps.chat.submit(batch.renderedText, {

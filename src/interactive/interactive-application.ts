@@ -32,11 +32,9 @@ import { createProcessInteractiveShell, getActiveRenderTrace } from "./interacti
 import { returnToLiveEdge } from "./layout.js";
 import { motionClockFor } from "./motion.js";
 import type { OverlayLifecycleController } from "./overlay-lifecycle.js";
-import { writeInputWedgeDump } from "./render-trace.js";
+import { type StreamIngress, writeInputWedgeDump } from "./render-trace.js";
 import { createSessionFileRecorder, sessionFileOutcomeForExitCode } from "./session-file.js";
 import { createSessionTranscript } from "./session-transcript.js";
-import type { StreamIngress } from "./stream-pacer.js";
-import { processAutoPacingAllowed } from "./stream-pacing-policy.js";
 import { createWorkspaceFacts } from "./workspace-facts.js";
 
 function attachSessionFileListeners(
@@ -70,15 +68,12 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 	const deps = presentContextCommands(host);
 	const initialInterface = deps.getSettings?.().interface;
 	const initialFrameRate = initialInterface?.frameRate;
-	const initialSmoothStreaming = initialInterface?.smoothStreaming ?? "off";
 	const lease = deps.terminalLease;
 	let removeDiagnosticSink = () => {};
 	const shell =
 		lease?.shell ??
 		createProcessInteractiveShell({
-			tuiMode: deps.getSettings?.().interface.mode ?? "regular",
-			streamPacingActive:
-				initialSmoothStreaming === "on" || (initialSmoothStreaming === "auto" && processAutoPacingAllowed()),
+			tuiMode: initialInterface?.mode ?? "regular",
 			...(deps.onFirstFrameCommit ? { onFirstFrameCommit: deps.onFirstFrameCommit } : {}),
 		});
 	const { terminal, tui } = shell;
@@ -100,8 +95,6 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 			}
 		: null;
 	if (dumpInputWedgeOnTerminate) process.on("SIGTERM", dumpInputWedgeOnTerminate);
-	let visibleEventSequence = 0;
-	let visibleEventGeneration = 0;
 	// isStreaming() holds until the submit settles, about 80 ms after agent_end
 	// painted the reply and its "Done" line; the exit guard waits that tail out.
 	let agentRunEnded = true;
@@ -109,20 +102,15 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		if (event.type === "agent_end") agentRunEnded = true;
 		if (event.type === "agent_start") {
 			agentRunEnded = false;
-			visibleEventGeneration += 1;
 			renderTrace?.beginGeneration();
 			return;
 		}
 		if (event.type !== "text_delta" && event.type !== "thinking_delta") return;
-		const ingressAt = tui.frameClock.now();
-		const sequence = renderTrace
-			? renderTrace.recordVisibleEvent({
-					kind: event.type === "text_delta" ? "text" : "thinking",
-					contentIndex: event.contentIndex,
-					delta: event.delta,
-				})
-			: ++visibleEventSequence;
-		return { sequence, generation: visibleEventGeneration, ingressAt };
+		return renderTrace?.recordVisibleEvent({
+			kind: event.type === "text_delta" ? "text" : "thinking",
+			contentIndex: event.contentIndex,
+			delta: event.delta,
+		});
 	};
 	let applicationController: ApplicationController;
 	const workspaceFacts = createWorkspaceFacts({

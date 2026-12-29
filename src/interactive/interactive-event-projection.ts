@@ -22,8 +22,8 @@ import type { NoticeSource } from "../session-control/notice-source.js";
 import { subscribeSessionNotices } from "../session-control/session-notices.js";
 import { budgetAlertNotice, safetyBlockedNotice } from "./bus-notices.js";
 import { classifyNoticeLevel } from "./footer/notifications.js";
+import type { StreamIngress } from "./render-trace.js";
 import { type AgentStatus, finishedTurn, type TurnSummary } from "./status/index.js";
-import type { StreamIngress } from "./stream-pacer.js";
 import type { StartupNotice } from "./terminal-lease.js";
 
 export interface InteractiveEventProjectionDeps {

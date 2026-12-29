@@ -1,24 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Event-driven presentation wrapper around chat events.
- *
- * Streaming responses fire text, thinking, and cumulative tool-result updates
- * at very high frequency. This wrapper routes paced text and thinking deltas
- * through the frame-clock-driven `StreamPacer` and applies events to the panel
- * synchronously (so internal state stays consistent), then hands render
- * requests directly to the TUI's `FrameClock` without a second coalescing
- * timer. Non-delta events flush any queued paced slices first so finalizers
- * like `message_end` are never out of order. The one exception is the raw
- * text/thinking wrapper, which is dropped before the panel entirely; see
- * `isTransparentAssistantWrapper`.
+ * Apply chat events synchronously in arrival order. Only render requests
+ * coalesce, first across nested mutations and then on the TUI frame clock.
  */
 
 import { existsSync } from "node:fs";
 import { outputLimitCutOffToolCallIds } from "../core/assistant-output.js";
 import { CONTEXT_OPERATION_CUSTOM_TYPE, readContextOperation } from "../core/context-operation.js";
-import type { SmoothStreaming } from "../core/defaults.js";
-import type { FrameClock, FrameClockTimerHandle } from "../core/frame-clock.js";
 import type { HubActivity } from "../core/hub-activity.js";
 import { EXTENSION_ACTIVITY, PLUGIN_RESOURCE_USE, packageActivityText } from "../core/hub-activity.js";
 import { isHubIdentity } from "../core/hub-identity.js";
@@ -77,12 +66,12 @@ import { turnDoubtLine } from "./chat-turn-receipt.js";
 import { recordedTurnTimings, renderOperatorCommandRows } from "./command-output.js";
 import { showsContextResult } from "./context-operation-view.js";
 import { actionKeyLabel } from "./keybinding-manager.js";
+import type { StreamIngress } from "./render-trace.js";
 import { renderContextOperationResult } from "./renderers/context-operation.js";
 import { type NoticeMark, renderNoticeRow, renderTranscriptNotice } from "./renderers/notice.js";
 import { renderRetryStatus } from "./renderers/retry-status.js";
 import { renderSkillSurfaceRow } from "./renderers/skill-rows.js";
 import { renderBashTranscriptExecution, renderToolResultOnly } from "./renderers/tool-execution.js";
-import { createStreamPacer, type StreamIngress, type StreamPacerSlice } from "./stream-pacer.js";
 import { GLYPH } from "./theme/index.js";
 import type { TranscriptDetailPolicy } from "./transcript-detail.js";
 import {
@@ -93,26 +82,8 @@ import {
 } from "./worker-replay.js";
 
 /**
- * Stock Markdown re-lexes the whole open reply on every text change, about
- * 0.5 ms per KB per frame. Past this length that work is priced: buffered text
- * is applied no more often than keeps it under this share of the main thread.
- * A reply below it streams exactly as a short reply always has.
- */
-const COST_GATE_MIN_CODE_UNITS = 20 * 1_024;
-const COST_GATE_MAIN_THREAD_SHARE = 0.3;
-/** One slow sample (a collection pause, say) must not read as a frozen reply. */
-const COST_GATE_MAX_INTERVAL_MS = 2_000;
-
-/**
- * A raw `message_update` wrapper whose inner event is a text or thinking
- * delta is transparent to the transcript: the panel ignores it, and the
- * derived `text_delta`/`thinking_delta` emitted in the same stack (see
- * turn-runtime's public-event fan-out) is the canonical display input. Yet
- * this renderer classified the wrapper as non-delta, so every provider chunk
- * cancelled the pending coalesce window and requested an immediate render.
- * The coalescer was defeated exactly while streaming, which is the one time
- * it matters. Wrappers carrying tool-call formation stay on the synchronous
- * path, because the panel consumes those directly.
+ * The panel consumes the derived text and thinking deltas, but reads
+ * tool-call formation directly from the raw `message_update` wrapper.
  */
 function isTransparentAssistantWrapper(event: ChatLoopEvent): boolean {
 	if (event.type !== "message_update") return false;
@@ -129,59 +100,31 @@ function isTransparentAssistantWrapper(event: ChatLoopEvent): boolean {
 
 export interface CreateCoalescingChatRendererDeps {
 	chatPanel: ChatPanel;
-	frameClock: FrameClock;
 	requestRender: () => void;
-	onQueue?: (eventSeq: number, action: "admit" | "dequeue") => void;
-	onPanelApplied?: (eventSeq: number) => void;
-	getSmoothStreamingMode?: () => SmoothStreaming;
-	isAutoPacingAllowed?: () => boolean;
-	onPacingChange?: (active: boolean) => void;
-	/** Force and await one actual frame plus any stdout drain. */
+	onPanelApplied?: (eventSeq: StreamIngress) => void;
 	commitFrame?: (reason?: string) => Promise<unknown>;
 }
 
 export interface CoalescingChatRenderer {
 	applyEvent(event: ChatLoopEvent, ingress?: StreamIngress): void;
-	/** Drain queued paced content and request one synchronous render. */
-	flush(): void;
-	/** Ordered barrier for replay, worker, command-output, and other panel mutations. */
 	mutate(mutation: () => void): void;
-	/** Drop queued presentation content before replacing/resetting the transcript. */
 	reset(mutation: () => void): void;
-	/** Drain paced content and await the first committed frame containing it. */
+	/** Await a committed frame containing the latest panel state. */
 	flushAndCommit(reason?: string): Promise<void>;
-	/** Apply a live mode change as an immediate ordered drain boundary. */
-	setSmoothStreamingMode(mode: SmoothStreaming): void;
 	dispose(): void;
 }
 
 export function createCoalescingChatRenderer(deps: CreateCoalescingChatRendererDeps): CoalescingChatRenderer {
-	const { frameClock } = deps;
-	const clock = frameClock.now;
-
 	let mutationDepth = 0;
 	let transactionNeedsRender = false;
 	let disposed = false;
-	/**
-	 * Text deltas waiting behind the cost gate. Held here and not at render: an
-	 * unapplied delta leaves the panel clean, so the frame a keystroke asks for
-	 * reuses the last layout instead of paying for the re-lex itself.
-	 */
-	let gatedText: Array<{ contentIndex: number; delta: string; sequence: number | null }> = [];
-	let gateTimer: FrameClockTimerHandle | null = null;
-	let lastTextAppliedAt = Number.NEGATIVE_INFINITY;
 
-	const requestTransactionalRender = (): void => {
-		if (mutationDepth > 0) {
-			transactionNeedsRender = true;
-			return;
-		}
-		deps.requestRender();
-	};
 	const transaction = (operation: () => void): void => {
+		if (disposed) return;
 		mutationDepth += 1;
 		try {
 			operation();
+			transactionNeedsRender = true;
 		} finally {
 			mutationDepth -= 1;
 			if (mutationDepth === 0 && transactionNeedsRender) {
@@ -190,177 +133,27 @@ export function createCoalescingChatRenderer(deps: CreateCoalescingChatRendererD
 			}
 		}
 	};
-	const applyText = (contentIndex: number, delta: string, sequence: number | null): void => {
-		deps.chatPanel.applyEvent({ type: "text_delta", contentIndex, delta, partialText: "" });
-		if (sequence !== null) {
-			deps.onPanelApplied?.(sequence);
-			deps.onQueue?.(sequence, "dequeue");
-		}
-	};
-	const cancelGateTimer = (): void => {
-		if (gateTimer === null) return;
-		frameClock.clearTimeout(gateTimer);
-		gateTimer = null;
-	};
-	/** Apply everything the gate holds, in order. Every ordered boundary runs this first. */
-	const releaseGatedText = (): void => {
-		cancelGateTimer();
-		if (gatedText.length === 0) return;
-		const released = gatedText;
-		gatedText = [];
-		lastTextAppliedAt = clock();
-		for (const held of released) applyText(held.contentIndex, held.delta, held.sequence);
-		requestTransactionalRender();
-	};
-	const gateWaitMs = (): number => {
-		const cost = deps.chatPanel.liveTextRender();
-		if (cost === null || cost.codeUnits < COST_GATE_MIN_CODE_UNITS) return 0;
-		const interval = Math.min(COST_GATE_MAX_INTERVAL_MS, cost.durationMs / COST_GATE_MAIN_THREAD_SHARE);
-		return lastTextAppliedAt + interval - clock();
-	};
-	/** The one place streamed answer text reaches the panel. */
-	const admitText = (contentIndex: number, delta: string, sequence: number | null): void => {
-		const wait = gatedText.length > 0 ? 1 : gateWaitMs();
-		if (wait > 0) {
-			gatedText.push({ contentIndex, delta, sequence });
-			if (gateTimer === null) {
-				gateTimer = frameClock.setTimeout(() => {
-					gateTimer = null;
-					if (!disposed) transaction(releaseGatedText);
-				}, Math.ceil(wait));
-			}
-			return;
-		}
-		lastTextAppliedAt = clock();
-		applyText(contentIndex, delta, sequence);
-		requestTransactionalRender();
-	};
-	const applySlice = (slice: StreamPacerSlice): void => {
-		if (slice.kind === "text") {
-			admitText(slice.contentIndex, slice.text, slice.finalForItem ? slice.sequence : null);
-			return;
-		}
-		// Reasoning takes its place in the stream after any text ahead of it.
-		releaseGatedText();
-		deps.chatPanel.applyEvent({
-			type: "thinking_delta",
-			contentIndex: slice.contentIndex,
-			delta: slice.text,
-			partialThinking: "",
-		});
-		if (slice.finalForItem) {
-			deps.onPanelApplied?.(slice.sequence);
-			deps.onQueue?.(slice.sequence, "dequeue");
-		}
-		requestTransactionalRender();
-	};
-	const pacer = deps.getSmoothStreamingMode
-		? createStreamPacer({
-				mode: deps.getSmoothStreamingMode(),
-				frameClock,
-				onSlice: applySlice,
-				onDiscard: (sequence) => deps.onQueue?.(sequence, "dequeue"),
-				...(deps.isAutoPacingAllowed ? { isAutoPacingAllowed: deps.isAutoPacingAllowed } : {}),
-				...(deps.onPacingChange ? { onPacingChange: deps.onPacingChange } : {}),
-			})
-		: null;
-	const setSmoothStreamingMode = (mode: SmoothStreaming): void => {
-		if (disposed || !pacer || pacer.mode === mode) return;
-		transaction(() => {
-			pacer.setMode(mode);
-			releaseGatedText();
-		});
-	};
-	const drainPacer = (): void => {
-		pacer?.flush();
-		releaseGatedText();
-	};
-	const applyUnpaced = (event: ChatLoopEvent, visibleEventSeq: number | null): void => {
-		if (visibleEventSeq !== null) deps.onQueue?.(visibleEventSeq, "admit");
-		if (event.type === "text_delta") {
-			admitText(event.contentIndex, event.delta, visibleEventSeq);
-			return;
-		}
-		releaseGatedText();
-		deps.chatPanel.applyEvent(event);
-		if (visibleEventSeq !== null) {
-			deps.onPanelApplied?.(visibleEventSeq);
-			deps.onQueue?.(visibleEventSeq, "dequeue");
-		}
-		requestTransactionalRender();
-	};
 
-	const renderer: CoalescingChatRenderer = {
+	return {
 		applyEvent(event, ingress) {
 			if (disposed || isTransparentAssistantWrapper(event)) return;
-			if (event.type === "agent_start") setSmoothStreamingMode(deps.getSmoothStreamingMode?.() ?? "off");
-			if (event.type === "text_delta" || event.type === "thinking_delta") {
-				if (ingress && pacer && pacer.mode !== "off" && event.delta) {
-					deps.onQueue?.(ingress.sequence, "admit");
-					transaction(() => {
-						pacer.enqueue({
-							...ingress,
-							kind: event.type === "text_delta" ? "text" : "thinking",
-							contentIndex: event.contentIndex,
-							text: event.delta,
-							folded: event.type === "thinking_delta" && !deps.chatPanel.isThinkingExpanded(),
-						});
-					});
-					return;
-				}
-			}
-			// Even an unpaced delta must follow earlier paced slices. applyUnpaced
-			// keeps consecutive answer text together behind the layout cost gate.
 			transaction(() => {
-				pacer?.flush();
-				applyUnpaced(event, ingress?.sequence ?? null);
+				deps.chatPanel.applyEvent(event);
+				if (ingress !== undefined) deps.onPanelApplied?.(ingress);
 			});
 		},
-		flush() {
-			if (disposed) return;
-			transaction(drainPacer);
-		},
-		mutate(mutation) {
-			if (disposed) return;
-			transaction(() => {
-				drainPacer();
-				mutation();
-				requestTransactionalRender();
-			});
-		},
-		reset(mutation) {
-			if (disposed) return;
-			transaction(() => {
-				pacer?.reset();
-				lastTextAppliedAt = Number.NEGATIVE_INFINITY;
-				cancelGateTimer();
-				for (const held of gatedText.splice(0)) {
-					if (held.sequence !== null) deps.onQueue?.(held.sequence, "dequeue");
-				}
-				mutation();
-				requestTransactionalRender();
-			});
-		},
+		mutate: transaction,
+		reset: transaction,
 		async flushAndCommit(reason = "final-frame") {
 			if (disposed) return;
-			if (deps.commitFrame) {
-				transaction(drainPacer);
-				await deps.commitFrame(reason);
-				return;
-			}
-			transaction(() => {
-				drainPacer();
-				requestTransactionalRender();
-			});
+			if (deps.commitFrame) await deps.commitFrame(reason);
+			else if (mutationDepth > 0) transactionNeedsRender = true;
+			else deps.requestRender();
 		},
-		setSmoothStreamingMode,
 		dispose() {
-			if (disposed) return;
 			disposed = true;
-			transaction(drainPacer);
 		},
 	};
-	return renderer;
 }
 
 function displayReplayToolResult(result: unknown, unbounded = false): unknown {

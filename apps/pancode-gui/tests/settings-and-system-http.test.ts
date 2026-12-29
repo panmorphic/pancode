@@ -23,7 +23,6 @@ import { seedSettings } from "./harness/hub-fixture.js";
 describe("settings, system and connections HTTP", { concurrency: 2 }, () => {
 	describe("settings controls HTTP", { concurrency: false }, () => {
 		const HIDDEN = [
-			"interface.smoothStreaming",
 			"interface.mode",
 			"interface.frameRate",
 			"interface.fullscreenScrollbar",
@@ -285,7 +284,7 @@ describe("settings, system and connections HTTP", { concurrency: 2 }, () => {
 				// Project files cannot set autonomy since 20ffa1dd5, so the operator's own layers decide it.
 				assert.equal(rows.get("safety.autonomy")?.source, "built-in");
 				assert.equal(rows.get("safety.autonomy")?.value, "default");
-				assert.equal(rows.get("interface.smoothStreaming")?.source, "built-in");
+				assert.equal(rows.get("interface.fullscreenScrollbar")?.source, "built-in");
 				assert.equal(
 					rows.get("chat.maxOutputTokens")?.source,
 					"built-in",

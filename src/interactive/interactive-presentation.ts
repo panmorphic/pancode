@@ -133,8 +133,6 @@ export interface InteractivePresentationDeps {
 	 */
 	startsResumed?: boolean;
 	commitFrame?: (reason?: string) => Promise<unknown>;
-	hasObservedBackpressure?: () => boolean;
-	onPacingChange?: (active: boolean) => void;
 }
 
 export interface PresentationToolEnd {

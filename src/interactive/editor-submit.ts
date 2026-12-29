@@ -137,7 +137,6 @@ export interface EditorSubmitDeps {
 	session?: EditorSubmitSession;
 	sessionTranscript: EditorSubmitSessionTranscript;
 	chatPanel: Pick<ChatPanel, "appendReplayBlock">;
-	beforeSemanticBoundary?: (reason: string) => void;
 	settleVisibleFrame?: (reason: string) => Promise<void>;
 	dispatchCommand: (text: string, draft?: ChatDraft) => SlashCommandDispatchResult;
 	dispatchCommandAsync?: (text: string, signal?: AbortSignal) => Promise<SlashCommandDispatchResult>;

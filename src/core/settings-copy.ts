@@ -991,15 +991,6 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 			always: "reserve the rightmost column for the scrollbar",
 		},
 	},
-	"interface.smoothStreaming": {
-		label: "Smooth streaming",
-		description: "Presentation-only pacing for streamed assistant text and thinking.",
-		values: {
-			off: "show each chunk of text as soon as it is ready",
-			auto: "smooth text when the terminal supports it",
-			on: "smooth text as it appears, pausing if the terminal falls behind",
-		},
-	},
 	"interface.desktopNotifications": {
 		label: "Desktop notifications",
 		description:
