@@ -1241,7 +1241,7 @@ export function settleRouted(
 	return true;
 }
 
-function refusedReceipt(id: string, reason: string): MailReceipt {
+export function refusedReceipt(id: string, reason: string): MailReceipt {
 	return { v: 1, id, status: "refused", reason: reason.slice(0, 400), at: new Date().toISOString() };
 }
 

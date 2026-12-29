@@ -15,12 +15,18 @@ import { writeFleetResult, writeFleetRootRecord } from "../../src/domains/dispat
 import { BATCH_RESULT_BYTES } from "../../src/domains/dispatch/handback.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispatch/worker-spawn.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
+import { createRelayPump } from "../../src/lib/mailbox/relay.js";
 import {
 	awaitReceipt,
+	enqueueRoutedEnvelope,
+	type MailRoute,
 	mailboxRoot,
 	openMailbox,
 	postLocalEnvelope,
 	readMailboxOwner,
+	refusedReceipt,
+	settleRouted,
+	writeMailRoute,
 } from "../../src/lib/mailbox/store.js";
 import { registerAllTools } from "../../src/tools/bootstrap.js";
 import { fleetEndAnswer } from "../../src/tools/monitor-fleet.js";
@@ -196,6 +202,44 @@ describe("mailed task settlement", () => {
 		} finally {
 			box.close(false);
 		}
+	});
+
+	it("does not transmit mail that was settled before its durable attempt mark", () => {
+		const root = mailboxRoot();
+		const id = randomUUID();
+		const createdAt = new Date().toISOString();
+		const pin = { hostId: "remote", endpointHash: "a".repeat(64) };
+		const route: MailRoute = {
+			v: 2,
+			local: "session:lead",
+			peer: "session:away",
+			...pin,
+			side: "lead",
+			kind: "launch",
+			createdAt,
+		};
+		writeMailRoute(route, root);
+		strictEqual(
+			enqueueRoutedEnvelope(
+				{ v: 1, id, kind: "message", from: route.local, to: route.peer, createdAt, body: { text: "work" } },
+				route,
+				root,
+			),
+			null,
+		);
+		let sends = 0;
+		const pump = createRelayPump({
+			root,
+			side: "lead",
+			pairs: () => [{ localId: "lead", peerId: "away", ...pin }],
+			canSend: () => settleRouted("away", "lead", refusedReceipt(id, "route retired"), root, "lead"),
+			send: () => {
+				sends++;
+				return true;
+			},
+		});
+		pump.tick();
+		strictEqual(sends, 0);
 	});
 });
 
