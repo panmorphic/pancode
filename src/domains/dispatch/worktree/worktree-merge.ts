@@ -131,10 +131,10 @@ export function mergeWorktreeBranch(
 			root,
 			[
 				...hostCommitIdentity(root, identity),
-				// An autostash merges over the operator's WIP, exits 0 and leaves the restore conflicted; refuse instead.
-				"-c",
-				"merge.autoStash=false",
 				"merge",
+				// An autostash merges over the operator's WIP, exits 0 and leaves the restore conflicted; refuse instead.
+				"--no-autostash",
+				"--no-overwrite-ignore",
 				"--no-edit",
 				"--no-verify",
 				...(mergeMessage !== undefined ? ["-m", mergeMessage] : []),

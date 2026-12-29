@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, doesNotMatch, notStrictEqual, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, doesNotMatch, notStrictEqual, rejects, strictEqual } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, truncateSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -102,6 +102,42 @@ test("a landing's receipt names the full source, before and after commits and sa
 	strictEqual(again?.changed, false);
 	recordRunLanding("run-kept", again);
 	deepStrictEqual(readRunLanding(pancodeStateDir(), "run-kept"), landing);
+});
+
+test("a kept landing refuses a switched task or destination even at the planned commit", async () => {
+	const root = repository();
+	const worktree = await createTaskWorktree(root, "run-switched");
+	writeFileSync(join(worktree.path, "a.txt"), "worker\n");
+	settleTaskWorktree(worktree);
+	const plan = () => planTaskLand({ root, ref: worktree.runId, mode: "merge" });
+	const uncommitted = plan();
+	git(worktree.path, "switch", "-q", "--detach");
+	await rejects(executeTaskLand(uncommitted), /detached HEAD/u);
+	strictEqual(git(worktree.path, "rev-parse", "HEAD"), worktree.base);
+	strictEqual(readFileSync(join(worktree.path, "a.txt"), "utf8"), "worker\n");
+
+	git(worktree.path, "switch", "-q", worktree.branch);
+	git(worktree.path, "commit", "-qam", "task");
+	const committed = plan();
+	git(root, "switch", "-qc", "elsewhere");
+	await rejects(executeTaskLand(committed), /main moved/u);
+	strictEqual(git(root, "rev-parse", "HEAD"), worktree.base);
+	strictEqual(git(root, "rev-parse", worktree.branch), committed.tip);
+});
+
+test("a kept landing refuses to autostash an operator edit and report a conflicted restore as landed", async () => {
+	const root = repository();
+	const worktree = await createTaskWorktree(root, "run-autostash");
+	writeFileSync(join(worktree.path, "a.txt"), "worker\n");
+	git(worktree.path, "commit", "-qam", "task");
+	settleTaskWorktree(worktree);
+	git(root, "config", "merge.autoStash", "true");
+	writeFileSync(join(root, "a.txt"), "operator\n");
+	const plan = planTaskLand({ root, ref: worktree.runId, mode: "merge" });
+	await rejects(executeTaskLand(plan), /refused to fast-forward/u);
+	strictEqual(git(root, "rev-parse", "HEAD"), worktree.base);
+	strictEqual(readFileSync(join(root, "a.txt"), "utf8"), "operator\n");
+	strictEqual(git(worktree.path, "rev-parse", "HEAD"), plan.tip);
 });
 
 const PROMPT = "PROMPT-TEXT rename the widget";

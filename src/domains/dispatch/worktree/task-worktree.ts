@@ -769,11 +769,8 @@ export function discardIdleTaskWorktree(worktree: TaskWorktree): boolean {
  * recovery does not read the claim as a crash.
  */
 export function settleTaskWorktree(worktree: TaskWorktree, accounted?: TaskWorktreePreview): void {
-	assertOwnership(worktree);
-	const ownerPath = claimPathFor(worktree.root, worktree.runId);
-	const marker = JSON.parse(readFileSync(ownerPath, "utf8")) as Record<string, unknown>;
-	replaceMarker(ownerPath, {
-		...marker,
+	replaceMarker(claimPathFor(worktree.root, worktree.runId), {
+		...assertOwnership(worktree),
 		state: "settled" satisfies TaskWorktreeState,
 		...(accounted !== undefined ? accountedField(accounted) : {}),
 	});
@@ -792,10 +789,7 @@ export interface TaskWorktreeRemote {
 
 /** Record a kept run's host side on its claim, so the branch's later land or discard can release it. */
 export function recordTaskWorktreeRemote(worktree: TaskWorktree, remote: TaskWorktreeRemote): void {
-	assertOwnership(worktree);
-	const ownerPath = claimPathFor(worktree.root, worktree.runId);
-	const marker = JSON.parse(readFileSync(ownerPath, "utf8")) as Record<string, unknown>;
-	replaceMarker(ownerPath, { ...marker, remote });
+	replaceMarker(claimPathFor(worktree.root, worktree.runId), { ...assertOwnership(worktree), remote });
 }
 
 /** The host side a kept run recorded, or null for a local run or a claim that is gone. */
@@ -820,10 +814,11 @@ export function taskWorktreeRemote(root: string, runId: string): TaskWorktreeRem
  * names this process, so `fleet land` reports it running and restart recovery reads a crash honestly.
  */
 export function reopenTaskWorktree(worktree: TaskWorktree): void {
-	assertOwnership(worktree);
-	const ownerPath = claimPathFor(worktree.root, worktree.runId);
-	const marker = JSON.parse(readFileSync(ownerPath, "utf8")) as Record<string, unknown>;
-	replaceMarker(ownerPath, { ...marker, state: "active" satisfies TaskWorktreeState, owner: sessionOwner() });
+	replaceMarker(claimPathFor(worktree.root, worktree.runId), {
+		...assertOwnership(worktree),
+		state: "active" satisfies TaskWorktreeState,
+		owner: sessionOwner(),
+	});
 }
 
 /**
@@ -832,10 +827,10 @@ export function reopenTaskWorktree(worktree: TaskWorktree): void {
  * would read the left-out files as never accounted for and land them.
  */
 export function recordTaskWorktreeAccounted(worktree: TaskWorktree, accounted: TaskWorktreePreview): void {
-	assertOwnership(worktree);
-	const ownerPath = claimPathFor(worktree.root, worktree.runId);
-	const marker = JSON.parse(readFileSync(ownerPath, "utf8")) as Record<string, unknown>;
-	replaceMarker(ownerPath, { ...marker, ...accountedField(accounted) });
+	replaceMarker(claimPathFor(worktree.root, worktree.runId), {
+		...assertOwnership(worktree),
+		...accountedField(accounted),
+	});
 }
 
 /**

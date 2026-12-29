@@ -56,6 +56,7 @@ import {
 	pastedPath,
 	pruneMergedTaskWorktrees,
 } from "./task-worktree-claims.js";
+import { checkTaskWorktreeHead } from "./task-worktree-ownership.js";
 import {
 	destinationRefusal,
 	keptTaskWorktreeDetail,
@@ -71,6 +72,7 @@ import {
 	hostCommitIdentity,
 	ignoredAuthoredPaths,
 } from "./worktree-commit.js";
+import { configuredGitValue } from "./worktree-git.js";
 import { gitOperationInProgress, landingReceipt, undoHalfMerge } from "./worktree-merge.js";
 import { diskWorktreeParent } from "./worktree-root.js";
 
@@ -174,14 +176,9 @@ function succeeds(cwd: string, args: string[]): boolean {
 	return run(cwd, args).status === 0;
 }
 
-function configured(root: string, key: string): string | null {
-	const value = run(root, ["config", "--get", key]).stdout.trim();
-	return value.length > 0 ? value : null;
-}
-
 /** Recorded base commit of a task worktree branch from git config, or null when unset. */
 export function configuredBranchBase(root: string, branch: string): string | null {
-	return configured(root, `branch.${branch}.pancode-base`);
+	return configuredGitValue(root, `branch.${branch}.pancode-base`);
 }
 
 const PATHSPEC_BATCH = 256;
@@ -298,7 +295,8 @@ export function planTaskLand(input: {
 	const tip = tipLookup.stdout.trim();
 	const destinationHead = git(root, ["rev-parse", "HEAD"]);
 	const base = worktree?.base ?? configuredBranchBase(root, branch) ?? git(root, ["merge-base", "HEAD", tip]);
-	const sourceBranch = worktree?.sourceBranch ?? configured(root, `branch.${branch}.pancode-source`) ?? undefined;
+	const sourceBranch =
+		worktree?.sourceBranch ?? configuredGitValue(root, `branch.${branch}.pancode-source`) ?? undefined;
 	const refusals: string[] = [];
 
 	let uncommitted = 0;
@@ -307,9 +305,9 @@ export function planTaskLand(input: {
 	let ignored: ReadonlyArray<string> = [];
 	let sourceTree = git(root, ["rev-parse", `${tip}^{tree}`]);
 	if (worktree !== null && existsSync(worktree.path)) {
-		const head = run(worktree.path, ["symbolic-ref", "-q", "HEAD"]).stdout.trim();
-		if (head !== `refs/heads/${branch}`) {
-			offBranch = `the kept worktree ${worktree.path} is on ${head || "a detached HEAD"}, not ${branch}; move its work onto ${branch} first`;
+		const head = checkTaskWorktreeHead(worktree);
+		if (!head.ok || head.commit !== tip) {
+			offBranch = head.ok ? `${branch} moved while planning; plan again` : head.detail;
 			refusals.push(offBranch);
 		} else {
 			({ uncommitted, leftOut, ignored } = workBesideCommits(worktree.path, loaded?.accounted));
@@ -436,6 +434,13 @@ function squashCommit(plan: TaskLandPlan, source: string, message: string | unde
 	};
 }
 
+function assertDestination(plan: TaskLandPlan, before: ReturnType<typeof captureWikiLandingBefore>): void {
+	const branch = before?.ref.slice("refs/heads/".length) ?? mergeDestination(plan.root);
+	const head = before?.before ?? git(plan.root, ["rev-parse", "HEAD"]);
+	if (branch !== plan.destination || head !== plan.destinationHead)
+		throw new Error(`${plan.destination} moved since it was planned; plan again`);
+}
+
 export async function executeTaskLand(
 	plan: TaskLandPlan,
 	options: { message?: string; keep?: boolean; agentId?: string; deferWikiOffer?: boolean } = {},
@@ -445,18 +450,27 @@ export async function executeTaskLand(
 	if (tipNow !== plan.tip) throw new Error(`${plan.branch} moved since it was planned; plan again`);
 	let source = plan.tip;
 	if (plan.uncommitted > 0 && plan.worktree !== null) {
-		const { refused } = await commitWorktreePath(plan.worktree.path, COMMIT_IDENTITY, `PanCode task ${plan.runId}`, {
-			// Only what the run's commit left out stays out. The run journal keeps tool
-			// outcomes without their paths, so a run that never reached that commit has
-			// no record of what it wrote and every untracked file lands.
-			authoredPaths: landedUntrackedPaths(plan.worktree.path, plan.leftOut),
-			...(options.agentId !== undefined ? { agentId: options.agentId } : {}),
-		});
+		const head = checkTaskWorktreeHead(plan.worktree);
+		if (!head.ok) throw new Error(head.detail);
+		if (head.commit !== plan.tip) throw new Error(`${plan.branch} moved since it was planned; plan again`);
+		const { refused, accounted } = await commitWorktreePath(
+			plan.worktree.path,
+			COMMIT_IDENTITY,
+			`PanCode task ${plan.runId}`,
+			{
+				// Only what the run's commit left out stays out. The run journal keeps tool
+				// outcomes without their paths, so a run that never reached that commit has
+				// no record of what it wrote and every untracked file lands.
+				authoredPaths: landedUntrackedPaths(plan.worktree.path, plan.leftOut),
+				...(options.agentId !== undefined ? { agentId: options.agentId } : {}),
+			},
+		);
 		if (refused !== null)
 			throw new Error(
 				`nothing landed on ${plan.destination}: ${commitRefusalText(plan.worktree.path, refused, plan.branch)}`,
 			);
 		source = git(plan.root, ["rev-parse", "--verify", "--end-of-options", `refs/heads/${plan.branch}^{commit}`]);
+		if (source !== accounted.commit) throw new Error(`${plan.branch} moved during the commit; plan again`);
 		recordTaskWorktreeAccounted(plan.worktree, { commit: source, untracked: plan.leftOut, ignored: plan.ignored });
 		if (git(plan.root, ["rev-parse", `${source}^{tree}`]) !== plan.sourceTree)
 			throw new Error(
@@ -492,11 +506,17 @@ export async function executeTaskLand(
 					? { kind: "squash", commit: landing }
 					: { kind: "merge-commit", commit: landing, secondParent: source };
 		}
-		if (git(plan.root, ["rev-parse", "HEAD"]) !== plan.destinationHead)
-			throw new Error(`${plan.destination} moved since it was planned; plan again`);
 		const landingBefore = captureWikiLandingBefore(plan.root);
+		assertDestination(plan, landingBefore);
 		const undo = undoHalfMerge(plan.root, landing);
-		const fastForwarded = run(plan.root, ["merge", "--ff-only", "--quiet", landing]);
+		const fastForwarded = run(plan.root, [
+			"merge",
+			"--no-autostash",
+			"--no-overwrite-ignore",
+			"--ff-only",
+			"--quiet",
+			landing,
+		]);
 		if (fastForwarded.status !== 0)
 			throw new Error(
 				`Git refused to fast-forward ${plan.destination}: ${refusalText(fastForwarded.stderr)}; ${undo() || `nothing changed on ${plan.destination}`}, and the work is committed on ${plan.branch}; once that is settled, \`pancode fleet land ${plan.runId}${plan.mode === "squash" ? " --squash" : ""} --yes\` lands it`,
@@ -504,6 +524,9 @@ export async function executeTaskLand(
 		landed = landing;
 		wikiLanding = captureWikiLandingAfter(plan.root, landingBefore, expected);
 		if (!options.deferWikiOffer) scheduleWikiLandingOffer(wikiLanding);
+	} else {
+		// A no-op still releases the only copy of the task if the destination moved away.
+		assertDestination(plan, captureWikiLandingBefore(plan.root));
 	}
 	const receipt = landingReceipt(plan.root, source, plan.destinationHead, landed ?? plan.destinationHead);
 	const landingField = {
