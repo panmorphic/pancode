@@ -120,19 +120,10 @@ export function openRunTelemetry(context: RunOwnerTelemetryContext, directory: s
 }
 
 /**
- * Journal the run.settled a run's host died before writing, from recovery's verdict, and seal the run. Only a journal
- * that exists is written, under the owner context its own run records carry, so its turn stops reading as running
- * (#425, #434). A run whose host died after run.settled but before its seal keeps that settlement and gets the seal.
- * Two starts at once both find the run; the one that comes second leaves the journal to the first.
- */
-export function settleOrphanedRunJournal(directory: string, settlement: RunSettlement): Promise<void> {
-	return completeRunJournal(directory, settlement, true);
-}
-
-/**
  * Seal a terminal run whose journal is not sealed. A journal holding run.settled keeps it: its host died between the
- * settlement and the seal. One without run.settled gets `settlement`, the correcting record the run's terminal row
- * states, so the journal no longer reads as a run that never ended; with none it is left alone. A fleet root never
+ * settlement and the seal. One without run.settled gets `settlement` from the terminal row or recovery's verdict
+ * under the journal's own owner context, so its turn stops reading as running (#425). With none it is left alone.
+ * Two starts at once both find the run; the one that comes second leaves the journal to the first. A fleet root never
  * settles, so its journal is sealed as it stands: the seal proves the command results in it and says nothing about how
  * the root ended. A journal whose writer another live process holds is left to that owner, which seals it itself (#434).
  */

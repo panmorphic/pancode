@@ -1136,7 +1136,7 @@ export async function runCompete(input: CompeteInput): Promise<CompeteOutcome | 
 			},
 		};
 		if (input.detach) return await detach.runDetached(launchInput, input.onStarted);
-		const launch = detach.launchDispatchPlan(launchInput, false);
+		const launch = detach.startToolPlan(launchInput, false);
 		await detach.waitDispatchPlan(deps, launch, input);
 		const isStopped = st.stopped || launch.expired() || signal?.aborted === true;
 		const runs = launch.runs();

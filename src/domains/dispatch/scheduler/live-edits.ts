@@ -376,8 +376,7 @@ export function createLiveCollectiveController(ctx: LiveCollectiveControllerCont
 				registeredAddedIds.push(item.step.id);
 			}
 			if (stepsToReserve.length > 0) {
-				const admissions = stepsToReserve.map((step) => ctx.adapter.preflight(step));
-				reservationOwnerId = ctx.adapter.reserve(nextPlan, admissions).ownerId;
+				reservationOwnerId = ctx.adapter.reserve(nextPlan, stepsToReserve).ownerId;
 			}
 		} catch (error) {
 			for (const id of registeredAddedIds) ctx.adapter.onEditRollbackStep?.(id);

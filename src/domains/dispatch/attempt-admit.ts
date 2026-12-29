@@ -547,7 +547,7 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 	await rt.budget.assertNoFreshQuotaDenial(
 		lifecycle.connection.connection,
 		lifecycle.connection.runtime,
-		`${lifecycle.connection.connection.id}/${lifecycle.connection.wireModelId}`,
+		lifecycle.connection.wireModelId,
 	);
 	// Only skip metered admission for faux native workers when PANCODE_WORKER_FAUX=1 actually selects the
 	// local engine faux model (engine/worker-run/spec.ts:146-166); never exempt remote, CLI, or SDK workers (#90).

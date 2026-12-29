@@ -19,10 +19,8 @@ import { join } from "node:path";
 import { readJsonObjectFile } from "../../core/json-file.js";
 import { type OwnerIdentity, ownerIdentity, ownerState } from "../../core/process-identity.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
-import { runRecordEnded, runRecordWord } from "../../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { readFleetRun } from "./state.js";
-import type { RunEnvelope } from "./types.js";
 
 export const FLEET_ROOT_PREFIX = "fleet-";
 
@@ -227,25 +225,15 @@ export function resultNotSavedFleetDocument(record: FleetRootRecord): Record<str
 /** The root's owner record while its owner may still be driving it: not sealed, not failed-save, and not provably gone. */
 export function liveFleetRoot(rootId: string): FleetRootRecord | null {
 	const record = readFleetRootRecord(rootId);
-	return record !== null && fleetRootState(record, readFleetResult(rootId) !== null) === "running" ? record : null;
+	return record !== null && fleetRootState(record) === "running" ? record : null;
 }
 
 /** A root with a persisted result is sealed; a failed result write is result_not_saved; a running record with a gone owner is orphaned. */
-export function fleetRootState(record: FleetRootRecord, hasResult: boolean): FleetRootState {
-	if (hasResult) return "sealed";
+export function fleetRootState(record: FleetRootRecord, hasResult?: boolean): FleetRootState {
+	// The owner writes sealed only after the result. A crash between the two leaves a running record with a result.
+	if (record.state === "sealed" || (hasResult ?? readFleetResult(record.rootId) !== null)) return "sealed";
 	if (record.state === "result_not_saved") return "result_not_saved";
-	if (record.state === "sealed") return "sealed";
 	return ownerState(record.owner) === "gone" ? "orphaned" : "running";
-}
-
-/**
- * A ledger row's state in one word, by the rule `fleetRootState` reads a root with: `orphaned` while the run is open
- * and the process that drives it is gone. Readers leave the row open; recovery at a session's start closes it. An owner
- * that lives, here or on a host that cannot be probed, keeps its run whatever became of the worker.
- */
-export function runStateWord(row: RunEnvelope): string {
-	const orphaned = row.owner !== undefined && !runRecordEnded(row) && ownerState(row.owner) === "gone";
-	return orphaned ? "orphaned" : runRecordWord(row);
 }
 
 function idsIn(dir: string): string[] {

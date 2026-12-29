@@ -137,11 +137,6 @@ export interface WorkerEnvelope {
 	digest: string;
 }
 
-/** The capability names of an envelope, sorted: what the worker registers, attests and is told. */
-export function envelopeToolNames(envelope: Pick<WorkerEnvelope, "tools">): ToolName[] {
-	return [...envelope.tools.direct, ...envelope.tools.gateway].sort() as ToolName[];
-}
-
 /**
  * Where a run writes (ruling 3). A builder with roots on a placement that cannot confine its commands to them gets
  * its own worktree, keeps its check tools, and merges back only its roots. Without a git checkout, on a runtime

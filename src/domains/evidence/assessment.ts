@@ -15,12 +15,11 @@ import type { RunPersonaOverride, RunPipelineProvenance } from "../dispatch/type
 import type { DecisionRecord } from "../session/entries.js";
 import { runSettledDigest } from "../telemetry/run-digest.js";
 import { attributeEvidenceFailure } from "./failure-attribution.js";
-import { compareGates, type GateReview, readGateReviews, reviewFinding } from "./run-trust.js";
+import { applyGateReviews, type GateReview, readGateReviews, reviewFinding } from "./run-trust.js";
 import { trustVerdict } from "./trust-projection.js";
 import {
 	adaptCompletionEvidence,
 	adaptDoubtReviewStatus,
-	adaptGateDecisionReviewStatus,
 	adaptRunTrustStatus,
 	type CanonicalTrustStatus,
 	composeTrustStatus,
@@ -94,20 +93,9 @@ function assessRun(runId: string, input: AssessRunInput): RunAssessment | null {
 			.at(-1) ?? input.context?.completion;
 	if (completion !== undefined)
 		trust = composeTrustStatus(trust, { completionEvidence: adaptCompletionEvidence(completion) });
-	const verdicts: EvidenceAssessed["verdicts"] = [];
-	for (const gate of [...input.gateDecisions].sort(compareGates)) {
-		const subject = gate.subjects.find((entry) => entry.runId === runId);
-		if (subject === undefined) continue;
-		// A gate subject cites the run by the digest of its run.settled (#434).
-		const verification =
-			subject.digest === digest
-				? ({ ok: true } as const)
-				: ({ ok: false, reason: "gate subject run digest mismatched" } as const);
-		const review = adaptGateDecisionReviewStatus(gate, runId, verification);
-		verdicts.push({ decisionId: gate.decisionId, digest: gate.digest, outcome: gate.outcome, review: review.state });
-		// The latest decision is the run's review; earlier cycles stay listed as verdicts.
-		trust = composeTrustStatus(trust, { independentReview: review });
-	}
+	const reviewed = applyGateReviews(runId, digest, trust, input.gateDecisions);
+	const { verdicts } = reviewed;
+	trust = reviewed.trust;
 	if (verdicts.length === 0 && input.context?.review) {
 		const rid = input.context.reviewRecordId;
 		const ir = adaptDoubtReviewStatus(input.context.review, rid ?? runId, rid ? "session_entry" : "run_record");

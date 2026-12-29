@@ -15,9 +15,9 @@ import { newGateGroupId, sessionLedgerId } from "./dispatch-call.js";
 import {
 	type BackgroundSwitch,
 	type DispatchPlanLaunchInput,
-	launchDispatchPlan,
 	type PlanSeatInfo,
 	runDetached,
+	startToolPlan,
 	waitDispatchPlan,
 } from "./dispatch-detach.js";
 import * as gateRuns from "./dispatch-gate-runs.js";
@@ -277,7 +277,7 @@ export async function runReview(input: ReviewRunInput): Promise<ToolResult> {
 	};
 	if (input.detach) return runDetached(launchInput);
 	const configured: agentives.ContestIsolation = deps.getSandboxIsolation?.() ?? "unenforced";
-	const launch = launchDispatchPlan(launchInput, false);
+	const launch = startToolPlan(launchInput, false);
 	await waitDispatchPlan(deps, launch, { background: input.background, operatorMail: input.operatorMail });
 	const rawRuns = launch.runs();
 	const terminal = decisions.at(-1)?.artifact;

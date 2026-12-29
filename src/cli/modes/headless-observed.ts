@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { callFactRowState, callFactsIn, turnAuthoredChecks } from "../../core/call-fact.js";
+import { standingCallChecks, turnAuthoredChecks } from "../../core/call-fact.js";
 import { escapeRegExp } from "../../core/escape-regexp.js";
 import { operatorNamedChecks } from "../../domains/dispatch/operator-checks.js";
 import { unclassifiedAfterLastCheck } from "../../domains/dispatch/run-findings.js";
@@ -42,24 +42,14 @@ function taskNamesCheck(prompt: string, name: string, declared: readonly string[
 }
 
 function standingChecksFromFacts(entries: ReadonlyArray<unknown>, prompt: string) {
-	let revision = 0;
-	const byId = new Map<string, { name: string; passed: boolean }>();
 	const red = new Map<string, string>();
-	for (const fact of callFactsIn(entries)) {
-		const after = fact.revisionAfter ?? fact.revision;
-		if (after > revision) byId.clear();
-		revision = Math.max(revision, after);
-		const check = fact.check;
-		if (!check?.settled || check.observedOnly || fact.delivery !== "ran") continue;
-		// A delayed result cannot replace a newer check. A check after its own write judges the new tree.
-		if (fact.revision < revision && !(fact.changes.kind !== "none" && after === revision)) continue;
-		byId.set(check.identity, { name: check.name, passed: callFactRowState(fact) === "ran" });
+	const { checks } = standingCallChecks(entries, (check, passed) => {
 		// A write retires a pass, but only a passing rerun answers a named failure, even across a repair turn.
-		if (fact.outcome === "passed") red.delete(check.identity);
-		else if (prompt && fact.outcome === "failed" && taskNamesCheck(prompt, check.name, check.declared))
+		if (passed) red.delete(check.identity);
+		else if (prompt && taskNamesCheck(prompt, check.name, check.declared))
 			red.set(check.identity, redactSecretString(check.name));
-	}
-	return { checks: [...byId.values()], namedFailures: [...red.values()] };
+	});
+	return { checks: [...checks.values()], namedFailures: [...red.values()] };
 }
 
 export function observeHeadlessRun(input: {

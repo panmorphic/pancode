@@ -6,7 +6,7 @@
  * chain. One target means no failover.
  */
 
-import { combineRouteReason, formatRouteTarget, type RouteTarget } from "../../core/routes.js";
+import { formatRouteTarget, type RouteTarget } from "../../core/routes.js";
 import type { AgentsContract } from "../agents/contract.js";
 import { type ProvidersContract, resolveRuntimeConnection, type ThinkingLevel } from "../providers/index.js";
 import type { ActiveRun } from "./bundle-types.js";
@@ -23,6 +23,7 @@ import type { EffectiveSettings } from "./envelope-stage.js";
 import { failureClassWords, type RetryDecision, type RoutePart } from "./failure-classification.js";
 import type { Obligation } from "./obligation.js";
 import { type RouteResolutionSummary, routeResolutionSummary } from "./route-decision.js";
+import { applyLiveRouteOrder } from "./route-order.js";
 import type { DispatchFailoverCandidate, DispatchFailoverMode } from "./validation.js";
 
 export const CONTEXT_OVERFLOW_RETRY = "context-overflow";
@@ -146,12 +147,8 @@ export function nextChainTarget(
 	// The order is measured again on each retry, so position says nothing about what already ran: walk the whole chain
 	// and skip every target this request's attempts used.
 	const tried = [{ connection: run.connectionId, model: run.wireModelId }, ...(req.routeTried ?? [])];
-	interface EligibleEntry {
-		position: number;
-		candidate: LiveRouteCandidate;
-		contextWindow: number;
-	}
-	const eligible: EligibleEntry[] = [];
+	const eligible: LiveRouteCandidate[] = [];
+	const positions: number[] = [];
 	for (const [position, target] of resolution.targets.entries()) {
 		const evalResult = evaluated.get(formatRouteTarget(target));
 		if (evalResult === undefined) continue;
@@ -170,25 +167,13 @@ export function nextChainTarget(
 		const contextWindow = evalResult.modelCapabilities?.contextWindow ?? 0;
 		if (options.minContextWindow !== undefined && contextWindow <= options.minContextWindow) continue;
 		if (connectionCooldownReason(connectionId, evalResult.runtime.id, wireModelId) !== null) continue;
-		eligible.push({
-			position,
-			candidate: {
-				target,
-				connection: evalResult.connection,
-				runtime: evalResult.runtime,
-				wireModelId,
-				thinkingLevel: evalResult.thinkingLevel,
-				modelCapabilities: evalResult.modelCapabilities,
-				effectivePricing: evalResult.effectivePricing,
-			},
-			contextWindow,
-		});
+		positions.push(position);
+		eligible.push(evalResult);
 	}
-	if (eligible.length === 0) return null;
+	const chosenPosition = positions[0];
+	if (chosenPosition === undefined) return null;
 
 	let effectiveResolution = resolution;
-	let chosen = eligible[0] as EligibleEntry;
-	let chosenPosition = chosen.position;
 	const explicitSinglePin =
 		typeof req.route === "string" ||
 		(Array.isArray(req.route) && req.route.length === 1) ||
@@ -203,78 +188,27 @@ export function nextChainTarget(
 		req.continueRunId === undefined &&
 		!explicitSinglePin
 	) {
-		const ordered = liveRetry({
-			run,
-			req,
-			hostId: host,
-			settings,
-			candidates: eligible.map((entry) => entry.candidate),
-		});
-		if (ordered.changed && ordered.targets.length === eligible.length) {
-			const used = new Set<number>();
-			const reordered: EligibleEntry[] = [];
-			for (const target of ordered.targets) {
-				const byRef = eligible.findIndex((entry, idx) => entry.candidate.target === target && !used.has(idx));
-				const matchIndex =
-					byRef >= 0
-						? byRef
-						: eligible.findIndex(
-								(entry, idx) => !used.has(idx) && formatRouteTarget(entry.candidate.target) === formatRouteTarget(target),
-							);
-				if (matchIndex >= 0) {
-					used.add(matchIndex);
-					reordered.push(eligible[matchIndex] as EligibleEntry);
-				}
-			}
-			if (reordered.length === eligible.length) {
-				const splicedTargets = [...resolution.targets];
-				const origReasons = resolution.reasons ?? [];
-				const splicedReasons = resolution.order === "measured" ? [...origReasons] : undefined;
-				const eligiblePositions = eligible.map((entry) => entry.position);
-				for (let index = 0; index < eligiblePositions.length; index += 1) {
-					const targetPosition = eligiblePositions[index] as number;
-					const entry = reordered[index] as EligibleEntry;
-					splicedTargets[targetPosition] = entry.candidate.target;
-					if (splicedReasons !== undefined) {
-						splicedReasons[targetPosition] = origReasons[entry.position] ?? "";
-					}
-				}
-				const liveLine = ordered.reasons[0];
-				const winnerPosition = eligiblePositions[0] as number;
-				let finalReasons: string[] | undefined;
-				if (resolution.order === "measured" && splicedReasons !== undefined) {
-					if (liveLine !== undefined) {
-						splicedReasons[winnerPosition] = combineRouteReason(liveLine, splicedReasons[winnerPosition]);
-					}
-					finalReasons = splicedReasons;
-				} else if (liveLine !== undefined) {
-					finalReasons = [liveLine];
-				}
-				effectiveResolution = {
-					...resolution,
-					targets: splicedTargets,
-					...(finalReasons !== undefined ? { reasons: finalReasons } : {}),
-				};
-				chosen = reordered[0] as EligibleEntry;
-				chosenPosition = winnerPosition;
-			}
-		}
+		const ordered = liveRetry({ run, req, hostId: host, settings, candidates: eligible });
+		effectiveResolution = applyLiveRouteOrder(resolution, ordered, positions);
 	}
 
+	const target = effectiveResolution.targets[chosenPosition];
+	const chosen = target && evaluated.get(formatRouteTarget(target));
+	if (chosen === undefined) return null;
 	return {
 		agentId: req.agentId,
-		connection: chosen.candidate.connection.id,
-		model: chosen.candidate.wireModelId,
-		thinkingLevel: chosen.candidate.thinkingLevel,
+		connection: chosen.connection.id,
+		model: chosen.wireModelId,
+		thinkingLevel: chosen.thinkingLevel,
 		host,
-		contextWindow: chosen.contextWindow,
+		contextWindow: chosen.modelCapabilities?.contextWindow ?? 0,
 		routeFrom,
 		routeResolution: routeResolutionSummary({
 			role: req.agentId,
 			resolution: effectiveResolution,
-			connection: chosen.candidate.connection.id,
-			model: chosen.candidate.wireModelId,
-			thinkingLevel: chosen.candidate.thinkingLevel,
+			connection: chosen.connection.id,
+			model: chosen.wireModelId,
+			thinkingLevel: chosen.thinkingLevel,
 			host,
 			position: chosenPosition,
 		}),
@@ -308,7 +242,8 @@ export function routeAroundCoolingConnection(
 	settings: EffectiveSettings,
 	hostId = req.host ?? "local",
 ): DispatchRequest | null {
-	if (req.lineage !== undefined || req.delegationAgentId !== undefined) return null;
+	if (req.lineage !== undefined || req.delegationAgentId !== undefined || !connectionBreaker.hasBlockedRoutes())
+		return null;
 	const mode = failoverModeFor(req);
 	if (mode === "none") return null;
 	const recipe = agents.get(req.agentId);

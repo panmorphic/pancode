@@ -4,6 +4,26 @@
 /** A worker's contract report in the words it holds, for every surface that prints a run's answer. */
 
 import { jsonObject } from "../../core/json-payload.js";
+import { isPartialWorkOutcomeCode, PARTIAL_WORK_SHORT_LABEL, runRecordWord } from "../../core/views/run-lifecycle.js";
+import type { RunEnvelope, RunResult } from "./types.js";
+
+/** A cancellation or declared partial work with kept changes is not a crash. */
+export function runResultWord(run: RunEnvelope | RunResult | null): string {
+	if (!run) return "missing";
+	if (run.outcome === "canceled") return "canceled";
+	if (isPartialWorkOutcomeCode(run.outcomeCode)) return PARTIAL_WORK_SHORT_LABEL;
+	const outcome = "status" in run ? runRecordWord(run) : run.outcome;
+	return outcome === "succeeded" && run.exitCode !== 0 ? "failed" : outcome;
+}
+
+export function countRunOutcomes(entries: ReadonlyArray<readonly [string, number]>) {
+	const counts = { failed: 0, partial: 0, canceled: 0, missing: 0 };
+	for (const [state, count] of entries) {
+		if (state === "succeeded") continue;
+		counts[state === "partial" || state === "canceled" || state === "missing" ? state : "failed"] += count;
+	}
+	return counts;
+}
 
 export function strings(value: unknown): string[] {
 	return Array.isArray(value)

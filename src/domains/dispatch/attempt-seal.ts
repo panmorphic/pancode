@@ -23,7 +23,7 @@ import { runSettlementReceiptFields, sealRouteResolution } from "./bundle-suppor
 import { scopeCheckoutChangedPaths } from "./checkout-changes.js";
 import { readHomeDeliveryRecord, updateHomeDeliveryRecord } from "./delivery-state.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
-import { classifyFailure, hostComponentRemedy, isContextOverflowFailure } from "./failure-classification.js";
+import { classifyFailure, hostComponentRemedy } from "./failure-classification.js";
 import {
 	cleanupFleetChangeReturn,
 	pristineTaskWorktreeRemote,
@@ -349,16 +349,10 @@ export async function sealAttemptReceipt(
 		const { activeRun, admission, callUsage, closeRunJournal, envelope, req, runRegistryRef } = attempt;
 		const { graded } = settlement;
 		const status = runStatusForOutcome(graded.outcome);
-		const failureClass = classifyFailure(
+		const { failureClass, contextOverflow } = classifyFailure(
 			settlement.evidence,
 			settlement.classifiedResult,
 			graded.outcome,
-			graded.outcomeCode,
-			attempt.providerErrorMessage,
-		);
-		const contextOverflow = isContextOverflowFailure(
-			failureClass,
-			settlement.classifiedResult,
 			graded.outcomeCode,
 			attempt.providerErrorMessage,
 		);

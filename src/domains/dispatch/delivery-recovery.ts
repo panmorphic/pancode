@@ -1347,19 +1347,19 @@ export async function recoverOneDelivery(input: {
 }
 
 /**
- * Scan `<stateDir>/runs/*` for all pending home SSH deliveries and drive each
- * through `recoverOneDelivery` from strongest verified durable evidence.
+ * Recover the same deliveries startup reserved from abandonment, or discover
+ * them here for a standalone recovery. Each claim still reads fresh evidence.
  */
 export async function recoverPendingDeliveries(
 	ledger: RunRegistry,
 	deps?: DeliveryRecoveryDeps,
+	runIds?: ReadonlySet<string>,
 ): Promise<RecoverPendingDeliveriesSummary> {
-	const stateDir = deps?.stateDir ?? pancodeStateDir();
-	const discovered = await listHomeDeliveries(stateDir);
+	const discovered = runIds ?? (await discoverRecoverableDeliveryRunIds(deps?.stateDir));
 	const results: RecoverOneDeliveryResult[] = [];
-	for (const entry of discovered) {
+	for (const runId of discovered) {
 		const res = await recoverOneDelivery({
-			runId: entry.runId,
+			runId,
 			ledger,
 			...(deps !== undefined ? { deps } : {}),
 		});
