@@ -48,7 +48,7 @@ import {
 	OPEN_DECISION_LIMIT,
 } from "../../src/domains/safety/autonomy-window.js";
 import type { SafetyDecision } from "../../src/domains/safety/contract.js";
-import { AUTONOMOUS_CAP_REASON, BUDGET_ROLL_REASON } from "../../src/domains/safety/index.js";
+import { AUTONOMOUS_CAP_REASON, BUDGET_ROLL_REASON, createToolCallFacts } from "../../src/domains/safety/index.js";
 import { hashToolCall } from "../../src/domains/safety/loop-detector.js";
 import { callChangesTree } from "../../src/domains/safety/run-effects.js";
 import type { SafetyJudgeNote } from "../../src/domains/safety/safety-judge.js";
@@ -1568,6 +1568,88 @@ describe("loop guard scenarios", () => {
 		result: { output: "board as of sequence 4 (open; delivered snapshot)" },
 	});
 	const pollGuard = { turnBlockBudget: 2, turnSynthesisLockout: true };
+
+	test("settled check repeats use the host outcome on this tree, not the clock or the final echo's status", async () => {
+		const safety = createWorkerSafety();
+		const callFacts = createToolCallFacts();
+		let locks = 0;
+		const guard = createLoopGuardRegistration({
+			safety,
+			toolCallCap: 150,
+			turnBlockBudget: 15,
+			turnSynthesisLockout: true,
+			onSynthesisLockout: () => locks++,
+		});
+		const registry = createRegistry({ safety, middleware: createMiddlewareBundle({ registrations: [guard] }).contract });
+		let attempt = 0;
+		let checkExitCode = 0;
+		registry.register({
+			name: ToolNames.Bash,
+			description: "Recorded test runner",
+			parameters: Type.Object({ command: Type.String() }),
+			baseActionClass: "execute",
+			run: async () => ({
+				kind: "ok",
+				output: `12:01:${attempt} total (1.${attempt}ms)\nduration_ms 103.${attempt}\nEXIT=${checkExitCode}`,
+				details: { exitCode: 0, checkExitCode, elapsedMs: 238 },
+			}),
+		});
+		const command = `cd ${process.cwd()} && node --test test/total.test.mjs; echo "EXIT=$?"`;
+		const run = () => {
+			const id = `r${++attempt}`;
+			return registry.invoke(
+				{ tool: ToolNames.Bash, args: { command } },
+				{ callFacts, toolCallId: id, correlationId: id },
+			);
+		};
+		for (const exit of [1, 0, 1, 0, 0, 0]) {
+			checkExitCode = exit;
+			strictEqual((await run()).kind, "ok");
+		}
+		const refused = await run();
+		ok(refused.kind === "blocked");
+		match(refused.reason, /passed.*nothing changed.*report/iu);
+		strictEqual(locks, 0);
+		await run();
+		await run();
+		strictEqual(locks, 1);
+	});
+
+	test("a slow build can run again after a change, but not indefinitely on the same tree", () => {
+		const guard = createLoopGuardRegistration({ safety: loopSafety(), ...pollGuard });
+		const facts = createToolCallFacts();
+		const turnId = "operator";
+		guard.setOperatorRepeatTurn(turnId);
+		const invoke = (toolName: string, toolArgs: Record<string, unknown>) => {
+			const call = { turnId, toolName, toolArgs };
+			const effects = guard.evaluate({
+				...call,
+				hook: "before_tool",
+				metadata: { callFingerprint: hashToolCall(toolName, toolArgs) },
+			});
+			if (effects.some((effect) => effect.kind === "block_tool")) return false;
+			const fact = facts.settle(facts.start(toolName, toolArgs), {
+				tool: toolName,
+				args: toolArgs,
+				verdictOutcome: "ok",
+				result: { kind: "ok" },
+			});
+			guard.evaluate({
+				...call,
+				hook: "after_tool",
+				fact,
+				toolResultDetails: { elapsedMs: 30_000 },
+				metadata: { resultKind: "ok", outcomeFingerprint: "same", resultFingerprint: "same" },
+			});
+			return true;
+		};
+		const build = () => invoke("bash", { command: "npm run build" });
+		ok(build() && build() && build());
+		ok(invoke("edit", { path: "src/total.mjs", edits: [] }));
+		ok(build() && build() && build());
+		strictEqual(build(), false);
+		ok(invoke("bash", { command: "npm run build -- --verbose" }));
+	});
 
 	test("loop guard repeat credit: a slow or changing repeat runs on, a fast identical one blocks (#445, F-C13)", () => {
 		const rows: Row[] = [

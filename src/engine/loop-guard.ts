@@ -361,8 +361,9 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 				evidence.recordMonitorCollectProgress(input);
 				lockout.recordRecovery(input, turnKey, workspaceMutated);
 				evidence.recordSuccessfulResult(input);
-				evidence.recordResultForStagnation(input);
-				if (repeat.ranLong) evidence.clearStagnation(turnKey);
+				// Checks use their settled outcome, not the byte-level rule for changing size arguments.
+				if (repeat.ranLong || repeat.checkOutcome !== null) evidence.clearStagnation(turnKey);
+				else evidence.recordResultForStagnation(input);
 				const effects = [
 					...evidence.crossArgumentResultEffects(input),
 					...readCoverage.readCoverageEffects(input),
@@ -495,25 +496,28 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 					input.metadata?.toolIdempotent === false
 				);
 				const verdict = repeatCandidate ? options.safety.observeLoop(repeatKey, now) : null;
-				const operatorRepeatArmed =
-					operatorRepeatTurnId !== null && input.turnId !== undefined && input.turnId === operatorRepeatTurnId;
-				if (verdict?.looping === true && (!operatorRepeatArmed || verdict.count > OPERATOR_REPEAT_MAX_ATTEMPTS)) {
+				const checkOutcome = credit?.checkOutcome ?? null;
+				const attempts = (verdict?.count ?? 0) + (checkOutcome === null ? 0 : 1);
+				const operatorRepeatAllowed =
+					verdict?.looping === true && input.turnId === operatorRepeatTurnId && attempts <= OPERATOR_REPEAT_MAX_ATTEMPTS;
+				if (verdict?.looping === true && !operatorRepeatAllowed) {
 					const tool = input.toolName ?? "unknown";
 					const priorSuccesses = evidence.priorSuccessCount(fingerprint);
 					return lockout.blockAsLoop(
 						input,
 						turnKey,
 						tool,
-						verdict.count,
+						attempts,
 						loopBlockBaseReason(
 							tool,
-							verdict.count,
+							attempts,
 							priorSuccesses,
 							evidence.priorFailure(fingerprint),
 							credit?.repeatedResult === true,
+							checkOutcome,
 						),
 						now,
-						priorSuccesses > 0,
+						priorSuccesses > 0 && checkOutcome !== "failed",
 					);
 				}
 
@@ -527,6 +531,7 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 				if (typeof toolName === "string" && toolName.length > 0) {
 					const entry = evidence.stagnationEntry(turnKey);
 					if (
+						!operatorRepeatAllowed &&
 						entry !== undefined &&
 						entry.streak >= RESULT_STAGNATION_THRESHOLD - 1 &&
 						entry.reducedFingerprint === stagnationFingerprint(toolName, input.toolArgs)

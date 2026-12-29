@@ -78,7 +78,11 @@ export function loopBlockBaseReason(
 	priorSuccesses: number,
 	priorFailure?: string,
 	resultsMatched = false,
+	checkOutcome: "passed" | "failed" | null = null,
 ): string {
+	if (checkOutcome !== null) {
+		return `loop detected: this ${tool} check ${checkOutcome} and nothing changed in the workspace since. Report the result now instead of rerunning it.${priorFailureLine(priorFailure)}`;
+	}
 	const evidence =
 		priorSuccesses > 0
 			? `This exact call already succeeded ${priorSuccesses} ${priorSuccesses === 1 ? "time" : "times"} this run, ` +
