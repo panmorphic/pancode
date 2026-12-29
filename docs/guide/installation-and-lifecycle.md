@@ -110,7 +110,7 @@ What you write there (`settings*.yaml`, `safety.yaml`, `hooks*.yaml`, `mcp.yaml`
 
 | Install | What happens |
 | --- | --- |
-| Installer | The new version goes beside the old one and starts with the next `pancode`. |
+| Installer | The new version goes beside the old one and starts with the next `pancode`. A setting it no longer knows is taken out of `settings.yaml`, and your old file stays beside it as `settings.yaml.before-<version>`. |
 | npm | The package is replaced in place. While other sessions of it run, `upgrade` lists them and exits 75; `/upgrade` offers to install after they quit. |
 | pnpm, Bun, Homebrew, winget | Prints the manager's command, such as `brew upgrade pancode` or `winget upgrade --id PanCode.PanCode --exact`. Run it, then `pancode upgrade --post-install`. |
 | Source checkout | Prints the git steps. |
