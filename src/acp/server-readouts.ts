@@ -11,7 +11,9 @@ import type { AcpServerScope } from "./server-scope.js";
 import { projectQueueEntries } from "./server-session-input.js";
 import {
 	ACP_MAX_LIVE_TOOL_CALLS,
+	createActivePromptState,
 	eventRecord,
+	handleChatEvent,
 	openWireIdFor,
 	sendUpdate,
 	toolCallUpdateMeta,
@@ -99,8 +101,21 @@ export function createAcpServerReadouts(scope: AcpServerScope) {
 		if (id !== null) publishReadouts(id);
 	};
 	const unsubscribeChat = options.chat.onEvent((raw) => {
-		readouts.chatEvent(raw, readoutsSession(scope.activeSessionId ?? scope.boundSessionId));
-		if (eventRecord(raw).type === "agent_end") void lookForWork();
+		const sessionId = scope.activeSessionId ?? scope.boundSessionId;
+		readouts.chatEvent(raw, readoutsSession(sessionId));
+		const event = eventRecord(raw);
+		if (event.type === "agent_end") void lookForWork();
+		// A late scope correction can outlive the prompt's turn observer.
+		if (event.type === "notice" && event.memory && scope.activePromptState === null && sessionId !== null)
+			handleChatEvent(
+				raw,
+				options.transport,
+				sessionId,
+				createActivePromptState(),
+				scope.canonicalCwd,
+				options.diagnostics,
+				() => {},
+			);
 	});
 	const unsubscribeReadouts = (): void => {
 		unsubscribeChat();

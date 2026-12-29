@@ -433,6 +433,17 @@ async function unplaceDurableRecord(
 	});
 }
 
+// Transcript notices are append-only. Wait briefly for the verdict without cancelling a slow classification.
+function waitForPlacement(refinement: Promise<void>): Promise<void> {
+	return new Promise((resolve) => {
+		const deadline = setTimeout(resolve, 3000);
+		void refinement.then(() => {
+			clearTimeout(deadline);
+			resolve();
+		});
+	});
+}
+
 export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 	const captures: Capture[] = [];
 	/** Pins taken before any session existed; written to the session the first turn creates. */
@@ -578,7 +589,7 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 	});
 
 	/** Move a capture the operator did not scope when the background route places it elsewhere. */
-	const classify = (store: OperatorMemoryStorePort, capture: Capture): void => {
+	const classify = async (store: OperatorMemoryStorePort, capture: Capture): Promise<void> => {
 		let client: TaskMemoryModelClient | null;
 		try {
 			client = store.modelClient();
@@ -595,7 +606,8 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 			timeoutMs,
 		);
 		timer.unref?.();
-		void classifyOperatorStatement(client, capture.text, basename(store.cwd()), controller.signal)
+		let reported = false;
+		const refinement = classifyOperatorStatement(client, capture.text, basename(store.cwd()), controller.signal)
 			.then(async (verdict) => {
 				clearTimeout(timer);
 				// The operator may have moved or undone it meanwhile; their action wins.
@@ -615,9 +627,7 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 					capture.expiresAt,
 				);
 				capture.kind = verdict.kind;
-				// A kind-only refinement leaves the scope the operator was already told;
-				// announcing it again printed the same "Remembered for this project" twice.
-				if (scope !== placement.scope)
+				if (reported && scope !== placement.scope)
 					deps.emit({
 						level: "success",
 						text: rememberedText(scope, headless, capture.forDuration),
@@ -628,6 +638,9 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 				// The first placement stands; classification only ever refines it.
 				clearTimeout(timer);
 			});
+		if (capture.explicitScope) return;
+		await waitForPlacement(refinement);
+		reported = true;
 	};
 
 	const remember = async (
@@ -666,7 +679,7 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 			return failed(error);
 		}
 		keep(capture);
-		classify(store, capture);
+		await classify(store, capture);
 		return {
 			level: "success",
 			text: rememberedText(capture.placement.scope, headless, expiry.forDuration),

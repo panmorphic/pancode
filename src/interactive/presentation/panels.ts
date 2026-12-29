@@ -195,6 +195,7 @@ export function createPresentationPanels(scope: PresentationScope) {
 		() => readDurableWorkerRuns(process.cwd(), deps.getSettings?.().fleet.worktrees.root, notifyHistory),
 		recordedRunUsage,
 		() => deps.chat.getSessionId(),
+		deps.dispatch.collectives?.waiting,
 	);
 	let hasLocalPlan = false;
 	const plans = dispatchBoardStore.plans;

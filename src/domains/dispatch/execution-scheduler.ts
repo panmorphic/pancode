@@ -24,7 +24,7 @@ import {
 	endpointWaveLimit,
 	executionPlanAncestors,
 } from "./execution-plan.js";
-import type { LiveCollectiveHandle, LiveCollectiveRegistry } from "./live-collectives.js";
+import type { LiveCollectiveHandle, LiveCollectiveRegistry, WaitingStep } from "./live-collectives.js";
 import { closeBoundary, dependencyBlocks, handoffsFor, openBoundary } from "./scheduler/edges.js";
 import {
 	createLiveCollectiveController,
@@ -754,6 +754,7 @@ export async function executePlan(
 	let ledgerUnavailable: string | undefined;
 	let liveController: LiveCollectiveController | undefined;
 	let liveHandle: LiveCollectiveHandle | undefined;
+	let waiting: WaitingStep[] = [];
 	let outcome: ExecutionPlanResult | undefined;
 	let primaryError: unknown;
 	let failed = false;
@@ -998,6 +999,9 @@ export async function executePlan(
 			const baseHandle = liveController.handle;
 			liveHandle = {
 				...baseHandle,
+				get waiting() {
+					return stopped ? [] : waiting;
+				},
 				applyEdit: async (edit) => {
 					const res = await baseHandle.applyEdit(edit);
 					if (res.ok) wake();
@@ -1066,6 +1070,15 @@ export async function executePlan(
 				}
 				if (propagated) continue;
 				const available = availableSteps(run, ready, active);
+				if (liveHandle && run.plan.topology === "parallel") {
+					const { ledgerId, collectiveId, ownerSessionId } = liveHandle;
+					waiting = [];
+					for (const step of ready) {
+						if (step.kind !== "agent" || available.includes(step)) continue;
+						const key = `${ledgerId}:${collectiveId}:${step.id}`;
+						waiting.push({ key, sessionId: ownerSessionId, agentId: step.agentId, task: step.task });
+					}
+				}
 				if (available.length) {
 					if (
 						run.lastMutationSeq &&

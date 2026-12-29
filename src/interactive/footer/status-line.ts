@@ -157,8 +157,11 @@ function activityWords(state: FooterDashboardRenderState, workers: number, ask: 
 			if (!call) return ["Running a tool"];
 			const name = clean(call.toolName);
 			if (call.judging) return [`Checking permission for ${name}`, "Checking permission", "Safety check"];
-			if (call.toolName === ToolNames.Dispatch && workers)
+			if (call.toolName === ToolNames.Dispatch && workers) {
+				const queued = state.dispatchRows.filter((row) => row.status === "enqueued" && !row.plan).length;
+				if (queued) return [`${workers - queued} running, ${queued} queued`, `${queued} queued`];
 				return [`Waiting for ${workers} worker${workers === 1 ? "" : "s"}`, `Workers: ${workers}`];
+			}
 			if (phase === "stuck") return [`${name} silent`, "No tool output"];
 			const target = clean(call.target);
 			const verb =

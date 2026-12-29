@@ -67,7 +67,16 @@ export type LiveGraphEditResult =
 	  }
 	| { ok: false; reason: string };
 
+/** A ready step the scheduler held back before dispatch assigned it a run. */
+export interface WaitingStep {
+	key: string;
+	sessionId: string | null;
+	agentId: string;
+	task: string;
+}
+
 export interface LiveCollectiveHandle {
+	readonly waiting?: readonly WaitingStep[];
 	readonly collectiveId: string;
 	readonly ledgerId: string;
 	readonly ownerSessionId: string | null;
@@ -76,6 +85,7 @@ export interface LiveCollectiveHandle {
 }
 
 export interface LiveCollectiveRegistry {
+	waiting?(): readonly WaitingStep[];
 	/** Keep shutdown behind the scheduler's final seal. The returned signal wakes parked graph decisions at drain. */
 	trackDetachedPlan(done: Promise<unknown>): AbortSignal;
 	register(handle: LiveCollectiveHandle): void;
@@ -162,6 +172,7 @@ export function createLiveCollectiveRegistry(
 	const runToKey = new Map<string, string>();
 	return {
 		trackDetachedPlan,
+		waiting: () => [...handles.values()].flatMap((handle) => handle.waiting ?? []),
 		register(handle) {
 			handles.set(keyOf(handle.ledgerId, handle.collectiveId), handle);
 		},
