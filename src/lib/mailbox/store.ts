@@ -914,10 +914,25 @@ export function launchedSession(token: string, root: string = mailboxRoot()): st
 	}
 }
 
+const LAUNCH_FILES = [".json", ".taken", ".child"] as const;
+
+/** A failed stage may have installed the file, or a child may already have taken it. */
+export function launchUnpublished(token: string, root: string): boolean {
+	if (!LAUNCH_TOKEN.test(token)) return false;
+	try {
+		return LAUNCH_FILES.every(
+			(suffix) => lstatSync(join(launchDir(root), `${token}${suffix}`), { throwIfNoEntry: false }) === undefined,
+		);
+	} catch {
+		// Lack of access cannot prove the reservation is safe to release.
+		return false;
+	}
+}
+
 /** The creator resolved the launch: its files go. */
 export function forgetLaunch(token: string, root: string = mailboxRoot()): void {
 	if (!LAUNCH_TOKEN.test(token)) return;
-	for (const suffix of [".json", ".taken", ".child"]) removeQuietly(join(launchDir(root), `${token}${suffix}`));
+	for (const suffix of LAUNCH_FILES) removeQuietly(join(launchDir(root), `${token}${suffix}`));
 }
 
 /** Write a remote claim file into local `.launch/` and nudge the creator. */

@@ -107,6 +107,7 @@ export const MailRecordSchema = Type.Union([
 		},
 		Strict,
 	),
+	Type.Object({ kind: Type.Literal("launch.cancel"), token: Type.String({ pattern: TOKEN }) }, Strict),
 	Type.Object(
 		{
 			kind: Type.Literal("child"),
@@ -151,6 +152,7 @@ export type MailRecord =
 	| { kind: "task"; assigner: SessionAddress; taskId: string; state: MailTaskState; note?: string }
 	| { kind: "handoff"; assigner: SessionAddress; taskId: string }
 	| { kind: "launch"; token: string; first?: NonNullable<LaunchRecord["first"]>; via?: HostPin }
+	| { kind: "launch.cancel"; token: string }
 	| { kind: "child"; child: SessionAddress; token: string; via?: HostPin }
 	| { kind: "creator"; by: SessionAddress; token: string; via?: HostPin }
 	| ({ kind: "routes" } & TeamRouteTable);
@@ -238,6 +240,7 @@ function clampEnvelope(env: Envelope): Envelope {
 export function clampMailRecord(rec: MailRecord): MailRecord {
 	switch (rec.kind) {
 		case "accepted":
+		case "launch.cancel":
 		case "handoff":
 		case "child":
 		case "creator":
@@ -417,6 +420,9 @@ export function applyMailLine(state: MailState, line: Pick<MailLine, "at" | "rec
 				...(rec.via !== undefined ? { via: rec.via } : {}),
 				stagedAt: at,
 			});
+			return;
+		case "launch.cancel":
+			state.launches.delete(rec.token);
 			return;
 		case "child": {
 			const staged = state.launches.get(rec.token);

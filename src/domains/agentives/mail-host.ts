@@ -54,6 +54,7 @@ import {
 	type ClaimedMail,
 	forgetLaunch,
 	launchedSession,
+	launchUnpublished,
 	mailboxRoot,
 	mailRoute,
 	newLaunchToken,
@@ -162,7 +163,7 @@ export interface MailHost extends AgentCommsOps {
 	/** The seam handed this task to the model. */
 	claimed(task: string): void;
 	/** Record a launch this session staged, so the child that claims it is recognised as created here. */
-	noteLaunch(line: Extract<MailRecord, { kind: "launch" }>): Promise<void>;
+	noteLaunch(line: Extract<MailRecord, { kind: "launch" | "launch.cancel" }>): Promise<void>;
 	/** Only the settled turn that carried the task can authorize a successful receipt. */
 	settled(task: string, end: TurnEnd | null, failure: string | null): void;
 	/** The mail waiting for this session's turn boundary, taken from the seam: each is handed over once, here. */
@@ -429,8 +430,14 @@ export async function prepareSessionLaunch(
 		throw new Error("the launch's first mail is not a valid envelope");
 	}
 	await host.noteLaunch({ kind: "launch", token, ...(staged === undefined ? {} : { first: staged }) });
-	if (stage === undefined) stageLaunch(record, hostMailRoots.get(host));
-	else await stage(record, hostMailRoots.get(host) ?? mailboxRoot());
+	const root = hostMailRoots.get(host) ?? mailboxRoot();
+	try {
+		if (stage === undefined) stageLaunch(record, root);
+		else await stage(record, root);
+	} catch (error) {
+		await host.noteLaunch({ kind: "launch.cancel", token });
+		throw error;
+	}
 	return { token, env: { PANCODE_MAIL_LAUNCH: token } };
 }
 
@@ -1539,11 +1546,18 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		},
 		noteLaunch(line) {
 			return serial(async () => {
-				if (line.first?.kind === "task.assign" && assignedTaskIdInUse(state, line.first.body.taskId)) {
-					throw new Error(`task id ${line.first.body.taskId} is already used by this session; pick another`);
+				if (line.kind === "launch.cancel") {
+					const pending = state.launches.get(line.token);
+					if (!pending || pending.via || !launchUnpublished(line.token, mailRoot)) return;
+				} else {
+					if (state.launches.has(line.token) || [...state.children.values()].includes(line.token))
+						throw new Error("launch token is already used by this session");
+					if (line.first?.kind === "task.assign" && assignedTaskIdInUse(state, line.first.body.taskId))
+						throw new Error(`task id ${line.first.body.taskId} is already used by this session; pick another`);
 				}
 				await record(line);
 				await flushWriter();
+				if (line.kind === "launch.cancel") for (const done of launchWaiters.get(line.token) ?? []) done(null);
 			});
 		},
 		claimed(task) {

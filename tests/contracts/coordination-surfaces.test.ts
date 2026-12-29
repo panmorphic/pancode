@@ -33,6 +33,7 @@ import {
 	readReceipt,
 	refusedReceipt,
 	settleRouted,
+	stageLaunch,
 	sweepMailboxes,
 	writeMailRoute,
 } from "../../src/lib/mailbox/store.js";
@@ -180,6 +181,29 @@ describe("mailed task settlement", () => {
 		strictEqual((await lead.assign({ ...input, taskId: "t1" })).status, "refused");
 		strictEqual((await lead.assign(input)).status, "accepted");
 		deepStrictEqual(delivered, ["session:lead\nt2"]);
+	});
+
+	it("cancels only a proven unpublished launch reservation across restarts", async () => {
+		const first = {
+			kind: "task.assign" as const,
+			body: { taskId: "retry", title: "launch", note: "first", dependsOn: [], reportTo: "session:lead", notifyOn: [] },
+		};
+		await rejects(
+			prepareSessionLaunch("lead", first, async () => {
+				throw new Error("before publication");
+			}),
+			/before publication/,
+		);
+		await lead.close();
+		lead = await openMailHost({ sessionId: "lead", deliver: () => undefined });
+		await rejects(
+			prepareSessionLaunch("lead", first, async (record, root) => {
+				stageLaunch(record, root);
+				throw new Error("after publication");
+			}),
+			/after publication/,
+		);
+		await rejects(prepareSessionLaunch("lead", first), /task id retry is already used/);
 	});
 
 	it("stops advertising a closed child as reachable", async () => {
