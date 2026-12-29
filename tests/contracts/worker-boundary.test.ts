@@ -16,7 +16,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, Socket } from "node:net";
 import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
 import { describe, it } from "node:test";
@@ -913,8 +913,11 @@ describe("worker channel facts", () => {
 			if(cmd.endsWith("--attach")){
 				control({kind:"heartbeat"});
 				const line=(await lines.next()).value;
-				appendFileSync(received,line+"\\n");
-				if(readFileSync(received,"utf8").trim().split("\\n").length===2)process.kill(process.pid,"SIGKILL");
+				if(spec.runId==="control-lost") appendFileSync(received+".lost",line+"\\n");
+				else {
+					appendFileSync(received,line+"\\n");
+					if(readFileSync(received,"utf8").trim().split("\\n").length===2)process.kill(process.pid,"SIGKILL");
+				}
 				process.stderr.write(WORKER_DETACH_EXITED_MARKER+readFileSync(stateDir+"/runs/remote-"+spec.runId+"/meta.json","utf8"));
 			}else{
 				const specDigest=workerSpecDigest(spec);
@@ -939,10 +942,11 @@ describe("worker channel facts", () => {
 			process.stdin.destroy();
 		`,
 		);
-		for (const full of [false, true]) {
-			const runId = full ? "control-full" : "control-replay";
+		for (const runId of ["control-replay", "control-full", "control-lost"]) {
+			const full = runId === "control-full";
 			let calls = 0;
 			let sent: boolean | undefined;
+			let lostWrite = false;
 			const worker = createSshWorkerTransport(
 				{ id: "ws", host: "ws.invalid" },
 				{
@@ -961,19 +965,34 @@ describe("worker channel facts", () => {
 				{
 					onHookRequest() {
 						calls++;
-						sent = worker.send?.(answer);
+						// Close the live stdin during send, before link-lost can reach the transport.
+						const write =
+							runId === "control-lost"
+								? t.mock.method(Socket.prototype, "write", function (this: Socket) {
+										lostWrite = true;
+										this.destroy();
+										throw Object.assign(new Error("closed stdin"), { code: "EPIPE" });
+									})
+								: null;
+						try {
+							sent = worker.send?.(answer);
+						} finally {
+							write?.mock.restore();
+						}
 					},
 				},
 			);
 			t.after(() => worker.delivery?.releaseClaim());
 			const result = await worker.promise;
 			strictEqual(calls, 1, result.stderrTail);
+			strictEqual(lostWrite, runId === "control-lost");
 			strictEqual(sent, !full);
 			if (full) match(result.pendingDelivery ?? "", /control disk full/);
 			else {
 				strictEqual(result.exitCode, 0, result.stderrTail);
 				ok(worker.delivery?.getVerifiedMeta());
 			}
+			if (lostWrite) strictEqual(readFileSync(`${received}.lost`, "utf8"), `${JSON.stringify(answer)}\n`);
 			deepStrictEqual(
 				readFileSync(received, "utf8")
 					.trim()

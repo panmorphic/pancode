@@ -1062,10 +1062,9 @@ function createDetachableSendFn(
 				return state.failControl(error);
 			}
 			if (answer === null) return false;
-			// Only the durable log replays answers, never the link's volatile resend queue.
-			return (
-				remote.phase === "reconnecting" || (remote.phase === "live" && remote.channel.send?.(answer.decision) === true)
-			);
+			// Acceptance is durable. If stdin closed before link-lost, attach replays this same answer.
+			if (remote.phase === "live") remote.channel.send?.(answer.decision);
+			return true;
 		}
 		if (remote.phase === "reconnecting") return state.move({ type: "hold", frame: value });
 		return sendRemembered(state, remote.phase === "live" ? remote.channel : getPrimaryWorker(), value);
