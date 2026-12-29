@@ -921,6 +921,8 @@ export interface RunResultOutput {
 	truncated: boolean;
 	/** Host-validated internal handoff; text retains the same payload as canonical JSON. */
 	structured?: import("../agents/result-contract-types.js").StructuredHelperResult;
+	/** Unknown top-level work-report fields omitted from the answer, never their values. */
+	droppedFields?: string[];
 }
 
 export interface RunResultUnclassifiedCommands {

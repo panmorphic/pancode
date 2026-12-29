@@ -4,14 +4,8 @@
 import path from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
-import {
-	failure,
-	hasOnlyKeys,
-	parseJson,
-	string,
-	success,
-	unexpectedResultKeyReason,
-} from "./result-contract-payload.js";
+import { projectWorkReport } from "./result-contract-allowance.js";
+import { failure, hasOnlyKeys, parseJson, string, success } from "./result-contract-payload.js";
 import { RESULT_CONTRACT_KINDS } from "./result-contract-schema.js";
 import type {
 	ResultContract,
@@ -160,13 +154,11 @@ export function validateScout(contract: ResultContract, output: string | null): 
 	const parsed = parseJson(output);
 	// Nothing to salvage from bytes that are not a JSON object.
 	if (!parsed.ok) return failure(contract, "fail", parsed.reason);
-	const value = parsed.value;
+	const { data: value } = projectWorkReport(contract.kind, parsed.value);
 	// Every strict rejection below falls through to `degrade`, which returns the
 	// strict failure unchanged when the result carries no usable claim either.
 	const degrade = (reason: string): ResultContractValidation =>
 		degradedScout(contract, value, reason) ?? failure(contract, "fail", reason);
-	const unexpected = unexpectedResultKeyReason("Scout result", value, ["findings", "needsSplit", "proposedSubtasks"]);
-	if (unexpected !== null) return degrade(unexpected);
 	const findings = parseFindings(value.findings);
 	const proposedSubtasks = parseSubtasks(value.proposedSubtasks);
 	if (findings === null) {

@@ -11,6 +11,7 @@ import type { AskUserQuestion } from "../../src/core/ask-user.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { appendHostHandoffNotes } from "../../src/core/host-verification.js";
 import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
+import { validateResultContract, validateStructuredHelperResult } from "../../src/domains/agents/result-contract.js";
 import { mutationReportFailures, validateMutation } from "../../src/domains/agents/result-contract-builder-report.js";
 import type { ObservedRunEffects, ResultContract } from "../../src/domains/agents/result-contract-types.js";
 import { stopSisterRepositoryRefreshes } from "../../src/domains/context/sister-repository.js";
@@ -28,6 +29,7 @@ import { inspectRunEvidence } from "../../src/domains/evidence/run-evidence.js";
 import { createCallFactProducer } from "../../src/domains/safety/call-fact-producer.js";
 import { resolveVerifyCall } from "../../src/domains/safety/checks/resolve.js";
 import { createSessionCodeConsent } from "../../src/domains/safety/session-code-consent.js";
+import { readVerifiedRun } from "../../src/domains/telemetry/index.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { builtin } from "../../src/tools/builtin-tool-catalog.js";
 import { createDispatchTool } from "../../src/tools/dispatch.js";
@@ -1105,6 +1107,82 @@ describe("Contract B: optional mutation-report fields and host-observed handoff"
 	const thin = JSON.stringify({
 		summary: "Fixed a.ts",
 		completion: { state: "done", limitations: [], unverified: [] },
+	});
+
+	it("seals only work-report data and records dropped names for helper and plain replies", async () => {
+		const clean = { ...JSON.parse(thin), mutatedPaths: ["input.txt"] };
+		const report = { ...clean, claim: "e16", droppedFields: ["completion"] };
+		const helper = validateStructuredHelperResult({
+			contract,
+			data: report,
+			cwd: "/repo",
+			networkAllowed: false,
+			filesystem,
+		});
+		ok(helper.structured);
+		deepStrictEqual(helper.structured.data, clean);
+		const cwd = project([]);
+		const stateDir = process.env.PANCODE_STATE_DIR;
+		ok(stateDir);
+		for (const structured of [false, true]) {
+			const { receipt } = await settleStubBuilder({
+				cwd,
+				report,
+				beforeExit: () => writeFileSync(join(cwd, "input.txt"), structured ? "fixed again" : "fixed"),
+				...(structured
+					? {
+							events: [
+								{ type: "pancode_tool_finish", payload: { tool: "edit", outcome: "ok", durationMs: 1 } },
+								{ type: "pancode_helper_result", payload: helper.structured },
+							],
+						}
+					: {}),
+			});
+			strictEqual(receipt.quality.resultContract?.conformance, "pass", receipt.outcomeDetail ?? "");
+			const record = readVerifiedRun(stateDir, receipt.runId);
+			ok(record?.result?.state === "resolved");
+			const output = record.result.value.output;
+			ok(output);
+			deepStrictEqual(JSON.parse(output.text), clean);
+			deepStrictEqual(output.droppedFields, ["claim", "droppedFields"]);
+			if (structured) deepStrictEqual(output.structured?.data, clean);
+		}
+	});
+
+	it("only strips work-report top-level extras, never invalid content or verdict fields", () => {
+		const check = (contract: ResultContract, data: Record<string, unknown>) =>
+			validateResultContract({
+				contract,
+				output: JSON.stringify({ ...data, claim: "e16" }),
+				cwd: "/repo",
+				networkAllowed: false,
+				filesystem: { ...filesystem, readFile: () => "line one\n" },
+			});
+		strictEqual(check(contract, {}).conformance, "fail");
+		strictEqual(check(contract, { completion: { state: "done", limitations: "none" } }).conformance, "fail");
+		strictEqual(check({ kind: "artifact-report" }, JSON.parse(thin)).conformance, "pass");
+		strictEqual(check({ kind: "research-report" }, { source: "local", findings: [] }).conformance, "pass");
+		strictEqual(check({ kind: "research-report" }, { source: "external", findings: [] }).conformance, "fail");
+		strictEqual(
+			check({ kind: "research-report" }, { source: "local", findings: [{ claim: "x", evidence: "y", extra: 1 }] })
+				.conformance,
+			"fail",
+		);
+		const scout = check(
+			{ kind: "scout-report" },
+			{
+				findings: [{ claim: "x", path: "a.ts", line: 1 }],
+				needsSplit: false,
+				proposedSubtasks: [],
+			},
+		);
+		strictEqual(scout.quality, "pass", scout.reason);
+		const verdict = { verdict: "pass", checks: [{ name: "test", passed: true, evidence: "exit 0" }] };
+		strictEqual(check({ kind: "review-verdict" }, verdict).conformance, "fail");
+		strictEqual(check({ kind: "verifier-report" }, verdict).conformance, "fail");
+		const vote = { verdict: "yes", text: "yes" };
+		strictEqual(check({ kind: "judge-verdict" }, vote).conformance, "fail");
+		strictEqual(check({ kind: "council-ballot" }, vote).conformance, "fail");
 	});
 
 	it("accepts omitted mutatedPaths and validations without falsely declaring green, preserves observed reds, and rejects malformed fields", () => {
