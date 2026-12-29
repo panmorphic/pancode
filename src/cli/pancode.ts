@@ -7,6 +7,7 @@ import { validateSettingsFile } from "../core/config.js";
 import { allowCopilotKeychain } from "../core/copilot-keychain.js";
 import { initializePancodeHome } from "../core/init.js";
 import { consumeLauncherNotice } from "../core/launcher-notice.js";
+import { armWindowPathRecovery, waitForWindowPathRecovery } from "../core/launcher-window.js";
 import type { RestartTarget } from "../core/restart-handoff.js";
 import { hasPendingRestartIntent } from "../core/restart-intent.js";
 import { applyCallRoutes, mainRoute } from "../core/route-layers.js";
@@ -159,6 +160,7 @@ async function evaluateInteractiveRouteGate(
 	if (verdict.kind === "missing-component") {
 		const { claimComponentRestore, inspectInstallation } = await import("../domains/install/index.js");
 		if (claimComponentRestore(inspectInstallation().installer?.pinSource === "bundle-file")) {
+			await waitForWindowPathRecovery();
 			const { restoreConfiguredRuntimeComponents } = await import("../domains/install/runtime-components.js");
 			const say = (text: string): void => void process.stderr.write(`PanCode: ${text}\n`);
 			await restoreConfiguredRuntimeComponents(
@@ -195,6 +197,7 @@ async function evaluateInteractiveRouteGate(
 			state.lastKeptRouteNotice = notice;
 		}
 	} else if (existingHome && verdict.kind !== "usable") {
+		await waitForWindowPathRecovery();
 		const { adoptDetectedChatRoute, describeAdoptedRoute } = await import("./detect-chat-routes.js");
 		const adopted = await adoptDetectedChatRoute(
 			settings,
@@ -218,6 +221,7 @@ async function evaluateInteractiveRouteGate(
 		}
 	}
 	if (!detected && !keptRoute && verdict.kind !== "usable") {
+		await waitForWindowPathRecovery();
 		// The one next action, and that nothing else can run until it is done (HI02).
 		process.stdout.write(
 			wrapToTerminal(
@@ -420,6 +424,11 @@ export async function runPancodeCommand(
 	if (options.attach !== undefined && !interactive && !options.headless && !options.acp) {
 		process.stderr.write("pancode: --attach requires an interactive terminal\n");
 		return 2;
+	}
+	// Start interactive PATH recovery once in the parent on direct window launches, without delaying first paint.
+	// Normal shells inside PanTerm lack the consumed launch marker, and workers never enter this path.
+	if (interactive && launcherWindow && process.platform !== "win32") {
+		void armWindowPathRecovery(() => import("../core/window-path.js").then((mod) => mod.runWindowPathRecovery()));
 	}
 	if (interactive && pantermHost && launcherWindow) {
 		void import("../lib/panterm/window-launch.js")

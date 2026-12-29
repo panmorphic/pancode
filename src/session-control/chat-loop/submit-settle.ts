@@ -324,6 +324,7 @@ export async function settleSubmittedTurn(
 				missing,
 				seal,
 				state.turnReview,
+				observed.factNotes,
 			);
 			const external = agentRuntime.runtimeResolution.runtime.externalAgentLoop !== undefined;
 			const attached = agentRuntime.agent.state.tools.some((tool) => tool.name === ToolNames.Finish);

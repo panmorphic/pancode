@@ -697,6 +697,7 @@ function replayEntries(
 	const settledRuns = new Map<string, WorkerSettledFields>();
 	const workerRuns: WorkerRunEntry[] = [];
 	const turnDoubts = new Map<string, string>();
+	const turnAssessed = new Map<string, "partly_done">();
 	for (const entry of selected) {
 		if (entry.kind === "workerRun") workerRuns.push(entry);
 		const record = recordedTurn(entry);
@@ -704,6 +705,11 @@ function replayEntries(
 			const doubt = turnDoubtLine(record.end.doubts);
 			if (doubt !== null) turnDoubts.set(record.turnId, doubt);
 			else turnDoubts.delete(record.turnId);
+			const lowered =
+				(record.end.claim.kind === "none" || record.end.claim.state === "done") &&
+				(record.end.assessment.facts.includes("blocked_task") || record.end.assessment.facts.includes("refused_change"));
+			if (lowered) turnAssessed.set(record.turnId, "partly_done");
+			else turnAssessed.delete(record.turnId);
 		}
 		if (entry.kind !== "custom" || entry.customType !== WORKER_SETTLED_ENTRY) continue;
 		const settled = workerSettledFromData(entry.data);
@@ -796,7 +802,8 @@ function replayEntries(
 		};
 		if (workerEnds.size > 0) replayed.workerEnds = workerEnds;
 		if (timing?.humanWaitMs !== undefined) replayed.humanWaitMs = timing.humanWaitMs;
-		if (timing?.assessed !== undefined) replayed.assessed = timing.assessed;
+		const assessed = timing?.assessed ?? (runTurnId === undefined ? undefined : turnAssessed.get(runTurnId));
+		if (assessed !== undefined) replayed.assessed = assessed;
 		if (timing?.commandsLeft !== undefined) replayed.commandsLeft = timing.commandsLeft;
 		const doubt = runTurnId === undefined ? undefined : turnDoubts.get(runTurnId);
 		if (doubt !== undefined) replayed.doubt = doubt;
