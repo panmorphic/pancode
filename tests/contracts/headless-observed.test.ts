@@ -553,7 +553,6 @@ test("only an attributable zero-exit && list settles individual checks, after an
 		);
 	}
 	for (const command of [
-		"npm test; node --test b.js",
 		'command ex""ec true; npm test',
 		"suspend; npm test",
 		"printf -v PATH /x; npm test",
@@ -578,6 +577,16 @@ test("only an attributable zero-exit && list settles individual checks, after an
 		"echo before && npm test && exit 0",
 	]) {
 		const { observed } = observe(command);
+		strictEqual(observed.namedFailures, "npm test", command);
+	}
+	for (const command of [
+		"npm test; node --test b.js",
+		"npm test; npm run lint",
+		"node scripts/test.mjs; npm run lint",
+	]) {
+		const { last, observed } = observe(command);
+		strictEqual(last.check?.settled, false, command);
+		strictEqual(last.check?.members, undefined, command);
 		strictEqual(observed.namedFailures, "npm test", command);
 	}
 	for (const command of ["cd x && npm test", "git merge x && npm test", "npm test && npm run lint"]) {

@@ -403,13 +403,11 @@ export function shellStatusMasked(command: string): boolean {
  * a write by redirect, heredoc, a known writer or a program the step reader cannot place (`./gen.sh; npm test`, SF-2)
  * may come first: a child process cannot end the shell or change what the next list runs. An `exit`, a `trap`, a
  * `set`, a function or alias definition, a builtin that sets variables or jobs, a nested shell or a hidden word returns
- * null, as does a command with no such list. Only the green member reader can discard earlier checks entirely:
- * the exit status proves the last list, not the checks before it.
+ * null, as does a command with no such list.
  */
 export function finalListAfterPlainSteps(
 	command: string,
 	declaredSteps: ReadonlySet<number> = new Set(),
-	discardEarlierChecks = false,
 ): string | null {
 	const steps = readCommand(command).checkSteps;
 	let last = -1;
@@ -421,22 +419,21 @@ export function finalListAfterPlainSteps(
 		if ((step.opens ?? 0) > 0 || (step.closes ?? 0) > 0 || step.index === null) return false;
 		if (position < last && (step.joinedBy === "&" || step.joinedBy === "")) return false;
 		if (position >= last) return true;
-		if (!discardEarlierChecks && (isCheckStep(step) || declaredSteps.has(position))) return false;
+		if (isCheckStep(step) || declaredSteps.has(position)) return false;
 		if (step.tokens.some((token) => token.hiddenContent === true || token.unterminated === true)) return false;
 		// Unlike a transparent wrapper, exec replaces the shell before it can reach the final list.
-		const index = discardEarlierChecks
-			? commandTokenIndex(step.argv, 0, (wrapper) => wrapper.word !== "exec" && wrapper.changes !== "input")
-			: step.index;
+		const index = commandTokenIndex(step.argv, 0, (wrapper) => wrapper.word !== "exec" && wrapper.changes !== "input");
 		if (index === null) return false;
 		const argv = step.argv.slice(index);
 		if (step.argv.slice(0, index + 1).some((word) => COMPOUND_COMMAND_WORDS.has(word))) return false;
-		if (LIST_BENDING_BUILTINS.has(argv[0] ?? "") || segmentShellScript(step.argv) !== null) return false;
+		const [head = "", option] = argv;
 		if (
-			discardEarlierChecks &&
-			(SHELL_SETUP_STEPS.has(argv[0] ?? "") ||
-				/[$`]/u.test(argv[0] ?? "") ||
-				argv[0] === "suspend" ||
-				(argv[0] === "printf" && argv[1]?.startsWith("-v")))
+			LIST_BENDING_BUILTINS.has(head) ||
+			segmentShellScript(step.argv) !== null ||
+			SHELL_SETUP_STEPS.has(head) ||
+			/[$`]/u.test(head) ||
+			head === "suspend" ||
+			(head === "printf" && option?.startsWith("-v"))
 		)
 			return false;
 		return (

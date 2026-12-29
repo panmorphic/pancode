@@ -318,10 +318,8 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 		const statusAttributable = echoed !== null || reading.shell?.statusAttributable !== false;
 		const verdictReached = outcome === "passed" || outcome === "failed";
 		let check = checkFactOf(reading, verdictReached && settlement.settled && statusAttributable);
-		// A green last list can prove its members even when earlier checks have unknown outcomes.
 		if (
-			check &&
-			settlement.settled &&
+			check?.settled &&
 			outcome === "passed" &&
 			echoed === null &&
 			result?.details?.exitCode === 0 &&
@@ -332,7 +330,6 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 			if (members.length)
 				check = {
 					...check,
-					settled: true,
 					identity: members.length === 1 ? (members[0]?.identity ?? check.identity) : check.identity,
 					members,
 				};

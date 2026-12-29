@@ -95,7 +95,7 @@ const NO_OUTPUT_TARGET: CheckOutputReader = Object.assign(() => () => false, {
 
 /** What a bash command's own text says about the check it runs. */
 interface ShellCheckReading {
-	/** Separately attributable commands, read only for a fresh zero exit. */
+	/** Separately attributable commands, read only for an already settled success. */
 	passedMembers(): { name: string; identity: string }[];
 	/**
 	 * False when the call's exit status is only a later command's ({@link shellExitSpeaksForCommand}). A write on an
@@ -367,30 +367,32 @@ function shellCheckReading(
 	declaredRuns: ReadonlyArray<DeclaredCheckRun>,
 	gitHelpers: boolean,
 ): ShellCheckReading {
-	let statusAttributable: boolean | undefined;
+	let attributableList: string | null | undefined;
+	const statusList = () => {
+		if (attributableList === undefined) {
+			const tail = shellExitSpeaksForCommand(command) ? command : finalListAfterPlainSteps(command, declaredSteps);
+			attributableList = tail !== null && shellExitSpeaksForCommand(tail) ? tail : null;
+		}
+		return attributableList;
+	};
 	let failureAttributable: boolean | undefined;
 	let outsideCwd: boolean | undefined;
 	let outsideLockedEnv: boolean | undefined;
 	return {
 		passedMembers() {
 			if (base !== cwd || !/&&|[;\n]/u.test(command) || !this.failureAttributable) return [];
-			const tail = /[;\n]/u.test(command) ? finalListAfterPlainSteps(command, declaredSteps, true) : null;
-			const list = tail?.trimEnd() ?? command;
-			if (tail === null ? !this.statusAttributable : !shellExitSpeaksForCommand(list)) return [];
-			const offset = tail === null ? 0 : readCommand(command).checkSteps.length - readCommand(list).checkSteps.length;
+			const list = statusList();
+			if (list === null) return [];
+			const offset = list === command ? 0 : readCommand(command).checkSteps.length - readCommand(list).checkSteps.length;
 			// A multi-step declaration describes the list, not a standalone check for each setup step.
 			const standalone = new Set(declaredRuns.flatMap((run) => (run.steps.length === 1 ? run.steps : [])));
-			return andListChecks(list, standalone, offset).map((part) => ({
+			return andListChecks(list.trimEnd(), standalone, offset).map((part) => ({
 				name: observedCheckName(part, base, cwd),
 				identity: observedCheckIdentity(part, base, cwd),
 			}));
 		},
 		get statusAttributable() {
-			if (statusAttributable === undefined) {
-				const tail = shellExitSpeaksForCommand(command) ? command : finalListAfterPlainSteps(command, declaredSteps);
-				statusAttributable = tail !== null && shellExitSpeaksForCommand(tail);
-			}
-			return statusAttributable;
+			return statusList() !== null;
 		},
 		get failureAttributable() {
 			failureAttributable ??= checkFailureAttributable(command, declaredSteps);

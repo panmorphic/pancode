@@ -480,10 +480,8 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 			}
 			if (call.readPath !== null) readPaths.add(call.readPath);
 			if (effectiveTool === ToolNames.Bash && effectiveCommand) {
-				// Only the final list's members earned the pass; earlier checks may have failed.
-				const members = checkSettled && /[;\n]/u.test(effectiveCommand) ? fact.check?.members : undefined;
 				const split = splitGroundingBashChecks(
-					members?.map((member) => member.name).join(" && ") ?? effectiveCommand,
+					effectiveCommand,
 					checkSettled || shellExitSpeaksForCommand(effectiveCommand),
 				);
 				for (const c of split.attributable) recordVerifyCmd(c, checkedRev);
