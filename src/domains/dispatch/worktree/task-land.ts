@@ -50,7 +50,7 @@ import {
 	pastedPath,
 	pruneMergedTaskWorktrees,
 } from "./task-worktree-claims.js";
-import { checkTaskWorktreeHead } from "./task-worktree-ownership.js";
+import { checkTaskWorktreeHead, fleetStepDestination } from "./task-worktree-ownership.js";
 import {
 	destinationRefusal,
 	keptTaskWorktreeDetail,
@@ -251,15 +251,18 @@ export function planTaskLand(input: {
 	ref: string;
 	mode: TaskLandMode;
 	allowedParents?: ReadonlyArray<string>;
+	fleetWorktree?: TaskWorktree;
 }): TaskLandPlan {
-	const root = git(input.root, ["rev-parse", "--show-toplevel"]);
+	const project = git(input.root, ["rev-parse", "--show-toplevel"]);
 	const runId = input.ref.startsWith("pancode/task/") ? input.ref.slice("pancode/task/".length) : input.ref;
 	if (!SAFE_TASK_RUN_ID.test(runId))
 		throw new Error(`'${input.ref}' is not a task run id or pancode/task/<run id> branch`);
-	const loaded = loadKeptTaskWorktree(root, runId, input.allowedParents);
+	const loaded = loadKeptTaskWorktree(project, runId, input.allowedParents);
 	if (loaded?.kind === "running")
 		throw new Error(`task ${runId} is still running; wait for it to settle or cancel it first`);
 	const worktree = loaded?.worktree ?? null;
+	if (input.fleetWorktree && !worktree) throw new Error(`the claim of task ${runId} could not be read`);
+	const root = input.fleetWorktree && worktree ? fleetStepDestination(worktree, input.fleetWorktree) : project;
 	const branch = worktree?.branch ?? `pancode/task/${runId}`;
 	const tipLookup = run(root, ["rev-parse", "--verify", "--quiet", "--end-of-options", `refs/heads/${branch}^{commit}`]);
 	if (tipLookup.status !== 0) {
@@ -512,10 +515,11 @@ export async function executeTaskLand(
 	const landed = plan.alreadyLanded ? null : landing;
 	const { ok: _ok, ...landingField } = merged;
 	// Current plan.worktree is handled below with its leftOut/ignored drift checks; prune other already-merged runs.
-	for (const failure of await pruneMergedTaskWorktrees(plan.root, { excludeRunId: plan.runId })) {
+	const project = plan.worktree?.root ?? plan.root;
+	for (const failure of await pruneMergedTaskWorktrees(project, { excludeRunId: plan.runId })) {
 		writeDiagnostic(`[dispatch] task worktree pruning preserved ${failure.runId}: ${failure.message}\n`);
 	}
-	pruneCompeteCheckpointRefs(plan.root);
+	pruneCompeteCheckpointRefs(project);
 	if (options.keep) {
 		return {
 			landed,
@@ -695,14 +699,15 @@ export function hostLandRefusal(plan: TaskLandPlan, protectedPaths: ReadonlyArra
 	if (plan.refusal !== null) return plan.refusal;
 	if (plan.uncommitted > 0)
 		return `its worktree holds ${plan.uncommitted} uncommitted ${plan.uncommitted === 1 ? "path" : "paths"} no commit accounts for; commit or remove them first`;
+	const project = plan.worktree?.root ?? plan.root;
 	const blocked = [
 		...new Set([
-			...protectedPathsChangedByWorktreeBranch(plan.root, plan.tip, protectedPaths),
-			...protectedPathsChangedBetween(plan.root, plan.destinationHead, plan.tree, protectedPaths),
+			...protectedPathsChangedByWorktreeBranch(project, plan.tip, protectedPaths, plan.destinationHead),
+			...protectedPathsChangedBetween(project, plan.destinationHead, plan.tree, protectedPaths),
 		]),
 	]
 		.sort()
-		.map((path) => relative(plan.root, path) || path);
+		.map((path) => relative(project, path) || path);
 	if (blocked.length === 0) return null;
 	return `${plan.branch} changes protected ${blocked.length === 1 ? "path" : "paths"} ${blocked.join(", ")}, which a merge never lands`;
 }
@@ -747,6 +752,7 @@ export function landCardPinDrift(plan: TaskLandPlan, shown: LandCardPin): string
  */
 export async function landHeldTaskBranch(input: {
 	worktree: TaskWorktree;
+	fleetWorktree?: TaskWorktree;
 	preview: TaskWorktreePreview;
 	shown: LandCardPin;
 	protectedPaths: ReadonlyArray<string>;
@@ -756,6 +762,7 @@ export async function landHeldTaskBranch(input: {
 	if (drift !== null) throw new Error(`task worktree ${input.worktree.runId} ${drift} since the card showed it`);
 	const plan = planTaskLand({
 		root: input.worktree.root,
+		...(input.fleetWorktree ? { fleetWorktree: input.fleetWorktree } : {}),
 		ref: input.worktree.runId,
 		mode: "merge",
 		...(input.worktree.parent !== undefined ? { allowedParents: [input.worktree.parent] } : {}),

@@ -11,6 +11,7 @@ import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { sha256Hex } from "../../src/core/hash.js";
 import { readPancodeVersion } from "../../src/core/package-root.js";
 import { installedBuildId } from "../../src/core/running-build.js";
+import { taskWorktreeClaimParent } from "../../src/core/task-worktree-claim.js";
 import { returnStagedWork } from "../../src/domains/dispatch/delivery-return.js";
 import { type HomeDeliveryRecord, homeDeliveryPaths } from "../../src/domains/dispatch/delivery-state.js";
 import { freeHostNotice, remoteJobsByHost } from "../../src/domains/dispatch/delivery-status.js";
@@ -30,8 +31,16 @@ import { buildWorkReturnPolicy } from "../../src/domains/dispatch/worker-spec.js
 import {
 	applyTaskWorktree,
 	createTaskWorktree,
+	recordTaskWorktreeRemote,
 	settleTaskWorktree,
+	taskWorktreeRemote,
 } from "../../src/domains/dispatch/worktree/task-worktree.js";
+import {
+	loadKeptTaskWorktree,
+	pruneMergedTaskWorktrees,
+	recoverTaskWorktrees,
+} from "../../src/domains/dispatch/worktree/task-worktree-claims.js";
+import { claimPathFor } from "../../src/domains/dispatch/worktree/task-worktree-ownership.js";
 import { runDoctorFleetChecks } from "../../src/domains/install/doctor/fleet.js";
 import { createFleetRegistry } from "../../src/domains/scheduling/cluster.js";
 import { generateReceiptKeyPair } from "../../src/lib/worker-wire/delivery-codec.js";
@@ -184,6 +193,8 @@ test("SSH playbook steps use the project preflight and carry their changes throu
 		spawn(spec) {
 			const tree = spec.taskWorktree;
 			ok(tree);
+			strictEqual(tree.path, join(taskWorktreeClaimParent(root), tree.runId));
+			strictEqual(loadKeptTaskWorktree(root, tree.runId)?.kind, "running");
 			const remote = tree.path.replace(root, path);
 			const file = join(remote, "target.txt");
 			starts.push(readFileSync(file, "utf8"));
@@ -283,9 +294,40 @@ test("SSH playbook steps use the project preflight and carry their changes throu
 		strictEqual(readFileSync(join(kept, "target.txt"), "utf8"), "fixed");
 		strictEqual(readFileSync(join(root, "target.txt"), "utf8"), "original");
 		strictEqual(readFileSync(join(path, "target.txt"), "utf8"), "original");
+		strictEqual(git(kept, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory"), "");
+		git(root, "merge", "--ff-only", git(kept, "rev-parse", "HEAD"));
+		await pruneMergedTaskWorktrees(root);
+		strictEqual(existsSync(kept), false);
 	} finally {
 		await bundle.extension.stop?.();
 	}
+});
+
+test("recovery finds a crashed step and its host claim even when the idle playbook tree goes first", {
+	skip: process.platform === "win32",
+}, async (t) => {
+	const env = await isolatePancodeEnv();
+	t.after(() => env.restore());
+	const { root, base } = independentCheckouts();
+	const fleet = await createTaskWorktree(root, "fleet-parent", base, "preserve");
+	const step = await createTaskWorktree(root, "step-child", base, "merge", undefined, undefined, fleet);
+	const remote = { hostId: "mini", commit: base, untracked: sha256Hex("") };
+	recordTaskWorktreeRemote(step, remote);
+	writeFileSync(join(step.path, "unfinished.txt"), "preserve");
+	for (const tree of [fleet, step]) {
+		const claim = claimPathFor(root, tree.runId);
+		const marker = JSON.parse(readFileSync(claim, "utf8"));
+		marker.owner.pid = 2_147_483_647;
+		writeFileSync(claim, JSON.stringify(marker));
+	}
+	const recovered = recoverTaskWorktrees(root);
+	strictEqual(recovered.removed.includes(fleet.runId), true);
+	strictEqual(recovered.preserved[0]?.runId, step.runId);
+	strictEqual(readFileSync(join(step.path, "unfinished.txt"), "utf8"), "preserve");
+	strictEqual(taskWorktreeRemote(root, step.runId)?.hostId, "mini");
+	const kept = loadKeptTaskWorktree(root, step.runId);
+	ok(kept?.kind === "kept");
+	strictEqual(kept.worktree.sourceBranch, fleet.branch);
 });
 
 test("three isolated hosts receive the predecessor tip and return only their own stage", {

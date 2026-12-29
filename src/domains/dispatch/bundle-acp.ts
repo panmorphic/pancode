@@ -432,6 +432,7 @@ async function settleAcp(
 		if (apply === "merge") moveActiveRun(attempt.activeRun, { type: "seal" });
 		worktreeReceipt = await applyTaskWorktree({
 			worktree: req.taskWorktree,
+			...(req.fleetWorktree ? { fleetWorktree: req.fleetWorktree } : {}),
 			apply,
 			protectedPaths: rt.core.getProtectedArtifactState().artifacts.map((artifact) => artifact.path),
 			...(commitAgentId !== undefined ? { agentId: commitAgentId } : {}),

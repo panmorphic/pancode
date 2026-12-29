@@ -246,11 +246,8 @@ export async function workerSandboxForAsync(input: {
 						}
 					: undefined))
 			: undefined;
-	const taskWorktree =
-		input.req.taskWorktree && input.req.fleetWorktree
-			? { ...input.req.taskWorktree, root: input.req.fleetWorktree.root }
-			: input.req.taskWorktree;
-	const isolatedTarget = input.req.taskWorktree ?? competeWorktreeTarget ?? input.req.fleetWorktree;
+	const taskWorktree = input.req.taskWorktree;
+	const isolatedTarget = taskWorktree ?? competeWorktreeTarget ?? input.req.fleetWorktree;
 	const sharedDeps =
 		isolatedTarget !== undefined && mode !== "off" && input.envelope.sandbox.backend !== "none"
 			? await shareWorktreeDependencies(isolatedTarget, input.req.taskWorktree ? input.req.fleetWorktree : undefined)

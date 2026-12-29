@@ -35,6 +35,7 @@ import {
 	assertOwnership,
 	checkTaskWorktreeHead,
 	claimPathFor,
+	fleetStepDestination,
 	headMovedReceipt,
 	replaceMarker,
 	SAFE_RUN_ID,
@@ -268,16 +269,21 @@ export async function createTaskWorktree(
 	worktreeParent?: string,
 	/** Land base for a chained stage (the operator HEAD the first writing stage was cut from). */
 	landBase?: string,
+	fleetWorktree?: TaskWorktree,
 ): Promise<TaskWorktree> {
 	validateRunId(runId);
 	const canonical = await realpath(root);
+	if (fleetWorktree) {
+		if (fleetWorktree.root !== canonical || !base) throw new Error("fleet step needs its project's pinned worktree base");
+		assertOwnership(fleetWorktree);
+	}
 	const [resolvedBase, sourceBranch] = await Promise.all([
 		base !== undefined
 			? Promise.resolve(base)
 			: gitAsync(canonical, UNBORN_HEAD_ARGV).catch(() => {
 					throw new Error(WORKTREE_UNBORN_HEAD_MESSAGE);
 				}),
-		gitAsync(canonical, ["branch", "--show-current"]).catch(() => ""),
+		fleetWorktree?.branch ?? gitAsync(canonical, ["branch", "--show-current"]).catch(() => ""),
 	]);
 	const resolvedLandBase = landBase ?? resolvedBase;
 	const claimParent = diskWorktreeParent(canonical);
@@ -481,6 +487,7 @@ export function withWorktreeLandingOutcome<T extends TaskWorktreeReceipt>(
 
 export async function applyTaskWorktree(input: {
 	worktree: TaskWorktree;
+	fleetWorktree?: TaskWorktree;
 	apply: TaskWorktreeApply;
 	protectedPaths?: ReadonlyArray<string>;
 	/** The worker's validated `commitMessage`; a merge lands it on the operator's branch. */
@@ -586,7 +593,13 @@ export async function applyTaskWorktree(input: {
 			: {}),
 	};
 	if (input.apply === "preserve" || refusal !== null) return receipt;
-	const protectedChanges = protectedPathsChangedByWorktreeBranch(worktree.root, commit, input.protectedPaths ?? []);
+	const destination = input.fleetWorktree ? fleetStepDestination(worktree, input.fleetWorktree) : worktree.root;
+	const protectedChanges = protectedPathsChangedByWorktreeBranch(
+		worktree.root,
+		commit,
+		input.protectedPaths ?? [],
+		input.fleetWorktree ? `refs/heads/${input.fleetWorktree.branch}` : "HEAD",
+	);
 	if (protectedChanges.length > 0) return { ...receipt, reason: "protected_artifact_changed" };
 	// Right before mutating the source checkout, the branch and HEAD must still
 	// name the pinned commit; otherwise the merge would apply what nobody hashed.
@@ -602,14 +615,14 @@ export async function applyTaskWorktree(input: {
 		const detail = `${WORKTREE_HEAD_MOVED}: task branch refs/heads/${worktree.branch} moved from pinned commit ${commit} to ${branchTip ?? "nothing"} before merge; candidate commit ${commit}. Nothing was merged; the worktree and its branch are preserved.`;
 		return { ...headMovedReceipt(worktree, input.apply, detail), commit };
 	}
-	const destinationBranch = mergeDestination(worktree.root);
+	const destinationBranch = mergeDestination(destination);
 	// The merge lands on whatever the source checkout has checked out now, and
 	// a card can wait indefinitely while the operator or the main agent keeps
 	// working, so the branch may have changed since dispatch.
-	const stranded = destinationRefusal(worktree, destinationBranch);
+	const stranded = destinationRefusal(worktree, destinationBranch, destination);
 	if (stranded !== null) return { ...receipt, reason: WORKTREE_DESTINATION_MOVED, detail: stranded };
 	const merged = mergeWorktreeBranch(
-		worktree.root,
+		destination,
 		commit,
 		COMMIT_IDENTITY,
 		`Merge branch '${worktree.branch}'`,
@@ -642,7 +655,7 @@ export async function applyTaskWorktree(input: {
 		...receipt,
 		applied: true,
 		...landing,
-		detail: `merged ${(merged.landing?.after ?? git(worktree.root, ["rev-parse", "HEAD"])).slice(0, 7)} onto ${destinationBranch}${ignoredNote}${receipt.detail !== undefined ? `; ${receipt.detail}` : ""}`,
+		detail: `merged ${(merged.landing?.after ?? git(destination, ["rev-parse", "HEAD"])).slice(0, 7)} onto ${destinationBranch}${ignoredNote}${receipt.detail !== undefined ? `; ${receipt.detail}` : ""}`,
 	};
 }
 

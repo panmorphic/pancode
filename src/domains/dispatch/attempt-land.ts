@@ -139,6 +139,7 @@ export async function landAttemptWorktree(
 		if (apply === "merge") moveActiveRun(activeRun, { type: "seal" });
 		worktreeReceipt = await applyTaskWorktree({
 			worktree: req.taskWorktree,
+			...(req.fleetWorktree ? { fleetWorktree: req.fleetWorktree } : {}),
 			apply,
 			protectedPaths,
 			commitMessage: taskCommitMessage,
@@ -210,12 +211,16 @@ export async function landAttemptWorktree(
 			// does, so the card learns of them here and withholds Merge. A surface
 			// with no operator never builds a card, so it pays for no git call.
 			const worktreeRoot = req.taskWorktree.root;
+			const destination = req.fleetWorktree?.path ?? worktreeRoot;
 			let previewedProtected: string[] | null = null;
 			if (previewedCommit !== undefined && options?.operatorAsk?.available() === true) {
 				try {
-					previewedProtected = protectedPathsChangedByWorktreeBranch(worktreeRoot, previewedCommit, protectedPaths).map(
-						(path) => relative(worktreeRoot, path) || path,
-					);
+					previewedProtected = protectedPathsChangedByWorktreeBranch(
+						worktreeRoot,
+						previewedCommit,
+						protectedPaths,
+						req.fleetWorktree ? `refs/heads/${req.fleetWorktree.branch}` : "HEAD",
+					).map((path) => relative(worktreeRoot, path) || path);
 				} catch (protectedError) {
 					// Without the check a Merge offer could land a protected path.
 					reportDispatchDiagnostic(`protected paths of ${req.taskWorktree.runId}`, protectedError);
@@ -224,13 +229,12 @@ export async function landAttemptWorktree(
 			// What the card shows is what Land is bound to: this tip, onto this destination at this head.
 			const asksCard =
 				preview !== undefined && previewedProtected !== null && (worktreeReceipt.changedPaths?.length ?? 0) > 0;
-			const landPin =
-				asksCard && previewedCommit !== undefined ? heldLandCardPin(req.taskWorktree.root, previewedCommit) : null;
+			const landPin = asksCard && previewedCommit !== undefined ? heldLandCardPin(destination, previewedCommit) : null;
 			const card =
 				asksCard && previewedProtected !== null
 					? await rt.grants.askWithheldMerge(activeRun, {
 							branch: req.taskWorktree.branch,
-							destination: landPin?.destination ?? mergeDestination(req.taskWorktree.root),
+							destination: landPin?.destination ?? mergeDestination(destination),
 							changedPaths: worktreeReceipt.changedPaths ?? [],
 							reason: cardReason,
 							workerFailedChecks: mutationReportFailures(
@@ -275,12 +279,13 @@ export async function landAttemptWorktree(
 				// fleet land's checks, so no sandboxed agent ever needs to run it.
 				try {
 					// A live claim reads as a running task to fleet land; the closing settle repeats this harmlessly.
-					await options?.checkoutSnapshot?.(req.taskWorktree.root).catch(() => undefined);
+					await options?.checkoutSnapshot?.(destination).catch(() => undefined);
 					if (activeRunAborted(activeRun.state)) throw new Error("run canceled before landing");
 					moveActiveRun(activeRun, { type: "seal" });
 					settleTaskWorktree(req.taskWorktree, preview);
 					const landed = await landHeldTaskBranch({
 						worktree: req.taskWorktree,
+						...(req.fleetWorktree ? { fleetWorktree: req.fleetWorktree } : {}),
 						preview,
 						shown: landPin,
 						protectedPaths: landProtectedPaths,

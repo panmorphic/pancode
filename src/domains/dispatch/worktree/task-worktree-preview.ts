@@ -174,14 +174,14 @@ function headContainsBase(root: string, base: string): "yes" | "no" | "unknown" 
 }
 
 /** Why the source checkout cannot take this task's merge as it stands, or null when it can. */
-export function destinationRefusal(worktree: TaskWorktree, destination: string): string | null {
+export function destinationRefusal(worktree: TaskWorktree, destination: string, root = worktree.root): string | null {
 	const kept = `Nothing was merged; the task branch ${worktree.branch} is preserved.`;
 	const dispatched = worktree.sourceBranch;
 	if (dispatched !== undefined && destination !== dispatched) {
 		return `${WORKTREE_DESTINATION_MOVED}: task worktree ${worktree.runId} was dispatched from branch ${dispatched}, but the checkout is now on ${destination}. ${kept} Switch back to ${dispatched} and merge ${worktree.branch}.`;
 	}
 	const short = worktree.base.slice(0, 7);
-	switch (headContainsBase(worktree.root, worktree.base)) {
+	switch (headContainsBase(root, worktree.base)) {
 		case "yes":
 			return null;
 		case "no":

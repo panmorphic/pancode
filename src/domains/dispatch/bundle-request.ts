@@ -352,9 +352,11 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 				// only: with fleet hosts the run may land on another host, which
 				// reaches the worktree by the project-root path alone.
 				const fleetSettings = getEffectiveSettings()?.fleet;
+				// The playbook is the merge destination, not a second repository for claims.
+				const projectRoot = req.fleetWorktree?.root ?? root;
 				const worktreeRoot = await prepareWorktreeRootAsync({
 					setting: fleetSettings?.worktrees?.root ?? "disk",
-					projectRoot: root,
+					projectRoot,
 					remoteEligible: (fleetSettings?.hosts?.length ?? 0) > 0,
 				});
 				if (worktreeRoot.notice !== undefined) {
@@ -362,12 +364,13 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 				}
 				const stepBase = req.fleetWorktree ? await fleetStepBase(req.fleetWorktree) : req.taskWorktreeBase;
 				const taskWorktree = await createTaskWorktree(
-					root,
+					projectRoot,
 					runId,
 					stepBase,
 					req.apply ?? "merge",
 					worktreeRoot.parent,
 					req.taskWorktreeLandBase,
+					req.fleetWorktree,
 				);
 				createdWorktree = taskWorktree;
 				const cwdRelative = relative(root, requestedCwd);
@@ -382,7 +385,7 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 					runIdHint: runId,
 					taskWorktree,
 					cwd: workerCwd,
-					protectedArtifactRemap: { sourceRoot: req.fleetWorktree?.root ?? root, workerRoot: taskWorktree.path },
+					protectedArtifactRemap: { sourceRoot: projectRoot, workerRoot: taskWorktree.path },
 					...(resolvedVerification === undefined ? {} : { resolvedVerification }),
 				};
 				if (controlRoot === undefined) {
