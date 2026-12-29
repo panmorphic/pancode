@@ -101,6 +101,10 @@ async function existingCanonicalDir(folder: string): Promise<string | null> {
 }
 
 export async function recentProjectFolders(options: { stateDir?: string; limit?: number } = {}): Promise<string[]> {
+	return (await recentProjectEntries(options)).map((row) => row.path);
+}
+
+export async function recentProjectEntries(options: { stateDir?: string; limit?: number } = {}): Promise<FolderRow[]> {
 	const limit = Math.max(0, options.limit ?? Number.POSITIVE_INFINITY);
 	if (limit === 0) return [];
 	const merged = new Map<string, string>();
@@ -113,7 +117,7 @@ export async function recentProjectFolders(options: { stateDir?: string; limit?:
 	return [...merged.entries()]
 		.sort((a, b) => compareIsoDesc(a[1], b[1]))
 		.slice(0, limit)
-		.map(([path]) => path);
+		.map(([path, openedAt]) => ({ path, openedAt }));
 }
 
 /** Newest worked-in project excluding home and system folders; null when none exists or the newest was deleted. */

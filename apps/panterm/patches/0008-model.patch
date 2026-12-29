@@ -5048,10 +5048,10 @@ index 0000000000000000000000000000000000000000..f25b6cd3869b4e958d9ddd7f9ba207da
 +}
 diff --git a/frontends/rioterm/src/sidebar_tree.rs b/frontends/rioterm/src/sidebar_tree.rs
 new file mode 100644
-index 0000000..7a88ae9
+index 0000000000000000000000000000000000000000..f3cf4c9b62385710416b615532c189189355affd
 --- /dev/null
 +++ b/frontends/rioterm/src/sidebar_tree.rs
-@@ -0,0 +1,1212 @@
+@@ -0,0 +1,1220 @@
 +//! One projection of the manager's visible grids, including #95 offers. Stable
 +//! identities survive tab moves; no separate tree of sessions is maintained.
 +use crate::context::panterm::{PaneId, TabId};
@@ -5169,17 +5169,25 @@ index 0000000..7a88ae9
 +        } else {
 +            None
 +        };
-+        let pane = target.unwrap_or_else(|| grid.current()).route_id;
-+        let detail = attention.then(|| {
-+            if status == TabStatus::Failed {
-+                "Review the error"
-+            } else {
-+                target
-+                    .and_then(|p| p.waiting_on.as_deref())
-+                    .or(grid.waiting_on.as_deref())
-+                    .unwrap_or("Respond to the prompt")
-+            }
-+        });
++        let selected = target.unwrap_or_else(|| grid.current());
++        let pane = selected.route_id;
++        let failure;
++        let detail = if !attention {
++            None
++        } else if status == TabStatus::Failed {
++            failure = match selected.exit_status {
++                Some(crate::panterm_exit::ChildExitStatus::Code(code)) => {
++                    Some(format!("exit code {code}"))
++                }
++                _ => None,
++            };
++            failure.as_deref()
++        } else {
++            target
++                .and_then(|p| p.waiting_on.as_deref())
++                .or(grid.waiting_on.as_deref())
++                .or(Some("Respond to the prompt"))
++        };
 +        let style = TabStyle {
 +            status,
 +            ..grid.style

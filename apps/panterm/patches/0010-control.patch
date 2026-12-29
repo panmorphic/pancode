@@ -5,10 +5,10 @@ Subject: [PATCH] panterm: local control socket/pipe, window api verbs and watch-
 
 diff --git a/frontends/rioterm/src/panterm_control.rs b/frontends/rioterm/src/panterm_control.rs
 new file mode 100644
-index 0000000..6090ef5
+index 0000000000000000000000000000000000000000..79f09e8067321d44d6e0d31f227a7def3843db0a
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_control.rs
-@@ -0,0 +1,2220 @@
+@@ -0,0 +1,2232 @@
 +//! Local control channel: the PanTerm instance that owns `--config-dir` listens on
 +//! `<base>/pancode/control-<hash>.sock` (a 0600 unix socket inside a private user-owned directory
 +//! under `$XDG_RUNTIME_DIR`, or the macOS per-user temp dir, when it fits `sun_path`, falling
@@ -133,6 +133,8 @@ index 0000000..6090ef5
 +use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 +use std::time::Duration;
 +use taffy::NodeId;
++
++pub(crate) mod lists;
 +
 +const CONTROL_ENV: &str = "PANTERM_CONTROL";
 +pub const TAB_ENV: &str = "PANTERM_TAB";
@@ -393,6 +395,9 @@ index 0000000..6090ef5
 +        let _ = write_frame(conn, &encode(&error("malformed request")));
 +        return;
 +    };
++    if request == ["list-source"] {
++        return lists::serve_source(conn, dispatch);
++    }
 +    let stream = if request == ["watch-window"] {
 +        Stream::Initial
 +    } else if request == ["watch-window-2"] {
@@ -960,6 +965,13 @@ index 0000000..6090ef5
 +
 +/// Answer a control request on the event loop, then tell event subscribers what it changed.
 +pub fn handle(router: &mut Router<'_>, request: &[String]) -> Vec<String> {
++    match request {
++        [verb] if verb == "list-refresh" => return lists::update(router, None),
++        [verb, seq, rows] if verb == "list-rows" => {
++            return lists::update(router, Some((seq, rows)))
++        }
++        _ => {}
++    }
 +    for route in router.routes.values_mut() {
 +        route.window.screen.context_manager.defer_focus_reports(true);
 +    }
@@ -1129,7 +1141,7 @@ index 0000000..6090ef5
 +/// A pane's directory (its OSC 7 report, else its foreground process's, which costs system
 +/// calls) and child pid.
 +#[cfg(not(windows))]
-+fn pane_process<T: EventListener>(pane: &Context<T>) -> (String, String) {
++pub(crate) fn pane_process<T: EventListener>(pane: &Context<T>) -> (String, String) {
 +    if *pane.main_fd < 0 {
 +        let pid = pane.exit_status.map(|_| pane.shell_pid.to_string());
 +        return (
@@ -1147,7 +1159,7 @@ index 0000000..6090ef5
 +
 +/// A pane's directory (its OSC 7 report); Windows has no child pid to give.
 +#[cfg(windows)]
-+fn pane_process<T: EventListener>(pane: &Context<T>) -> (String, String) {
++pub(crate) fn pane_process<T: EventListener>(pane: &Context<T>) -> (String, String) {
 +    (reported_directory(pane).unwrap_or_default(), String::new())
 +}
 +
@@ -2497,4 +2509,183 @@ index 0000000000000000000000000000000000000000..53569ad229f4d9da740672c5e2fd1f2e
 +    reconcile_interactive(route);
 +    route.request_control_redraw();
 +    Ok(vec![tab_a.to_string(), tab_b.to_string()])
++}
+diff --git a/frontends/rioterm/src/panterm_control/lists.rs b/frontends/rioterm/src/panterm_control/lists.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..20b1778d7d27d42dfc99e5f7df92307f5dabfb00
+--- /dev/null
++++ b/frontends/rioterm/src/panterm_control/lists.rs
+@@ -0,0 +1,173 @@
++//! Private list traffic never enters the surface event hub. The source reads
++//! a normal stream; replacements arrive as one-shot requests, including on WSL.
++use super::*;
++use std::sync::atomic::AtomicU64;
++
++static SOURCES: Mutex<Vec<(u64, SyncSender<Vec<u8>>)>> = Mutex::new(Vec::new());
++static NEXT: AtomicU64 = AtomicU64::new(1);
++
++pub(super) fn serve_source(
++    conn: &mut impl ControlConn,
++    dispatch: &impl Fn(Vec<String>) -> Vec<String>,
++) {
++    let id = NEXT.fetch_add(1, Ordering::Relaxed);
++    let (tx, rx) = std::sync::mpsc::sync_channel(64);
++    {
++        let mut sources = lock(&SOURCES);
++        if sources.len() >= MAX_SUBSCRIBERS {
++            drop(sources);
++            let _ = write_frame(conn, &encode(&error("too many list sources")));
++            return;
++        }
++        sources.push((id, tx));
++    }
++    if write_frame(conn, b"ok\0").is_ok() {
++        dispatch(vec!["list-refresh".into()]);
++        loop {
++            match rx.recv_timeout(EVENT_POLL) {
++                Ok(frame) if write_frame(conn, &frame).is_ok() => {}
++                Err(RecvTimeoutError::Timeout) if !conn.is_closed() => {}
++                _ => break,
++            }
++        }
++    }
++    lock(&SOURCES).retain(|(source, _)| *source != id);
++    dispatch(vec!["list-refresh".into()]);
++}
++
++#[derive(Default)]
++pub(crate) struct Question {
++    source: u64,
++    seq: String,
++}
++
++impl Question {
++    pub fn ask(&mut self, kind: &str, place: String) {
++        self.cancel();
++        self.seq = NEXT.fetch_add(1, Ordering::Relaxed).to_string();
++        let frame = encode(&["list-query".into(), self.seq.clone(), kind.into(), place]);
++        let mut sources = lock(&SOURCES);
++        while let Some((id, sender)) = sources.last() {
++            if sender.try_send(frame.clone()).is_ok() {
++                self.source = *id;
++                return;
++            }
++            sources.pop();
++        }
++    }
++
++    pub fn changed(&self) -> bool {
++        self.source != lock(&SOURCES).last().map_or(0, |s| s.0)
++    }
++
++    pub fn accepts(&self, seq: &str) -> bool {
++        self.source != 0 && self.seq == seq && !self.changed()
++    }
++
++    pub fn action(&self, id: &str) -> bool {
++        let frame = encode(&["list-action".into(), self.seq.clone(), id.into()]);
++        lock(&SOURCES).last().is_some_and(|(source, tx)| {
++            *source == self.source && tx.try_send(frame).is_ok()
++        })
++    }
++
++    fn cancel(&mut self) {
++        if self.source == 0 {
++            return;
++        }
++        if let Some((_, tx)) = lock(&SOURCES).iter().find(|s| s.0 == self.source) {
++            let _ = tx.try_send(encode(&["list-cancel".into(), self.seq.clone()]));
++        }
++        self.source = 0;
++    }
++}
++
++impl Drop for Question {
++    fn drop(&mut self) {
++        self.cancel();
++    }
++}
++
++#[derive(Clone, Default, serde::Deserialize)]
++pub(crate) struct Row {
++    pub id: String,
++    pub icon: String,
++    pub title: String,
++    pub note: String,
++    pub right: String,
++    pub state: String,
++    pub inside: bool,
++}
++
++pub(crate) fn safe(text: &str) -> bool {
++    text.len() <= 4096
++        && !text.chars().any(|c| {
++            c.is_control()
++                || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
++        })
++}
++
++fn parse(json: &str) -> Option<Vec<Row>> {
++    let rows: Vec<Row> = serde_json::from_str(json).ok()?;
++    let mut ids = BTreeSet::new();
++    if rows.len() > 512
++        || rows.iter().any(|r| {
++            r.id.is_empty()
++                || !ids.insert(&r.id)
++                || r.icon.len() > 32
++                || r.state.len() > 32
++                || [&r.id, &r.icon, &r.title, &r.note, &r.right, &r.state]
++                    .iter()
++                    .any(|s| !safe(s))
++        })
++    {
++        return None;
++    }
++    Some(rows)
++}
++
++pub(super) fn update(
++    router: &mut Router<'_>,
++    answer: Option<(&str, &str)>,
++) -> Vec<String> {
++    for route in router.routes.values_mut() {
++        let Some(list) = route
++            .window
++            .screen
++            .renderer
++            .island
++            .as_mut()
++            .and_then(|s| s.chooser.as_mut())
++        else {
++            continue;
++        };
++        if let Some((seq, json)) = answer {
++            if !list.question.accepts(seq) {
++                continue;
++            }
++            let Some(rows) = parse(json) else {
++                return error("invalid list rows");
++            };
++            list.replace(rows);
++        } else if list.question.changed() {
++            list.ask();
++        } else {
++            continue;
++        }
++        route.request_overlay_redraw();
++    }
++    vec!["ok".into()]
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn rejects_duplicate_actions_and_unsafe_labels() {
++        let row = r#"{"id":"a","icon":"folder","title":"alpha","right":"","note":"","state":"","inside":true}"#;
++        assert!(parse(&format!("[{row}]")).is_some());
++        assert!(parse(&format!("[{row},{row}]")).is_none());
++        assert!(parse(&format!("[{row}]").replace("alpha", "\\u001b")).is_none());
++    }
 +}
