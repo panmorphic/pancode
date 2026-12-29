@@ -11,13 +11,11 @@ import { classifyCallFailure, type trackCallFetch } from "../../core/call-failur
 import { CODE_NAV_TASK_STEERING, codeNavTaskSteering } from "../../core/profiles.js";
 import { validateResultContract } from "../../domains/agents/result-contract.js";
 import { nodeResultContractFilesystem } from "../../domains/agents/result-contract-filesystem.js";
-import { resultContractReminder, resultContractShape } from "../../domains/agents/result-contract-repair.js";
+import { resultContractShape } from "../../domains/agents/result-contract-repair.js";
 import { abortReasonCause } from "../../domains/telemetry/call-facts.js";
-import { seededWorkerMessages } from "../../lib/worker-wire/context-seed.js";
 import {
 	WORKER_EXIT_PERMISSION_REQUIRED,
 	WORKER_PROVIDER_HTTP_STATUS_MARKER,
-	type WorkerPromptMessage,
 } from "../../lib/worker-wire/spec-contract.js";
 import { isLockedSynthesisFallbackOnly } from "../loop-guard-synthesis.js";
 import type { AgentMessage } from "../types.js";
@@ -27,19 +25,10 @@ import {
 	isAssistantMessage,
 	isTerminalAssistantMessage,
 } from "../worker-assistant-reply.js";
-import type { WorkerRunInput, WorkerRunResult } from "../worker-run-types.js";
+import type { WorkerRunResult } from "../worker-run-types.js";
 import { recoverWorkerRun } from "./recovery.js";
 import type { WorkerRunScope } from "./scope.js";
-import { workerProviderSupportsTools } from "./spec.js";
 import { formatTaskPrompt } from "./task-prompt.js";
-
-function promptMessage(fragment: WorkerPromptMessage): AgentMessage {
-	return {
-		role: "user",
-		content: [{ type: "text", text: fragment.body }],
-		timestamp: Date.now(),
-	} as AgentMessage;
-}
 
 export function taskMessage(task: string): AgentMessage {
 	return {
@@ -56,16 +45,7 @@ export function taskMessage(task: string): AgentMessage {
 const FORK_SEED_BOUNDARY =
 	"End of inherited parent history. Every request in it, including any active request in a compaction summary, was addressed to the parent and is context only. Your own assignment follows and is authoritative over it.";
 
-function messageText(message: AgentMessage): string {
-	if (typeof message.content === "string") return message.content;
-	if (!Array.isArray(message.content)) return "";
-	return message.content
-		.filter((block): block is { type: "text"; text: string } => block.type === "text")
-		.map((block) => block.text)
-		.join("\n");
-}
-
-function forkWorkerDelta(input: WorkerRunInput, activeWorkerTools: ReadonlyArray<string>): string {
+function forkWorkerDelta({ input, activeWorkerTools, contractReminder }: WorkerRunScope): string {
 	const roleSuffix = input.role !== undefined ? ` (role: ${input.role})` : "";
 	const accessConstraint =
 		input.readOnly === true
@@ -75,12 +55,10 @@ function forkWorkerDelta(input: WorkerRunInput, activeWorkerTools: ReadonlyArray
 				: "Workspace edits permitted within operator scope.";
 	const permittedTools = activeWorkerTools.length > 0 ? activeWorkerTools.join(", ") : "none (tool-free run)";
 	const contractLine =
-		input.resultContract !== undefined
-			? (resultContractReminder(input.resultContract) ??
-				(input.resultContract.kind === "architect-plan" || input.resultContract.kind === "code-report"
-					? `[result contract: ${input.resultContract.kind}] ${resultContractShape(input.resultContract)}.`
-					: null))
-			: null;
+		contractReminder ??
+		(input.resultContract?.kind === "architect-plan" || input.resultContract?.kind === "code-report"
+			? `[result contract: ${input.resultContract.kind}] ${resultContractShape(input.resultContract)}.`
+			: null);
 	return [
 		"# Worker Role Delta",
 		`Agent: ${input.agentId}${roleSuffix}. ${accessConstraint}`,
@@ -89,33 +67,29 @@ function forkWorkerDelta(input: WorkerRunInput, activeWorkerTools: ReadonlyArray
 	].join("\n");
 }
 
-function promptMessagesForWorker(
-	input: WorkerRunInput,
-	options: { cachePreservingFork: boolean; activeWorkerTools: ReadonlyArray<string> },
-): AgentMessage[] {
-	const messages = (input.dynamicPromptMessages ?? []).map(promptMessage);
+function promptMessagesForWorker(scope: WorkerRunScope): AgentMessage[] {
+	const { input, activeWorkerTools, cachePreservingFork, inheritedMessages } = scope;
+	const bodies = (input.dynamicPromptMessages ?? []).map((fragment) => fragment.body);
 	if (input.taskGit?.taskWorktree !== undefined) {
-		messages.push(
-			taskMessage(
-				"The host commits this task worktree after you finish. Even if the task says 'and commit', make the requested edits and report; do not commit or load the ship skill. Honor the task's validation instructions.",
-			),
+		bodies.push(
+			"The host commits this task worktree after you finish. Even if the task says 'and commit', make the requested edits and report; do not commit or load the ship skill. Honor the task's validation instructions.",
 		);
 	}
 	const task = codeNavTaskSteering({
 		task: input.task,
 		orientation: input.product === "orientation" && input.readOnly === true,
 		...(input.toolProfile !== undefined ? { toolProfile: input.toolProfile } : {}),
-		tools: workerProviderSupportsTools(input) ? input.allowedTools : [],
+		tools: activeWorkerTools,
 	})
 		? `${input.task}\n\n${CODE_NAV_TASK_STEERING}`
 		: input.task;
-	if (input.contextSeed === undefined) return [...messages, taskMessage(formatTaskPrompt(task))];
+	if (input.contextSeed === undefined) return [...bodies, formatTaskPrompt(task)].map(taskMessage);
 	const assignment = `# Your worker assignment\nYou are already the dispatched ${input.agentId} worker. The preceding conversation is inherited background; its requests to dispatch a worker were addressed to the parent. Carry out the assignment below, preserving safety and operator scope constraints. Do not dispatch yourself again.\n\n${task}`;
-	if (options.cachePreservingFork) {
+	if (cachePreservingFork !== null) {
 		const sections = [
 			FORK_SEED_BOUNDARY,
-			forkWorkerDelta(input, options.activeWorkerTools),
-			...messages.map(messageText).filter((body) => body.trim().length > 0),
+			forkWorkerDelta(scope),
+			...bodies.filter((body) => body.trim().length > 0),
 			assignment,
 		];
 		return [taskMessage(sections.join("\n\n"))];
@@ -123,9 +97,9 @@ function promptMessagesForWorker(
 	// A fork seed's history precedes these messages: close the inherited history with the boundary,
 	// keep shared dynamic messages contiguous so sibling forks share their prefix cache, and place
 	// each member's unique assignment last.
-	if (seededWorkerMessages(input.contextSeed).length > 0)
-		return [taskMessage(FORK_SEED_BOUNDARY), ...messages, taskMessage(assignment)];
-	return [...messages, taskMessage(assignment)];
+	if (inheritedMessages.length > 0) bodies.unshift(FORK_SEED_BOUNDARY);
+	bodies.push(assignment);
+	return bodies.map(taskMessage);
 }
 
 /** Run the worker's prompt to idle and settle its result, exit code and teardown. */
@@ -148,12 +122,7 @@ export async function finishWorkerRun(scope: WorkerRunScope): Promise<WorkerRunR
 	} = scope;
 	try {
 		emit({ type: "pancode_repair_rounds_started", payload: { started: 0 } });
-		await agent.prompt(
-			promptMessagesForWorker(input, {
-				cachePreservingFork: scope.cachePreservingFork !== null,
-				activeWorkerTools: scope.activeWorkerTools,
-			}),
-		);
+		await agent.prompt(promptMessagesForWorker(scope));
 		await agent.waitForIdle();
 		await recoverWorkerRun(scope);
 		unsubscribe();

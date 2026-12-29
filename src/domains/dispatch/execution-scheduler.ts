@@ -11,7 +11,7 @@ import {
 } from "../agentives/index.js";
 import { endAttemptSeat, failAttemptSeat, joinAttemptSeat, seatAttempt } from "./attempt-ledger.js";
 import { newCodeRunId } from "./code-step.js";
-import type { AbortReason, DispatchPlanTaskResolution, DispatchRequest } from "./contract.js";
+import type { AbortReason, DispatchRequest } from "./contract.js";
 import type { DelegationPlan } from "./delegation-plan.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import type { ExecutionHandoff } from "./execution-handoff.js";
@@ -82,12 +82,6 @@ export interface ExecutionWriteBoundaryOutcome {
 	failedStepIds: ReadonlyArray<string>;
 	/** Operator-facing message naming the paths and the declaration. */
 	detail: string | null;
-}
-export interface ExecutionPlanAdmission {
-	step: ExecutionPlanAgentStep;
-	costUpperBoundUsd: number;
-	hostId: string;
-	resolution?: DispatchPlanTaskResolution;
 }
 
 /**
@@ -162,8 +156,9 @@ export interface ExecutionSchedulerAdapter {
 	fleetRoot?: { id: string; resumedFrom: string | null };
 	/** Prior collective or root this resumed plan continues when not owned by a fleet root. */
 	resumedFrom?: string;
-	preflight(step: ExecutionPlanAgentStep): ExecutionPlanAdmission;
-	reserve(plan: ExecutionPlan, admissions: ReadonlyArray<ExecutionPlanAdmission>): { ownerId: string };
+	reserve(plan: ExecutionPlan, steps: ReadonlyArray<ExecutionPlanAgentStep>): { ownerId: string };
+	/** The initial whole-plan reservation is held; later splices do not announce a new run. */
+	onReserved?(): void;
 	run(
 		step: ExecutionPlanAgentStep,
 		handoffs: ReadonlyArray<ExecutionHandoff>,
@@ -714,8 +709,7 @@ export async function executePlan(
 	// are outside admission entirely: they reserve nothing and spawn no worker.
 	// Loop attempts are admitted up front too, because the bound is the ceiling
 	// an operator approved and a repair must never be admitted mid-run.
-	const admissions = agentSteps.map((step) => adapter.preflight(step));
-	const reservation = adapter.reserve(run.plan, admissions);
+	const reservation = adapter.reserve(run.plan, agentSteps);
 	const reservationOwners = new Set([reservation.ownerId]);
 	const reservationByStep = new Map(agentSteps.map((step) => [step.id, reservation.ownerId]));
 	const running = new Map<string, { assignmentId: string | null; canceled: boolean }>();
@@ -794,8 +788,7 @@ export async function executePlan(
 				for (const id of preReserved.stepIds) reservationByStep.set(id, preReserved.ownerId);
 			}
 		} else if (additions.length > 0) {
-			const newAdmissions = additions.map((addition) => adapter.preflight(addition));
-			const additionalReservation = adapter.reserve(spliced, newAdmissions);
+			const additionalReservation = adapter.reserve(spliced, additions);
 			reservationOwners.add(additionalReservation.ownerId);
 			for (const addition of additions) reservationByStep.set(addition.id, additionalReservation.ownerId);
 		}
@@ -960,6 +953,7 @@ export async function executePlan(
 	};
 
 	try {
+		adapter.onReserved?.();
 		const opened = await openPlanLedger(run.plan, agentSteps, replayed, adapter);
 		if (typeof opened === "string") {
 			ledgerUnavailable = opened;

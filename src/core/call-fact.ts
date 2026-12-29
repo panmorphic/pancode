@@ -185,6 +185,14 @@ export function isCallFact(value: unknown): value is CallFact {
 	return true;
 }
 
+/** Steps are already validated by isCallFact on the enclosing chain. */
+function* chainFacts(steps: readonly CallFact[]): Generator<CallFact> {
+	for (const step of steps) {
+		if (step.steps?.length) yield* chainFacts(step.steps);
+		yield step;
+	}
+}
+
 export function* callFactsIn(entries: readonly unknown[]): Generator<CallFact> {
 	for (const entry of entries) {
 		const fact =
@@ -192,9 +200,43 @@ export function* callFactsIn(entries: readonly unknown[]): Generator<CallFact> {
 				? entry.payload.fact
 				: entry;
 		if (!isCallFact(fact)) continue;
-		if (fact.steps?.length) yield* callFactsIn(fact.steps);
+		if (fact.steps?.length) yield* chainFacts(fact.steps);
 		yield fact;
 	}
+}
+
+/** A delayed shell still speaks for the tree it started on, unless the check made a change itself. */
+export function checkRevision(fact: CallFact): number {
+	return fact.changes.kind === "none" ? fact.revision : (fact.revisionAfter ?? fact.revision);
+}
+
+/** The last settled verdict per identity on the current tree. A write retires earlier verdicts, not named obligations. */
+export function standingCallChecks(
+	entries: readonly unknown[],
+	onSettled?: (check: CallFactCheck, passed: boolean) => void,
+) {
+	const checks = new Map<string, { name: string; passed: boolean }>();
+	let revision = 0;
+	let stale = false;
+	for (const fact of callFactsIn(entries)) {
+		const after = fact.revisionAfter ?? fact.revision;
+		if (after > revision) {
+			stale ||= checks.size > 0;
+			checks.clear();
+			revision = after;
+		}
+		const check = fact.check;
+		if (!check || check.observedOnly || fact.delivery !== "ran") continue;
+		if (checkRevision(fact) < revision || (fact.revision < revision && !check.settled)) {
+			stale ||= fact.outcome === "passed" || fact.outcome === "failed";
+			continue;
+		}
+		if (!check.settled) continue;
+		const passed = fact.outcome === "passed";
+		checks.set(check.identity, { name: check.name, passed });
+		if (passed || fact.outcome === "failed") onSettled?.(check, passed);
+	}
+	return { checks, stale };
 }
 
 export function nextRevisionFromCallFacts(entries: ReadonlyArray<unknown>): number {

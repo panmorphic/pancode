@@ -22,6 +22,7 @@ import type { RunResult } from "./types.js";
 
 type Dispatch = Pick<DispatchContract, "dispatch" | "abort" | "reservations" | "preview">;
 type Handle = Awaited<ReturnType<Dispatch["dispatch"]>>;
+type ReservationMember = { memberId: string; resolution: DispatchPlanTaskResolution };
 type StepContext = {
 	step: ExecutionPlanAgentStep;
 	handoffs: ReadonlyArray<ExecutionHandoff>;
@@ -32,7 +33,6 @@ type StepContext = {
 type Verdict = Partial<Omit<ExecutionStepResult, keyof ExecutionHandoff>>;
 type PlanHooks<C> = Omit<
 	ExecutionSchedulerAdapter,
-	| "preflight"
 	| "reserve"
 	| "run"
 	| "cancel"
@@ -42,10 +42,17 @@ type PlanHooks<C> = Omit<
 	| "onEditRollbackStep"
 	| "onEditReviseStep"
 > & {
+	requestForStep?(step: ExecutionPlanAgentStep): DispatchRequest;
 	validateRoute?(step: ExecutionPlanAgentStep, resolution: DispatchPlanTaskResolution | undefined): void;
+	reservationLayout?(
+		plan: ExecutionPlan,
+		steps: ReadonlyArray<ExecutionPlanAgentStep>,
+		members: ReadonlyArray<ReservationMember>,
+	): { members: ReadonlyArray<ReservationMember>; waves: ExecutionPlan["waves"] };
 	hostStep?(id: string): boolean;
 	runHost?(context: StepContext): Promise<Awaited<ReturnType<ExecutionSchedulerAdapter["run"]>> | string>;
 	prepareStep?(context: StepContext, request: DispatchRequest): DispatchRequest | null;
+	beforeDispatch?(context: StepContext, request: DispatchRequest): Promise<void>;
 	preparation?(context: StepContext, request: DispatchRequest): DispatchPreparationOptions;
 	observer?: DispatchAdmissionObserver | undefined;
 	launchBatchMember?(
@@ -80,7 +87,7 @@ function skippedStep(stepId: string, reason?: string) {
 export function launchDispatchPlan<C extends { receipt: RunResult }>(input: {
 	dispatch: Dispatch;
 	plan: ExecutionPlan;
-	requests: Map<string, DispatchRequest>;
+	requests?: Map<string, DispatchRequest>;
 	previewed?: Map<string, DispatchPlanTaskResolution>;
 	reservationOwnerId?: string | undefined;
 	prepareReservation?: boolean;
@@ -88,13 +95,16 @@ export function launchDispatchPlan<C extends { receipt: RunResult }>(input: {
 	signal?: AbortSignal | undefined;
 	hooks: PlanHooks<C>;
 }) {
-	const { dispatch, plan, requests, hooks, costCeilingUsd } = input;
+	const { dispatch, plan, requests = new Map<string, DispatchRequest>(), hooks, costCeilingUsd } = input;
 	// A live addition or restart owns a separate reservation. A refused edit rolls back only
 	// what it reserved; the approved ceiling includes attempts that the edit replaced.
 	const owners = new Map<string, number>();
-	const requestFor = (id: string) => {
-		const request = requests.get(id);
-		if (!request) throw new Error(`dispatch plan step '${id}' has no trusted request`);
+	const requestFor = (step: ExecutionPlanAgentStep) => {
+		const existing = requests.get(step.id);
+		if (existing) return existing;
+		const request = hooks.requestForStep?.(step);
+		if (!request) throw new Error(`dispatch plan step '${step.id}' has no trusted request`);
+		requests.set(step.id, request);
 		return request;
 	};
 	const adapter: ExecutionSchedulerAdapter = {
@@ -106,26 +116,27 @@ export function launchDispatchPlan<C extends { receipt: RunResult }>(input: {
 			requests.delete(id);
 		},
 		onEditReviseStep(step, change) {
-			requests.set(step.id, revisedStepRequest(requestFor(step.id), step, change));
+			requests.set(step.id, revisedStepRequest(requestFor(step), step, change));
 		},
-		preflight(step) {
-			const request = requestFor(step.id);
-			if (hooks.hostStep?.(step.id)) return { step, costUpperBoundUsd: 0, hostId: "local" };
-			const resolution = input.previewed?.get(step.id) ?? dispatch.preview?.(request);
-			input.previewed?.delete(step.id);
-			hooks.validateRoute?.(step, resolution);
-			return {
-				step,
-				costUpperBoundUsd: resolution?.costUpperBoundUsd ?? 0,
-				hostId: resolution?.host?.id ?? "local",
-				...(resolution ? { resolution } : {}),
-			};
-		},
-		reserve(reserved, admissions) {
+		reserve(reserved, steps) {
 			const initial = reserved === plan;
+			const prepare = !initial || input.prepareReservation;
+			const members: ReservationMember[] = [];
 			let cost = 0;
+			for (const step of steps) {
+				const request = requestFor(step);
+				if (hooks.hostStep?.(step.id)) continue;
+				const resolution = input.previewed?.get(step.id) ?? dispatch.preview?.(request);
+				input.previewed?.delete(step.id);
+				hooks.validateRoute?.(step, resolution);
+				if (resolution) {
+					cost += resolution.costUpperBoundUsd;
+					if (prepare) members.push({ memberId: step.id, resolution });
+				} else if (prepare && dispatch.reservations) {
+					throw new Error(`dispatch plan step '${step.id}' cannot be preflighted`);
+				}
+			}
 			if (costCeilingUsd !== undefined) {
-				cost = admissions.reduce((sum, admission) => sum + admission.costUpperBoundUsd, 0);
 				const held = [...owners.values()].reduce((sum, usd) => sum + usd, 0);
 				if (!Number.isFinite(cost) || (costCeilingUsd > 0 && held + cost > costCeilingUsd)) {
 					if (initial) throw new Error("dependency plan drifted above its approved cost ceiling");
@@ -135,19 +146,20 @@ export function launchDispatchPlan<C extends { receipt: RunResult }>(input: {
 				}
 			}
 			let ownerId = initial ? input.reservationOwnerId : undefined;
-			if (!initial || input.prepareReservation) {
-				const workers = admissions.filter(({ step }) => !hooks.hostStep?.(step.id));
-				if (workers.length) {
-					if (!dispatch.reservations && costCeilingUsd !== undefined)
-						throw new Error("dependency plan edit refused: reservations are unavailable");
-					ownerId = dispatch.reservations?.prepare({
-						topology: plan.topology === "fleet" ? "parallel" : plan.topology,
-						tasks: workers.map(({ step, resolution }) => {
-							if (!resolution) throw new Error(`dispatch plan step '${step.id}' cannot be preflighted`);
-							return { memberId: step.id, wave: reserved.waves.findIndex((wave) => wave.includes(step.id)), resolution };
-						}),
-					}).ownerId;
+			// Code-only plans and host votes do not hold worker capacity.
+			if (members.length) {
+				if (!dispatch.reservations && costCeilingUsd !== undefined)
+					throw new Error("dependency plan edit refused: reservations are unavailable");
+				const layout = hooks.reservationLayout?.(reserved, steps, members) ?? { members, waves: reserved.waves };
+				const waveByMember = new Map<string, number>();
+				for (const [index, wave] of layout.waves.entries()) {
+					for (const id of wave) waveByMember.set(id, index);
 				}
+				ownerId = dispatch.reservations?.prepare({
+					topology: plan.topology === "fleet" ? "parallel" : plan.topology,
+					tasks: layout.members.map((member) => ({ ...member, wave: waveByMember.get(member.memberId) ?? 0 })),
+				}).ownerId;
+				if (!ownerId && plan.topology === "fleet") throw new Error("fleet whole-plan reservation is unavailable");
 			}
 			if (ownerId) owners.set(ownerId, cost);
 			return { ownerId: ownerId ?? "unreserved" };
@@ -159,12 +171,13 @@ export function launchDispatchPlan<C extends { receipt: RunResult }>(input: {
 				const host = await hooks.runHost(context);
 				return typeof host === "string" ? skippedStep(step.id, host) : host;
 			}
-			const { reservation: _old, ...base } = requestFor(step.id);
+			const { reservation: _old, ...base } = requestFor(step);
 			const prepared = hooks.prepareStep
 				? hooks.prepareStep(context, base)
 				: { ...base, predecessorHandoffs: handoffs, ...place };
 			if (!prepared) return skippedStep(step.id);
 			const request = owners.has(reservation.ownerId) ? { ...prepared, reservation } : prepared;
+			if (hooks.beforeDispatch) await hooks.beforeDispatch(context, request);
 			const preparation = hooks.preparation?.(context, request) ?? (signal ? { signal } : {});
 			let runId: string;
 			let completion: Promise<C>;

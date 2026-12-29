@@ -22,9 +22,7 @@ import type { ExecutionPlan } from "./execution-plan.js";
 import type { ExecutionWriteBoundaryOutcome } from "./execution-scheduler.js";
 import { isGitRepository } from "./worktree/compete-worktrees.js";
 import {
-	assertWriteBoundaryExactEntriesAreFiles,
-	assertWriteBoundaryInsideRoot,
-	assertWriteBoundaryVisibleToGit,
+	assertWriteBoundary,
 	captureWorkspaceSnapshot,
 	enforceWriteBoundary,
 	type WorkspaceSnapshot,
@@ -73,13 +71,12 @@ export function preflightWriteBoundaries(plan: ExecutionPlan, root: string): voi
 			`write boundaries are declared but ${root} is not a git repository; boundary enforcement compares the checkout before and after each step and fails closed without one`,
 		);
 	}
-	for (const step of declared) {
-		assertWriteBoundaryInsideRoot(root, step.writes ?? []);
-		assertWriteBoundaryExactEntriesAreFiles(root, step.writes ?? []);
-	}
 	// One question over the whole plan: an entry is refused for being invisible
 	// to git whichever step declared it, and the diagnostic names the path.
-	assertWriteBoundaryVisibleToGit(root, [...new Set(declared.flatMap((step) => [...(step.writes ?? [])]))]);
+	assertWriteBoundary(
+		root,
+		declared.flatMap((step) => step.writes ?? []),
+	);
 }
 
 export function createWriteBoundaryEnforcer(input: WriteBoundaryEnforcerInput): WriteBoundaryEnforcer {
@@ -128,12 +125,10 @@ export function createWriteBoundaryEnforcer(input: WriteBoundaryEnforcerInput): 
 	return {
 		begin(window, stepIds) {
 			const allow = allowFor(stepIds);
-			assertWriteBoundaryInsideRoot(input.root, allow);
-			assertWriteBoundaryExactEntriesAreFiles(input.root, allow);
 			// Also checked whole-plan at preflight. Repeated here because a
 			// delegation plan splices steps into a running fleet, and their
 			// declarations reach this function without ever passing preflight.
-			assertWriteBoundaryVisibleToGit(input.root, allow);
+			assertWriteBoundary(input.root, allow);
 			open.set(window, { snapshot: captureWorkspaceSnapshot(input.root), allow });
 		},
 		async verify(window, stepIds) {

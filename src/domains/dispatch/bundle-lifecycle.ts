@@ -67,16 +67,13 @@ import type { RunKind } from "./types.js";
 import {
 	assertWorkerContextRequest,
 	briefingProvenanceFor,
-	buildDynamicPromptWithHandbook,
 	canonicalContextAttached,
+	composeWorkerPrompt,
 	harnessLabel,
 	keepsPeerInstructionFiles,
 	packWorkerScopedRules,
 	pancodeOnlyNames,
 	personaOverrideFor,
-	pipelineProvenanceFor,
-	projectContextProvenanceFor,
-	promptCompositionHash,
 	promptHash,
 	readWorkspaceRootFacts,
 	sisterProjectPrompt,
@@ -502,7 +499,6 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 			...workerSandboxPromptLine(workerSandbox, stage.placedSandbox),
 			onPermission: workerPermissionMode,
 			permit,
-			...(req.taskWorktree !== undefined ? { taskWorktree: true } : {}),
 			projectPrompt,
 			projectReadTools:
 				connection.runtime.kind === "subprocess"
@@ -518,13 +514,20 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 			...architectPlanPromptPath(readOnly, appliedResultContract, connection.runtime.kind, effectiveTools),
 			workspace: readWorkspaceRootFacts(cwd, req.taskWorktree?.root),
 		};
-		const composePrompt = (delivered: PeerInstructions | null): PeerPromptComposition => {
+		const composePrompt = (
+			delivered: PeerInstructions | null,
+		): PeerPromptComposition & Pick<DispatchLifecycleStage, "pipeline"> => {
 			// An overlay reaches the harness through its own file, so the message does not carry the rules twice.
 			const peerHandbook = delivered?.overlay !== undefined ? "" : delivered?.text;
-			const { messages, omittedHandbookUnits } = buildDynamicPromptWithHandbook(req, {
-				...dynamicContext,
-				...(peerHandbook !== undefined ? { peerHandbook } : {}),
-			});
+			const { omittedHandbookUnits, ...prompt } = composeWorkerPrompt(
+				req,
+				systemPrompt,
+				{
+					...dynamicContext,
+					...(peerHandbook !== undefined ? { peerHandbook } : {}),
+				},
+				delivered,
+			);
 			const scopedRules =
 				sister === null && native
 					? packWorkerScopedRules({
@@ -533,24 +536,15 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 							handbookUnits: omittedHandbookUnits,
 						})
 					: [];
-			const text = messages.map((message) => message.body).join("\n\n");
-			const hash = promptCompositionHash([
-				systemPrompt,
-				text,
-				...(req.contextSeed ? [req.contextSeed.provenance.contentHash] : []),
-			]);
 			return {
-				dynamicPromptMessages: messages,
+				...prompt,
 				...(scopedRules.length > 0 ? { scopedRules } : {}),
 				projectContext: {
-					...projectContextProvenanceFor(tier, messages, delivered),
+					...prompt.projectContext,
 					...(scopedRules.length > 0
 						? { scopedRules: { count: scopedRules.length, contentHash: sha256Hex(JSON.stringify(scopedRules)) } }
 						: {}),
 				},
-				compiledPromptHash: hash,
-				promptSignature: hash,
-				dynamicHash: messages.length > 0 ? sha256Hex(text) : sha256Hex(""),
 			};
 		};
 		const composed = composePrompt(peer);
@@ -615,7 +609,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 			capabilityClass: spec.capabilityClass,
 			requestOrigin: requestOriginFor(req),
 			runtimeLimitations: limitations,
-			pipeline: pipelineProvenanceFor(req),
+			pipeline: composed.pipeline,
 			briefing: briefingProvenanceFor(req),
 			personaOverride,
 			decisionRefs: req.decisionRefs ?? null,

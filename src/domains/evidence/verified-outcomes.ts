@@ -26,7 +26,8 @@ import type { RunTelemetryV1 } from "../../core/telemetry/dto.js";
 import type { FactSum } from "../../core/telemetry/fact.js";
 import { isRecord } from "../../core/type-guards.js";
 import { foldSessionTaskHistory, observedTaskChecks, taskCompletionStanding } from "../session/task-board.js";
-import { type GateReview, readRunGateIndex, readRunTrust } from "./run-trust.js";
+import { type GateReview, readRunGateIndex } from "./run-trust.js";
+import { inspectRunTrustStatus } from "./trust-status.js";
 
 /** The declared check kinds whose pass is a verified outcome; `command` and `perf-budget` passes are not. */
 const VERIFIED_CHECK_KINDS = ["reproduce", "numeric-compare"] as const;
@@ -148,8 +149,8 @@ function dispatchRunIds(details: Record<string, unknown>): string[] {
 /** Whether a run's sealed record says PanCode's own host verification passed on it. */
 export function runHostVerified(record: RunTelemetryV1 | null): boolean {
 	if (record === null || record.settled === null) return false;
-	const { integrity, trust } = readRunTrust(record);
-	const grounding = trust.validationGrounding;
+	const { integrity, status } = inspectRunTrustStatus(record);
+	const grounding = status.validationGrounding;
 	return (
 		integrity.state === "verified" &&
 		grounding.state === "validated" &&

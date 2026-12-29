@@ -5,7 +5,7 @@ import { workerMcpNoNetworkNotice } from "../core/sandbox/worker-policy.js";
 import { sumRunSpend } from "../core/telemetry/pricing.js";
 import { renderFactField, renderPricingSum } from "../core/telemetry/render.js";
 import { truncateUtf8 } from "../core/truncate-utf8.js";
-import { isPartialWorkOutcomeCode, PARTIAL_WORK_LABEL, runRecordWord } from "../core/views/run-lifecycle.js";
+import { PARTIAL_WORK_LABEL } from "../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { FLEET_EVIDENCE_GUIDANCE } from "../domains/agents/catalog.js";
 import {
@@ -20,7 +20,7 @@ import type { DispatchContract } from "../domains/dispatch/contract.js";
 import type { DispatchEventSummary } from "../domains/dispatch/dispatch-run-events.js";
 import type { WithheldCapability } from "../domains/dispatch/envelope.js";
 import type { PendingGateDecisionHandle } from "../domains/dispatch/gate-decisions.js";
-import { passedReportKind } from "../domains/dispatch/report-words.js";
+import { countRunOutcomes, passedReportKind, runResultWord } from "../domains/dispatch/report-words.js";
 import { isSucceededCheckerVerdict } from "../domains/dispatch/run-result-facts.js";
 import type { RunEnvelope, RunResult } from "../domains/dispatch/types.js";
 import { extractRunProvenance, provenanceCompactSuffix } from "../domains/evidence/provenance.js";
@@ -163,7 +163,7 @@ export function earlierFailedAttempts(
 			failed.unshift({
 				runId: prior.id,
 				attempt,
-				outcome: runRecordWord(prior),
+				outcome: runResultWord(prior),
 				outcomeCode: prior.outcomeCode ?? null,
 				detail: prior.outcomeDetail ?? null,
 			});
@@ -190,11 +190,44 @@ export async function withNotRetried(deps: DispatchToolDeps, runs: readonly Comp
 	});
 }
 
-export function recoveredAttemptLines(terminalRunId: string, failedAttempts: ReadonlyArray<FailedAttempt>): string[] {
-	return failedAttempts.map((prior) => {
-		const detail = prior.detail && prior.detail.length > 240 ? `${prior.detail.slice(0, 239)}…` : prior.detail;
-		return `recovered ${terminalRunId} after attempt ${prior.attempt} ${prior.runId} ${prior.outcome}: ${prior.outcomeCode ?? "no outcome code"}${detail ? ` (${detail})` : ""}`;
-	});
+/** A retry is a recovery only if its terminal attempt succeeded. Keep earlier failures visible either way. */
+export function batchOutcomes(
+	runs: ReadonlyArray<{ runId: string; state: string; failedAttempts?: ReadonlyArray<FailedAttempt> }>,
+) {
+	const {
+		failed: failedCount,
+		partial: partialCount,
+		canceled: canceledCount,
+		missing: missingCount,
+	} = countRunOutcomes(runs.map(({ state }) => [state, 1]));
+	let recoveredCount = 0;
+	const attempts: string[] = [];
+	const failedAttempts: Array<FailedAttempt & ({ recoveredBy: string } | { retriedBy: string })> = [];
+	for (const { runId, state, failedAttempts: earlier } of runs) {
+		if (!earlier?.length) continue;
+		const succeeded = state === "succeeded";
+		if (succeeded) recoveredCount++;
+		for (const prior of earlier) {
+			failedAttempts.push({ ...prior, ...(succeeded ? { recoveredBy: runId } : { retriedBy: runId }) });
+			const detail = prior.detail && prior.detail.length > 240 ? `${prior.detail.slice(0, 239)}…` : prior.detail;
+			attempts.push(
+				`${succeeded ? "recovered" : "retried"} ${runId} after attempt ${prior.attempt} ${prior.runId} ${prior.outcome}: ${prior.outcomeCode ?? "no outcome code"}${detail ? ` (${detail})` : ""}`,
+			);
+		}
+	}
+	return {
+		text: `total=${runs.length} failed=${failedCount}${partialCount ? ` partial=${partialCount}` : ""}${canceledCount ? ` canceled=${canceledCount}` : ""}${missingCount ? ` missing=${missingCount}` : ""}${recoveredCount ? ` recovered=${recoveredCount}` : ""}`,
+		attempts,
+		details: {
+			runCount: runs.length,
+			failedCount,
+			partialCount,
+			...(canceledCount ? { canceledCount } : {}),
+			...(missingCount ? { missingCount } : {}),
+			...(recoveredCount ? { recoveredCount } : {}),
+			...(failedAttempts.length ? { failedAttempts } : {}),
+		},
+	};
 }
 
 /**
@@ -308,11 +341,12 @@ function projectDispatchBatch(runs: ReadonlyArray<CompletedRun>, board?: LedgerB
 		const { receipt } = run;
 		const record = receipt.digest ? readVerifiedRun(pancodeStateDir(), receipt.runId, receipt.digest) : null;
 		if (board) records.set(receipt.runId, record);
-		return { ...run, view: finishedRun(receipt, record) };
+		return { ...run, runId: receipt.runId, state: runResultWord(receipt), view: finishedRun(receipt, record) };
 	});
 	return {
 		members,
 		records,
+		outcomes: batchOutcomes(members),
 		summary: {
 			observedToolCalls: observable.reduce((total, receipt) => total + receipt.toolCalls, 0),
 			unobservableToolRuns: trusted.length - observable.length,
@@ -322,7 +356,7 @@ function projectDispatchBatch(runs: ReadonlyArray<CompletedRun>, board?: LedgerB
 }
 
 /** Only suppress a board post when the same sealed finding is in an answer printed above it. */
-function resultBoard(
+export function resultBoard(
 	dispatch: DispatchContract,
 	board: LedgerBoardRef,
 	records: ReadonlyMap<string, SettledRunRecord | null>,
@@ -493,9 +527,7 @@ export function formatDispatchOutput(
 	envelope?: DispatchEnvelopeSummary,
 	projection = projectDispatchBatch(runs),
 ): string {
-	const { members, summary: batch } = projection;
-	const failed = runs.filter((run) => run.receipt.exitCode !== 0);
-	const recovered = runs.filter((run) => (run.failedAttempts?.length ?? 0) > 0);
+	const { members, summary: batch, outcomes } = projection;
 	const shareBytes = Math.max(1024, Math.floor(maxOutputBytes / Math.max(1, runs.length)));
 	// Integrity failures and the spot-check reminder lead the summary: the
 	// truncation below keeps the head and drops the tail, and neither warning
@@ -521,16 +553,11 @@ export function formatDispatchOutput(
 		const state = finishedRunTrustStatus(view, PRODUCER_INTEGRITY).validationGrounding.state;
 		return state === "absent" || state === "unknown" || state === "ungrounded";
 	});
-	// An operator cancel or declared partial work with kept changes is no crash, so the header counts each apart.
-	const canceled = runs.filter((run) => run.receipt.outcome === "canceled").length;
-	const failedNotCanceled = failed.filter((run) => run.receipt.outcome !== "canceled");
-	const partial = failedNotCanceled.filter((run) => isPartialWorkOutcomeCode(run.receipt.outcomeCode)).length;
-	const failedCount = failedNotCanceled.length - partial;
 	const approvalLines = dispatchApprovalLines(runs, approvedExternalReads);
 	const lines = [
-		`dispatch (${mode}) total=${runs.length} failed=${failedCount}${partial > 0 ? ` partial=${partial}` : ""}${canceled > 0 ? ` canceled=${canceled}` : ""}${recovered.length > 0 ? ` recovered=${recovered.length}` : ""}`,
+		`dispatch (${mode}) ${outcomes.text}`,
 		`runs=${runs.map((run) => run.receipt.runId).join(", ")}`,
-		...recovered.flatMap((run) => recoveredAttemptLines(run.receipt.runId, run.failedAttempts ?? [])),
+		...outcomes.attempts,
 		...runs.flatMap((run) => (run.notRetried ? [`not_retried ${run.receipt.runId}: ${run.notRetried}`] : [])),
 		`batch observed_tool_calls=${batch.observedToolCalls} cost=${batch.cost}${batch.unobservableToolRuns > 0 ? ` unobservable_tool_runs=${batch.unobservableToolRuns}` : ""}`,
 		...(envelope !== undefined ? [envelopeSummaryLine(envelope)] : []),
@@ -544,10 +571,7 @@ export function formatDispatchOutput(
 		// Compact shows the answer budget sealed at dispatch (M3); full is the caller's own max_output_bytes share.
 		const perRunOutputBytes = form === "compact" ? runAnswerBudgetBytes(view) : shareBytes;
 		const helperLines = compactHelperResultLines(view, PRODUCER_INTEGRITY, perRunOutputBytes);
-		const partialWork = isPartialWorkOutcomeCode(receipt.outcomeCode);
-		const outcome = partialWork
-			? PARTIAL_WORK_LABEL
-			: (receipt.outcome ?? (receipt.exitCode === 0 ? "succeeded" : "failed"));
+		const outcome = run.state === "partial" ? PARTIAL_WORK_LABEL : run.state;
 		const routeFromSuffix = receipt.routeFrom ? ` route_from=${receipt.routeFrom}` : "";
 		const skippedParts: string[] = [];
 		for (const skip of receipt.routeSkipped ?? []) {
@@ -569,7 +593,7 @@ export function formatDispatchOutput(
 		// A non-success outcome is load-bearing evidence (a timeout has no
 		// failureMessage at all); render it and its detail on the run line.
 		const outcomeSuffix =
-			partialWork || (receipt.outcome !== undefined && receipt.outcome !== "succeeded")
+			run.state !== "succeeded"
 				? ` outcome=${outcome}${receipt.outcomeDetail ? ` detail=${receipt.outcomeDetail}` : ""}`
 				: "";
 		// The detail usually already carries the failure message; render it once.
@@ -784,13 +808,6 @@ export function dispatchDetails(
 	board: string | null = null,
 	envelope?: DispatchEnvelopeSummary,
 ): ToolResultDetails {
-	const failed = runs.filter((run) => run.receipt.exitCode !== 0);
-	const partial = failed.filter(
-		(run) => run.receipt.outcome !== "canceled" && isPartialWorkOutcomeCode(run.receipt.outcomeCode),
-	);
-	const failedAttempts = runs.flatMap((run) =>
-		(run.failedAttempts ?? []).map((prior) => ({ ...prior, recoveredBy: run.receipt.runId })),
-	);
 	const { members, summary: batch } = projection;
 	const boards = new Map<string, LedgerBoardRef>();
 	let transition: ReturnType<typeof scoutTransitionDetail> = null;
@@ -823,12 +840,7 @@ export function dispatchDetails(
 		),
 		terminalRunIds: runs.map((run) => run.receipt.runId),
 		...(carried !== null ? { [FLOW_RESTRICTIONS_DETAIL]: carried } : {}),
-		runCount: runs.length,
-		failedCount: failed.length - partial.length,
-		partialCount: partial.length,
-		...(failedAttempts.length > 0
-			? { recoveredCount: new Set(failedAttempts.map((entry) => entry.recoveredBy)).size, failedAttempts }
-			: {}),
+		...projection.outcomes.details,
 		batchSummary: batch,
 		...(envelope !== undefined ? { envelope } : {}),
 		// Same text the output carries, under a stable key, so a surface that
