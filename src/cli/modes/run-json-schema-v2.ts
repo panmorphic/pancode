@@ -455,6 +455,8 @@ export interface RunCompletionV2 {
 		| "missing_output"
 		| "refused_check"
 		| "unavailable_check"
+		| "blocked_task"
+		| "refused_change"
 	>;
 	limitations: Array<{ what: string; why: string }>;
 	unverified: string[];

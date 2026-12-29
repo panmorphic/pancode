@@ -42,6 +42,7 @@ export function sealCompletion(
 	missingOutputs: ReadonlyArray<string> = [],
 	checks?: TurnAuthoredCheckSummary,
 	review?: TurnEndReview | null,
+	factNotes?: Partial<Record<CompletionFact, readonly string[]>>,
 ): SealedCompletion {
 	const unique = [
 		...new Set<CompletionFact>([...facts, ...(missingOutputs.length > 0 ? ["missing_output" as const] : [])]),
@@ -51,7 +52,8 @@ export function sealCompletion(
 	if (checks && (!declaration || declaration.state === "done")) {
 		for (const fact of unique) {
 			if (fact === "no_checks_declared" || (fact === "unvalidated_mutation" && checks.allPassingSelfWritten)) continue;
-			if (fact === "missing_output" && missing.length) doubts.push(...missing);
+			const named = fact === "missing_output" ? missing : factNotes?.[fact];
+			if (named?.length) doubts.push(...named);
 			else doubts.push(COMPLETION_FACT_NOTES[fact]);
 		}
 		if (checks.allPassingSelfWritten && review?.status !== "passed" && checks.doubt) doubts.push(checks.doubt);

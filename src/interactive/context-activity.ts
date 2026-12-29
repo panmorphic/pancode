@@ -9,7 +9,7 @@ import type {
 	ContextActivityPhase,
 } from "../core/telemetry/live-events.js";
 import { CONTEXT_ACTIVITY_STATUSES, type ContextActivityStatus } from "../core/telemetry/session-vocabulary.js";
-import { CONTEXT_KIND_TITLES, showsContextResult } from "./context-operation-view.js";
+import { CONTEXT_KIND_TITLES, plain, showsContextResult } from "./context-operation-view.js";
 import { GLYPH } from "./theme/index.js";
 
 export interface ContextActivitySnapshot {
@@ -25,6 +25,8 @@ export interface ContextActivitySnapshot {
 	startedAtMs: number;
 	phaseStartedAtMs?: number;
 	timing?: ContextActivityPayload["timing"];
+	/** Bounded model label while the active phase runs a model. */
+	model?: string;
 	updatedAtMs: number;
 	completedAtMs: number | null;
 	current: number | null;
@@ -50,6 +52,13 @@ const PHASE_LABELS: Record<ContextActivityPhase, string> = {
 const TERMINAL_RETENTION_MS = 6000;
 /** More than a handful of concurrent context operations means a leak, not work. */
 const MAX_TRACKED_RUNS = 8;
+const MAX_ACTIVITY_MODEL_CHARS = 40;
+
+function boundedModelLabel(value: string): string | undefined {
+	const text = plain(value);
+	if (text.length === 0) return undefined;
+	return text.length > MAX_ACTIVITY_MODEL_CHARS ? `${text.slice(0, MAX_ACTIVITY_MODEL_CHARS - 1)}…` : text;
+}
 
 function phasesFor(activity: ContextActivitySnapshot): ReadonlyArray<ContextActivityPhase> {
 	if (activity.stages?.length) return activity.stages.filter((phase) => phase !== "done");
@@ -65,13 +74,22 @@ export function contextActivityWords(activity: ContextActivitySnapshot): string[
 	const at = Math.min(stages.length, Math.max(0, stages.indexOf(activity.phase)) + 1);
 	const title = CONTEXT_KIND_TITLES[activity.kind];
 	const step = `${at}/${stages.length} ${PHASE_LABELS[activity.phase]}`;
+	const model = activity.model ? `model ${activity.model}` : "";
 	const counts =
 		activity.unit !== "tokens" && activity.current !== null && activity.total !== null
 			? `${activity.current}/${activity.total}`
 			: tokenMeasure(activity);
 	const others = activity.otherRunning ? `+${activity.otherRunning} more` : "";
 	const join = (...parts: string[]): string => parts.filter(Boolean).join(` ${GLYPH.sep} `);
-	return [join(title, step, counts, others), join(title, step), title];
+	const full = join(title, step, model, counts, others);
+	const withModel = model ? join(title, step, model) : "";
+	return [
+		full,
+		...(withModel && withModel !== full ? [withModel] : []),
+		...(model ? [model] : []),
+		join(title, step),
+		title,
+	];
 }
 
 /**
@@ -152,6 +170,8 @@ export function createContextActivityStore(
 		const outcome = raw.operation.outcome;
 		const terminal =
 			outcome !== undefined || (raw.phase === "done" && raw.status === "completed") || raw.status === "failed";
+		const samePhase = previous !== undefined && previous.phase === raw.phase;
+		const model = typeof raw.model === "string" ? boundedModelLabel(raw.model) : samePhase ? previous.model : undefined;
 		const next: ContextActivitySnapshot = {
 			operation: raw.operation,
 			...(outcome ? { outcome } : {}),
@@ -162,6 +182,7 @@ export function createContextActivityStore(
 			startedAtMs: previous ? previous.startedAtMs : raw.at,
 			phaseStartedAtMs:
 				!previous || previous.phase !== raw.phase ? raw.at : (previous.phaseStartedAtMs ?? previous.startedAtMs),
+			...(model !== undefined ? { model } : {}),
 			updatedAtMs: raw.at,
 			completedAtMs: terminal ? raw.at : null,
 			current: typeof raw.current === "number" && Number.isFinite(raw.current) ? raw.current : null,

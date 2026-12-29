@@ -255,6 +255,8 @@ export interface ContextActivityPayload {
 	operation: ContextOperation;
 	/** Render-time elapsed and deadline facts for a dispatched context helper. */
 	timing?: { runId: string; startedAtMs: number; timeoutMs: number };
+	/** Bounded model label while a context phase is running a model (for example `context-bootstrap`). */
+	model?: string;
 	kind: ContextActivityKind;
 	phase: ContextActivityPhase;
 	status: ContextActivityStatus;

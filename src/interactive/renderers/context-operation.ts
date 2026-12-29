@@ -27,7 +27,7 @@ const DROP_REASON = 3;
  * resumed sessions both render it from the same persisted operation, so the two cannot disagree about what happened.
  * The card row is the outcome's glyph, the title, an automatic run's reason, the outcome word and the figures; the
  * cause of a failure and every warning are body rows at every tier, a compaction's measured facts join from standard
- * and its summary notice from detailed.
+ * and its summary notice from detailed, and another operation's facts and notice show at every tier.
  */
 export function renderContextOperationResult(operation: ContextOperation, width: number): string[] {
 	const theme = pancodeTheme();
@@ -74,7 +74,8 @@ export function renderContextOperationResult(operation: ContextOperation, width:
 			else for (const line of lines) body.push(theme.fg("body", line));
 		}
 	}
-	const notice = policy.contextBodyDetail ? noticeWords(operation.notice) : null;
+	// A compaction's summary notice is extra detail; another operation's notice (such as a model receipt) is its result.
+	const notice = operation.kind !== "compaction" || policy.contextBodyDetail ? noticeWords(operation.notice) : null;
 	if (notice !== null) for (const line of wrapTextWithAnsi(notice, room)) body.push(theme.fg("body", line));
 	for (const warning of warnings) {
 		for (const [index, line] of wrapTextWithAnsi(warning, Math.max(1, room - 2)).entries()) {

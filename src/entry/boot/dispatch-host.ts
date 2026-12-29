@@ -4,6 +4,7 @@
 import { createCliWorkerHooks } from "../../cli/worker-extension-hooks.js";
 import type { PancodeSettings } from "../../core/config.js";
 import { type LoadResult, loadDomains } from "../../core/domain-loader.js";
+import { waitForWindowPathRecovery } from "../../core/launcher-window.js";
 import type { CallRouteFlags } from "../../core/route-layers.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
 import { createAgentsDomainModule } from "../../domains/agents/module.js";
@@ -95,6 +96,7 @@ export interface BootDispatchHostResult {
  * `entry/boot/guards.ts`.
  */
 export async function bootDispatchHost(options: BootDispatchHostOptions): Promise<BootDispatchHostResult> {
+	await waitForWindowPathRecovery();
 	if (options.ensureState === true) ensurePancodeState();
 	const workerHooks = createCliWorkerHooks(options.command);
 	let loaded: LoadResult | undefined;

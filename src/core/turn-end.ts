@@ -15,6 +15,8 @@ export const COMPLETION_FACTS = [
 	"observation_budget",
 	"missing_output",
 	"unavailable_check",
+	"blocked_task",
+	"refused_change",
 ] as const;
 export type CompletionFact = (typeof COMPLETION_FACTS)[number];
 
@@ -120,6 +122,8 @@ export const COMPLETION_FACT_NOTES: Record<CompletionFact, string> = {
 	observation_budget: "the observation pool refused the last reads, so what they would return was not read",
 	missing_output: "a file the operator asked for does not exist",
 	unavailable_check: "a check could not run because its program is not installed",
+	blocked_task: "a task is blocked",
+	refused_change: "a tool call was refused",
 };
 
 export function formatDoubtReturnMessage(facts: ReadonlyArray<string>, host?: "finish" | "return"): string {

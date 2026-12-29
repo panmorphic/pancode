@@ -19,7 +19,7 @@ import { truncateUtf8 } from "../core/truncate-utf8.js";
 import { WORKSPACE_EXCLUDED_DIRS } from "../core/workspace-files.js";
 import { isIndexablePath } from "../domains/context/codewiki/paths.js";
 import type { ReadRecallPort } from "../domains/context/working-set/reread.js";
-import { ceilChars } from "../domains/session/context-accounting.js";
+import { ceilChars, IMAGE_CHAR_ESTIMATE } from "../domains/session/context-accounting.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import type { DocsHeadingState } from "./docs-headings.js";
 import { docsHeading } from "./docs-headings.js";
@@ -170,15 +170,16 @@ export function readMaxBytes(): number {
 // requested line, each with room for its notices and never above the per-call
 // cap. A range whose line is longer than its share widens to the per-call cap
 // and reads again, so the line shows whole up to that cap with the usual
-// continuation. Images are decoded whole, so they keep the full cap, and a
-// read that turns out to render an image, a document or a bundled doc's index
-// widens its hold once it knows (`widenObservationReservation`).
+// continuation. Images reserve their fixed context price plus notice bytes,
+// and a read that turns out to render an image, a document or a bundled doc's
+// index widens its hold once it knows (`widenObservationReservation`).
 const RANGE_READ_BYTES_PER_LINE = 256;
 const READ_NOTICE_BYTES = 2 * 1024;
+const IMAGE_RESERVATION_BYTES = IMAGE_CHAR_ESTIMATE + READ_NOTICE_BYTES;
 const IMAGE_PATH_PATTERN = /\.(?:png|jpe?g|gif|webp)$/iu;
 
 function readReservationBytes(pathArg: string, request: ReadRequest, fileBytes: number): number | undefined {
-	if (IMAGE_PATH_PATTERN.test(pathArg)) return undefined;
+	if (IMAGE_PATH_PATTERN.test(pathArg)) return IMAGE_RESERVATION_BYTES;
 	const window = request.tail ?? request.limit;
 	// A file has at most one line per byte plus a last unterminated one, and a window shows at most DEFAULT_MAX_LINES.
 	const lines = Math.min(window ?? DEFAULT_MAX_LINES, DEFAULT_MAX_LINES, fileBytes + 1);
@@ -799,6 +800,7 @@ async function readImage(
 	handle: FileHandle,
 	pathArg: string,
 	file: ReadFileIdentity,
+	callCap: number,
 	reservation: ObservationReservation,
 	options: ToolInvokeOptions | undefined,
 ): Promise<ToolResult> {
@@ -814,7 +816,7 @@ async function readImage(
 	commitObservationReservation(reservation);
 	const image = await prepareBoundedImage(
 		bytes,
-		Math.min(reservation.callCapBytes, options?.toolResultMaxBytes ?? readMaxBytes()) - Buffer.byteLength(output) - 512,
+		Math.min(callCap, options?.toolResultMaxBytes ?? readMaxBytes()) - Buffer.byteLength(output) - 512,
 	);
 	if (image === null) {
 		return {
@@ -1022,8 +1024,8 @@ export const readTool: BuiltinToolSurface = {
 			if (grown !== undefined) widenObservationReservation(reservation, grown);
 			const first = await readExact(handle, 0, Math.min(file.bytes, READ_SCAN_CHUNK_BYTES));
 			if (detectSupportedImageMimeType(first) !== null) {
-				widenObservationReservation(reservation, callCap);
-				return await readImage(handle, pathArg, file, reservation, options);
+				widenObservationReservation(reservation, IMAGE_RESERVATION_BYTES);
+				return await readImage(handle, pathArg, file, callCap, reservation, options);
 			}
 			const kind = documentKind(filePath, first);
 			if (kind !== null) {

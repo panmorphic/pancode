@@ -5,6 +5,7 @@ import { statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { configureGuardrails } from "../../src/core/guardrails.js";
+import { estimateAgentMessageTokens, IMAGE_CHAR_ESTIMATE } from "../../src/domains/session/context-accounting.js";
 import { finalizeObservation, type Observation, reserveObservation } from "../../src/tools/observation.js";
 import { READ_SCAN_CHUNK_BYTES, type ReadFileIdentity, readTool } from "../../src/tools/read.js";
 import { isolatePancodeEnvForTest, makeScratchHome, type ScratchHome } from "../harness/scratch-env.js";
@@ -39,6 +40,74 @@ async function refusal(path: string, args: ReadArgs = {}) {
 	ok(result.kind === "error", result.kind === "ok" ? `unexpected ok result: ${result.output.slice(0, 120)}` : "error");
 	return { message: result.message, file: result.details?.file as ReadFileIdentity | undefined };
 }
+
+describe("read image delivery", () => {
+	const contextWindow = 1_048_576;
+	const options = {
+		sessionId: "read-images",
+		contextWindow,
+		toolResultMaxBytes: 65_536,
+		supportsImages: true,
+	} as const;
+	const png = "site/assets/guides/panterm-tabs-panes.png";
+	const retries = [png, "site/assets/city/arena.webp", "site/assets/city/climb.webp"];
+	beforeEach(() => configureGuardrails({ readMaxBytes: 128 * 1024 }));
+	afterEach(() => configureGuardrails(undefined));
+
+	it("fits five parallel screenshots in the remaining turn budget without holding five full read caps", async () => {
+		const turn = { ...options, turnId: "parallel" };
+		const used = 671_910;
+		finalizeObservation({
+			tool: "read",
+			unit: "lines",
+			output: "x".repeat(used),
+			shownCount: 1,
+			totalCount: 1,
+			truncated: false,
+			reservation: reserveObservation(used, turn),
+		});
+		const paths = ["site/assets/guides/panterm-routes.png", "site/assets/guides/tui-worker-list.png", ...retries];
+		const results = await Promise.all(paths.map((path) => readTool.run({ path }, turn)));
+		for (const [index, result] of results.entries()) {
+			ok(result.kind === "ok" && result.images?.length === 1, `not delivered: ${paths[index]}`);
+		}
+	});
+
+	async function readJpeg(path: string, turnId: string) {
+		const turn = { ...options, turnId };
+		const result = await readTool.run({ path }, turn);
+		ok(result.kind === "ok" && result.images?.length === 1, `not delivered: ${path}`);
+		const [image] = result.images;
+		ok(image);
+		strictEqual(image.mimeType, "image/jpeg");
+		const content = [{ type: "text", text: result.output }, image];
+		return { turn, image, output: result.output, result: { content, details: result.details } };
+	}
+
+	it("reports encoded bytes but charges the fixed image token estimate consistently for each retry", async (t) => {
+		for (const [index, path] of retries.entries()) {
+			const { turn, image, output, result } = await readJpeg(path, `pricing-${index}`);
+			const { shownBytes } = result.details?.observation as Observation;
+			strictEqual(shownBytes, Buffer.byteLength(output) + Buffer.byteLength(image.data));
+			ok(shownBytes <= options.toolResultMaxBytes);
+			const message = { role: "toolResult", content: result.content };
+			const persisted = { role: "tool_result", payload: { toolName: "read", result } };
+			ok(Buffer.byteLength(JSON.stringify(persisted)) < statSync(path).size, `original stored: ${path}`);
+			const live = estimateAgentMessageTokens(message);
+			const stored = estimateAgentMessageTokens(persisted);
+			const pool = reserveObservation(1, turn).usedBeforeBytes / 4;
+			t.diagnostic(`${path}: ${shownBytes} B; tokens: live=${live}, stored=${stored}, pool=${pool}`);
+			// Fixed 1,200-token image estimate (IMAGE_CHAR_ESTIMATE / 4) plus the short text label and message overhead.
+			const fixed = IMAGE_CHAR_ESTIMATE / 4;
+			const costs = [live, stored, pool];
+			ok(
+				costs.every((tokens) => tokens >= fixed && tokens <= fixed + 64),
+				`${path}: ${costs} tokens`,
+			);
+			ok(Math.max(...costs) - Math.min(...costs) <= 32, `${path}: inconsistent charges ${costs}`);
+		}
+	});
+});
 
 describe("read windowed reader", () => {
 	let scratch: ScratchHome;
@@ -147,6 +216,6 @@ describe("read windowed reader", () => {
 		ok(refusedText.kind === "ok");
 		strictEqual(refusedText.details?.notExecuted, "observation_budget");
 		match(refusedText.output, /Use offset\/limit in a follow-up turn or grep\/find for a narrower section\./u);
-		doesNotMatch(refusedText.output, /image/u);
+		doesNotMatch(refusedText.output, /The image was not delivered/u);
 	});
 });

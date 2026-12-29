@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { resolve } from "node:path";
 import { lastTurnReply } from "../../core/answer-segments.js";
 import { type CallFact, isCallFact, turnAuthoredChecks } from "../../core/call-fact.js";
 import { runtimeModelField } from "../../core/model-tier.js";
 import { normalizeTokenUsage } from "../../core/token-split.js";
 import { ToolNames } from "../../core/tool-names.js";
+import { effectiveToolCall } from "../../core/tool-surface.js";
 import { turnAllowsContinuation } from "../../core/turn-constraints.js";
 import { type CompletionFact, summarizeTurnCalls } from "../../core/turn-end.js";
 import { turnOriginMetadata } from "../../core/turn-origin.js";
@@ -14,6 +16,7 @@ import type { MiddlewareEffect, MiddlewareHookInput, MiddlewareMetadataValue } f
 import { MIDDLEWARE_HOOK_TEXT_MAX_CHARS } from "../../domains/middleware/index.js";
 import { STALLED_TURN_REQUEST_CONTINUATION_MESSAGE } from "../../domains/middleware/stalled-turn.js";
 import type { SessionEntry } from "../../domains/session/entries.js";
+import { foldTaskBoard } from "../../domains/session/task-board.js";
 import { activePath, findLastEntry } from "../../domains/session/tree/active-path.js";
 import { sealCompletion, unattendedTurn } from "../../tools/finish.js";
 import { extractText, hasStructuredToolCall, toolNamesFromAgentState } from "../chat-loop/messages.js";
@@ -25,6 +28,101 @@ import type { createEffectAppliers } from "./effects.js";
 import { type createHookRunners, NO_HOOK_RESULT } from "./hooks.js";
 import type { PendingReminder, TurnMiddlewareScope } from "./scope.js";
 
+function cleanDoubtText(value: unknown): string {
+	return typeof value === "string" ? value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, " ").trim() : "";
+}
+
+function callTarget(
+	args: Record<string, unknown> | undefined,
+	cwd: string,
+): { display: string; key: string; hasPath: boolean } | null {
+	const path = typeof args?.path === "string" ? args.path.trim() : "";
+	if (path) return { display: cleanDoubtText(path), key: `path:${resolve(cwd, path)}`, hasPath: true };
+	const agent = typeof args?.agent === "string" ? args.agent.trim() : "";
+	if (agent) return { display: cleanDoubtText(agent), key: `agent:${agent}`, hasPath: false };
+	return null;
+}
+
+/** Tasks blocked at the turn's end that were not blocked when the turn began; intermediate changes are ignored. */
+function newlyBlockedDoubts(branch: readonly SessionEntry[], start: number, end: number): string[] {
+	if (start < 0 || end < start) return [];
+	const before = foldTaskBoard(branch.slice(0, start));
+	const after = foldTaskBoard(branch.slice(0, end + 1));
+	if (!after) return [];
+	const wasBlocked = new Set(
+		before && before.boardId === after.boardId
+			? before.tasks.filter((task) => task.status === "blocked").map((task) => task.id)
+			: [],
+	);
+	return after.tasks
+		.filter((task) => task.status === "blocked" && !wasBlocked.has(task.id))
+		.map((task) => {
+			const reason = cleanDoubtText(task.reason);
+			return `blocked ${task.id} ${cleanDoubtText(task.title)}${reason ? `: ${reason}` : ""}`;
+		});
+}
+
+/** Non-read tool calls refused during this turn that no later successful call cleared. */
+function standingRefusedDoubts(branch: readonly SessionEntry[], start: number, end: number, cwd: string): string[] {
+	if (start < 0 || end < start) return [];
+	const toolCalls = new Map<string, { name: string; args: unknown }>();
+	const standing = new Map<string, { tool: string; targetKey: string | null; hasPath: boolean; label: string }>();
+	const observe = (
+		toolName: string,
+		args: Record<string, unknown> | undefined,
+		fact: CallFact | undefined,
+		actionClass: unknown,
+		blockReason: unknown,
+		isError: boolean,
+	) => {
+		if (!fact) return;
+		const target = callTarget(args, cwd);
+		if (fact.delivery === "refused") {
+			if (typeof actionClass !== "string" || actionClass.length === 0 || actionClass === "read") return;
+			const reason = cleanDoubtText(blockReason);
+			standing.set(`${toolName}\0${target?.key ?? ""}`, {
+				tool: toolName,
+				targetKey: target?.key ?? null,
+				hasPath: target?.hasPath === true,
+				label: `refused ${toolName}${target ? ` ${target.display}` : ""}${reason ? `: ${reason}` : ""}`,
+			});
+			return;
+		}
+		if (fact.delivery !== "ran" || (fact.outcome !== "passed" && fact.outcome !== "none") || isError) return;
+		const changedFiles = fact.changes.kind !== "none" && (fact.changes.paths?.length ?? 0) > 0;
+		for (const [key, item] of standing) {
+			if (
+				(item.targetKey !== null && item.tool === toolName && item.targetKey === target?.key) ||
+				(!item.hasPath && changedFiles)
+			) {
+				standing.delete(key);
+			}
+		}
+	};
+	for (let index = start + 1; index <= end; index++) {
+		const row = branch[index];
+		if (row?.kind !== "message" || !isRecord(row.payload)) continue;
+		if (row.role === "tool_call" && typeof row.payload.toolCallId === "string" && typeof row.payload.name === "string") {
+			toolCalls.set(row.payload.toolCallId, { name: row.payload.name, args: row.payload.args });
+			continue;
+		}
+		if (row.role !== "tool_result" || typeof row.payload.toolName !== "string") continue;
+		const fact = isCallFact(row.payload.fact) ? row.payload.fact : undefined;
+		const call = typeof row.payload.toolCallId === "string" ? toolCalls.get(row.payload.toolCallId) : undefined;
+		const details = isRecord(row.payload.result) ? row.payload.result.details : undefined;
+		const effective = effectiveToolCall(row.payload.toolName, call?.args, details);
+		observe(
+			effective.toolName,
+			effective.args,
+			fact,
+			row.payload.actionClass,
+			row.payload.blockReason,
+			row.payload.isError === true,
+		);
+	}
+	return [...standing.values()].map((item) => item.label);
+}
+
 /** Read only host facts anchored to this submit, never the projected (possibly compacted) model context. */
 export function turnCallFacts(
 	entries: readonly SessionEntry[],
@@ -34,9 +132,11 @@ export function turnCallFacts(
 ) {
 	const branch = activePath(entries, leaf ?? undefined);
 	const start = turnEntryIndex(branch, userTurnId);
+	const leafIndex = leaf ? turnEntryIndex(branch, leaf) : -1;
+	const end = leafIndex >= 0 ? leafIndex : branch.length - 1;
 	const calls: CallFact[] = [];
 	if (start >= 0) {
-		for (let index = start + 1; index < branch.length; index++) {
+		for (let index = start + 1; index <= end; index++) {
 			const row = branch[index];
 			if (row?.kind !== "message" || row.role !== "tool_result") continue;
 			if (isRecord(row.payload) && isCallFact(row.payload.fact)) calls.push(row.payload.fact);
@@ -45,13 +145,27 @@ export function turnCallFacts(
 	const row = branch[start];
 	const payload = row?.kind === "message" && isRecord(row.payload) ? row.payload : null;
 	const request = payload?.operatorText ?? payload?.text;
+	const summary = summarizeTurnCalls(calls);
+	const blocked = newlyBlockedDoubts(branch, start, end);
+	const refused = standingRefusedDoubts(branch, start, end, cwd);
+	const facts: CompletionFact[] = [
+		...summary.facts,
+		...(blocked.length > 0 ? (["blocked_task"] as const) : []),
+		...(refused.length > 0 ? (["refused_change"] as const) : []),
+	];
+	const factNotes: Partial<Record<CompletionFact, readonly string[]>> = {
+		...(blocked.length > 0 ? { blocked_task: blocked } : {}),
+		...(refused.length > 0 ? { refused_change: refused } : {}),
+	};
 	return {
 		userTurnId,
 		leaf,
 		calls,
 		request: typeof request === "string" ? request : "",
 		seal: turnAuthoredChecks(calls, cwd),
-		...summarizeTurnCalls(calls),
+		effects: summary.effects,
+		facts,
+		factNotes,
 	};
 }
 
@@ -106,6 +220,7 @@ export function createTurnEnd(
 				deps.missingOutputs?.() ?? [],
 				observed.seal,
 				state.turnReview,
+				observed.factNotes,
 			);
 			state.turnSealedCompletion = { ...sealed, observed };
 		};

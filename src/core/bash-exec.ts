@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync, readlinkSync } from "node:fs";
 import type { Socket } from "node:net";
 import { constants as osConstants } from "node:os";
+import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { StringDecoder } from "node:string_decoder";
 import { holdUnresolvedUserinfo, isSecretArgKey } from "../lib/secrets/redaction.js";
@@ -18,6 +19,12 @@ import {
 	stripManagedShimPath,
 	withManagedGitCommitAttributionEnvironment,
 } from "./git-commit-attribution.js";
+import {
+	hasPendingWindowPathRecovery,
+	holdWindowPathRecovery,
+	publishedWindowPath,
+	whenWindowPathRecoverySettled,
+} from "./launcher-window.js";
 import {
 	applyWin32PythonUtf8,
 	combineSafeOutput,
@@ -360,6 +367,32 @@ function parseNullDelimitedEnv(raw: string): NodeJS.ProcessEnv | null {
 
 /** Keeps the pending capture's child, pipe and timer alive in the event loop; null once nothing is pending. */
 let holdLoginEnvCapture: (() => void) | null = null;
+let loginEnvHeld = false;
+
+/**
+ * Preserves a recovered window `process.env.PATH` when a non-interactive `bash -lc` capture loses entries behind an
+ * interactive `.bashrc` guard or `/etc/profile` reset. Called only when window PATH recovery published a PATH in this
+ * process; merges only absolute entries, keeping recovered order ahead of login-only additions.
+ */
+function preserveRecoveredPathOverLoginCapture(
+	capturedPath: string | undefined,
+	currentPath: string | undefined,
+): string | undefined {
+	if (currentPath === undefined || currentPath.length === 0) return capturedPath;
+	const merged: string[] = [];
+	const seen = new Set<string>();
+	const addAbsolute = (raw: string | undefined): void => {
+		if (raw === undefined || raw.length === 0) return;
+		for (const entry of raw.split(path.delimiter)) {
+			if (entry.length === 0 || !path.isAbsolute(entry) || seen.has(entry)) continue;
+			seen.add(entry);
+			merged.push(entry);
+		}
+	};
+	addAbsolute(currentPath);
+	addAbsolute(capturedPath);
+	return merged.length > 0 ? merged.join(path.delimiter) : capturedPath;
+}
 
 /**
  * A login bash prints its environment; null when it failed or timed out. Until a command waits on it the capture holds
@@ -390,6 +423,7 @@ function captureLoginEnv(shell: string): Promise<NodeJS.ProcessEnv | null> {
 			clearTimeout(timer);
 			process.off("exit", killOnExit);
 			holdLoginEnvCapture = null;
+			loginEnvHeld = false;
 			resolve(value);
 		};
 		const timer = setTimeout(() => {
@@ -405,6 +439,7 @@ function captureLoginEnv(shell: string): Promise<NodeJS.ProcessEnv | null> {
 			child.ref();
 			pipe?.ref();
 		};
+		if (loginEnvHeld) holdLoginEnvCapture();
 		pipe?.on("data", (chunk: Buffer) => {
 			stdout += chunk.toString("utf8");
 		});
@@ -419,6 +454,20 @@ interface BashSpawnPlan {
 	source: NodeJS.ProcessEnv;
 }
 
+function finalizeLoginEnvCapture(env: NodeJS.ProcessEnv | null): NodeJS.ProcessEnv | null {
+	// The capture ran with this moment's generated keys; the snapshot outlives that moment.
+	if (env !== null) {
+		for (const key of GENERATED_TOOL_ENV_KEYS) Reflect.deleteProperty(env, key);
+		if (publishedWindowPath() !== null) {
+			const preservedPath = preserveRecoveredPathOverLoginCapture(env.PATH, process.env.PATH);
+			if (preservedPath !== undefined) env.PATH = preservedPath;
+		}
+	}
+	loginEnvSnapshot = env;
+	loginEnvSettled = true;
+	return env;
+}
+
 /**
  * Starts the process's one login capture, or returns the one already started; every reader shares it, so the profile
  * runs once. A session calls it as soon as its bash tool's environment controls are set; any first need starts it
@@ -429,25 +478,34 @@ export function startLoginEnvCapture(): Promise<NodeJS.ProcessEnv | null> {
 	// Git Bash's login environment spells PATH and the other path lists the MSYS way, which the Windows-side env
 	// PanCode hands every child cannot take, so there the capture does not run and reads as failed. Skip too when no
 	// bash resolves on this host.
-	const shell = process.platform === "win32" ? null : bashShellPath();
+	if (process.platform === "win32") {
+		loginEnvSettled = true;
+		loginEnvCapture = Promise.resolve(null);
+		return loginEnvCapture;
+	}
+	if (hasPendingWindowPathRecovery()) {
+		loginEnvCapture = whenWindowPathRecoverySettled().then(() => {
+			const shell = bashShellPath();
+			if (shell === null) return finalizeLoginEnvCapture(null);
+			return captureLoginEnv(shell).then(finalizeLoginEnvCapture);
+		});
+		return loginEnvCapture;
+	}
+	const shell = bashShellPath();
 	if (shell === null) {
 		loginEnvSettled = true;
 		loginEnvCapture = Promise.resolve(null);
 		return loginEnvCapture;
 	}
-	loginEnvCapture = captureLoginEnv(shell).then((env) => {
-		// The capture ran with this moment's generated keys; the snapshot outlives that moment.
-		if (env !== null) for (const key of GENERATED_TOOL_ENV_KEYS) Reflect.deleteProperty(env, key);
-		loginEnvSnapshot = env;
-		loginEnvSettled = true;
-		return env;
-	});
+	loginEnvCapture = captureLoginEnv(shell).then(finalizeLoginEnvCapture);
 	return loginEnvCapture;
 }
 
 async function bashSpawnPlan(): Promise<BashSpawnPlan> {
 	const capture = startLoginEnvCapture();
-	// A command waits on it now, so the capture must keep the process alive until it settles.
+	// A command waits on it now, so the capture (and any pending window PATH recovery) must keep the process alive.
+	loginEnvHeld = true;
+	holdWindowPathRecovery();
 	holdLoginEnvCapture?.();
 	const captured = await capture;
 	// Captured (login-transformed) values win; keys added to process.env after

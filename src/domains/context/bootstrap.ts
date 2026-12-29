@@ -7,7 +7,6 @@ import { gitVia } from "../../core/internal-git-run.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { runCommandVector } from "../../core/safe-exec.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
-import { sumFacts } from "../../core/telemetry/pricing.js";
 import { createTomlFileReader } from "../../core/toml.js";
 import { enumerateWorkspaceFilesAsync } from "../../core/workspace-files.js";
 import { detectProjectType, type ProjectType } from "../session/workspace/project-type.js";
@@ -95,7 +94,7 @@ import {
 	type ProtectedHandbook,
 	placeWorkerSections,
 } from "./handbook-budget.js";
-import { ContextOperationAbortError } from "./operation-result.js";
+import { ContextOperationAbortError, measuredBootstrapTokens, startedBootstrapRuns } from "./operation-result.js";
 import {
 	HANDBOOK_TARGETS,
 	type PancodeMdSection,
@@ -539,7 +538,12 @@ function durableGenerationTelemetry(telemetry: BootstrapGenerationTelemetry): Bo
 	// receipt is not the span of several.
 	const durationMs = safeStateCounter(telemetry.durationMs);
 	if (durationMs !== undefined) state.durationMs = durationMs;
-	const run = telemetry.run;
+	const started = startedBootstrapRuns(telemetry);
+	const run =
+		telemetry.run &&
+		(telemetry.run.runId !== undefined || telemetry.run.spend !== undefined || telemetry.run.wireModelId !== undefined)
+			? telemetry.run
+			: (started.at(-1) ?? telemetry.run);
 	if (!run) return state;
 	state.structuredOutputMode = run.structuredOutputMode;
 	for (const [key, value] of [
@@ -554,11 +558,7 @@ function durableGenerationTelemetry(telemetry: BootstrapGenerationTelemetry): Bo
 		if (bounded) state[key] = bounded;
 	}
 	// A dispatch without a run id never started a worker and spent nothing.
-	const runs = (telemetry.runs ?? [run]).filter((entry) => entry === run || entry.runId !== undefined);
-	const measuredTotal = (entries: ReadonlyArray<BootstrapRunTelemetry>): number | undefined => {
-		const sum = sumFacts(entries.flatMap((entry) => (entry.spend ? [entry.spend.totalTokens] : [])));
-		return sum.coverage.measured === entries.length ? sum.measured : undefined;
-	};
+	const runs = started.length > 0 ? started : [run];
 	const across = (field: (entry: BootstrapRunTelemetry) => number | undefined): number | undefined => {
 		let total = 0;
 		for (const entry of runs) {
@@ -570,7 +570,7 @@ function durableGenerationTelemetry(telemetry: BootstrapGenerationTelemetry): Bo
 	};
 	for (const [key, value] of [
 		// The project state keeps a plain count, so a total is recorded only when every dispatch measured its own (#434).
-		["tokenCount", measuredTotal(runs)],
+		["tokenCount", measuredBootstrapTokens(started)],
 		["toolCalls", across((entry) => entry.toolCalls)],
 		["promptBytes", across((entry) => entry.promptBytes)],
 		["outputBytes", across((entry) => entry.outputBytes)],
@@ -592,17 +592,22 @@ function writeProjectState(
 	fingerprint: Fingerprint,
 	generation: BootstrapGenerationTelemetry,
 	published: boolean,
+	ignoredPublication = false,
+	onIgnoredWarning?: () => void,
 ): string {
 	const statePath = resolveStatePath(cwd);
 	updatePancodeState(cwd, (prev) => {
 		// lastBootstrap describes how the PANCODE.md on disk was produced, not what the
 		// most recent run happened to do. Proposals retain their own generation record.
 		const contextSources = recordAdoption ? adoption.sourceSnapshots : prev?.contextSources;
+		const warnIgnored = ignoredPublication && prev?.ignoredHandbookWarned !== true;
+		if (warnIgnored) onIgnoredWarning?.();
 		return {
 			projectType: prev?.projectType ?? projectType,
 			fingerprint: prev?.fingerprint ?? fingerprint,
 			codewikiVersion: prev?.codewikiVersion ?? codewikiVersion,
 			...(published ? { bootstrapFingerprint: fingerprint, lastBootstrap: durableGenerationTelemetry(generation) } : {}),
+			...(warnIgnored ? { ignoredHandbookWarned: true } : {}),
 			lastInitAt: now.toISOString(),
 			lastSessionAt: now.toISOString(),
 			lastIndexedAt: prev?.lastIndexedAt ?? indexedAt,
@@ -825,7 +830,7 @@ async function runBootstrapWork(
 		progress(input, {
 			phase: "generate",
 			status: "started",
-			message: input.generate ? "drafting PANCODE.md with the bootstrap agent" : "drafting PANCODE.md with heuristic",
+			message: input.generate ? "drafting PANCODE.md with the bootstrap model" : "drafting PANCODE.md with heuristic",
 		});
 		const generateInput: BootstrapGenerateInput = {
 			cwd,
@@ -1044,7 +1049,19 @@ async function runBootstrapWork(
 						: "PANCODE.md preserved",
 		detail: proposalPath ?? pancodeMdPath,
 	});
-	const adoptionApplied = input.adopt === true && (action === "wrote" || action === "refreshed");
+	const published = action === "wrote" || action === "refreshed";
+	const adoptionApplied = input.adopt === true && published;
+	let ignoredPublication = false;
+	if (published && readPancodeState(cwd)?.ignoredHandbookWarned !== true) {
+		const ignored = await gitVia(runCommandVector, ["check-ignore", "--quiet", "--", "PANCODE.md"], {
+			cwd,
+			workspaceRoot: cwd,
+			timeoutMs: 5_000,
+			maxOutputBytes: 4_096,
+		});
+		ignoredPublication = ignored.exitCode === 0;
+	}
+	let emitIgnoredWarning = false;
 	progress(input, { phase: "state", status: "started", message: "persisting codemap and project state" });
 	const statePath = await coordinateCodewikiExclusive(cwd, () =>
 		writeProjectState(
@@ -1057,7 +1074,11 @@ async function runBootstrapWork(
 			codewiki.version,
 			codewikiFingerprint,
 			generation,
-			action === "wrote" || action === "refreshed",
+			published,
+			ignoredPublication,
+			() => {
+				emitIgnoredWarning = true;
+			},
 		),
 	);
 	progress(input, {
@@ -1080,19 +1101,11 @@ async function runBootstrapWork(
 		...absorbed(),
 	};
 	out(input.io, formatBootstrapSummary(summary));
-	if (action === "wrote" || action === "refreshed") {
-		const ignored = await gitVia(runCommandVector, ["check-ignore", "--quiet", "--", "PANCODE.md"], {
-			cwd,
-			workspaceRoot: cwd,
-			timeoutMs: 5_000,
-			maxOutputBytes: 4_096,
-		});
-		if (ignored.exitCode === 0) {
-			warn(
-				input.io,
-				"  warning: PANCODE.md was written but is ignored by Git. Remove its matching ignore rule or add !PANCODE.md to .gitignore if you want to version it; then git add PANCODE.md. The matching handbook ignore rule was left unchanged.\n",
-			);
-		}
+	if (emitIgnoredWarning) {
+		warn(
+			input.io,
+			"  warning: PANCODE.md was written but is ignored by Git. Remove its matching ignore rule or add !PANCODE.md to .gitignore if you want to version it; then git add PANCODE.md. The matching handbook ignore rule was left unchanged.\n",
+		);
 	}
 	const preload = measureProjectPreload(cwd);
 	out(input.io, `  project instructions: ${preload.label}\n`);
