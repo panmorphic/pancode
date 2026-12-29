@@ -8,6 +8,7 @@ import { gitVia } from "../../core/internal-git-run.js";
 import { runCommandVector } from "../../core/safe-exec.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { shellQuote } from "../../core/shell-quote.js";
+import { HostUnavailableError } from "./fleet-host-failure.js";
 import type { SshHostEndpoint } from "./transport.js";
 import { runOwnSsh } from "./transport.js";
 
@@ -15,6 +16,7 @@ export interface FleetProjectVerification {
 	kind: "shared" | "independent" | "unverified";
 	head: string | null;
 	reason: string | null;
+	unavailableHost?: string;
 }
 
 /** The transient file that proves shared storage; one per verification, removed when it ends. */
@@ -132,6 +134,22 @@ export async function verifyFleetProject(
 			return { kind: "unverified", head, reason: `could not read Git status on host '${host.id}' at ${root}` };
 		if (moved)
 			return { kind: "unverified", head, reason: `local HEAD no longer contains the admitted batch base ${head}` };
+		// SSH also uses 255 for authentication and host-key errors. Only a transport loss is transient.
+		if (
+			remote.timedOut ||
+			(remote.exitCode === 255 &&
+				!/permission denied|host key verification failed|host identification has changed/iu.test(remote.stderr) &&
+				/connection (?:timed out|refused|reset|closed)|no route to host|network is unreachable|broken pipe/iu.test(
+					remote.stderr,
+				))
+		) {
+			return {
+				kind: "unverified",
+				head,
+				unavailableHost: host.id,
+				reason: `host '${host.id}' ${remote.timedOut ? "timed out" : "was unreachable"} during SSH project verification`,
+			};
+		}
 		if (remote.exitCode === 0 && markerWritten && lines.includes("shared=yes"))
 			return { kind: "shared", head, reason: null };
 		if (head && identity !== null && remote.exitCode === 0 && lines.includes("clean=yes")) {
@@ -234,6 +252,8 @@ export function assertFleetProjectAuthority(
 	readOnly: boolean,
 	isolatedWorktree = false,
 ): void {
+	if (project.unavailableHost !== undefined)
+		throw new HostUnavailableError(project.unavailableHost, "did not answer SSH project verification");
 	if (project.kind === "unverified") throw new Error(`dispatch: admission denied: ${project.reason}`);
 	if (project.kind === "independent" && !readOnly && !isolatedWorktree)
 		throw new Error(

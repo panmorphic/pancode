@@ -17,6 +17,7 @@ import {
 	executePlan,
 	type PlanSeat,
 } from "./execution-scheduler.js";
+import { hostUnavailableReason } from "./fleet-host-failure.js";
 import { revisedStepRequest } from "./live-collectives.js";
 import { requestedWriteNone } from "./obligation.js";
 import type { RunResult } from "./types.js";
@@ -29,6 +30,7 @@ type LaunchedMember<C> = {
 	register(): Promise<C>;
 };
 type ReservationMember = { memberId: string; resolution: DispatchPlanTaskResolution };
+export type UnavailableSeat = (stepId: string, reason?: string) => boolean;
 type StepContext = {
 	step: ExecutionPlanAgentStep;
 	handoffs: ReadonlyArray<ExecutionHandoff>;
@@ -57,6 +59,7 @@ type PlanHooks<C> = Omit<
 		members: ReadonlyArray<ReservationMember>,
 	): { members: ReadonlyArray<ReservationMember>; waves: ExecutionPlan["waves"] };
 	hostStep?(id: string): boolean;
+	unavailableSeat?: UnavailableSeat | undefined;
 	runHost?(context: StepContext): Promise<Awaited<ReturnType<ExecutionSchedulerAdapter["run"]>> | string>;
 	prepareStep?(context: StepContext, request: DispatchRequest): DispatchRequest | null;
 	beforeDispatch?(context: StepContext, request: DispatchRequest): Promise<void>;
@@ -70,6 +73,25 @@ type PlanHooks<C> = Omit<
 	complete(context: StepContext, completion: C, succeeded: boolean): Verdict | Promise<Verdict>;
 	cancelIfExpired?(runId: string): boolean;
 };
+
+/** A machine may go offline after approval. Never re-place a missing seat or excuse a policy refusal. */
+export function previewDispatchStep(
+	dispatch: Pick<Dispatch, "preview">,
+	request: DispatchRequest,
+	id: string,
+	unavailableSeat?: UnavailableSeat,
+	previewed?: DispatchPlanTaskResolution,
+) {
+	if (unavailableSeat?.(id)) return null;
+	if (previewed) return previewed;
+	try {
+		return dispatch.preview?.(request);
+	} catch (error) {
+		const reason = hostUnavailableReason(error);
+		if (reason && unavailableSeat?.(id, reason)) return null;
+		throw error;
+	}
+}
 
 function skippedStep(stepId: string, reason?: string) {
 	const assignmentId = `canceled-${stepId}`;
@@ -211,8 +233,15 @@ export function launchDispatchPlan<C extends { receipt: RunResult }>(input: {
 			for (const step of steps) {
 				const request = requestFor(step);
 				if (hooks.hostStep?.(step.id)) continue;
-				const resolution = input.previewed?.get(step.id) ?? dispatch.preview?.(request);
+				const resolution = previewDispatchStep(
+					dispatch,
+					request,
+					step.id,
+					hooks.unavailableSeat,
+					input.previewed?.get(step.id),
+				);
 				input.previewed?.delete(step.id);
+				if (resolution === null) continue;
 				hooks.validateRoute?.(step, resolution);
 				checkout.admit(step.id, request, resolution);
 				if (resolution) {

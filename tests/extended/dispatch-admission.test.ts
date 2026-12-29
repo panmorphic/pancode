@@ -17,6 +17,7 @@ import { setAutonomousCommitProcess } from "../../src/core/git-commit-attributio
 import { HEADLESS_PERMISSION_DENIED_REASON } from "../../src/core/headless-permission.js";
 import { presentationTier, setPresentationTier } from "../../src/core/presentation-tier.js";
 import { processBirthToken } from "../../src/core/process-identity.js";
+import { validateSettings } from "../../src/core/settings-validate.js";
 import { storeGrantBoundaries } from "../../src/core/store-paths.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import { ToolNames } from "../../src/core/tool-names.js";
@@ -71,6 +72,7 @@ import {
 	inferredScopeParentTokenNotice,
 	resolveDispatchPathScope,
 } from "../../src/domains/dispatch/path-scope.js";
+import { createFleetPlacementPreviewResolver } from "../../src/domains/dispatch/placement.js";
 import {
 	createDispatchReservation,
 	planQueueSlot,
@@ -100,6 +102,7 @@ import claudeCodeRuntime from "../../src/domains/providers/runtimes/claude/claud
 import anthropic from "../../src/domains/providers/runtimes/cloud/anthropic.js";
 import copilotSdkRuntime from "../../src/domains/providers/runtimes/copilot/copilot-sdk.js";
 import { isSubset, READONLY_SCOPE, WORKSPACE_SCOPE } from "../../src/domains/safety/scope.js";
+import { createFleetRegistry } from "../../src/domains/scheduling/cluster.js";
 import { createSchedulingBundle } from "../../src/domains/scheduling/extension.js";
 import { validateEngineToolArguments } from "../../src/engine/ai.js";
 import { stripTerminalSequences } from "../../src/engine/tui.js";
@@ -696,7 +699,28 @@ describe("dispatch admission boundary", () => {
 		ok(!JSON.stringify([rostered, named, review, compete]).includes("target"));
 	});
 
-	it("refuses remote council member pins before preview and carries an explicit local pin into every round", async () => {
+	it("places gate seats by roster, call or agent route, keeping the council judge local unless pinned", () => {
+		const { settings } = validateSettings({
+			version: 2,
+			fleet: {
+				rosters: {
+					pair: {
+						members: [
+							{ label: "first", route: "main", host: "mini" },
+							{ label: "second", route: "main" },
+						],
+					},
+				},
+			},
+		});
+		settings.fleet.hosts = ["mini", "blade"].map((id) => ({ id, host: `${id}.invalid`, maxWorkers: 2 }));
+		settings.routes = { scout: { to: "stub/model", host: ["blade"] }, oracle: { to: "stub/model", host: ["mini"] } };
+		const place = createFleetPlacementPreviewResolver({
+			getSettings: () => settings,
+			fleet: createFleetRegistry(() => settings.fleet.hosts),
+			preflightVerdict: () => ({ ok: true, current: true, reason: null }),
+			hostSandbox: () => null,
+		});
 		const seen: DispatchRequest[] = [];
 		const deps = {
 			dispatch: {
@@ -704,7 +728,7 @@ describe("dispatch admission boundary", () => {
 					seen.push(request);
 					return {
 						agentId: request.agentId,
-						host: { id: "local", kind: "local" },
+						host: place(request).host,
 						connectionId: "stub",
 						wireModelId: "stub",
 					};
@@ -712,30 +736,39 @@ describe("dispatch admission boundary", () => {
 				costCeilingUsd: () => 1,
 			} as unknown as DispatchToolDeps["dispatch"],
 			getAgentSpecs: () => CAP_SPECS,
+			getWorkerRosters: () => settings.fleet.rosters,
 		};
-		const args = (host: unknown) =>
-			COORDINATOR_DISPATCH_ARGUMENTS.restore({
-				mode: "council",
-				task: "Compare the two options.",
-				rounds: 2,
-				members: JSON.stringify([
-					{ label: "first", agent: "scout" },
-					{ label: "remote-seat", agent: "scout", host },
-				]),
-			});
-		const tool = createDispatchTool(deps);
-		for (const host of ["mini", ["mini", "local"]]) {
-			const result = await tool.run(args(host));
-			ok(result.kind === "error");
-			match(result.message, /council_member_remote_host: members\[1\]\.host 'mini'.*host: "local"/u);
-		}
-		strictEqual(seen.length, 0);
 		const admission = createDispatchAdmissionController(deps);
-		const prepared = admission.prepareAdmissionArguments(args("local"));
-		strictEqual(refusalOf(admission, prepared), undefined);
+		const plan = (args: Record<string, unknown>) => {
+			const prepared = admission.prepareAdmissionArguments(args);
+			strictEqual(refusalOf(admission, prepared), undefined);
+			return admission.state.trustedResolvedPlans.get(prepared)?.tasks.map((task) => task.host);
+		};
+		const council = { mode: "council", task: "Compare the two options.", rounds: 2, synthesis: "judge" };
+		deepStrictEqual(plan({ ...council, roster: "pair" }), ["mini", "blade", "mini", "blade", "local"]);
+		const members = [
+			{ label: "first", agent: "scout" },
+			{ label: "second", agent: "scout", host: ["absent", "blade"] },
+		];
 		deepStrictEqual(
-			seen.map(({ host }) => host),
-			[undefined, "local", undefined, "local"],
+			plan(
+				COORDINATOR_DISPATCH_ARGUMENTS.restore({
+					...council,
+					host: "mini",
+					members: JSON.stringify(members),
+					judge: { host: "blade" },
+				}),
+			),
+			["mini", "blade", "mini", "blade", "blade"],
+		);
+		ok(seen.every((request) => request.readOnly && request.toolProfile === "council-read-only"));
+		const refused = admission.prepareAdmissionArguments({ ...council, members, host: "missing" });
+		match(refusalOf(admission, refused) ?? "", /unknown fleet host 'missing'/);
+		const task = { agent: "coder", task: "Implement a parser.", host: "mini" };
+		deepStrictEqual(plan({ ...task, review: { host: "blade", max_cycles: 1 } }), ["mini", "blade"]);
+		deepStrictEqual(
+			plan({ ...task, mode: "compete", candidates: [{ host: "blade", route: "stub" }, "stub"], judge: { host: "local" } }),
+			["blade", "mini", "local"],
 		);
 	});
 

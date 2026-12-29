@@ -415,13 +415,15 @@ function readRosters(walk: Walk, rostersPath: string, value: unknown): PancodeSe
 				issues.expected(memberPath, "a map", rawMember);
 				continue;
 			}
-			issues.unknownKeys(memberPath, rawMember, ["label", "route", "color", "agent"]);
+			issues.unknownKeys(memberPath, rawMember, ["label", "route", "host", "color", "agent"]);
 			const label = expectString(issues, `${memberPath}.label`, rawMember.label);
 			if (label !== undefined && !COUNCIL_MEMBER_LABEL_PATTERN.test(label))
 				issues.add(`${memberPath}.label`, "expected [a-z][a-z0-9_-]{0,31}");
 			if (label !== undefined && labels.has(label)) issues.add(`${memberPath}.label`, "duplicate label");
 			if (label !== undefined) labels.add(label);
 			const route = rosterRoute(walk, `${memberPath}.route`, rawMember.route);
+			const host = rawMember.host === undefined ? undefined : expectString(issues, `${memberPath}.host`, rawMember.host);
+			if (rawMember.host !== undefined && host === undefined) continue;
 			const color =
 				rawMember.color === undefined ? undefined : expectString(issues, `${memberPath}.color`, rawMember.color);
 			if (color !== undefined && !THEME_NAMED_COLORS.includes(color as never) && !/^#[0-9a-fA-F]{6}$/u.test(color))
@@ -430,7 +432,13 @@ function readRosters(walk: Walk, rostersPath: string, value: unknown): PancodeSe
 				rawMember.agent === undefined ? undefined : expectString(issues, `${memberPath}.agent`, rawMember.agent);
 			if (agent === "auto") issues.add(`${memberPath}.agent`, "'auto' is not a council member agent");
 			if (label === undefined || route === undefined) continue;
-			members.push({ label, route, ...(color ? { color } : {}), ...(agent && agent !== "auto" ? { agent } : {}) });
+			members.push({
+				label,
+				route,
+				...(host ? { host } : {}),
+				...(color ? { color } : {}),
+				...(agent && agent !== "auto" ? { agent } : {}),
+			});
 		}
 		if (rawRoster.members.length >= 2 && rawRoster.members.length <= 5 && members.length === rawRoster.members.length)
 			rosters[name] = { members };

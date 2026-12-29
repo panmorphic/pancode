@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, doesNotMatch, match, ok, strictEqual, throws } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,14 +13,29 @@ import { readPancodeVersion } from "../../src/core/package-root.js";
 import { installedBuildId } from "../../src/core/running-build.js";
 import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
 import { taskWorktreeClaimParent } from "../../src/core/task-worktree-claim.js";
+import { withTelemetryContext } from "../../src/core/telemetry/context.js";
+import { pancodeStateDir } from "../../src/core/xdg.js";
+import {
+	assignSeat,
+	hostLedger,
+	joinSeat,
+	openPeerCollective,
+	releaseHostLedger,
+} from "../../src/domains/agentives/index.js";
+import { endAttemptSeat, joinAttemptSeat, seatRequest } from "../../src/domains/dispatch/attempt-ledger.js";
+import type { DispatchRequest } from "../../src/domains/dispatch/contract.js";
 import { returnStagedWork } from "../../src/domains/dispatch/delivery-return.js";
 import { type HomeDeliveryRecord, homeDeliveryPaths } from "../../src/domains/dispatch/delivery-state.js";
 import { freeHostNotice, remoteJobsByHost } from "../../src/domains/dispatch/delivery-status.js";
 import { compileExecutionPlan } from "../../src/domains/dispatch/execution-plan.js";
 import { prepareFleetChangeReturn } from "../../src/domains/dispatch/fleet-change-return.js";
+import { hostUnavailableReason, lostHostReason } from "../../src/domains/dispatch/fleet-host-failure.js";
 import { addFleetHost } from "../../src/domains/dispatch/fleet-hosts.js";
 import { readFleetPreflightRecords, runFleetHostPreflight } from "../../src/domains/dispatch/fleet-preflight.js";
-import { verifyFleetProject } from "../../src/domains/dispatch/fleet-project-verification.js";
+import {
+	assertFleetProjectAuthority,
+	verifyFleetProject,
+} from "../../src/domains/dispatch/fleet-project-verification.js";
 import { executeFleetRun } from "../../src/domains/dispatch/fleet-run.js";
 import {
 	createFleetPlacementPreviewResolver,
@@ -44,9 +59,14 @@ import {
 import { claimPathFor } from "../../src/domains/dispatch/worktree/task-worktree-ownership.js";
 import { runDoctorFleetChecks } from "../../src/domains/install/doctor/fleet.js";
 import { createFleetRegistry } from "../../src/domains/scheduling/cluster.js";
+import { readVerifiedRun } from "../../src/domains/telemetry/index.js";
 import { generateReceiptKeyPair } from "../../src/lib/worker-wire/delivery-codec.js";
+import { createDispatchTool } from "../../src/tools/dispatch.js";
+import { recoverGate } from "../../src/tools/dispatch-gate-runs.js";
+import type { DispatchToolDeps } from "../../src/tools/dispatch-types.js";
 import { makeDispatchBundle, observedReadEvents } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
+import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 test("a confirmed spool receipt does not release the host of a held worktree", async () => {
@@ -164,6 +184,282 @@ process.exit(result.status ?? 1);
 	};
 	return { dir, root, base, ssh, clone };
 }
+
+test("only a transient host failure is a missing worker, not a wrong pin, failed preflight or SSH trust refusal", {
+	skip: process.platform === "win32",
+}, async (t) => {
+	const env = await isolatePancodeEnv();
+	t.after(() => env.restore());
+	const { root, ssh } = independentCheckouts();
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	const host = { id: "mini", host: "mini.invalid", maxWorkers: 1 };
+	settings.fleet.hosts = [host];
+	const fleet = createFleetRegistry(() => settings.fleet.hosts);
+	const preview = createFleetPlacementPreviewResolver({ getSettings: () => settings, fleet });
+	const seat = (id: string) =>
+		preview({ agentId: "scout", task: "Inspect", executionRole: "explorer", cwd: root, host: id, readOnly: true });
+	const refused = (error: unknown) => hostUnavailableReason(error) === null;
+	const unavailable = (error: unknown) => hostUnavailableReason(error)?.includes("'mini'") === true;
+	throws(() => seat("unknown"), refused);
+	throws(() => seat("mini"), refused);
+	for (let i = 0; i < 10; i++) fleet.recordChannelFailure("mini", "lost SSH link");
+	throws(() => seat("mini"), unavailable);
+	for (const [message, expected] of [
+		["Host key verification failed.", refused],
+		["No route to host", unavailable],
+	] as const) {
+		writeFileSync(ssh, `#!/bin/sh\necho '${message}' >&2\nexit 255\n`, { mode: 0o700 });
+		const result = await verifyFleetProject(host, root, false, true, ssh);
+		throws(() => assertFleetProjectAuthority(result, true), expected);
+	}
+	const failed = { runId: "seat", digest: "a".repeat(64), host, outcome: "failed" };
+	match(lostHostReason({ ...failed, record: { settled: { frameType: "ssh_link" } } }) ?? "", /mini.*lost/);
+	strictEqual(lostHostReason({ ...failed, record: { settled: { frameType: null } } }), null);
+});
+
+test("a durable SSH join without a run row cannot be silently repeated on council readmission", async (t) => {
+	const env = await isolatePancodeEnv();
+	t.after(() => env.restore());
+	const prefix = "council:crash:";
+	const board = await openPeerCollective({
+		ledger: "interrupted",
+		origin: `${prefix}group`,
+		tasks: [{ title: "member-1: scout", brief: "Compare" }],
+	});
+	const ledger = await hostLedger(board.ledger);
+	const seat = assignSeat(ledger, { id: board.ledger, collective: board.collective, task: board.tasks[0] ?? "t1" });
+	joinSeat(ledger, board.collective, {
+		member: seat.member,
+		attempt: seat.attempt,
+		agent: "scout",
+		role: "seat",
+		run: "joined-remote",
+		host: "mini",
+		route: { connection: "fixture", model: "model" },
+		capabilities: { hostFacts: true, readBoard: false, propose: false, peerData: false, directive: false, abort: true },
+	});
+	await ledger.flush();
+	await releaseHostLedger(board.ledger);
+	const deps = { dispatch: { getRun: () => null } } as unknown as DispatchToolDeps;
+	throws(() => recoverGate(deps, board.ledger, prefix, "council", () => "member-1"), /joined-remote on host 'mini'/);
+});
+
+test("a council uses the admitted SSH hosts, seals each seat there and judges locally after one link is lost", {
+	skip: process.platform === "win32",
+}, async (t) => {
+	const env = await isolatePancodeEnv();
+	t.after(() => env.restore());
+	const { dir, root, clone } = independentCheckouts();
+	process.env.PATH = `${dir}:${process.env.PATH}`;
+	writeFileSync(join(root, "target.txt"), "original");
+	git(root, "add", "target.txt");
+	git(root, "commit", "-qm", "fixture");
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	settings.safety.autonomy = "yolo";
+	settings.fleet.retry.maxRetries = 0;
+	settings.fleet.hosts = ["mini", "blade", "away"].map((id) => ({ ...clone(id).host, maxWorkers: 1 }));
+	settings.connections = [{ id: "fixture", runtime: "openai", defaultModel: "model" }];
+	settings.routes = { agents: { to: "fixture/model", host: ["blade"] } };
+	const fleet = createFleetRegistry(() => settings.fleet.hosts);
+	const ctx = dispatchStubContext({ settings, scheduling: { fleet } });
+	const starts: string[] = [];
+	let offline = false;
+	let rejectProject = false;
+	const spawnOn =
+		(host: string): WorkerTransport["spawn"] =>
+		(spec) => {
+			starts.push(host);
+			strictEqual(spec.envelope.write.mode, "none");
+			strictEqual(spec.permit.ceiling.readOnly, true);
+			strictEqual(spec.toolProfile, "council-read-only");
+			strictEqual(spec.envelope.network.shell, false);
+			const judge = host === "local";
+			const briefing = JSON.stringify(spec.dynamicPromptMessages);
+			if (judge) {
+				match(briefing, /answer from mini/);
+				match(briefing, /answer from blade/);
+				match(briefing, offline ? /fleet host 'away' is offline/ : /SSH link to host 'away' was lost/);
+			} else doesNotMatch(briefing, /answer from /);
+			const lost = host === "away";
+			return {
+				pid: null,
+				heartbeatAt: { current: Date.now(), monotonic: 0 },
+				promise: Promise.resolve(
+					lost ? { exitCode: 1, signal: null, channelFailure: "ssh_link" } : { exitCode: 0, signal: null },
+				),
+				events: (async function* () {
+					if (lost) return;
+					yield* observedReadEvents("target.txt");
+					const content = judge ? '{"verdict":"Keep","text":"Two agree."}' : `answer from ${host}`;
+					yield { type: "message_end", message: { role: "assistant", stopReason: "stop", content } };
+				})(),
+				abort() {},
+			};
+		};
+	const placement = {
+		getSettings: () => settings,
+		fleet,
+		transportForHost: ({ id, host }: { id: string; host: string }): WorkerTransport => ({
+			kind: "ssh",
+			host: { id, host, kind: "ssh" },
+			spawn: spawnOn(id),
+		}),
+		hostSandbox: () => ({ available: true, backend: "bwrap" as const, reason: null, network: null }),
+		preflightVerdict: (_host: unknown, project: string) => ({
+			ok: project === root && !rejectProject,
+			current: true,
+			reason: `not preflighted: ${project}`,
+		}),
+	};
+	const bundle = makeDispatchBundle(ctx, {
+		previewHost: createFleetPlacementPreviewResolver(placement),
+		resolveHost: createFleetPlacementResolver(placement),
+		spawnWorker: spawnOn("local"),
+	});
+	await bundle.extension.start();
+	t.after(() => bundle.extension.stop?.());
+	const tool = createDispatchTool({
+		dispatch: bundle.contract,
+		getWorkspaceRoot: () => root,
+		getAgentSpecs: () => ctx.getContract("agents")?.listSpecs() ?? [],
+		getAutonomy: () => "yolo",
+	});
+	const args = {
+		mode: "council",
+		task: "Should we keep target.txt?",
+		cwd: root,
+		synthesis: "judge",
+		members: [
+			{ label: "north", agent: "scout", host: "mini" },
+			{ label: "south", agent: "scout" },
+			{ label: "west", agent: "scout", host: "away" },
+		],
+	};
+	const result = await tool.run(args);
+	ok(result.kind === "ok", result.kind === "error" ? result.message : "council did not return an answer");
+	match(result.output, /missing seat: SSH link to host 'away' was lost/);
+	match(result.output, /Two agree\./);
+	deepStrictEqual(starts.slice(0, -1).sort(), ["away", "blade", "mini"]);
+	strictEqual(starts.at(-1), "local");
+	const seats = bundle.contract.listRuns().filter((run) => run.gate?.role === "member");
+	strictEqual(seats.length, 3);
+	for (const seat of seats) {
+		const sealed = readVerifiedRun(pancodeStateDir(), seat.id);
+		ok(sealed);
+		strictEqual(sealed.settled.host?.id, seat.host?.id);
+		strictEqual(sealed.settled.envelope?.write.mode, "none");
+	}
+
+	starts.length = 0;
+	ok(tool.prepareAdmissionArguments);
+	const approved = tool.prepareAdmissionArguments({ ...args, task: "Compare target.txt again." });
+	offline = true;
+	for (let i = 0; i < 10; i++) fleet.recordChannelFailure("away", "lost SSH link");
+	const reduced = await tool.run(approved);
+	ok(reduced.kind === "ok", reduced.kind === "error" ? reduced.message : "no result");
+	match(reduced.output, /fleet host 'away' is offline/);
+	deepStrictEqual(starts.slice(0, -1).sort(), ["blade", "mini"]);
+	strictEqual(starts.at(-1), "local");
+
+	starts.length = 0;
+	const stale = tool.prepareAdmissionArguments({ ...args, task: "Verify the project before starting." });
+	rejectProject = true;
+	const refused = await tool.run(stale);
+	ok(refused.kind === "error");
+	match(refused.message, /not preflighted/);
+	deepStrictEqual(starts, []);
+});
+
+test("review and compete launch the host approved for each gate role, not the first worker's host", async (t) => {
+	const env = await isolatePancodeEnv();
+	t.after(() => env.restore());
+	const { root } = independentCheckouts();
+	const calls: string[] = [];
+	const dispatch = {
+		getRun: () => null,
+		abort: () => {},
+		listRuns: () => [],
+		costCeilingUsd: () => 1,
+		preview({ agentId, host, hosts }: DispatchRequest) {
+			const id = host ?? hosts?.[0] ?? "local";
+			return {
+				agentId,
+				connectionId: "fixture",
+				wireModelId: "model",
+				host: id === "local" ? { id, kind: "local" } : { id, kind: "ssh", host: `${id}.invalid` },
+			};
+		},
+		async dispatch(req: DispatchRequest) {
+			const { gate, host, plannedHost } = req;
+			ok(gate && plannedHost);
+			strictEqual(plannedHost.id, host);
+			calls.push(`${gate.role}:${host}`);
+			const runId = newRunId();
+			const checks = [{ name: "answer", passed: true, evidence: "read result", cites: ["s1.handback"] }];
+			const content =
+				gate.role === "reviewer"
+					? JSON.stringify({ verdict: "pass", checks })
+					: gate.role === "judge"
+						? JSON.stringify({ winner: 1, checks })
+						: "candidate answer";
+			const receipt = {
+				...fixtureReceiptDraft(fixtureEnvelope(runId)),
+				agentId: req.agentId,
+				task: req.task,
+				cwd: req.cwd,
+				gate,
+				host: plannedHost,
+				digest: "0".repeat(64),
+			};
+			const seat = await seatRequest(req);
+			if (seat) {
+				joinAttemptSeat(seat, {
+					run: runId,
+					host: plannedHost.id,
+					agent: req.agentId,
+					role: gate.role,
+					route: { connection: "fixture", model: "model" },
+					capabilities: {
+						hostFacts: true,
+						readBoard: false,
+						propose: false,
+						peerData: false,
+						directive: false,
+						abort: true,
+					},
+				});
+				endAttemptSeat(seat, receipt, true);
+			}
+			return {
+				runId,
+				finalPromise: Promise.resolve(receipt),
+				events: (async function* () {
+					yield { type: "message_end", message: { role: "assistant", stopReason: "stop", content } };
+				})(),
+			};
+		},
+	} as unknown as DispatchToolDeps["dispatch"];
+	const tool = createDispatchTool({ dispatch, getWorkspaceRoot: () => root, getAgentSpecs: () => [] });
+	const task = { agent: "coder", task: "Compare the options.", cwd: root, host: "mini" };
+	const options = { approval: { requestId: "gate-test", requestedBy: "test", actionClass: "dispatch" as const } };
+	await withTelemetryContext({ sessionId: "gates", agent: { role: "main", id: "gates" } }, async () => {
+		const reviewed = await tool.run({ ...task, review: { host: "blade", max_cycles: 1 } }, options);
+		ok(reviewed.kind === "ok", reviewed.kind === "error" ? reviewed.message : "review did not finish");
+		deepStrictEqual(calls.splice(0), ["builder:mini", "reviewer:blade"]);
+		const competed = await tool.run(
+			{
+				...task,
+				mode: "compete",
+				candidates: [{ route: "fixture", host: "blade" }, "fixture"],
+				judge: { host: "local" },
+			},
+			options,
+		);
+		ok(competed.kind === "ok", competed.kind === "error" ? competed.message : "compete did not finish");
+		deepStrictEqual(calls.slice(0, -1).sort(), ["candidate:blade", "candidate:mini"]);
+		strictEqual(calls.at(-1), "judge:local");
+	});
+});
 
 test("SSH playbook steps use the project preflight and carry their changes through a local code step", {
 	skip: process.platform === "win32",
