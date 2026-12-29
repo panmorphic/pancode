@@ -20,7 +20,7 @@ import type {
 } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { runSettlementReceiptFields, sealRouteResolution } from "./bundle-support.js";
-import { changedCheckoutPaths, scopeCheckoutChangedPaths } from "./checkout-changes.js";
+import { scopeCheckoutChangedPaths } from "./checkout-changes.js";
 import { readHomeDeliveryRecord, updateHomeDeliveryRecord } from "./delivery-state.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { classifyFailure, hostComponentRemedy, isContextOverflowFailure } from "./failure-classification.js";
@@ -63,12 +63,12 @@ export function prepareNativeSettlement(
 	if (settling.graded.retryObligation !== null) evidence.obligationUnmet = settling.graded.retryObligation;
 	const recordedLimitationCalls = recordedLimitationsFromEntries(attempt.finishContractEntries, settling.hostRemovals);
 	const checkoutChanges: RunResultDraft["checkoutChanges"] =
-		checkoutBaseline !== null && settling.checkoutAfter !== null && settling.checkoutAfter.root === checkoutBaseline.root
+		checkoutBaseline !== null && settling.checkoutDelta !== null
 			? {
 					cwd: checkoutBaseline.root,
 					changedPaths: scopeCheckoutChangedPaths({
 						root: checkoutBaseline.root,
-						changedPaths: changedCheckoutPaths(checkoutBaseline, settling.checkoutAfter),
+						changedPaths: settling.checkoutDelta,
 						cwd: lifecycle.cwd,
 						runtimeKind: lifecycle.runtimeKind,
 						writeRecordComplete: observedRunEffects.writeRecordComplete,
@@ -125,7 +125,7 @@ export function prepareNativeSettlement(
 				? worktreeReceipt?.applied === true
 					? (worktreeReceipt.changedPaths ?? []).map((path) => resolvePath(req.taskWorktree?.root ?? lifecycle.cwd, path))
 					: []
-				: checkoutChanges !== undefined && settling.checkoutBefore !== null
+				: checkoutChanges !== undefined && lifecycle.runtimeKind === "subprocess"
 					? checkoutChanges.changedPaths.map((path) => resolvePath(checkoutChanges.cwd, path))
 					: [...observedRunEffects.mutatedPaths];
 	if (acceptedPaths.some((path) => path.endsWith(".json"))) {

@@ -85,7 +85,6 @@ async function runRefusedPackageChecks(
 	ranResolvedChecks: ResolvedCheck[];
 }> {
 	const { activeRun, envelope, refusedPackageChecks: candidates, req } = attempt;
-	if (candidates.length === 0) return { hostVerification: existing, refusedPackageChecks: [], ranResolvedChecks: [] };
 	const baseCwd = req.taskWorktree?.path ?? req.candidateWorktree?.path ?? attempt.lifecycle.cwd;
 	const sandbox = input.shellSandbox;
 	const earlyReason = skipHostChecks
@@ -298,11 +297,11 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	// that changed no files in the checkout. Reviewers' and verifiers' declared checks still run.
 	const checkoutBefore = lifecycle.runtimeKind === "subprocess" ? checkoutBaseline : null;
 	const checkoutAfter = checkoutBaseline === null ? null : await snapshotCheckoutSince(checkoutBaseline, lifecycle.cwd);
-	const observedNoCheckoutChanges =
-		checkoutBaseline !== null &&
-		checkoutAfter !== null &&
-		checkoutAfter.root === checkoutBaseline.root &&
-		changedCheckoutPaths(checkoutBaseline, checkoutAfter).length === 0;
+	const checkoutDelta =
+		checkoutBaseline !== null && checkoutAfter !== null && checkoutAfter.root === checkoutBaseline.root
+			? changedCheckoutPaths(checkoutBaseline, checkoutAfter)
+			: null;
+	const observedNoCheckoutChanges = checkoutDelta?.length === 0;
 	// A structured handback may have no assistant text for the finish window, and a subprocess has no tool
 	// trail. Only reject a contradictory done when the host can also account for the absence of work (#83).
 	const work = gradeFacts.work;
@@ -320,10 +319,13 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 		req.executionRole === "checker" ||
 		lifecycle.capabilityClass === "verification" ||
 		req.resultContractOverride?.kind === "review-verdict";
-	const skipHostChecks =
-		req.council !== undefined ||
-		(req.readOnly === true && !isReviewOrVerificationRole && (checkoutBaseline === null || observedNoCheckoutChanges));
-	const runHostChecks = (req.resolvedVerification?.length ?? 0) > 0 && !skipHostChecks;
+	const unchangedReader =
+		lifecycle.readOnly && !isReviewOrVerificationRole && (checkoutBaseline === null || observedNoCheckoutChanges);
+	// Internal batches can assign a declared check to a scout. A retry's internal origin must not opt it in.
+	const internalCheck = (req.rootRequestOrigin ?? lifecycle.requestOrigin) === "internal" && req.readOnly !== true;
+	const runHostChecks =
+		req.council === undefined && (req.resolvedVerification?.length ?? 0) > 0 && (!unchangedReader || internalCheck);
+	const skipHostChecks = req.council !== undefined || unchangedReader;
 	const hostVerificationSandboxPolicy =
 		runHostChecks || (!skipHostChecks && attempt.refusedPackageChecks.length > 0)
 			? hostVerificationSandbox(lifecycle.settings, req.taskWorktree ?? req.candidateWorktree ?? lifecycle.cwd)
@@ -344,14 +346,21 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 		onTaken: () => publishHostVerificationPhase("running host checks"),
 		onUnavailable: (error) => reportDispatchDiagnostic(`take the verification slot for ${envelope.id}`, error),
 	};
-	const { resolvedVerification: _skippedChecks, ...reqWithoutChecks } = req;
 	const verificationWorktree = req.taskWorktree ?? req.candidateWorktree;
-	const sharedVenv = verificationWorktree !== undefined && hasSharedWorktreeVenv(verificationWorktree);
+	const sharedVenv =
+		hostVerificationSandboxPolicy !== undefined &&
+		verificationWorktree !== undefined &&
+		hasSharedWorktreeVenv(verificationWorktree);
 	const { signal } = rt.control.cancellationFor(rt.control.controlRootOf(envelope.id));
+	let request = req;
+	if (!runHostChecks && req.resolvedVerification !== undefined) {
+		const { resolvedVerification: _skippedChecks, ...withoutChecks } = req;
+		request = withoutChecks;
+	}
 	const hostVerificationInput = {
 		runId: envelope.id,
 		signal,
-		request: runHostChecks ? req : reqWithoutChecks,
+		request,
 		workerSuccessful: settling.finalOutcome === "succeeded",
 		...(hostVerificationSandboxPolicy !== undefined ? { shellSandbox: hostVerificationSandboxPolicy } : {}),
 		...(sharedVenv ? { env: { ...process.env, UV_OFFLINE: "1", UV_NO_SYNC: "1" } } : {}),
@@ -376,29 +385,31 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	// buildReceiptDraft below, which is why batch settlement needs no
 	// receipt restructuring: every member parks here with its outcome
 	// resolved and nothing sealed.
-	const baseVerification =
-		settlement === undefined
-			? await runHostVerification(hostVerificationInput)
-			: await settlement.arrive(hostVerificationInput);
-	const { hostVerification, refusedPackageChecks, ranResolvedChecks } = await runRefusedPackageChecks(
-		rt,
-		attempt,
-		baseVerification,
-		skipHostChecks,
-		hostVerificationInput,
-	);
-	await compareHostVerificationBase({
-		verification: hostVerification,
-		signal,
-		request:
-			ranResolvedChecks.length > 0
-				? { ...req, resolvedVerification: [...(req.resolvedVerification ?? []), ...ranResolvedChecks] }
-				: req,
-		slot: hostVerificationSlot,
-		...(hostVerificationSandboxPolicy?.homeReads !== undefined
-			? { homeReads: hostVerificationSandboxPolicy.homeReads }
-			: {}),
-	});
+	let hostVerification: RunHostVerification | undefined;
+	if (settlement !== undefined) hostVerification = await settlement.arrive(hostVerificationInput);
+	else if (runHostChecks) hostVerification = await runHostVerification(hostVerificationInput);
+	let refusedPackageChecks: RunRefusedPackageCheck[] = [];
+	if (attempt.refusedPackageChecks.length > 0) {
+		const refused = await runRefusedPackageChecks(rt, attempt, hostVerification, skipHostChecks, hostVerificationInput);
+		hostVerification = refused.hostVerification;
+		refusedPackageChecks = refused.refusedPackageChecks;
+		if (refused.ranResolvedChecks.length > 0)
+			request = {
+				...request,
+				resolvedVerification: [...(request.resolvedVerification ?? []), ...refused.ranResolvedChecks],
+			};
+	}
+	if (hostVerification !== undefined) {
+		await compareHostVerificationBase({
+			verification: hostVerification,
+			signal,
+			request,
+			slot: hostVerificationSlot,
+			...(hostVerificationSandboxPolicy?.homeReads !== undefined
+				? { homeReads: hostVerificationSandboxPolicy.homeReads }
+				: {}),
+		});
+	}
 	// Refused attempts often leave their probe script behind; the operator learns of it here, not by accident.
 	const strayFiles =
 		attempt.refusalLimit !== null && checkoutBaseline !== null && checkoutAfter !== null
@@ -572,8 +583,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	return {
 		hostVerification,
 		refusedPackageChecks,
-		checkoutBefore,
-		checkoutAfter,
+		checkoutDelta,
 		notedDetail,
 		assurance: assuranceFact.value,
 		assuranceFact,
