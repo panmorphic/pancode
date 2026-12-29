@@ -590,8 +590,8 @@ export function runTableRows(
 
 /** The run identity the board's detail rule names: the agent and its run id. */
 export function runRuleTitle(row: DispatchBoardRow): string {
-	// A plan is known by its name; its root id is for the shell command its detail gives.
-	if (row.plan !== undefined) return agentDisplayLabel(row);
+	// A plan is known by its name; its root id is for the shell command its detail gives. A waiting task has no run yet.
+	if (row.plan !== undefined || row.waitingStep) return agentDisplayLabel(row);
 	return `${agentDisplayLabel(row)}${SEP}${row.runId}`;
 }
 

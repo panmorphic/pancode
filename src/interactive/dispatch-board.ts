@@ -171,7 +171,12 @@ function boardFactLines(
 			: (row.recentTools ?? []).slice(0, 3).map((tool) => workerVerb({ tool }));
 	const all: ReadonlyArray<readonly [string, string[]]> = [
 		["doing", doingLines(theme, row, width, now)],
-		["task", firstTask === undefined ? [] : [task.length > 1 ? cutRowWithEllipsis(firstTask, width) : firstTask]],
+		[
+			"task",
+			firstTask === undefined || row.waitingStep
+				? task
+				: [task.length > 1 ? cutRowWithEllipsis(firstTask, width) : firstTask],
+		],
 		["slots", slots.length === 0 ? [] : [cardUnitsLine(theme, "slots", slots, width)]],
 		["started", started.length === 0 ? [] : [cardUnitsLine(theme, "started", started, width)]],
 		[
@@ -194,7 +199,8 @@ function boardFactLines(
 		["trail", trailUnits.length === 0 ? [] : [cardUnitsLine(theme, "trail", trailUnits, width)]],
 		["evidence", proof === null ? [] : [proof]],
 	];
-	const present = all.filter(([, lines]) => lines.length > 0);
+	// A task that waits for a slot has no run yet, so it has no route, tokens or evidence to state.
+	const present = (row.waitingStep ? all.slice(0, 2) : all).filter(([, lines]) => lines.length > 0);
 	// A settled run's trust verdict is part of its state, which no tier hides (3, invariant 2).
 	const settledTrust = isTerminalStatus(row.status);
 	const shown =
@@ -566,7 +572,7 @@ function formatDispatchBoardBody(
 				? null
 				: { active: endpointActive[row.endpoint.key] ?? 0, queued: endpointQueued[row.endpoint.key] ?? 0 };
 		const folded =
-			detailExpanded || row.plan !== undefined
+			(detailExpanded && !row.waitingStep) || row.plan !== undefined
 				? {
 						lines: dispatchCardBody(row, factsWidth, evidence, {
 							expanded: detailExpanded,
@@ -578,7 +584,10 @@ function formatDispatchBoardBody(
 				: boardFactLines(theme, row, factsWidth, tierPolicy().boardFacts, load, evidence, now);
 		return {
 			title: runRuleTitle(row),
-			meta: `${stripPaint(runStatusCell(theme, row, undefined, factsWidth))} ${GLYPH.sep} ${row.telemetry?.activity.elapsed.display ?? formatElapsed(row.elapsedMs)}`,
+			meta: [
+				stripPaint(runStatusCell(theme, row, undefined, factsWidth)),
+				...(row.waitingStep ? [] : [row.telemetry?.activity.elapsed.display ?? formatElapsed(row.elapsedMs)]),
+			].join(SEP),
 			runId: row.runId,
 			body: folded.lines,
 			hidden: folded.hidden,
@@ -881,6 +890,7 @@ export function dispatchBoardHintEntries(
 	if (row === null) return boardWide;
 	if (board.cancelArmed?.() === true && isDispatchBoardRowCancellable(row)) return cancelConfirmRail(row);
 	const entries: HintEntry[] = [...boardWide, { key: GLYPH.upDown, verb: "select" }];
+	if (row.waitingStep) return entries;
 	const steerable = isDispatchBoardRowSteerable(row);
 	const canSteerInline = steerable && board.canOpenInlineSteer?.() !== false;
 	// Enter goes one layer in: the run's detail, then its live stream. A run that can take a message leads with steer and
