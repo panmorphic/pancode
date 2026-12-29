@@ -1,10 +1,10 @@
 Tutorial cover stills
-Recorded with PanCode 0.9.14. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.19. Each section is the terminal screen at that moment.
 
 == cli-report-preview
 
 ~/projects/calibration-lab $ pancode report bug --title "footer flickers on resize" --body-file notes.txt --dry-run
-Public, posted from your gh account to github.com/PanStudio/pancode; nothing sent yet
+Public, posted from your gh account to github.com/panmorphic/pancode; nothing sent yet
 
 ----- title -----
 
@@ -33,7 +33,7 @@ nothing listed
 
 ### Environment
 
-- PanCode: 0.9.14
+- PanCode: 0.9.19
 - Platform: linux-x64
 - Node: 24.22
 - Install: local
@@ -43,11 +43,11 @@ nothing listed
 
 ```pancode-report
 v: 1
-id: rpt_01MAG7CQJCQRMHYH0JPXBRB29W
+id: rpt_01MB1FJ37FXNY18VCV9MKF2QJ0
 kind: bug
 area: none
 surface: headless
-version: 0.9.14
+version: 0.9.19
 os: linux
 install: local
 trigger: operator
@@ -68,7 +68,7 @@ Masked by PanCode: 1 path, 1 host name. No secrets recognized.
 No diagnostic bundle is attached.
 
 Sending will, in this order:
-  1. search PanStudio/pancode for an existing report of the same problem
+  1. search panmorphic/pancode for an existing report of the same problem
   2. post the text you reviewed as a public issue from your gh account
 dry run: nothing sent
 ~/projects/calibration-lab $
@@ -152,7 +152,7 @@ Imported 1 connection.
 ~/projects/calibration-lab $ pancode config trust settings --hash $(pancode config trust settings | grep -o '[0-9a-f]\{64\}' | tail -1)
 Project settings approved for /home/researcher/projects/calibration-lab at 3f84f39f698e2a31d4880765a29c7c33ee7305cabeb6cf1d7af9fdd3aaaa324d. Restart to reload settings and safety; reload extensions to register newly approved hooks.
 ~/projects/calibration-lab $ pancode config inspect | grep -E '^  (!|safety.limits.sessionCostUsd)'
-  ! settings project: /home/researcher/projects/calibration-lab/.pancode/settings.yaml: safety.autonomy: project autonomy may only tighten the level in user settings; project value ignored
-  ! settings project: /home/researcher/projects/calibration-lab/.pancode/settings.yaml: safety.limits.chatToolCallsPerTurn: a project may only tighten a limit from user settings; project value ignored
+  ! settings project: /home/researcher/projects/calibration-lab/.pancode/settings.yaml:3: safety.autonomy: a project may only tighten your own setting, which is "default"; project value ignored
+  ! settings project: /home/researcher/projects/calibration-lab/.pancode/settings.yaml:6: safety.limits.chatToolCallsPerTurn: a project may only tighten your own setting, which is 60; project value ignored
   safety.limits.sessionCostUsd = 2  [project]
 ~/projects/calibration-lab $

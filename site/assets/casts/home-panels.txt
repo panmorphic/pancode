@@ -1,17 +1,14 @@
 Routes and local coding agents at reading size
-Recorded with PanCode 0.9.14. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.19. Each section is the terminal screen at that moment.
 
 == panterm-routes
 
-
-
-
-◥▼◤ PanCode 0.9.14
+ ▅▂ ▂▅                                    calibration-lab  main
 
 
 
 
-━ Who does what ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [×] ━
+  Who does what
   17 jobs covered · 3 models used · 1 off · 3 without a model
   Applies to: [This session] | This folder | Everywhere
   YOU TALK TO
@@ -24,17 +21,19 @@ Recorded with PanCode 0.9.14. Each section is the terminal screen at that moment
       Memory               gemma-4-26b
   1–8 of 13 rows
   main · set everywhere · local/qwen4-35b · Hosted
-━━━━━━━ [Enter] choose · [Tab] level · [u] Setups · [Esc] close ━
- main                       262k window · qwen4-35b · Hosted ▴ ≡
+  [Enter] choose · [Tab] level · [u] Setups · [Esc] close
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+›  Ask Panos…
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   Your turn                  ▖▜ ▛▗   Qwen4-35B
 
 == tui-interop
 
+ ▅▂ ▂▅                                    calibration-lab  main
 
-◥▼◤ PanCode 0.9.14
-
-━ Local coding agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [×] ━
+  Local coding agents
   Import to user · all kinds · Sources stay unchanged
-  >   type to filter
+    press / to search
   Proposed ────────────────────────────────────────────────────
   ❯ Claude Code      npx -y @agentclientprotocol/claude-agent-…
     Codex            npx -y @agentclientprotocol/codex-acp@2.1…
@@ -44,11 +43,12 @@ Recorded with PanCode 0.9.14. Each section is the terminal screen at that moment
     Gemini           Not on PATH
     Cursor           Not on PATH
     Antigravity CLI  Not on PATH
+    Pi CLI           Not on PATH
     ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
     Claude Code  npx -y
                  @agentclientprotocol/claude-agent-acp@0.86.0
-  1–7 of 10 rows · PgUp/PgDn page
+  1–8 of 10 rows · PgUp/PgDn page
     ▌ - id: claude-code
   [↑↓] select · [/] search · [s] scope · [c] kinds
-━━━━━━━━ [Tab] detail · [a] connect · [x] decline · [Esc] close ━
- main                       262k window · qwen4-35b · Hosted ▴ ≡
+  [Tab] detail · [a] connect · [x] decline · [Esc] close
+   Your turn                  ▖▜ ▛▗   Qwen4-35B

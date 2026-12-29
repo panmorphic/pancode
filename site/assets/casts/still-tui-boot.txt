@@ -1,11 +1,28 @@
 A saved project lesson in /memory
-Recorded with PanCode 0.9.14. Selected text transcribed from the landing captures.
+Recorded with PanCode 0.9.19. Each section is the terminal screen at that moment.
 
 == panterm-memory
 
-Remember for this repo: run the tests with npm test, never with vitest.
-Memory · inspection
-Lessons 1 · 1/5
-Reusable lessons
-For this repo: run the tests with npm …  this repo · prompt
-vitest.
+ ▅▂ ▂▅                                      bookshelf-api  main
+
+▌ You
+▌ Remember for this repo: run the tests with npm test, never
+▌ with vitest.
+
+
+
+
+  Memory · inspection
+  lessons for this project · ✓ background on · 0 entries
+  ─────────────────────────────────────────────────────────────
+  ❯ Lessons 1 · 1/5 ←→
+    press / to search
+  Reusable lessons ────────────────────────────────────────────
+  ❯ For this repo: run the tests with npm …  this repo · prompt
+    vitest.
+  [↑↓] select
+  [/] search · [Enter/Tab] detail · [f] forget · [Esc] close
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+›  Ask Panos…
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   Your turn                  ▖▜ ▛▗   Qwen4-35B

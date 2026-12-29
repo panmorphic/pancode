@@ -1,5 +1,5 @@
 Inspect an index before adding files
-Recorded with PanCode 0.9.14. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.19. Each section is the terminal screen at that moment.
 
 == cli-recorded-run
 

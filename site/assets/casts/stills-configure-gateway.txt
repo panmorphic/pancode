@@ -1,5 +1,5 @@
 Guided setup: detected local model server
-Recorded with PanCode 0.9.14. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.19. Each section is the terminal screen at that moment.
 
 == tui-configure-detected
 
@@ -50,3 +50,6 @@ Recorded with PanCode 0.9.14. Each section is the terminal screen at that moment
 ●    pancode configure
 │
 └  Done
+
+~/projects/calibration-lab $
+~/projects/calibration-lab $

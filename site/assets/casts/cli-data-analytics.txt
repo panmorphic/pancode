@@ -1,22 +1,24 @@
 Install the data-analytics pack for a project
-Recorded with PanCode 0.9.14. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.19. Each section is the terminal screen at that moment.
 
 == cli-data-analytics-setup
 
 ~/quarterly-report $ pancode hub install plugin:data-analytics --project
-plugin:data-analytics (project): pancode core LicenseRef-PanCode-1.0
-network egress: requests pypi (pypi.org:443, files.pythonhosted.org:443) (project scope never modifies user settings)
-ok: installed plugin:data-analytics (project) at /home/researcher/quarterly-report/.pancode/plugins/data-analytics (sha256 3e83d20fec509f88e2a1282184bf75457d7c2c9af192646ee488d8e9cbaf2366)
-Project-scope packs never modify user settings; egress presets were not granted: pypi (pypi.org:443, files.pythonhosted.org:443). Add them to safety.egress.main.presets via Settings (Safety -> Sandbox), pancode configure --settings, or user settings.yaml if needed.
+plugin:data-analytics (project): pancode core LicenseRef-Panmorphic-1.0
+plugin:data-analytics (project):
+  text (included): 9 skills: analysis-project, charts, customer-analytics, and 6 more; 4 agents: dashboard-builder, dashboard-reviewer, data-analyst, data-quality
+  servers (default: no): duckdb, excel
+    duckdb: uvx mcp-server-motherduck==1.1.1 --db-path :memory: --read-write
+    excel: uvx excel-mcp-server==2.3.9 stdio --allow-dir /home/researcher/quarterly-report
+  network (default: no): egress presets: pypi; worker servers: duckdb, excel
+    Egress presets (project scope never changes user settings): pypi (pypi.org:443, files.pythonhosted.org:443)
+    Sandboxed worker access for MCP server duckdb: uvx (sandboxed worker network)
+    Sandboxed worker access for MCP server excel: uvx (sandboxed worker network)
+plugin:data-analytics (project): Allow servers? [y/N] n
+plugin:data-analytics (project): Allow network? [y/N] n
+ok: installed plugin:data-analytics (project) at /home/researcher/quarterly-report/.pancode/plugins/data-analytics (sha256 b608cf604a5054a055629b6c34cfc2d813bb5225d9214a28dc172bf1b515ac41)
+Project-scope plugins never modify user settings; egress presets were not granted: pypi (pypi.org:443, files.pythonhosted.org:443).
+plugin:data-analytics (project): servers off; pancode hub allow plugin:data-analytics servers --project
+plugin:data-analytics (project): network off; pancode hub allow plugin:data-analytics network --project
 A running session picks this up after /reload hub.
-~/quarterly-report $ pancode hub components --kind skill --source package
-skill   analysis-project        plugin:data-analytics@project   bundled available       /skill analysis-project
-skill   charts  plugin:data-analytics@project   bundled available       /skill charts
-skill   customer-analytics      plugin:data-analytics@project   bundled available       /skill customer-analytics
-skill   excel   plugin:data-analytics@project   bundled available       /skill excel
-skill   grain-check     plugin:data-analytics@project   bundled available       /skill grain-check
-skill   modelling       plugin:data-analytics@project   bundled available       /skill modelling
-skill   pandas-descriptive      plugin:data-analytics@project   bundled available       /skill pandas-descriptive
-skill   streamlit-app   plugin:data-analytics@project   bundled available       /skill streamlit-app
-skill   tableau plugin:data-analytics@project   bundled available       /skill tableau
 ~/quarterly-report $

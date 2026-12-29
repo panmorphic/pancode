@@ -1,88 +1,88 @@
 Verify and inspect the calibration tests
-Recorded with PanCode 0.9.14. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.19. Each section is the terminal screen at that moment.
 
 == tui-verify-table
 
-○ Verifying temperature tests                                                                               ⚙ qwen4-35b
-▣ lab-tools  +                                                                                                    #2zgm
-
-
-
-
-
-
-
-◥▼◤ PanCode 0.9.14
+ ▅▂ ▂▅                                                                                                lab-tools  main
 
 ▌ You
 ▌ Use verify with check test and cwd examples/temperature-calibration, then show the reference temperatures from
 ▌ examples/temperature-calibration/calibration.test.mjs as a table. Do not edit files.
 
-│ Thinking
-
-✓ read examples/temperature-calibration/calibration.test.mjs                                  lines 1-67 of 67 · 2.9KB
 ✓ checked test                                                                                       exit 0 · 22 lines
   │ › allowed by you · session test-runner consent
+✓ read examples/temperature-calibration/calibration.test.mjs                                  lines 1-67 of 67 · 2.9KB
 
 ■ Panos
-  The test run passed. The reference temperatures used in calibration.test.mjs are:
+◐ Thinking
+  All 7 tests pass. Here are the reference temperatures asserted in
+  examples/temperature-calibration/calibration.test.mjs:
 
-  ┌─────────────────┬─────────┬────────┬────────────┐
-  │ Reference Point │ Celsius │ Kelvin │ Fahrenheit │
-  ├─────────────────┼─────────┼────────┼────────────┤
-  │ Freezing point  │ 0       │ 273.15 │ 32         │
-  ├─────────────────┼─────────┼────────┼────────────┤
-  │ Boiling point   │ 100     │ 373.15 │ 212        │
-  ├─────────────────┼─────────┼────────┼────────────┤
-  │ Absolute zero   │ -273.15 │ 0      │ -459.67    │
-  └─────────────────┴─────────┴────────┴────────────┘
+  ┌─────────────────┬─────────┬────────┬────────────┬───────┐
+  │ Reference point │ Celsius │ Kelvin │ Fahrenheit │ Lines │
+  ├─────────────────┼─────────┼────────┼────────────┼───────┤
+  │ Freezing point  │ 0       │ 273.15 │ 32         │ 6–9   │
+  ├─────────────────┼─────────┼────────┼────────────┼───────┤
+  │ Boiling point   │ 100     │ 373.15 │ 212        │ 12–15 │
+  ├─────────────────┼─────────┼────────┼────────────┼───────┤
+  │ Absolute zero   │ −273.15 │ 0      │ −459.67    │ 18–22 │
+  └─────────────────┴─────────┴────────┴────────────┴───────┘
 
-✓ Done · 4.6s work · 13s waiting on you · 19:15
+  The round-trip test also checks values at 25, −10, 36.6, 273.15, and −40 °C within 1e-10, and the error tests
+  reject non-numeric, non-finite, and sub-absolute-zero inputs.
+
+✓ Done · 4.9s work · 12:04
+
+
+
+
+
+
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- Ask Panos…  ? keys · / commands
+›  Ask Panos…
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- autonomy default · projects/lab-tools · main                          ctx ▌▒──── 8% · on · qwen4-35b · Hosted · ? ▴ ≡
+   Your turn                                             ▖▜ ▛▗   Qwen4-35B                                      ▟  5%
 
 == tui-view-result
 
-○ Verifying temperature tests                                                                               ⚙ qwen4-35b
-▣ lab-tools  +                                                                                                    #2zgm
+ ▅▂ ▂▅  You  Use verify with check test and cwd examples/temperature-calibration, then show the re…   lab-tools  main
 
-━ Views ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [×] ━
+  Views
   List · Tab category                            │ Preview · 1 of 29 · Enter focus
   Diffs & checks (1) ─────────────────────────── │ $ checked test · exit 0 · 22 lines
-  ❯ $ checked test · exit 0 · 22 lines       17s │ changes · 19:15:24
-  Board views (3) ────────────────────────────── │ ✓ checked test · exit 0 · 22 lines · 445ms (13s approval)
+  ❯ $ checked test · exit 0 · 22 lines        7s │ changes · 12:04:25
+  Board views (3) ────────────────────────────── │ ✓ checked test · exit 0 · 22 lines · 564ms (3.5s approval)
     Data                                      0s │   │ › allowed by you · session test-runner consent
     Chart                                     0s │   │ check › test
     Experiment                                0s │   │ cwd › examples/temperature-calibration
-  Transcript details (2) ─────────────────────── │   │ output · exit 0 · 22 lines · 960B
-    ▸ read examples/temperature-calibration… 17s │   │ [operator approval] The operator approved this execute call
-    Thinking · The user is asking to run ve… 18s │   │ once (rail: session-code-consent). The grant also lets test
+  Transcript details (2) ─────────────────────── │   │ output · exit 0 · 22 lines · 961B
+    ▸ read examples/temperature-calibration/… 7s │   │ [operator approval] The operator approved this execute call
+    Thinking · The user is asking me to run … 8s │   │ once (rail: session-code-consent). The grant also lets test
   What happened to your messages (1) ─────────── │   │ runners run without asking for the rest of this session; any
-    ✓ Delivered 794ms · prompt · 195 chars   20s │   │ other call still needs its own approval. If you describe how
+    ✓ Delivered 696ms · prompt · 195 chars   10s │   │ other call still needs its own approval. If you describe how
   Accountability (1) ─────────────────────────── │   │ this call ran, say the operator approved it, never that it ran
     Session accountability                    0s │   │ without a prompt.
   Prompt manifests (1) ───────────────────────── │   │ verify: npm run test passed (exit 0)
-    Prompt compile · d53978525cb9 · … 20s 4.5 KB │   │
+    Prompt compile · 879d68c4d5a8 · … 10s 3.8 KB │   │
   Safety audit rows (20) ─────────────────────── │   │
     Audit · agent.status_changed · ended      2s │   │ > temperature-calibration@1.0.0 test
     Audit · completion.evaluated · ok         2s │   │ > node --test calibration.test.mjs
-    Audit · agent.status_changed · writing    2s │   │
-    Audit · agent.status_changed · waiting_m… 3s │   │ ✔ freezing point: 0°C = 273.15 K = 32°F (0.952173ms)
-    Audit · agent.status_changed · preparing  3s │   │ ✔ boiling point: 100°C = 373.15 K = 212°F (0.142783ms)
-    Audit · tool.decided · read · read · all… 3s │   │ ✔ absolute zero: 0 K = -273.15°C = -459.67°F (1.156524ms)
-    Audit · agent.status_changed · tool_runn… 3s │   │ ✔ round trips within 1e-10 (0.275437ms)
-    Audit · agent.status_changed · preparing  3s │   │ ✔ rejects non-numeric inputs with TypeError (0.730208ms)
-    Audit · tool.decided · verify · execute … 3s │   │ ✔ rejects non-finite inputs with TypeError (0.166418ms)
-    Audit · agent.status_changed · tool_runn… 3s │   │ ✔ rejects temperatures below absolute zero with RangeError
-    Audit · approval.resolved · verify · exe… 3s │   │ (0.215784ms)
-    Audit · agent.status_changed · tool_blo… 16s │   │ ℹ tests 7
-    Audit · tool.decided · verify · execute… 16s │   │ ℹ suites 0
-    Audit · approval.requested · verify · e… 16s │   │ ℹ pass 7
-    Audit · agent.status_changed · tool_run… 17s │   │ ℹ fail 0
-    Audit · agent.status_changed · writing   17s │   │ ℹ cancelled 0
-  1–25 of 29 artifacts                           │   │ ℹ skipped 0
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [↑↓] select · [Tab] category · [type] filter · [Enter] detail · [Esc] close ━
- autonomy default · projects/lab-tools · main                              ctx ▌▒──── 8% · on · qwen4-35b · Hosted ▴ ≡
+    Audit · agent.status_changed · writing    3s │   │
+    Audit · agent.status_changed · waiting_m… 3s │   │ ✔ freezing point: 0°C = 273.15 K = 32°F (1.027938ms)
+    Audit · agent.status_changed · preparing  3s │   │ ✔ boiling point: 100°C = 373.15 K = 212°F (0.169555ms)
+    Audit · tool.decided · read · read · all… 3s │   │ ✔ absolute zero: 0 K = -273.15°C = -459.67°F (3.989015ms)
+    Audit · agent.status_changed · tool_runn… 3s │   │ ✔ round trips within 1e-10 (0.512431ms)
+    Audit · agent.status_changed · preparing  3s │   │ ✔ rejects non-numeric inputs with TypeError (0.706302ms)
+    Audit · agent.status_changed · tool_runn… 4s │   │ ✔ rejects non-finite inputs with TypeError (0.150498ms)
+    Audit · tool.decided · verify · execute … 4s │   │ ✔ rejects temperatures below absolute zero with RangeError
+    Audit · approval.resolved · verify · exe… 4s │   │ (0.195335ms)
+    Audit · agent.status_changed · tool_bloc… 7s │   │ ℹ tests 7
+    Audit · approval.requested · verify · ex… 7s │   │ ℹ suites 0
+    Audit · tool.decided · verify · execute … 7s │   │ ℹ pass 7
+    Audit · agent.status_changed · tool_runn… 7s │   │ ℹ fail 0
+    Audit · agent.status_changed · writing    7s │   │ ℹ cancelled 0
+    Audit · agent.status_changed · thinking   8s │   │ ℹ skipped 0
+  1–26 of 29 artifacts                           │   │ ℹ todo 0
+  [↑↓] select · [Tab] category · [type] filter · [Enter] detail · [Esc] close
+   Your turn                                             ▖▜ ▛▗   Qwen4-35B                                      ▟  5%

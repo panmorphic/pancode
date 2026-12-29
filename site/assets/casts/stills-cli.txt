@@ -1,5 +1,5 @@
 Terminal command-line stills
-Recorded with PanCode 0.9.14. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.19. Each section is the terminal screen at that moment.
 
 == cli-extension-validate
 
@@ -45,7 +45,7 @@ SHA-256: e1c73d4d0ee21b99cdc317ddf04705b1f5c949fae749e9e57c052f5fe9dd8bf5
 Registration check: passed
 Registration check executes the package's startup code in a private copy under its declared Node permissions, inside the OS sandbox when one is available (network blocked unless declared). Permissions are a seat belt, not a boundary against hostile code. No activation or handler invocation occurs.
 ~/projects/calibration-lab $ pancode extensions test .pancode/dev/extensions/lint-status
-✔ lint-status status behavior (25.685664ms)
+✔ lint-status status behavior (16.848183ms)
 ℹ tests 1
 ℹ suites 0
 ℹ pass 1
@@ -53,7 +53,7 @@ Registration check executes the package's startup code in a private copy under i
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 252.800796
+ℹ duration_ms 230.873497
 ~/projects/calibration-lab $
 
 == cli-playbook-graph
@@ -63,7 +63,7 @@ parse: parsed playbook, no write boundaries
 graph: validated 8 declared steps
 commands: validated 6 code steps
 agents: resolved 4 agents
-plan: compiled 14 plan steps with hash be9d4e6cbcff11784ba2cf595e277f45825e45be489f57b8444b855d1a683e5f
+plan: compiled 14 plan steps with hash ab79ad83f1d0896a271995ad4a6120d0d6ca4feba8bb60009615de3a6734dcbc
 ~/projects/calibration-lab $ pancode playbook graph sdlc --var task="Add empty-input handling to the parser"
 wave 1
   plan kind=agent agent=architect route=local model=qwen4-35b scope=workspace writes=[]
@@ -108,21 +108,23 @@ loop review +instructions
 == cli-hub-dry-run
 
 ~/projects/calibration-lab $ pancode hub install skill:tdd --project --dry-run
-skill:tdd (project): pancode core LicenseRef-PanCode-1.0
+skill:tdd (project): pancode core LicenseRef-Panmorphic-1.0
+skill:tdd (project):
+  text (included): 1 skill: tdd
 planned install skill:tdd (project)
 ~/projects/calibration-lab $ pancode hub install skill:tdd --project --dry-run --json | jq '.plan.steps[0] | {destination, versions, source, dependencies}'
 {
   "destination": "/home/researcher/projects/calibration-lab/.pancode/plugins/tdd",
   "versions": {
-    "to": "0.5.2"
+    "to": "0.5.4"
   },
   "source": {
     "sourceUrl": "/opt/pancode/lib/node_modules/pancode/hub/packs/skills/coding/tdd",
-    "sha256": "48a1fff5a867f63815b84d00b23790031c24a6901e345a2a819129da1bdf2e57",
+    "sha256": "36ea47bd0376035fb37a2403f1af89993df967ba674ccec2b5ec324539a7b9cc",
     "staged": true,
     "publisher": "pancode",
     "tier": "core",
-    "license": "LicenseRef-PanCode-1.0"
+    "license": "LicenseRef-Panmorphic-1.0"
   },
   "dependencies": {
     "requires": [],
@@ -176,7 +178,7 @@ stored results:run-042.csv (42 B) from /home/researcher/projects/calibration-lab
 ref       results:run-042.csv
 path      /home/researcher/.cache/pancode/store/7e80b71a546b499d/results/run-042.csv
 bytes     42
-modified  2026-12-23 01:15:20Z
+modified  2026-12-29 18:04:15Z
 drift     none
 sha256    e04f3f7a5c4bc0bfc01b7b59ed571a18e0a0bdb0b4c958c96662fb4d71a556a5
 generated no producing run on record

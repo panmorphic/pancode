@@ -1,20 +1,54 @@
 Steer a running coder
-Recorded with PanCode 0.9.14. Selected text transcribed from the landing captures.
+Recorded with PanCode 0.9.19. Each section is the terminal screen at that moment.
 
 == tui-worker-list-home
 
-Implementing book search
-Agents
-Running 1
-running · coder
-waiting on the model
-[Space] steer · [x] cancel · [o] tab · [Esc] close
+ ▅▂ ▂▅  You  Have a coder add search to…    bookshelf-api  main
+
+  Agents
+    state      agent     time  now · task
+  ╌╌ Running · 1 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+  ❯ ● running  ◆ coder  2.34s  waiting on the model · Add sear…
+  coder · 3plph20u9uzh ───────────────────── ● running · 2.34s
+  doing     ◔ waiting on the model
+  task      Add search to the book list endpoint in this …
+  … 5 more rows · [Enter] detail
+                                 [c] collectives · [p] pop out
+
+
+
+
+
+
+
+
+
+
+  [Space] steer · [x] cancel · [o] tab · [Esc] close
+   Workers: 1           12s   ▖▜ ▛▗   Qwen4-35B           ▟  6%
 
 == tui-worker-list
 
-Implementing book search
-Agents
-Running 1
-running · coder
-waiting on the model · last: read package.json
-Steer coder › ch the year too, so q=1818 finds Frankenstein.
+ ▅▂ ▂▅  You  Have a coder add search to…    bookshelf-api  main
+
+  Agents
+    state      agent     time  now · task
+  ╌╌ Running · 1 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+  ❯ ● running  ◆ coder  4.00s  ctx 4% · writing Now I'll add a…
+  coder · 3plph20u9uzh ───────────────────── ● running · 4.00s
+  doing     ◑ writing · last: read test/books.test.ts
+  task      Add search to the book list endpoint in this …
+  … 6 more rows · [Enter] detail
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+  Steer coder › Match the year too, so q=1818 works.
+
+
+
+
+
+
+
+
+
+  [Enter] send · [Esc] cancel reply
+   Workers: 1           13s   ▖▜ ▛▗   Qwen4-35B           ▟  6%
