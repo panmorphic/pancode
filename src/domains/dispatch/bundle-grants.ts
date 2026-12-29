@@ -180,6 +180,9 @@ function authoringRecipeId(
 		: undefined;
 }
 
+const heldAskRefusal = (holder: string, runId: string): string =>
+	`the ask is held by session ${holder} (run '${runId}'); only that session can answer it. /resume ${holder} to answer it`;
+
 export function createGrantDesk(rt: DispatchRuntime) {
 	const { context, options } = rt;
 	const { getEffectiveSettings, getProtectedArtifactState, now, withLiveAutonomy } = rt.core;
@@ -574,8 +577,6 @@ export function createGrantDesk(rt: DispatchRuntime) {
 	const dropAdoptedAsks = (runId: string): void => {
 		for (const [requestId, adopted] of adoptedAsks) if (adopted.runId === runId) adoptedAsks.delete(requestId);
 	};
-	const heldAskRefusal = (holder: string, runId: string): string =>
-		`the ask is held by session ${holder} (run '${runId}'); only that session can answer it. /resume ${holder} to answer it`;
 	/** Sessions a fork parked, whose brokered asks wait for the fork's open to adopt or revoke them. */
 	const forkParkedSessionIds: Array<string | null> = [];
 	/** The current session adopts every brokered ask an ancestor left pending, so its main agent and card see them. */

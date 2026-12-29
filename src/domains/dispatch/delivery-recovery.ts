@@ -1142,7 +1142,7 @@ async function recoverByPinnedAttach(
  * Recover one v1 SSH delivery strictly from its strongest verified durable evidence
  * under an exclusive `runs/<runId>/recovery.claim` lock.
  */
-export async function recoverOneDelivery(input: {
+async function recoverOneDelivery(input: {
 	runId: string;
 	ledger: RunRegistry;
 	deps?: DeliveryRecoveryDeps;
