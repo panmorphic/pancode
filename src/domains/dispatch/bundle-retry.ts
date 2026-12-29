@@ -177,6 +177,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 		currentRetryReason: string | null = null,
 		unmetObligation?: Obligation,
 		providerWait?: NativeAttemptState["providerWait"],
+		reportedRepairRounds?: number,
 	): RetryScheduleResult {
 		if (rt.drain.draining) return { scheduled: false };
 		const rootRunId = run.lineage.rootRunId;
@@ -194,6 +195,10 @@ export function createRetryMachine(rt: DispatchRuntime) {
 			retryBackoff.delete(controlRoot);
 			return { scheduled: false };
 		}
+		if ((reportedRepairRounds ?? 0) > 0) {
+			retryBackoff.delete(controlRoot);
+			return { scheduled: false, settlementDetail: "automatic retry suppressed: single return round already spent" };
+		}
 		// #231 gives each member its own configured retry budget, even when a
 		// sibling has already opened an assignment under the shared fleet root.
 		const configuredRetries =
@@ -201,7 +206,9 @@ export function createRetryMachine(rt: DispatchRuntime) {
 			rt.control.controlAttempts.get(controlRoot)?.maxRetries ??
 			assignmentPolicyFor(run.req).maxRetries;
 		const maxRetries =
-			unmetObligation !== undefined ? Math.min(configuredRetries, OBLIGATION_RETRY_LIMIT) : configuredRetries;
+			unmetObligation !== undefined || failureClass === "model-quality"
+				? Math.min(configuredRetries, OBLIGATION_RETRY_LIMIT)
+				: configuredRetries;
 		const baseDecision = decideRetry(failureClass, memberRetryAttempt(run), maxRetries);
 		let plannedRoutes: PlannedRetryRoute[] = [];
 		/** An obligation retry may move past a refused route to the next other model. */
@@ -394,6 +401,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 		contextOverflow = false,
 		unmetObligation?: Obligation,
 		providerWait?: NativeAttemptState["providerWait"],
+		reportedRepairRounds?: number,
 	): boolean {
 		const controlAttempt = rt.control.controlAttempts.get(run.runId);
 		if (controlAttempt !== undefined && run.lineage.depth > 0) controlAttempt.receipt = receipt;
@@ -420,6 +428,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 			retryReason,
 			unmetObligation,
 			providerWait,
+			reportedRepairRounds,
 		);
 		if (retry.scheduled) return true;
 		rt.runs.settleAssignmentDurably(

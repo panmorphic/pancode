@@ -65,7 +65,9 @@ export interface DispatchPlanOptions {
 	turnConstraints?: TurnConstraints | undefined;
 	hostRun?: DispatchPreparationOptions["hostRun"] | undefined;
 	council?: CouncilPlanResumeState | undefined;
-	compete?: { group: string; root: string; autonomy: AutonomyLevel; candidates: number; team: number } | undefined;
+	compete?:
+		| { group: string; root: string; autonomy: AutonomyLevel; candidates: number; team: number; contest?: string }
+		| undefined;
 }
 
 export interface DispatchPlanState extends DispatchPlanOptions {

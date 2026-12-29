@@ -87,7 +87,7 @@ export async function resolveContestUnit(
 			removeFrom: (worktree) => {
 				// Marked first, so no diff, status or commit of this copy shows the change: the coder is not told, and it never lands.
 				git(worktree, ["update-index", "--skip-worktree", "--", at]);
-				if (rest === undefined) rmSync(join(worktree, at));
+				if (rest === undefined) rmSync(join(worktree, at), { force: true });
 				else writeFileSync(join(worktree, at), rest);
 			},
 		});

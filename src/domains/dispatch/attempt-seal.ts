@@ -193,6 +193,7 @@ export function prepareNativeSettlement(
 			frameType: result.channelFailure ?? null,
 			usage: settling.finalCallUsage?.facts,
 			...(attempt.reportedRepairRounds !== undefined ? { repairRounds: attempt.reportedRepairRounds } : {}),
+			...(settling.doubtReview !== undefined ? { review: settling.doubtReview } : {}),
 			...(verifiedDelivery !== null
 				? { delivery: { deliveryId: verifiedDelivery.meta.deliveryId, rootDigest: verifiedDelivery.rootDigest } }
 				: {}),
@@ -457,6 +458,7 @@ export async function sealAttemptReceipt(
 			contextOverflow,
 			settlement.evidence.obligationUnmet,
 			attempt.providerWait,
+			attempt.reportedRepairRounds,
 		);
 		attempt.assignmentCompleted = true;
 		settlement.afterAssignmentCompleted?.(continues, worktreeReceipt);

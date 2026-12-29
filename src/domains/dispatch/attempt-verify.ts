@@ -3,6 +3,7 @@
 
 import { accessSync, existsSync, constants as fsConstants } from "node:fs";
 import { delimiter, join, relative, resolve as resolvePath } from "node:path";
+import { callFactsIn } from "../../core/call-fact.js";
 import {
 	HOST_VERIFICATION_EVENT,
 	REFUSED_PACKAGE_CHECK_PREFIX,
@@ -15,8 +16,10 @@ import { hostVerificationSandbox } from "../../core/sandbox/host-verification-sa
 import { shellLikeArgv } from "../../core/shell-argv.js";
 import { isTestFilePath } from "../../core/test-paths.js";
 import { ToolNames } from "../../core/tool-names.js";
+import type { TurnEndReview } from "../../core/turn-end.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { bindHostVerificationHypotheses } from "../claims/index.js";
+import { mergeFlowRestrictions } from "../safety/index.js";
 import { activeRunAborted } from "./active-run-state.js";
 import { confinePackageCheck } from "./attempt-fold.js";
 import type { FinalizingAttempt, GradedSettlement } from "./attempt-state.js";
@@ -431,7 +434,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	// The detail the operator reads so far: the graded words, then the notes beside them.
 	const notedDetail = (): string | null => [settling.finalDetail, ...detailNotes].filter(Boolean).join("; ") || null;
 	// Assurance is the one value the merge gate, the exit code and a parent's finish contract read (4.8).
-	const { typedValidations, verification: assuranceVerification } = attempt.workerVerification(baselineFailures);
+	const { checks, typedValidations, verification: assuranceVerification } = attempt.workerVerification(baselineFailures);
 	const assuranceQuality = { typedValidations, resultContract: sealedResultContractFact };
 	const assurance = receiptAssurance({
 		quality: assuranceQuality,
@@ -446,20 +449,51 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	const failedChecks = assuranceQuality.typedValidations
 		.filter((fact) => !fact.passed)
 		.map((fact) => fact.sourceId.replace(/^[\w-]+:/u, ""));
+	let doubtReview: TurnEndReview | undefined;
+	const reviewDoubt = rt.options?.workerAskJudge?.seat()?.reviewDoubt;
+	if (
+		gradeContract.role === "builder" &&
+		settling.finalOutcome === "succeeded" &&
+		checks.allPassingSelfWritten &&
+		hostVerification?.status !== "verified" &&
+		failedChecks.length === 0
+	) {
+		const facts = [...callFactsIn(attempt.finishContractEntries)].flatMap((f) =>
+			f.check ? [`${f.check.name}: ${f.outcome}`] : [],
+		);
+		if (checks.doubt) facts.unshift(checks.doubt);
+		doubtReview = await reviewDoubt?.({
+			runId: envelope.id,
+			cwd: verificationWorktree?.path ?? lifecycle.cwd,
+			request: req.task,
+			claim: finalText ?? "",
+			facts,
+			changedPaths: [...observedRunEffects.mutatedPaths, ...checks.files],
+			author: { connection: attempt.admission.connectionId, model: attempt.admission.wireModelId },
+			inheritedFlow: mergeFlowRestrictions(attempt.spec.flowRestrictions, attempt.trustedFlow),
+			signal,
+		});
+		doubtReview ??= { id: envelope.id, status: "unavailable" };
+		if (doubtReview.status !== "passed" && doubtReview.status !== "failed")
+			detailNotes.push(`nobody read it (${doubtReview.status})`);
+	}
+	const reviewFailed = doubtReview?.status === "failed";
 	// A test-first step's red is its deliverable, but only a failure the host observed; a claim alone is not red.
 	const expectedRed = req.expect === "red" && assurance === "compromised" && failedChecks.length > 0;
-	const assuranceFact = {
-		value: assurance,
-		...compromisedCause(
-			appliedResultContract,
-			finalText,
-			failedChecks,
-			observedRunEffects.notRunChecks,
-			observedRunEffects.checkOutcomes,
-			baselineFailures,
-		),
-		...(expectedRed ? { expectedRed: true } : {}),
-	};
+	const assuranceFact = reviewFailed
+		? { value: "compromised" as const, cause: "self-written-check review failed" }
+		: {
+				value: assurance,
+				...compromisedCause(
+					appliedResultContract,
+					finalText,
+					failedChecks,
+					observedRunEffects.notRunChecks,
+					observedRunEffects.checkOutcomes,
+					baselineFailures,
+				),
+				...(expectedRed ? { expectedRed: true } : {}),
+			};
 	// A worker whose own report lists a failing check does not land on the
 	// operator's branch unless host verification passed. With no declared
 	// check the merge used to rest on the exit status alone, and a Git
@@ -470,6 +504,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	// "no check needed" line in the worker's report and left an empty branch behind; without the gate it
 	// takes the ordinary applied path, which removes the worktree and its branch.
 	const mergeGateInput =
+		!reviewFailed &&
 		req.taskWorktree !== undefined &&
 		(req.apply ?? "merge") === "merge" &&
 		settling.finalOutcome === "succeeded" &&
@@ -540,7 +575,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 		checkoutBefore,
 		checkoutAfter,
 		notedDetail,
-		assurance,
+		assurance: assuranceFact.value,
 		assuranceFact,
 		mergeGateInput,
 		withheldDetail,
@@ -551,5 +586,6 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 		cappedPartial,
 		onAccounted,
 		landingAttempted,
+		doubtReview,
 	};
 }

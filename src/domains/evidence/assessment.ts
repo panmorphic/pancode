@@ -10,6 +10,7 @@
 import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
 import type { EvidenceAssessed, EvidenceFindingsObject } from "../../core/telemetry/evidence-schemas.js";
 import type { RunSettled } from "../../core/telemetry/run-schemas.js";
+import type { TurnEndReview } from "../../core/turn-end.js";
 import type { RunPersonaOverride, RunPipelineProvenance } from "../dispatch/types.js";
 import type { DecisionRecord } from "../session/entries.js";
 import { runSettledDigest } from "../telemetry/run-digest.js";
@@ -18,6 +19,7 @@ import { compareGates, type GateReview, readGateReviews, reviewFinding } from ".
 import { trustVerdict } from "./trust-projection.js";
 import {
 	adaptCompletionEvidence,
+	adaptDoubtReviewStatus,
 	adaptGateDecisionReviewStatus,
 	adaptRunTrustStatus,
 	type CanonicalTrustStatus,
@@ -45,6 +47,8 @@ export interface RunAssessmentContext {
 	 * call or merged dispatch worktree (C-37).
 	 */
 	observedChange?: boolean;
+	review?: TurnEndReview;
+	reviewRecordId?: string;
 }
 
 interface AssessRunInput {
@@ -103,6 +107,11 @@ function assessRun(runId: string, input: AssessRunInput): RunAssessment | null {
 		verdicts.push({ decisionId: gate.decisionId, digest: gate.digest, outcome: gate.outcome, review: review.state });
 		// The latest decision is the run's review; earlier cycles stay listed as verdicts.
 		trust = composeTrustStatus(trust, { independentReview: review });
+	}
+	if (verdicts.length === 0 && input.context?.review) {
+		const rid = input.context.reviewRecordId;
+		const ir = adaptDoubtReviewStatus(input.context.review, rid ?? runId, rid ? "session_entry" : "run_record");
+		trust = composeTrustStatus(trust, { independentReview: ir });
 	}
 	const findings = runFindings(settled, trust);
 	const context = input.context;

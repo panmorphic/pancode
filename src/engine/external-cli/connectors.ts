@@ -51,7 +51,10 @@ function withResultContractRepair(
 	emit: WorkerEventEmit,
 	start: ExternalCliConnector["start"],
 ): WorkerRunHandle {
-	const repairs = input.resultContract && finalOnlyContractRepairs(input.resultContract, input.cwd ?? process.cwd());
+	const repairs =
+		input.resultContract &&
+		!input.budget.returnSpent &&
+		finalOnlyContractRepairs(input.resultContract, input.cwd ?? process.cwd());
 	if (!repairs) return start(input, emit);
 	const { sessionId: _sessionId, ...fresh } = input;
 	let ended: Parameters<WorkerEventEmit>[0] | undefined;
@@ -74,6 +77,7 @@ function withResultContractRepair(
 			}
 			const task = `Your previous run ended with this result:\n${text}\n\n${verdict.repair}`;
 			handle = start({ ...fresh, ...(input.runtime.id === "opencode-cli" ? {} : { readOnly: true }), task }, held);
+			emit({ type: "pancode_repair_rounds_started", payload: { started: 1 } });
 		}
 	})();
 	return {
