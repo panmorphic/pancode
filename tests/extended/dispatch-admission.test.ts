@@ -119,6 +119,7 @@ import { dispatchRequestsFromArgs, taskForbidsWritesRefusal } from "../../src/to
 import { normalizeDispatchAdmission } from "../../src/tools/dispatch-normalize.js";
 import { describeDispatchPlan } from "../../src/tools/dispatch-plan.js";
 import type { DispatchPlaybookPort } from "../../src/tools/dispatch-playbook.js";
+import { COORDINATOR_DISPATCH_ARGUMENTS } from "../../src/tools/dispatch-schema.js";
 import type { DispatchToolDeps } from "../../src/tools/dispatch-types.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { isolateDispatchState, makeDispatchBundle, restoreDispatchState } from "../harness/dispatch.js";
@@ -458,6 +459,49 @@ describe("dispatch admission boundary", () => {
 		deepStrictEqual(compete.compete.candidateRoutes, [{ route: "node-a" }, { route: "cloud/opus" }]);
 		deepStrictEqual(compete.compete.judge, judge);
 		ok(!JSON.stringify([rostered, named, review, compete]).includes("target"));
+	});
+
+	it("refuses remote council member pins before preview and carries an explicit local pin into every round", async () => {
+		const seen: DispatchRequest[] = [];
+		const deps = {
+			dispatch: {
+				preview(request: DispatchRequest) {
+					seen.push(request);
+					return {
+						agentId: request.agentId,
+						host: { id: "local", kind: "local" },
+						connectionId: "stub",
+						wireModelId: "stub",
+					};
+				},
+				costCeilingUsd: () => 1,
+			} as unknown as DispatchToolDeps["dispatch"],
+			getAgentSpecs: () => CAP_SPECS,
+		};
+		const args = (host: unknown) =>
+			COORDINATOR_DISPATCH_ARGUMENTS.restore({
+				mode: "council",
+				task: "Compare the two options.",
+				rounds: 2,
+				members: JSON.stringify([
+					{ label: "first", agent: "scout" },
+					{ label: "remote-seat", agent: "scout", host },
+				]),
+			});
+		const tool = createDispatchTool(deps);
+		for (const host of ["mini", ["mini", "local"]]) {
+			const result = await tool.run(args(host));
+			ok(result.kind === "error");
+			match(result.message, /council_member_remote_host: members\[1\]\.host 'mini'.*host: "local"/u);
+		}
+		strictEqual(seen.length, 0);
+		const admission = createDispatchAdmissionController(deps);
+		const prepared = admission.prepareAdmissionArguments(args("local"));
+		strictEqual(refusalOf(admission, prepared), undefined);
+		deepStrictEqual(
+			seen.map(({ host }) => host),
+			[undefined, "local", undefined, "local"],
+		);
 	});
 
 	it("refuses a harness-origin coder in dispatch and preview and admits shadow Scout to worker creation", async () => {

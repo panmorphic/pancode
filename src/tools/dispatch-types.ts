@@ -22,6 +22,7 @@ export type DispatchMode = "parallel" | "sequential" | "pipeline" | "compete" | 
 interface DispatchCouncilMember {
 	label: string;
 	route?: string | ReadonlyArray<string>;
+	host?: "local";
 	color?: string;
 	/** Agent recipe id this member runs as; absent seats the council's agent. */
 	agent?: string;

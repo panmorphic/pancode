@@ -132,6 +132,7 @@ const CouncilMemberSchema = Type.Object(
 	{
 		label: Type.Optional(Type.String({ pattern: "^[a-z][a-z0-9_-]{0,31}$" })),
 		route: Type.Optional(RouteTargetSchema),
+		host: Type.Optional(HostTargetSchema),
 		agent: Type.Optional(Type.String({ description: "Agent this member runs as; defaults to the call's agent." })),
 	},
 	{ additionalProperties: false },
@@ -469,8 +470,7 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 						Type.Array(CouncilMemberSchema, {
 							minItems: 2,
 							maxItems: 5,
-							description:
-								"Explicit council members, 2 to 5; set per-member route for model diversity when multiple recipes share one route.",
+							description: "Explicit council members, 2 to 5; host must be local. Set per-member route for model diversity.",
 						}),
 					),
 					synthesis: Type.Optional(StringEnum(["none", "judge", "vote"] as const, { description: "Council synthesis." })),
