@@ -5787,7 +5787,7 @@ index 0000000..44507ac
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/sidebar.rs b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
 new file mode 100644
-index 0000000..b2e8892
+index 0000000..2c8bc22
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
 @@ -0,0 +1,4984 @@
@@ -9149,28 +9149,28 @@ index 0000000..b2e8892
 +        } else {
 +            Self {
 +                light: false,
-+                paper: rgb(0x2a3439),
-+                raised: rgb(0x313c42),
-+                sunk: rgb(0x37434a),
-+                overlay: rgb(0x3d4a51),
-+                line: rgb(0x4a5860),
-+                line_strong: rgb(0x65757e),
-+                control: rgb(0x98a5ac),
-+                ink: rgb(0xebeff2),
-+                ink_soft: rgb(0xd5dbdf),
-+                muted: rgb(0xbcc5ca),
-+                accent: rgb(0x07e4b4),
-+                accent_soft: rgb(0x0d332c),
++                paper: rgb(0x14181b),
++                raised: rgb(0x1c2226),
++                sunk: rgb(0x262d32),
++                overlay: rgb(0x272e33),
++                line: rgb(0x2c3338),
++                line_strong: rgb(0x525f66),
++                control: rgb(0x8c979d),
++                ink: rgb(0xecf0f1),
++                ink_soft: rgb(0xcdd4d8),
++                muted: rgb(0x8c979d),
++                accent: rgb(0x26e2b4),
++                accent_soft: rgb(0x112c26),
 +                on_fill: rgb(0x0e1113),
-+                working: rgb(0x8fc7fe),
-+                working_soft: rgb(0x202b34),
-+                waiting: rgb(0xf2b106),
-+                waiting_soft: rgb(0x2a291b),
-+                done: rgb(0x61e165),
-+                done_soft: rgb(0x1c2e24),
-+                failed: rgb(0xff9a90),
-+                failed_soft: rgb(0x2c2729),
-+                idle: rgb(0xbcc5ca),
++                working: rgb(0x8ebefa),
++                working_soft: rgb(0x172432),
++                waiting: rgb(0xf5b034),
++                waiting_soft: rgb(0x2a2212),
++                done: rgb(0x78de78),
++                done_soft: rgb(0x16291c),
++                failed: rgb(0xf5968c),
++                failed_soft: rgb(0x2e1d1e),
++                idle: rgb(0x8c979d),
 +            }
 +        }
 +    }
@@ -9328,23 +9328,23 @@ index 0000000..b2e8892
 +        let cases = [
 +            (
 +                false,
-+                0x2a3439,
-+                0x313c42,
-+                0x37434a,
-+                0x3d4a51,
-+                0x4a5860,
-+                0x65757e,
-+                0x98a5ac,
-+                0xebeff2,
-+                0xd5dbdf,
-+                0xbcc5ca,
-+                0x07e4b4,
-+                0x0d332c,
++                0x14181b,
++                0x1c2226,
++                0x262d32,
++                0x272e33,
++                0x2c3338,
++                0x525f66,
++                0x8c979d,
++                0xecf0f1,
++                0xcdd4d8,
++                0x8c979d,
++                0x26e2b4,
++                0x112c26,
 +                0x0e1113,
-+                (0x8fc7fe, 0x202b34),
-+                (0xf2b106, 0x2a291b),
-+                (0x61e165, 0x1c2e24),
-+                (0xff9a90, 0x2c2729),
++                (0x8ebefa, 0x172432),
++                (0xf5b034, 0x2a2212),
++                (0x78de78, 0x16291c),
++                (0xf5968c, 0x2e1d1e),
 +                [0x4aa8ff, 0xf2b106, 0xc3affe, 0x61e165, 0xff6b60, 0xa0a9ae],
 +            ),
 +            (
@@ -10736,12 +10736,12 @@ index 0000000..b2e8892
 +    fn pane_roles_meet_contrast_on_both_themes() {
 +        for (bg, expected_accent, expected_control, expected_raised, expected_muted, expected_line) in [
 +            (
-+                rgb(0x2a3439), // Gunmetal dark
-+                rgb(0x07e4b4),
-+                rgb(0x98a5ac),
-+                rgb(0x313c42),
-+                rgb(0xbcc5ca),
-+                rgb(0x4a5860),
++                rgb(0x14181b),
++                rgb(0x26e2b4),
++                rgb(0x8c979d),
++                rgb(0x1c2226),
++                rgb(0x8c979d),
++                rgb(0x2c3338),
 +            ),
 +            (
 +                rgb(0xf6f1e6), // Cream light

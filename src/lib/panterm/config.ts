@@ -91,7 +91,7 @@ const ANSI_SLOTS: ReadonlyArray<readonly [hue: string, normal: PaletteColor, bri
 	["cyan", "cyanReading", "cyanStrong"],
 ];
 
-const DARK_FRAME_PAPER: Hex = "#2a3439";
+const DARK_FRAME_PAPER: Hex = "#14181b";
 
 /**
  * PanTerm #86 status strip fills: Waiting (`warning`), Done (`orangeFocal`), and Failed (`error`) composite over
