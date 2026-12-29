@@ -21,6 +21,7 @@ import { addCallTotals, type CallTotals, emptyCallTotals } from "../../domains/t
 import type { TurnFailureRecord } from "../../lib/turn-control/outcome.js";
 
 export { isStreamStallMessage } from "../../engine/stream-idle.js";
+export { retryStatusText } from "../retry-status-text.js";
 
 /**
  * Pure helpers over agent messages, tool policies, and session payload
