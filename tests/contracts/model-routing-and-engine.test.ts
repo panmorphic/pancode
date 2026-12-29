@@ -1124,6 +1124,54 @@ describe("engine utilities", () => {
 	});
 });
 
+test("a killed worker leaves its connection available, but a provider failure opens its breaker", async () => {
+	await isolateDispatchState();
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	settings.fleet.retry.maxRetries = 0;
+	const exits: SpawnedWorkerResult[] = [
+		{
+			exitCode: 1,
+			signal: "SIGKILL",
+			evidenceIncomplete: "the worker was terminated by SIGKILL before it finished its output",
+		},
+		{ exitCode: 1, signal: null, stderrTail: "[worker] provider error: 503 Service unavailable" },
+	];
+	const bundle = makeDispatchBundle(dispatchStubContext({ settings }), {
+		monotonicNow: () => 1000,
+		spawnWorker: () => {
+			const result = exits.shift();
+			ok(result);
+			return {
+				pid: 42,
+				promise: Promise.resolve(result),
+				heartbeatAt: { current: Date.now(), monotonic: 1000 },
+				events: (async function* () {
+					yield { type: "message_start" };
+				})(),
+				abort() {},
+			};
+		},
+	});
+	await bundle.extension.start();
+	try {
+		const request = {
+			agentId: "scout",
+			executionRole: "explorer",
+			task: "Inspect the fixture.",
+			requestOrigin: "internal",
+		} as const;
+		const killed = await (await bundle.contract.dispatch(request)).finalPromise;
+		strictEqual(killed.outcome, "failed");
+		deepStrictEqual(bundle.contract.routeBreakers?.(), []);
+		const second = await (await bundle.contract.dispatch(request)).finalPromise;
+		strictEqual(second.connectionId, killed.connectionId);
+		strictEqual(bundle.contract.routeBreakers?.()[0]?.reason, "connection-transient");
+	} finally {
+		await bundle.extension.stop?.();
+		restoreDispatchState();
+	}
+});
+
 describe("prefix stagger", () => {
 	const liveTimeouts = (): number => process.getActiveResourcesInfo().filter((name) => name === "Timeout").length;
 	const clock = { now: () => 1_000, monotonicNow: () => 7 };
