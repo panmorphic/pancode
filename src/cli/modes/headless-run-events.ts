@@ -44,11 +44,11 @@ import {
 	isContextGuardStop,
 	isStreamStallMessage,
 	isThinkingOnlyLengthStop,
+	retryStatusText,
 	turnCallsNotRunSentence,
 	turnNoAnswerSentence,
 } from "../../session-control/chat-loop/messages.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
-import { retryStatusText } from "../../session-control/retry-status-text.js";
 import { closingCompletion, completionOfToolResult } from "../../tools/finish.js";
 import type { HeadlessMainAgentResult, HeadlessMainAgentRunStats } from "./headless-run-types.js";
 import {
