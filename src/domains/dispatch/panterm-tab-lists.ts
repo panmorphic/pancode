@@ -11,7 +11,7 @@ import { recentProjectEntries } from "../../core/recent-projects.js";
 import { runCommandVector } from "../../core/safe-exec.js";
 import { shellQuote } from "../../core/shell-quote.js";
 import { bindPantermWorkspaceHost, offerPantermLists, openPantermTab } from "../../lib/panterm/control.js";
-import type { PantermListQuery, PantermListRow } from "../../lib/panterm/control-types.js";
+import type { PantermListQuery, PantermListRow, PantermListSource } from "../../lib/panterm/control-types.js";
 import { pantermTabLaunch } from "../../lib/panterm/thread-tabs.js";
 import { readHostStateEvents } from "./fleet-hosts.js";
 import { FLEET_PREFLIGHT_MAX_AGE_MS, fleetConnectionHash, readFleetPreflightRecords } from "./fleet-preflight.js";
@@ -172,7 +172,11 @@ async function openDestination({ host, cwd, create }: Destination): Promise<void
 	if (!bound.ok) throw new Error(bound.error);
 }
 
-export function startTabLists(signal: AbortSignal, warn: (text: string) => void): Promise<void> {
+export function startTabLists(
+	signal: AbortSignal,
+	warn: (text: string) => void,
+	threads: PantermListSource,
+): Promise<void> {
 	const checks = new Map<string, { at: number; ready: Promise<boolean> }>();
 	const actions = new Map<string, Map<string, Destination>>();
 	let recents: ReturnType<typeof recentProjectEntries> | undefined;
@@ -186,7 +190,8 @@ export function startTabLists(signal: AbortSignal, warn: (text: string) => void)
 		let projects: PantermListRow[] = [];
 		const hint = row(":setup", "hint", "pancode fleet hosts add <id> --host <host>");
 		const island = row(":island", "island", "New island");
-		const update = () => publish([...projects, ...computers, hint, island]);
+		const thread = row(":thread", "thread", "New thread");
+		const update = () => publish([...projects, ...computers, hint, thread, island]);
 		const probes: Array<() => Promise<void>> = [];
 		for (const host of hosts) {
 			const plan = planHostTab(host.id, { name: "check" }, hosts);
@@ -243,7 +248,7 @@ export function startTabLists(signal: AbortSignal, warn: (text: string) => void)
 		const publish = (rows: PantermListRow[]) => {
 			if (signal.aborted || !actions.has(question.seq)) return;
 			for (const item of rows) {
-				if (item.icon === "hint" || item.icon === "island") continue;
+				if (item.icon === "hint" || item.icon === "island" || item.icon === "thread") continue;
 				targets.set(
 					item.id,
 					item.icon === "computer" ? { host: item.id, cwd: "" } : { host, cwd: item.id, create: item.icon === "create" },
@@ -261,12 +266,15 @@ export function startTabLists(signal: AbortSignal, warn: (text: string) => void)
 	return offerPantermLists(
 		{
 			query(question) {
+				if (question.kind === "threads") return threads.query(question);
 				void query(question).catch(() => question.replace([row("error", "hint", "Could not read this location")]));
 			},
 			cancel(seq) {
+				threads.cancel(seq);
 				actions.delete(seq);
 			},
 			action(seq, id) {
+				if (!actions.has(seq)) return threads.action(seq, id);
 				const target = actions.get(seq)?.get(id);
 				actions.delete(seq);
 				if (target)

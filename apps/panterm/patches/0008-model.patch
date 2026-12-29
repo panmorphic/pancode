@@ -4562,10 +4562,10 @@ index 0000000000000000000000000000000000000000..d36655fbd27ac0c797ff01a9f3721710
 +}
 diff --git a/frontends/rioterm/src/sidebar_state.rs b/frontends/rioterm/src/sidebar_state.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..f25b6cd3869b4e958d9ddd7f9ba207daa71afa47
+index 0000000000000000000000000000000000000000..d973bde9787df29f0c109a6567455d30a5892880
 --- /dev/null
 +++ b/frontends/rioterm/src/sidebar_state.rs
-@@ -0,0 +1,480 @@
+@@ -0,0 +1,483 @@
 +//! Config-scoped organization. No session, terminal or transient view state lives here.
 +use serde::{Deserialize, Serialize};
 +use std::cell::RefCell;
@@ -4644,6 +4644,8 @@ index 0000000000000000000000000000000000000000..f25b6cd3869b4e958d9ddd7f9ba207da
 +pub struct SidebarState {
 +    version: u8,
 +    pub visible: bool,
++    #[serde(default)]
++    pub threads: bool,
 +    pub width: f32,
 +    pub islands: Vec<IslandRecord>,
 +    pub collapsed_projects: BTreeSet<ProjectKey>,
@@ -4654,6 +4656,7 @@ index 0000000000000000000000000000000000000000..f25b6cd3869b4e958d9ddd7f9ba207da
 +        Self {
 +            version: 1,
 +            visible: true,
++            threads: false,
 +            width: DEFAULT_WIDTH,
 +            islands: vec![],
 +            collapsed_projects: BTreeSet::new(),
@@ -5048,10 +5051,10 @@ index 0000000000000000000000000000000000000000..f25b6cd3869b4e958d9ddd7f9ba207da
 +}
 diff --git a/frontends/rioterm/src/sidebar_tree.rs b/frontends/rioterm/src/sidebar_tree.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..f3cf4c9b62385710416b615532c189189355affd
+index 0000000000000000000000000000000000000000..7d5db04e0e1603ae745ab8924850a4de98bd1614
 --- /dev/null
 +++ b/frontends/rioterm/src/sidebar_tree.rs
-@@ -0,0 +1,1220 @@
+@@ -0,0 +1,1251 @@
 +//! One projection of the manager's visible grids, including #95 offers. Stable
 +//! identities survive tab moves; no separate tree of sessions is maintained.
 +use crate::context::panterm::{PaneId, TabId};
@@ -5089,7 +5092,26 @@ index 0000000000000000000000000000000000000000..f3cf4c9b62385710416b615532c18918
 +}
 +
 +#[derive(Clone)]
++pub enum ThreadRow {
++    Header(usize),
++    Topic {
++        id: String,
++        title: String,
++        note: String,
++    },
++    Session {
++        id: String,
++        title: String,
++        age: String,
++    },
++    Loose(usize),
++    Parked(usize, bool),
++    Search,
++}
++
++#[derive(Clone)]
 +pub enum SidebarRow {
++    Thread(ThreadRow),
 +    NeedsHeader {
 +        count: usize,
 +    },
@@ -5420,6 +5442,7 @@ index 0000000000000000000000000000000000000000..f3cf4c9b62385710416b615532c18918
 +#[derive(Clone)]
 +pub struct TabInput {
 +    pub tab_id: TabId,
++    pub session: Option<String>,
 +    pub primary_route: usize,
 +    pub project_key: ProjectKey,
 +    pub title: String,
@@ -5578,6 +5601,12 @@ index 0000000000000000000000000000000000000000..f3cf4c9b62385710416b615532c18918
 +                    .any(|item| item.val.workspace.offer().is_some());
 +                let title = tabs.grid_title_ref(grid);
 +                if prev.tab_id != grid.tab_id
++                    || prev.session.as_deref()
++                        != primary
++                            .workspace
++                            .target()
++                            .filter(|t| t.host.is_none())
++                            .map(|t| t.session.as_str())
 +                    || prev.primary_route != primary.route_id
 +                    || prev.project_key.as_str() != key
 +                    || prev.title.as_str() != title
@@ -5649,6 +5678,11 @@ index 0000000000000000000000000000000000000000..f3cf4c9b62385710416b615532c18918
 +
 +            last_input.tabs.push(TabInput {
 +                tab_id: grid.tab_id,
++                session: primary
++                    .workspace
++                    .target()
++                    .filter(|t| t.host.is_none())
++                    .map(|t| t.session.clone()),
 +                primary_route: primary.route_id,
 +                project_key: key.clone(),
 +                title: title.clone(),

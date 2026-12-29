@@ -1323,7 +1323,8 @@ export async function offerPantermLists(
 		live.clear();
 		request.close();
 	};
-	const request = connection.transport.open(["list-source"], {
+	const pane = (options.env ?? process.env)[PANTERM_PANE_ENV];
+	const request = connection.transport.open(pane ? ["list-source", pane] : ["list-source"], {
 		onEnd: close,
 		onFrame([verb, seq, value, place]) {
 			if (verb === "error") return close();

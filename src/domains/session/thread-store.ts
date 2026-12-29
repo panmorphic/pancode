@@ -6,6 +6,7 @@
  * mutation runs under the catalog lock and revalidates what the caller observed; a header is durable before any
  * pointer names it.
  */
+import { randomUUID } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, normalize, relative, sep } from "node:path";
@@ -15,14 +16,14 @@ import { isSafeId } from "../../core/safe-id.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import type { ThreadSettingsLayer } from "../../core/settings-layers.js";
 import { readStateFileSync } from "../../core/state-boundary.js";
-import { withStateFileLockSync } from "../../core/state-file-lock.js";
+import { withStateFileLock, withStateFileLockSync } from "../../core/state-file-lock.js";
 import { type ThreadConfig, threadConfigIssue } from "../../core/thread-config.js";
 import { pancodeStateDir, pancodeStatePath, resolvePancodeDirs } from "../../core/xdg.js";
 import { readSessionMeta, SESSION_FILE_MODE } from "../../engine/session.js";
 import { scratchRootProblem } from "../../lib/scratch-roots/scratch-roots.js";
 import type { SessionMeta } from "./contract.js";
 import { listSessionsWhere } from "./history.js";
-import { ownedSessionState } from "./manager.js";
+import { ownedSessionState, persistSessionMeta } from "./manager.js";
 import type {
 	AttachToMemberGoal,
 	Disposition,
@@ -48,7 +49,7 @@ class GoalChangedError extends Error {
 const DISPOSITIONS: ReadonlySet<string> = new Set<Disposition>(["open", "parked", "settled", "archived"]);
 const TITLE_SOURCES: ReadonlySet<string> = new Set<Thread["titleSource"]>(["provisional", "semantic", "user"]);
 
-/** A goal id is its founding session's id behind `t_`; the founder never changes. */
+/** A named topic can predate its first session, so its founding id can be independent. */
 function isThreadId(id: unknown): id is string {
 	return typeof id === "string" && id.startsWith("t_") && isSafeId(id.slice(2));
 }
@@ -131,6 +132,11 @@ function loadThread(id: string): Thread | null {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
 		throw error;
 	}
+	return parseThread(bytes, id, file);
+}
+
+export function parseThread(bytes: Buffer, id: string, file: string): Thread {
+	if (!isThreadId(id)) throw new Error("Invalid thread id");
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(bytes.toString("utf8"));
@@ -389,3 +395,77 @@ export const editMemberGoal: EditMemberGoal = (expected, edit) =>
 		const next = applyEdit(thread, edit, expected.threadId === `t_${expected.sessionId}`);
 		return next === null ? thread : save(next);
 	});
+
+function newTopic(title: string | null, cwd: string): Thread {
+	const now = new Date().toISOString();
+	return save({
+		version: 1,
+		id: `t_${randomUUID()}`,
+		title,
+		titleSource: title ? "user" : "provisional",
+		goal: null,
+		disposition: "open",
+		createdAt: now,
+		updatedAt: now,
+		revision: 0,
+		resources: { folders: [normalize(cwd)] },
+	});
+}
+
+export type TopicRef = Pick<Thread, "id" | "revision">;
+
+export function observedTopic(ref: TopicRef): Thread {
+	const thread = requireThread(ref.id);
+	if (thread.revision !== ref.revision) throw new GoalChangedError();
+	return thread;
+}
+
+/** Window edits can address an empty topic. Only the live writer can move its own session. */
+export async function changeTopic(
+	change:
+		| { kind: "create"; name: string; cwd: string; member?: SessionMeta }
+		| { kind: "move"; member: SessionMeta; target: TopicRef | null }
+		| { kind: "edit"; target: TopicRef; edit: Extract<ThreadEdit, { kind: "rename" | "disposition" }> },
+): Promise<void> {
+	const dir = join(pancodeStateDir(), "threads");
+	makeDirectorySync(dir, 0o700);
+	const member = change.kind === "edit" ? undefined : change.member;
+	const expected = member && effectiveThreadId(member);
+	await withStateFileLock(join(dir, "catalog"), () => {
+		if (change.kind === "edit") {
+			const next = applyEdit(observedTopic(change.target), change.edit, false);
+			if (next) save(next);
+			return;
+		}
+		const owner = member && ownedSessionState(member.id);
+		if (
+			member &&
+			(!owner || owner.writer.fenced || owner.writer.publishingClose || effectiveThreadId(owner.meta) !== expected)
+		)
+			throw new GoalChangedError("This tab changed session; try again");
+		let target: Thread | null;
+		if (change.kind === "create") {
+			const title = oneLine(change.name);
+			if (!title) throw new Error("Enter a thread name");
+			target = newTopic(title, change.cwd);
+		} else if (change.target) {
+			target = observedTopic(change.target);
+			if (target.disposition === "archived") throw new GoalChangedError();
+		} else {
+			// Removing the pointer would put a founder right back in the topic it left.
+			target = loadThread(`t_${change.member.id}`) ? newTopic(null, change.member.cwd) : null;
+		}
+		if (!owner || expected === target?.id) return;
+		const prior = owner.meta.threadId;
+		if (target) owner.meta.threadId = target.id;
+		else delete owner.meta.threadId;
+		try {
+			persistSessionMeta(owner);
+		} catch (error) {
+			if (prior === undefined) delete owner.meta.threadId;
+			else owner.meta.threadId = prior;
+			throw error;
+		}
+		writes++;
+	});
+}

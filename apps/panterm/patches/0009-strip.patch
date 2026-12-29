@@ -1637,10 +1637,10 @@ index 0000000..847868a
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/menu.rs b/frontends/rioterm/src/renderer/island/panterm/menu.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..98b64191baaef08ebb911fc0f4887fa748656fc3
+index 0000000000000000000000000000000000000000..54d08c260da7c836929b79c037ee4858f2b180eb
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/menu.rs
-@@ -0,0 +1,667 @@
+@@ -0,0 +1,672 @@
 +use super::*;
 +use crate::context::panterm::{PaneId, Placement};
 +use rio_window::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -1649,6 +1649,11 @@ index 0000000000000000000000000000000000000000..98b64191baaef08ebb911fc0f4887fa7
 +use crate::sidebar_state::{Accent, IslandIcon, ProjectKey};
 +
 +pub(crate) enum SidebarAction {
++    NewThread(Option<ThreadOwner>),
++    RenameThread(String),
++    ThreadDestinations(ThreadOwner),
++    MoveThread(ThreadOwner, Option<serde_json::Value>),
++    ThreadCommand(serde_json::Value),
 +    NewIsland,
 +    Rename(String),
 +    Colors(String),
@@ -5452,10 +5457,10 @@ index 0000000000000000000000000000000000000000..1176ab099d9746c6c9aada4c0796ddae
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/picker.rs b/frontends/rioterm/src/renderer/island/panterm/picker.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..885a7489744298ac2c5cb39237bfbaf2b7f90d9c
+index 0000000000000000000000000000000000000000..e5d9c0a9dd412bd5c71016b16f6f13cffa722018
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/picker.rs
-@@ -0,0 +1,368 @@
+@@ -0,0 +1,392 @@
 +use super::*;
 +
 +pub enum ColorPickerOutcome {
@@ -5489,6 +5494,9 @@ index 0000000000000000000000000000000000000000..885a7489744298ac2c5cb39237bfbaf2
 +}
 +
 +pub(crate) enum IslandEdit {
++    NewThread(Option<ThreadOwner>),
++    RenameThread(serde_json::Value),
++    Search,
 +    Create,
 +    Rename(String),
 +}
@@ -5518,19 +5526,32 @@ index 0000000000000000000000000000000000000000..885a7489744298ac2c5cb39237bfbaf2
 +                match event.logical_key {
 +                    Key::Named(NamedKey::Escape) => self.sidebar.cancel_edit(),
 +                    Key::Named(NamedKey::Enter) => {
++                        if matches!(self.sidebar.editor, Some(IslandEdit::Search)) {
++                            return true;
++                        }
 +                        if !self.rename_input.trim().is_empty() && !event.repeat {
 +                            let name = self.rename_input.trim().to_owned();
 +                            let target = self.sidebar.editor.take();
 +                            let mut created = None;
-+                            crate::sidebar_state::edit(|s| match target {
++                            match target {
++                                Some(IslandEdit::NewThread(owner)) => {
++                                    self.sidebar.create_thread(owner, &name);
++                                }
++                                Some(IslandEdit::RenameThread(target)) => {
++                                    self.sidebar.threads.send(serde_json::json!({"op":"rename","target":target,"name":name}));
++                                }
 +                                Some(IslandEdit::Rename(id)) => {
-+                                    s.rename_island(&id, &name)
++                                    crate::sidebar_state::edit(|s| {
++                                        s.rename_island(&id, &name)
++                                    })
 +                                }
 +                                Some(IslandEdit::Create) => {
-+                                    created = s.create_island(&name);
++                                    crate::sidebar_state::edit(|s| {
++                                        created = s.create_island(&name)
++                                    });
 +                                }
-+                                None => {}
-+                            });
++                                _ => {}
++                            }
 +                            if let Some(id) = created {
 +                                self.sidebar.reveal_island(id);
 +                            }
@@ -5560,10 +5581,18 @@ index 0000000000000000000000000000000000000000..885a7489744298ac2c5cb39237bfbaf2
 +                button,
 +                ..
 +            } => {
++                if matches!(self.sidebar.editor, Some(IslandEdit::Search)) {
++                    self.sidebar.cancel_edit();
++                    return false;
++                }
 +                self.captured_button = Some(*button);
 +                self.sidebar.cancel_edit();
 +            }
 +            _ => return false,
++        }
++        if matches!(self.sidebar.editor, Some(IslandEdit::Search)) {
++            let text = self.rename_input.clone();
++            self.sidebar.filter_threads(&text);
 +        }
 +        true
 +    }
@@ -5934,10 +5963,10 @@ index 0000000000000000000000000000000000000000..44507ac36d3ea44d7699866133ee30f8
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/sidebar.rs b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..c19069eee34469f47121271072f8ed4c3acc9d5f
+index 0000000000000000000000000000000000000000..efa5707ab6e0154e44ab96aeb3d58a1b451ce9ad
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
-@@ -0,0 +1,5322 @@
+@@ -0,0 +1,5455 @@
 +//! Window-local sidebar layout. Keep one set of logical row rectangles for
 +//! painting, scrolling, pointer hit tests and drop feedback.
 +use super::badge::{
@@ -5950,16 +5979,21 @@ index 0000000000000000000000000000000000000000..c19069eee34469f47121271072f8ed4c
 +};
 +use crate::sidebar_tree::{
 +    Breadcrumb, DirectoryCache, Projection, ProjectionInput, SidebarRow, TabShortcut,
++    ThreadRow,
 +};
 +use rio_backend::event::EventListener;
 +use std::ops::Range;
++
++mod threads;
++pub(crate) use threads::*;
 +use SidebarRow::{
 +    EmptyIslandDrop, GroupSubheader, HiddenHeader, Island, IslandsHeader, NeedsHeader,
-+    Project, Shortcut, Tab, UngroupedHeader,
++    Project, Shortcut, Tab, Thread, UngroupedHeader,
 +};
 +
 +pub(crate) const RESIZE_GRIP: f32 = 6.0;
-+pub(crate) const LIST_TOP: f32 = ISLAND_HEIGHT + 44.0;
++const HEADER_BOTTOM: f32 = ISLAND_HEIGHT + 44.0;
++pub(crate) const LIST_TOP: f32 = HEADER_BOTTOM + 48.0;
 +const NARROW: f32 = 220.0;
 +const WIDE: f32 = 320.0;
 +const HEADER_FONT: f32 = 14.0;
@@ -6155,7 +6189,7 @@ index 0000000000000000000000000000000000000000..c19069eee34469f47121271072f8ed4c
 +
 +fn row_drawable(y: f32, row_height: f32, viewport_height: f32) -> bool {
 +    let cy = y + row_height / 2.0;
-+    let margin = if row_height >= NEEDS_ROW {
++    let margin = if row_height >= TOPIC_ROW {
 +        row_height / 2.0 - 3.0
 +    } else {
 +        CLIP_MARGIN
@@ -6165,7 +6199,7 @@ index 0000000000000000000000000000000000000000..c19069eee34469f47121271072f8ed4c
 +}
 +
 +fn text_covered(menu: Option<&Range<f32>>, cy: f32, height: f32) -> bool {
-+    let offset = if height >= NEEDS_ROW {
++    let offset = if height >= TOPIC_ROW {
 +        height / 2.0 - 13.0
 +    } else {
 +        0.0
@@ -6193,6 +6227,7 @@ index 0000000000000000000000000000000000000000..c19069eee34469f47121271072f8ed4c
 +            (height - 4.0).max(0.0),
 +        );
 +        match row {
++            Thread(item) => item.layout(width, hover_rect),
 +            Island { .. } => Self {
 +                hover_rect: Some(hover_rect),
 +                add_rect: None,
@@ -6307,6 +6342,7 @@ index 0000000000000000000000000000000000000000..c19069eee34469f47121271072f8ed4c
 +    Group(ProjectKey, String),
 +    Tab(TabId),
 +    Shortcut(TabId, bool),
++    Thread(String),
 +}
 +
 +impl HoverTarget {
@@ -6315,6 +6351,7 @@ index 0000000000000000000000000000000000000000..c19069eee34469f47121271072f8ed4c
 +            (Self::None, SidebarHit::None) => true,
 +            (Self::ResizeGrip, SidebarHit::ResizeGrip) => true,
 +            (Self::New, SidebarHit::New) => true,
++            (Self::Thread(a), SidebarHit::Row(Thread(b))) => a == b.key(),
 +            (Self::ProjectAdd(a), SidebarHit::ProjectAdd(b)) => a == b,
 +            (Self::Island(a), SidebarHit::Row(Island { island_id: b, .. })) => a == b,
 +            (Self::Project(a), SidebarHit::Row(Project { project_key: b, .. })) => a == b,
@@ -6351,6 +6388,7 @@ index 0000000000000000000000000000000000000000..c19069eee34469f47121271072f8ed4c
 +            SidebarHit::New => Self::New,
 +            SidebarHit::ProjectAdd(key) => Self::ProjectAdd(key.to_owned()),
 +            SidebarHit::Row(row) => match row {
++                Thread(item) => Self::Thread(item.key().to_owned()),
 +                Island { island_id, .. } => Self::Island(island_id.clone()),
 +                Project { project_key, .. } => Self::Project(project_key.clone()),
 +                GroupSubheader {
@@ -6517,6 +6555,7 @@ index 0000000000000000000000000000000000000000..c19069eee34469f47121271072f8ed4c
 +
 +#[derive(Default)]
 +pub(crate) struct Sidebar {
++    pub(crate) threads: Threads,
 +    needs: Vec<TabShortcut>,
 +    hidden: Vec<TabShortcut>,
 +    states: std::collections::HashMap<TabId, (TabStatus, Instant)>,
@@ -6595,6 +6634,11 @@ index 0000000000000000000000000000000000000000..c19069eee34469f47121271072f8ed4c
 +    }
 +
 +    pub(crate) fn cancel_edit(&mut self) {
++        if matches!(self.editor, Some(IslandEdit::Search)) {
++            self.threads.search = None;
++            // The dismissing press still hits the filtered rows at their painted offset.
++            self.layout_key = None;
++        }
 +        self.editor = None;
 +    }
 +
@@ -7134,7 +7178,8 @@ index 0000000000000000000000000000000000000000..c19069eee34469f47121271072f8ed4c
 +                };
 +                let at_content = *y + self.scroll;
 +                match &target.row {
-+                    IslandsHeader { .. }
++                    Thread(_)
++                    | IslandsHeader { .. }
 +                    | NeedsHeader { .. }
 +                    | HiddenHeader { .. }
 +                    | Shortcut(_) => None,
@@ -7410,6 +7455,9 @@ index 0000000000000000000000000000000000000000..c19069eee34469f47121271072f8ed4c
 +                    return None;
 +                }
 +                let target = self.placed(*y)?;
++                if self.threads.visible {
++                    return self.thread_drop(*source_id, target);
++                }
 +                let Tab {
 +                    tab_id: target_id,
 +                    project_key,
@@ -7542,12 +7590,20 @@ index 0000000000000000000000000000000000000000..c19069eee34469f47121271072f8ed4c
 +            }
 +            if matches!(
 +                row,
-+                UngroupedHeader { .. } | HiddenHeader { .. } | IslandsHeader { .. }
++                UngroupedHeader { .. }
++                    | HiddenHeader { .. }
++                    | IslandsHeader { .. }
++                    | Thread(
++                        ThreadRow::Header(_)
++                            | ThreadRow::Loose(_)
++                            | ThreadRow::Parked(..)
++                    )
 +            ) && idx > 0
 +            {
 +                top += 12.0;
 +            }
 +            let h = match row {
++                Thread(ref item) => item.height(),
 +                Island { .. } => ISLAND_ROW,
 +                Project { .. } => PROJECT_ROW,
 +                HiddenHeader { .. }
@@ -7566,7 +7622,9 @@ index 0000000000000000000000000000000000000000..c19069eee34469f47121271072f8ed4c
 +            };
 +            let starts_section = match &row {
 +                HiddenHeader { .. } | NeedsHeader { .. } => Some(SectionKind::Shortcuts),
-+                UngroupedHeader { .. } => Some(SectionKind::Direct),
++                UngroupedHeader { .. } | Thread(ThreadRow::Header(_)) => {
++                    Some(SectionKind::Direct)
++                }
 +                IslandsHeader { .. } => Some(SectionKind::IslandsHeading),
 +                Island { accent, .. } => Some(SectionKind::Island { accent: *accent }),
 +                _ if self.sections.is_empty() => Some(SectionKind::Direct),
@@ -7727,12 +7785,17 @@ index 0000000000000000000000000000000000000000..c19069eee34469f47121271072f8ed4c
 +        if self.layout_key != Some(key) {
 +            let reveal_tab = self.reveal_tab;
 +            let projection = &self.projection;
-+            let (built_rows, breadcrumb) = store.read(|state| {
++            let (projects, breadcrumb) = store.read(|state| {
 +                (
-+                    projection.rows(state, reveal_tab),
++                    (!state.threads).then(|| projection.rows(state, reveal_tab)),
 +                    active.and_then(|id| projection.breadcrumb(state, id)),
 +                )
 +            });
++            if self.threads.visible != projects.is_none() {
++                self.threads.visible = projects.is_none();
++                self.scroll = 0.0;
++                self.scroll_to_tab = None;
++            }
 +            let mut rows = Vec::new();
 +            if !self.needs.is_empty() {
 +                rows.push(NeedsHeader {
@@ -7740,7 +7803,11 @@ index 0000000000000000000000000000000000000000..c19069eee34469f47121271072f8ed4c
 +                });
 +                rows.extend(self.needs.iter().cloned().map(Shortcut));
 +            }
-+            rows.extend(built_rows);
++            if let Some(projects) = projects {
++                rows.extend(projects);
++            } else {
++                self.threads.rows(&self.last_input, tabs, &mut rows);
++            }
 +            if !self.hidden.is_empty() {
 +                rows.push(HiddenHeader {
 +                    count: self.hidden.len(),
@@ -7770,7 +7837,7 @@ index 0000000000000000000000000000000000000000..c19069eee34469f47121271072f8ed4c
 +        mut measure: impl FnMut(&str, f32, bool) -> f32,
 +    ) {
 +        let font_gen = self.font_gen;
-+        let cy_sticky = (ISLAND_HEIGHT + LIST_TOP) / 2.0;
++        let cy_sticky = (ISLAND_HEIGHT + HEADER_BOTTOM) / 2.0;
 +        let sticky_occluded = picker_open
 +            || menu_occlusion.as_ref().is_some_and(|m| m.contains(&cy_sticky));
 +        if !sticky_occluded {
@@ -7843,6 +7910,14 @@ index 0000000000000000000000000000000000000000..c19069eee34469f47121271072f8ed4c
 +            }
 +            let layout = placed.layout(y, width);
 +            match &placed.row {
++                Thread(item) => item.fit(
++                    &mut placed.cache,
++                    &layout,
++                    font_gen,
++                    scale,
++                    scratch,
++                    &mut measure,
++                ),
 +                UngroupedHeader { tab_count } => {
 +                    let bkey = BadgePlanKey {
 +                        font_gen,
@@ -8390,7 +8465,7 @@ index 0000000000000000000000000000000000000000..c19069eee34469f47121271072f8ed4c
 +        picker_open: bool,
 +    ) {
 +        let px = 1.0 / scale;
-+        let cy = (ISLAND_HEIGHT + LIST_TOP) / 2.0;
++        let cy = (ISLAND_HEIGHT + HEADER_BOTTOM) / 2.0;
 +        let drop_site = self.sidebar.drop_site(width, height);
 +        let sticky_occluded =
 +            picker_open || menu_occlusion.is_some_and(|m| m.contains(&cy));
@@ -8421,7 +8496,14 @@ index 0000000000000000000000000000000000000000..c19069eee34469f47121271072f8ed4c
 +            );
 +            if !sticky_occluded {
 +                let (value, color) = if self.rename_input.is_empty() {
-+                    ("Island name".to_owned(), palette.muted)
++                    let hint = match self.sidebar.editor {
++                        Some(IslandEdit::Search) => "Search threads",
++                        Some(IslandEdit::NewThread(_) | IslandEdit::RenameThread(_)) => {
++                            "Thread name"
++                        }
++                        _ => "Island name",
++                    };
++                    (hint.to_owned(), palette.muted)
 +                } else {
 +                    (format!("{}|", self.rename_input), palette.ink)
 +                };
@@ -8582,7 +8664,18 @@ index 0000000000000000000000000000000000000000..c19069eee34469f47121271072f8ed4c
 +                }
 +            }
 +        }
-+        sl.rect(None, 0.0, LIST_TOP - px, width, px, palette.line, 0.0, 6);
++        sl.rect(
++            None,
++            0.0,
++            HEADER_BOTTOM - px,
++            width,
++            px,
++            palette.line,
++            0.0,
++            6,
++        );
++        self.sidebar
++            .draw_switch(sl, width, palette, picker_open, menu_occlusion);
 +
 +        if height > LIST_TOP {
 +            let vis_sections = self.sidebar.visible_section_range(height);
@@ -8824,6 +8917,11 @@ index 0000000000000000000000000000000000000000..c19069eee34469f47121271072f8ed4c
 +            palette.paper
 +        };
 +        let (body_hot, plus_hot) = match &placed.row {
++            Thread(item) => (
++                matches!(&self.sidebar.hover, HoverTarget::Thread(k) if k == item.key())
++                    && !self.sidebar.capturing(),
++                false,
++            ),
 +            Island { island_id, .. } => (
 +                matches!(&self.sidebar.hover, HoverTarget::Island(id) if id == island_id),
 +                false,
@@ -8874,6 +8972,11 @@ index 0000000000000000000000000000000000000000..c19069eee34469f47121271072f8ed4c
 +        }
 +
 +        match &placed.row {
++            Thread(item) => {
++                if !text_occluded {
++                    item.draw(sl, &placed.cache, &layout, cy, palette);
++                }
++            }
 +            UngroupedHeader { .. } => {
 +                if !text_occluded {
 +                    if !placed.cache.label.text().is_empty() {
@@ -10052,6 +10155,65 @@ index 0000000000000000000000000000000000000000..c19069eee34469f47121271072f8ed4c
 +    }
 +
 +    #[test]
++    fn thread_members_follow_session_rebinds_and_waiting_tabs_lead() {
++        use crate::panterm_control::lists::Row;
++        let mut cm = test_tabs();
++        cm.contexts_mut()[0].current_mut().workspace =
++            Binding::Bound(Target::new("/work", "live").unwrap());
++        cm.contexts_mut()[0].current_mut().status = TabStatus::Waiting;
++        let mut state = SidebarState::default();
++        state.threads = true;
++        let mut store = TestState::new(state, 1);
++        let mut sidebar = Sidebar::default();
++        let row = |icon: &str, id: &str, note: &str, state: &str| Row {
++            icon: icon.into(),
++            id: id.into(),
++            title: id.into(),
++            note: note.into(),
++            state: state.into(),
++            ..Row::default()
++        };
++        sidebar.replace_threads(vec![
++            row("thread", "new", "", "open"),
++            row("thread", "old", "", "open"),
++            row("session", "live", "old", "recent"),
++            row("session", "prior", "old", "older"),
++            row("thread", "done", "", "settled"),
++        ]);
++        let now = Instant::now();
++        sidebar.sync_with_state(&cm, now, true, 640.0, &mut store);
++        assert!(matches!(sidebar.rows[0].row, NeedsHeader { count: 1 }));
++        assert!(
++            matches!(&sidebar.rows[3].row, Thread(ThreadRow::Topic { id, .. }) if id == "old")
++        );
++        assert!(matches!(sidebar.rows[4].row, Tab { .. }));
++        assert!(!sidebar
++            .rows
++            .iter()
++            .any(|r| matches!(r.row, Thread(ThreadRow::Session { .. }))));
++        cm.contexts_mut()[0].current_mut().workspace =
++            Binding::Bound(Target::new("/work", "other").unwrap());
++        sidebar.sync_with_state(&cm, now, true, 640.0, &mut store);
++        assert!(
++            matches!(&sidebar.rows[3].row, Thread(ThreadRow::Topic { id, .. }) if id == "new")
++        );
++        assert!(sidebar
++            .rows
++            .iter()
++            .any(|r| matches!(r.row, Thread(ThreadRow::Loose(1)))));
++        sidebar.filter_threads("PRIOR");
++        sidebar.sync_with_state(&cm, now, true, 640.0, &mut store);
++        assert!(sidebar.rows.iter().any(
++            |r| matches!(&r.row, Thread(ThreadRow::Session { id, .. }) if id == "prior")
++        ));
++        sidebar.filter_threads("done");
++        sidebar.sync_with_state(&cm, now, true, 640.0, &mut store);
++        assert!(
++            matches!(&sidebar.rows[3].row, Thread(ThreadRow::Topic { id, .. }) if id == "done")
++        );
++    }
++
++    #[test]
 +    fn attention_follows_parked_panes_without_becoming_a_project_tab() {
 +        let mut cm = test_tabs();
 +        cm.add_context(false, 0);
@@ -11121,7 +11283,7 @@ index 0000000000000000000000000000000000000000..c19069eee34469f47121271072f8ed4c
 +        let width = 248.0;
 +
 +        // Tall viewport: not scrollable -> hints stay off even when pointer is inside list.
-+        let tall_h = 900.0;
++        let tall_h = LIST_TOP + 818.0;
 +        let _ = sidebar.sync_with_state(&cm, now, true, tall_h, &mut store);
 +        assert_eq!(sidebar.max_scroll, 0.0);
 +        let _ = sidebar.update_hover(Some((80.0, LIST_TOP + 20.0)), width, tall_h);
@@ -11793,23 +11955,25 @@ index 0000000000000000000000000000000000000000..e0cf222ef9ae9f245de64b7fa4e47a25
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/sidebar_input.rs b/frontends/rioterm/src/screen/panterm/sidebar_input.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..50696d08ab4963fc008d04c0012256c417b5e4ae
+index 0000000000000000000000000000000000000000..c93d3e27f00da3c6d930f0b60b7b16db9d087581
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/sidebar_input.rs
-@@ -0,0 +1,1414 @@
+@@ -0,0 +1,1483 @@
 +//! Sidebar input runs before pane and float hit testing. State-changing drops
 +//! resolve their stable IDs again at release, never a cached row index.
 +use super::*;
 +use crate::context::panterm::{Placement, WindowOp};
 +use crate::renderer::island::{
 +    row_matches_identity, Capture, DropSite, DropTarget, IslandEdit, Menu, MenuAction,
-+    SidebarAction as Action, SidebarDamage, SidebarTarget, ISLAND_HEIGHT,
++    SidebarAction as Action, SidebarDamage, SidebarTarget, Threads, ISLAND_HEIGHT,
 +};
 +use crate::sidebar_state::{self, Accent, IslandIcon, SidebarState, UNASSIGNED};
 +use crate::sidebar_tree::SidebarRow::{self, *};
++use crate::sidebar_tree::ThreadRow;
 +use rio_window::event::{ElementState, MouseButton, MouseScrollDelta};
 +use rio_window::keyboard::{Key, NamedKey};
 +use rio_window::window::CursorIcon;
++use serde_json::json;
 +
 +impl Screen<'_> {
 +    pub(super) fn sidebar_width(&self, window_w: f32) -> f32 {
@@ -12326,6 +12490,12 @@ index 0000000000000000000000000000000000000000..50696d08ab4963fc008d04c0012256c4
 +                    SidebarDamage::Unchanged
 +                });
 +                match (button, target) {
++                    (MouseButton::Left, SidebarTarget::None) => {
++                        if let Some(threads) = strip.sidebar.switch_hit(x, y, width) {
++                            sidebar_state::edit(|s| s.threads = threads);
++                            damage = Some(SidebarDamage::Overlay);
++                        }
++                    }
 +                    (MouseButton::Left, SidebarTarget::ResizeGrip) => {
 +                        strip.sidebar.capture = Some(Capture::Resize {
 +                            grab: width - x,
@@ -12349,6 +12519,10 @@ index 0000000000000000000000000000000000000000..50696d08ab4963fc008d04c0012256c4
 +                        });
 +                    }
 +                    (MouseButton::Left, SidebarTarget::Row(row)) => match row {
++                        Thread(item) => {
++                            strip.thread_click(item, x >= width - 36.0);
++                            damage = Some(SidebarDamage::Overlay);
++                        }
 +                        source @ (Island { .. } | Project { .. } | Tab { .. }) => {
 +                            strip.sidebar.capture = Some(Capture::Row {
 +                                source,
@@ -12462,6 +12636,17 @@ index 0000000000000000000000000000000000000000..50696d08ab4963fc008d04c0012256c4
 +    }
 +    fn sidebar_menu(&mut self, row: SidebarRow, point: (f32, f32)) -> bool {
 +        let menu = match row {
++            Thread(ThreadRow::Topic { id, .. }) => {
++                let Some(menu) = self
++                    .renderer
++                    .island
++                    .as_ref()
++                    .and_then(|s| s.sidebar.threads.menu(&id, point))
++                else {
++                    return false;
++                };
++                menu
++            }
 +            Island {
 +                island_id: id,
 +                name,
@@ -12537,6 +12722,35 @@ index 0000000000000000000000000000000000000000..50696d08ab4963fc008d04c0012256c4
 +        let scale = self.sugarloaf.scale_factor();
 +        let anchor = Some((self.mouse.x as f32 / scale, self.mouse.y as f32 / scale));
 +        match action {
++            Action::NewThread(owner) => {
++                if let Some(strip) = &mut self.renderer.island {
++                    strip.edit_island(IslandEdit::NewThread(owner), String::new());
++                }
++            }
++            Action::RenameThread(id) => {
++                if let Some(strip) = &mut self.renderer.island {
++                    let topic =
++                        strip.sidebar.threads.topic(&id).ok_or("thread changed")?;
++                    strip.edit_island(
++                        IslandEdit::RenameThread(Threads::reference(topic)),
++                        topic.title.clone(),
++                    );
++                }
++            }
++            Action::ThreadDestinations(owner) => {
++                if let Some(strip) = &self.renderer.island {
++                    let menu = strip.sidebar.threads.destinations(owner, anchor);
++                    self.open_strip_menu(menu, None);
++                }
++            }
++            Action::MoveThread(owner, target) => {
++                owner.send(json!({"op":"move","target":target}))
++            }
++            Action::ThreadCommand(command) => {
++                if let Some(strip) = &self.renderer.island {
++                    strip.sidebar.threads.send(command);
++                }
++            }
 +            Action::NewIsland => {
 +                if let Some(strip) = &mut self.renderer.island {
 +                    strip.edit_island(IslandEdit::Create, String::new());
@@ -12687,6 +12901,23 @@ index 0000000000000000000000000000000000000000..50696d08ab4963fc008d04c0012256c4
 +                sidebar_state::edit(|s| drop_project(s, &key, site.target));
 +            }
 +            Tab { tab_id: id, .. } => {
++                if let DropTarget::Row {
++                    row: Thread(ThreadRow::Topic { id: topic, .. }),
++                    ..
++                } = &site.target
++                {
++                    if let Some(strip) = &self.renderer.island {
++                        let sidebar = &strip.sidebar;
++                        if let (Some(owner), Some(row)) =
++                            (sidebar.thread_owner(id), sidebar.threads.topic(topic))
++                        {
++                            owner.send(
++                                json!({"op":"move","target":Threads::reference(row)}),
++                            );
++                        }
++                    }
++                    return;
++                }
 +                let DropTarget::Row {
 +                    row: Tab { tab_id: target, .. },
 +                    after,
@@ -13213,10 +13444,10 @@ index 0000000000000000000000000000000000000000..50696d08ab4963fc008d04c0012256c4
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/strip.rs b/frontends/rioterm/src/screen/panterm/strip.rs
 new file mode 100644
-index 0000000..b1ff253
+index 0000000000000000000000000000000000000000..5d1b5899102743e39218a2461bd82b5b9ee2fe14
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/strip.rs
-@@ -0,0 +1,862 @@
+@@ -0,0 +1,867 @@
 +use super::*;
 +use crate::context::panterm::{
 +    CloseChoice, FloatRect, PaneId, Placement, TabId, WindowOp,
@@ -13710,6 +13941,11 @@ index 0000000..b1ff253
 +            Some(anchor),
 +        );
 +        menu.add("Rename / Colour tab", MenuAction::Edit(tab));
++        if pane.is_none() {
++            if let Some(strip) = &self.renderer.island {
++                strip.sidebar.thread_actions(tab, &mut menu);
++            }
++        }
 +        let pinned = grid.style.pinned;
 +        menu.add(
 +            if pinned { "Unpin tab" } else { "Pin tab" },
@@ -14081,10 +14317,10 @@ index 0000000..b1ff253
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/chooser.rs b/frontends/rioterm/src/renderer/island/panterm/chooser.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..6ce17269b8fb08e5da5cc2f6e9962137700a7c2f
+index 0000000000000000000000000000000000000000..5d8468f470b1e5c10ad2ee3977318dda62755885
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/chooser.rs
-@@ -0,0 +1,482 @@
+@@ -0,0 +1,499 @@
 +use super::*;
 +use crate::panterm_control::lists::{safe, Question, Row};
 +use rio_window::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
@@ -14108,6 +14344,7 @@ index 0000000000000000000000000000000000000000..6ce17269b8fb08e5da5cc2f6e9962137
 +    Stay,
 +    Close,
 +    Island,
++    Thread(String),
 +    Local(String),
 +}
 +
@@ -14126,6 +14363,7 @@ index 0000000000000000000000000000000000000000..6ce17269b8fb08e5da5cc2f6e9962137
 +    moved: bool,
 +    pending: bool,
 +    naming: bool,
++    naming_thread: bool,
 +}
 +
 +fn path(text: &str) -> bool {
@@ -14178,6 +14416,9 @@ index 0000000000000000000000000000000000000000..6ce17269b8fb08e5da5cc2f6e9962137
 +    }
 +
 +    pub fn replace(&mut self, rows: Vec<Row>) {
++        if self.naming {
++            return;
++        }
 +        self.pending = false;
 +        self.rows = rows;
 +        self.filter();
@@ -14244,7 +14485,7 @@ index 0000000000000000000000000000000000000000..6ce17269b8fb08e5da5cc2f6e9962137
 +        }
 +        let mut section = "";
 +        for row in &self.rows {
-+            if row.id == ":island" {
++            if matches!(row.id.as_str(), ":island" | ":thread") {
 +                if matches(row) {
 +                    lines.push(row.clone());
 +                }
@@ -14346,6 +14587,9 @@ index 0000000000000000000000000000000000000000..6ce17269b8fb08e5da5cc2f6e9962137
 +            if inside || self.text.trim().is_empty() {
 +                return Choice::Stay;
 +            }
++            if self.naming_thread {
++                return Choice::Thread(self.text.trim().to_owned());
++            }
 +            crate::sidebar_state::edit(|s| {
 +                s.create_island(&self.text);
 +                s.set_visible(true);
@@ -14359,6 +14603,15 @@ index 0000000000000000000000000000000000000000..6ce17269b8fb08e5da5cc2f6e9962137
 +            return Choice::Stay;
 +        }
 +        let folder = match row.id.as_str() {
++            ":thread" => {
++                *self = Self {
++                    naming: true,
++                    naming_thread: true,
++                    lines: vec![line("Enter a name for the thread", "hint")],
++                    ..Self::default()
++                };
++                return Choice::Stay;
++            }
 +            ":island" => return Choice::Island,
 +            ":home" => self.home.clone(),
 +            ":active" => self.active.clone(),
@@ -14569,10 +14822,10 @@ index 0000000000000000000000000000000000000000..6ce17269b8fb08e5da5cc2f6e9962137
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/chooser/draw.rs b/frontends/rioterm/src/renderer/island/panterm/chooser/draw.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..bd3b8f7569b056c7ad1634d8af72a1be0935f15d
+index 0000000000000000000000000000000000000000..f2ba790ca611e7475734d9496361feab56559459
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/chooser/draw.rs
-@@ -0,0 +1,248 @@
+@@ -0,0 +1,256 @@
 +use super::*;
 +
 +type Ink = [f32; 4];
@@ -14652,7 +14905,13 @@ index 0000000000000000000000000000000000000000..bd3b8f7569b056c7ad1634d8af72a1be
 +        c.rect(x + w - 1.0, y + 10.0, 1.0, h - 20.0, p.line_strong, 0.0);
 +        c.rect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, raised, 11.0);
 +        c.label(
-+            if self.naming { "New island" } else { "New tab" },
++            if self.naming_thread {
++                "New thread"
++            } else if self.naming {
++                "New island"
++            } else {
++                "New tab"
++            },
 +            left,
 +            y + 23.0,
 +            room,
@@ -14692,7 +14951,9 @@ index 0000000000000000000000000000000000000000..bd3b8f7569b056c7ad1634d8af72a1be
 +        let field = room - 20.0;
 +        if self.text.is_empty() {
 +            c.label(
-+                if self.naming {
++                if self.naming_thread {
++                    "Thread name"
++                } else if self.naming {
 +                    "Island name"
 +                } else {
 +                    "Type a folder, a project or a computer"
@@ -14740,7 +15001,7 @@ index 0000000000000000000000000000000000000000..bd3b8f7569b056c7ad1634d8af72a1be
 +            let glyph = match r.icon.as_str() {
 +                "home" => "\u{f015}",
 +                "computer" => "\u{f108}",
-+                "island" | "create" => "+",
++                "island" | "thread" | "create" => "+",
 +                _ => "\u{f07b}",
 +            };
 +            c.label(
@@ -14818,6 +15079,598 @@ index 0000000000000000000000000000000000000000..bd3b8f7569b056c7ad1634d8af72a1be
 +            at += c.label(key, at, y + h - 17.0, right - at, 11.5, p.accent, true) + 7.0;
 +            at += c.label(action, at, y + h - 17.0, right - at, 11.5, p.muted, false)
 +                + 20.0;
++        }
++    }
++}
+diff --git a/frontends/rioterm/src/renderer/island/panterm/sidebar/threads.rs b/frontends/rioterm/src/renderer/island/panterm/sidebar/threads.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..c46b03532e1b90ce56ac9d0ed5a11a3615eeeadc
+--- /dev/null
++++ b/frontends/rioterm/src/renderer/island/panterm/sidebar/threads.rs
+@@ -0,0 +1,586 @@
++use super::*;
++use crate::panterm_control::lists::{self, Question, Row};
++use crate::sidebar_tree::TabInput;
++use serde_json::json;
++use std::collections::{HashMap, HashSet};
++
++pub(super) const TOPIC_ROW: f32 = 52.0;
++
++#[derive(Clone)]
++pub(crate) struct ThreadOwner {
++    pub pane: usize,
++    pub session: String,
++}
++
++impl ThreadOwner {
++    pub fn send(&self, mut action: serde_json::Value) {
++        action["session"] = json!(self.session);
++        if !lists::owner_action(self.pane, &action.to_string()) {
++            log::warn!("The session is no longer available");
++        }
++    }
++}
++
++#[derive(Default)]
++pub(crate) struct Threads {
++    pub question: Question,
++    pub visible: bool,
++    pub search: Option<String>,
++    pub parked: bool,
++    pub topics: Vec<Row>,
++    members: HashMap<String, Vec<Row>>,
++    membership: HashMap<String, String>,
++}
++
++impl Threads {
++    pub fn menu(&self, id: &str, point: (f32, f32)) -> Option<Menu> {
++        let topic = self.topic(id)?;
++        let mut menu = Menu::new(topic.title.clone(), Some(point));
++        menu.add(
++            "Rename",
++            MenuAction::Sidebar(SidebarAction::RenameThread(id.into())),
++        );
++        for (label, op) in [
++            ("Reopen", "open"),
++            ("Park", "parked"),
++            ("Settle", "settled"),
++        ] {
++            if op != topic.state {
++                let action = json!({"op":op, "target":Self::reference(topic)});
++                menu.add(
++                    label,
++                    MenuAction::Sidebar(SidebarAction::ThreadCommand(action)),
++                );
++            }
++        }
++        Some(menu)
++    }
++
++    pub fn destinations(&self, owner: ThreadOwner, anchor: Option<(f32, f32)>) -> Menu {
++        let mut menu = Menu::new("Move to thread".into(), anchor);
++        for topic in &self.topics {
++            if topic.state == "archived"
++                || self.assigned(&owner) == Some(topic.id.as_str())
++            {
++                continue;
++            }
++            menu.add(
++                topic.title.clone(),
++                MenuAction::Sidebar(SidebarAction::MoveThread(
++                    owner.clone(),
++                    Some(Self::reference(topic)),
++                )),
++            );
++        }
++        menu.add(
++            "New thread from this tab",
++            MenuAction::Sidebar(SidebarAction::NewThread(Some(owner))),
++        );
++        menu
++    }
++
++    pub fn topic(&self, id: &str) -> Option<&Row> {
++        self.topics.iter().find(|row| row.id == id)
++    }
++
++    pub fn reference(row: &Row) -> serde_json::Value {
++        json!({"id":row.id,"revision":row.right.parse::<u64>().ok()})
++    }
++
++    pub fn assigned(&self, owner: &ThreadOwner) -> Option<&str> {
++        self.membership.get(&owner.session).map(String::as_str)
++    }
++
++    pub fn send(&self, action: serde_json::Value) {
++        if !self.question.action(&action.to_string()) {
++            log::warn!("Thread list unavailable");
++        }
++    }
++
++    pub(super) fn rows<T: EventListener + Clone + Send + 'static>(
++        &self,
++        input: &ProjectionInput,
++        tabs: &ContextManager<T>,
++        rows: &mut Vec<SidebarRow>,
++    ) {
++        let mut open = HashMap::<&str, Vec<&TabInput>>::new();
++        let mut loose = Vec::new();
++        let mut bound = HashSet::new();
++        for grid in tabs.tabs().iter().chain(tabs.hidden_tabs()) {
++            for pane in grid.contexts().values() {
++                if let Some(target) =
++                    pane.val.workspace.target().filter(|t| t.host.is_none())
++                {
++                    bound.insert(target.session.as_str());
++                }
++            }
++        }
++        for tab in &input.tabs {
++            if let Some(id) = tab.session.as_ref().and_then(|id| self.membership.get(id))
++            {
++                open.entry(id).or_default().push(tab);
++            } else {
++                loose.push(tab);
++            }
++        }
++        let mut active = Vec::new();
++        let mut parked = Vec::new();
++        let searching = self.search.is_some();
++        for topic in &self.topics {
++            let members = self.members.get(&topic.id).map_or(&[][..], Vec::as_slice);
++            let live = open.get(topic.id.as_str()).map_or(&[][..], Vec::as_slice);
++            let waiting = live.iter().any(|t| t.style.status == TabStatus::Waiting);
++            if let Some(filter) = &self.search {
++                let matches = |s: &str| s.to_lowercase().contains(filter);
++                if !matches(&topic.title)
++                    && !matches(&topic.note)
++                    && !members.iter().any(|m| matches(&m.title))
++                    && !live.iter().any(|t| matches(&t.title))
++                {
++                    continue;
++                }
++            }
++            let entry = (waiting, topic, live, members);
++            if searching
++                || waiting
++                || topic.state == "open"
++                || (topic.state != "parked" && !live.is_empty())
++            {
++                active.push(entry);
++            } else if topic.state == "parked" {
++                parked.push(entry);
++            }
++        }
++        // The source orders by last activity. Stable partition keeps that order in each band.
++        active.sort_by_key(|(waiting, ..)| !waiting);
++        let tab_row = |tab: &TabInput| Tab {
++            project_key: tab.project_key.clone(),
++            tab_id: tab.tab_id,
++            title: tab.title.clone(),
++            style: tab.style,
++            grouped: false,
++            offered: tab.offered,
++        };
++        let append = |rows: &mut Vec<SidebarRow>,
++                      topic: &Row,
++                      live: &[&TabInput],
++                      members: &[Row]| {
++            let mut note = topic.note.clone();
++            if topic.state != "open" {
++                if !note.is_empty() {
++                    note.push_str(" · ");
++                }
++                note.push_str(&topic.state);
++            }
++            rows.push(Thread(ThreadRow::Topic {
++                id: topic.id.clone(),
++                title: topic.title.clone(),
++                note,
++            }));
++            rows.extend(live.iter().map(|tab| tab_row(tab)));
++            for member in members {
++                if member.state != "live"
++                    && !bound.contains(member.id.as_str())
++                    && (searching || member.state == "recent")
++                {
++                    rows.push(Thread(ThreadRow::Session {
++                        id: member.id.clone(),
++                        title: member.title.clone(),
++                        age: member.right.clone(),
++                    }));
++                }
++            }
++        };
++        rows.push(Thread(ThreadRow::Header(active.len())));
++        for (_, topic, live, members) in active {
++            append(rows, topic, live, members);
++        }
++        if searching {
++            return;
++        }
++        rows.push(Thread(ThreadRow::Loose(loose.len())));
++        rows.extend(loose.into_iter().map(tab_row));
++        rows.push(Thread(ThreadRow::Parked(parked.len(), self.parked)));
++        if self.parked {
++            for (_, topic, live, members) in parked {
++                append(rows, topic, live, members);
++            }
++        }
++        rows.push(Thread(ThreadRow::Search));
++    }
++}
++
++impl Sidebar {
++    pub fn thread_actions(&self, tab: TabId, menu: &mut Menu) {
++        let Some(owner) = self.thread_owner(tab) else {
++            return;
++        };
++        menu.add(
++            "Move to thread",
++            MenuAction::Sidebar(SidebarAction::ThreadDestinations(owner.clone())),
++        );
++        menu.add(
++            "New thread from this tab",
++            MenuAction::Sidebar(SidebarAction::NewThread(Some(owner.clone()))),
++        );
++        if self.threads.assigned(&owner).is_some() {
++            menu.add(
++                "Take out of thread",
++                MenuAction::Sidebar(SidebarAction::MoveThread(owner, None)),
++            );
++        }
++    }
++
++    pub fn create_thread(&mut self, owner: Option<ThreadOwner>, name: &str) {
++        let action = json!({"op":"create","name":name,"fromTab":owner.is_some()});
++        if let Some(owner) = owner {
++            owner.send(action);
++        } else if let Some(active) = self.active.and_then(|tab| self.thread_owner(tab)) {
++            active.send(action);
++        } else {
++            self.threads.send(action);
++        }
++
++        sidebar_state::edit(|s| {
++            s.visible = true;
++            s.threads = true;
++        });
++        self.scroll = 0.0;
++    }
++}
++
++impl Strip {
++    pub fn thread_click(&mut self, item: ThreadRow, plus: bool) {
++        match item {
++            ThreadRow::Header(_) => {
++                self.edit_island(IslandEdit::NewThread(None), String::new())
++            }
++            ThreadRow::Topic { id, .. } if plus => {
++                let list = &self.sidebar.threads;
++                if let Some(topic) = list.topic(&id) {
++                    list.send(json!({"op":"start","target":Threads::reference(topic)}));
++                }
++            }
++            ThreadRow::Session { id, .. } => self
++                .sidebar
++                .threads
++                .send(json!({"op":"resume","session":id})),
++            ThreadRow::Parked(..) => self.sidebar.toggle_parked(),
++            ThreadRow::Search => {
++                self.edit_island(IslandEdit::Search, String::new());
++                self.sidebar.filter_threads("");
++            }
++            _ => {}
++        }
++    }
++}
++impl Sidebar {
++    pub fn replace_threads(&mut self, rows: Vec<Row>) {
++        let list = &mut self.threads;
++        if !rows.first().is_some_and(|r| r.icon == "append") {
++            list.topics.clear();
++            list.members.clear();
++            list.membership.clear();
++        }
++        for row in rows {
++            match row.icon.as_str() {
++                "thread" => list.topics.push(row),
++                "session" => {
++                    list.membership.insert(row.id.clone(), row.note.clone());
++                    list.members.entry(row.note.clone()).or_default().push(row);
++                }
++                "more" => {
++                    list.question.action(&row.id);
++                }
++                _ => {}
++            }
++        }
++        if list.visible {
++            self.layout_key = None;
++        }
++    }
++
++    pub fn thread_owner(&self, tab: TabId) -> Option<ThreadOwner> {
++        let input = self.last_input.tabs.iter().find(|t| t.tab_id == tab)?;
++        lists::has_owner(input.primary_route).then(|| ThreadOwner {
++            pane: input.primary_route,
++            session: input.session.clone().unwrap_or_default(),
++        })
++    }
++
++    pub fn toggle_parked(&mut self) {
++        self.threads.parked = !self.threads.parked;
++        self.layout_key = None;
++    }
++
++    pub fn filter_threads(&mut self, text: &str) {
++        self.threads.search = Some(text.to_lowercase());
++        self.scroll = 0.0;
++        self.layout_key = None;
++    }
++
++    pub(super) fn thread_drop(&self, tab: TabId, target: &Placed) -> Option<DropSite> {
++        let owner = self.thread_owner(tab)?;
++        let Thread(ThreadRow::Topic { id, .. }) = &target.row else {
++            return None;
++        };
++        if self.threads.assigned(&owner) == Some(id)
++            || self.threads.topic(id)?.state == "archived"
++        {
++            return None;
++        }
++        Some(DropSite {
++            target: DropTarget::Row {
++                row: target.row.clone(),
++                after: false,
++            },
++            y: target.top - self.scroll,
++            wash: Some(self.row_wash(target)),
++            effective: true,
++        })
++    }
++
++    pub fn switch_hit(&self, x: f32, y: f32, width: f32) -> Option<bool> {
++        let pad = padding(width);
++        Rect::new(pad, HEADER_BOTTOM + 9.0, width - 2.0 * pad, 29.0)
++            .contains(x, y)
++            .then_some(x >= width / 2.0)
++    }
++
++    pub(super) fn draw_switch(
++        &self,
++        sl: &mut Sugarloaf,
++        width: f32,
++        p: Palette,
++        picker: bool,
++        menu: Option<&Range<f32>>,
++    ) {
++        let left = padding(width);
++        let w = width - left * 2.0;
++        let y = HEADER_BOTTOM + 9.0;
++        sl.rounded_rect(
++            None,
++            left,
++            y,
++            w,
++            29.0,
++            if p.light { p.sunk } else { p.on_fill },
++            0.0,
++            7.0,
++            5,
++        );
++        for (threads, label) in [(false, "Projects"), (true, "Threads")] {
++            let x = left + if threads { w / 2.0 } else { 0.0 };
++            let selected = self.threads.visible == threads;
++            if selected {
++                sl.rounded_rect(
++                    None,
++                    x + 2.0,
++                    y + 2.0,
++                    w / 2.0 - 4.0,
++                    25.0,
++                    if p.light { p.raised } else { p.sunk },
++                    0.0,
++                    6.0,
++                    6,
++                );
++            }
++            if picker || menu.is_some_and(|m| m.contains(&(y + 14.5))) {
++                continue;
++            }
++            let opts = DrawOpts {
++                font_size: 12.5,
++                bold: selected,
++                color: color_u8(if selected { p.ink } else { p.muted }),
++                ..DrawOpts::default()
++            };
++            let advance = sl.text_mut().measure(label, &opts);
++            sl.text_mut()
++                .draw(x + (w / 2.0 - advance) / 2.0, y + 8.25, label, &opts);
++        }
++    }
++}
++
++impl ThreadRow {
++    pub(super) fn key(&self) -> &str {
++        match self {
++            Self::Header(_) => ":header",
++            Self::Topic { id, .. } | Self::Session { id, .. } => id,
++            Self::Loose(_) => ":loose",
++            Self::Parked(..) => ":parked",
++            Self::Search => ":search",
++        }
++    }
++
++    pub(super) fn height(&self) -> f32 {
++        match self {
++            Self::Topic { .. } => TOPIC_ROW,
++            Self::Session { .. } => TAB_ROW,
++            _ => 28.0,
++        }
++    }
++
++    pub(super) fn layout(&self, width: f32, hover: Rect) -> RowLayout {
++        let pad = padding(width);
++        let indent = match self {
++            Self::Topic { .. } => 20.0,
++            Self::Session { .. } => {
++                if width < NARROW {
++                    28.0
++                } else {
++                    37.0
++                }
++            }
++            Self::Parked(..) => 16.0,
++            _ => 0.0,
++        };
++        RowLayout {
++            hover_rect: Some(hover),
++            add_rect: None,
++            label_left: pad + indent,
++            badges_right: width - pad,
++            interactive: !matches!(self, Self::Loose(_)),
++        }
++    }
++
++    pub(super) fn fit(
++        &self,
++        cache: &mut RowCache,
++        layout: &RowLayout,
++        font: u64,
++        scale: f32,
++        scratch: &mut String,
++        measure: &mut impl FnMut(&str, f32, bool) -> f32,
++    ) {
++        let room = layout.badges_right - layout.label_left;
++        let (label, secondary, size, bold) = match self {
++            Self::Topic { title, note, .. } => {
++                (title.as_str(), note.clone(), PROJECT_FONT, true)
++            }
++            Self::Session { title, age, .. } => (
++                title.as_str(),
++                if room > 160.0 {
++                    age.clone()
++                } else {
++                    String::new()
++                },
++                TAB_FONT,
++                false,
++            ),
++            Self::Header(n) => ("Threads", n.to_string(), SECTION_FONT, true),
++            Self::Loose(n) => ("Not in a thread", n.to_string(), SECTION_FONT, true),
++            Self::Parked(n, _) => ("Parked", n.to_string(), SECTION_FONT, true),
++            Self::Search => ("Search older threads", String::new(), SECTION_FONT, true),
++        };
++        let (context, suffix) = if matches!(self, Self::Topic { .. }) {
++            secondary
++                .rfind(" · ")
++                .map_or((secondary.as_str(), ""), |i| secondary.split_at(i))
++        } else {
++            (secondary.as_str(), "")
++        };
++        let suffix_budget = room * 0.55;
++        let (_, suffix_width) = cache.continuation.fit_with(
++            suffix,
++            FitKey::new(font, DETAIL_FONT, false, suffix_budget, scale, 0.0),
++            suffix_budget,
++            scratch,
++            |s| measure(s, DETAIL_FONT, false),
++        );
++        let available = room - suffix_width;
++        let (_, used) = cache.secondary.fit_with(
++            context,
++            FitKey::new(font, DETAIL_FONT, false, available, scale, 0.0),
++            available,
++            scratch,
++            |s| measure(s, DETAIL_FONT, false),
++        );
++        let budget = room
++            - if matches!(self, Self::Topic { .. } | Self::Header(_)) {
++                22.0
++            } else {
++                used + 6.0
++            };
++        cache.label.fit_with(
++            label,
++            FitKey::new(font, size, bold, budget, scale, 0.0),
++            budget,
++            scratch,
++            |s| measure(s, size, bold),
++        );
++    }
++
++    pub(super) fn draw(
++        &self,
++        sl: &mut Sugarloaf,
++        cache: &RowCache,
++        layout: &RowLayout,
++        cy: f32,
++        p: Palette,
++    ) {
++        let x = layout.label_left;
++        let right = layout.badges_right;
++        let (size, ink, bold, y) = match self {
++            Self::Topic { .. } => {
++                for dy in [-4.0, 0.0, 4.0] {
++                    sl.rect(None, x - 19.0, cy - 8.0 + dy, 2.0, 1.5, p.accent, 0.0, 7);
++                    sl.rect(None, x - 15.0, cy - 8.0 + dy, 7.0, 1.5, p.accent, 0.0, 7);
++                }
++                (PROJECT_FONT, p.ink, true, cy - 8.0)
++            }
++            Self::Session { .. } => {
++                sl.text_mut().draw(
++                    x - 18.0,
++                    cy - 6.5,
++                    "↻",
++                    &DrawOpts {
++                        font_size: TAB_FONT,
++                        color: color_u8(p.muted),
++                        ..DrawOpts::default()
++                    },
++                );
++                (TAB_FONT, p.muted, false, cy)
++            }
++            Self::Parked(_, open) => {
++                chevron(sl, x - 11.0, cy, !open, p.muted);
++                (SECTION_FONT, p.muted, true, cy)
++            }
++            _ => (SECTION_FONT, p.muted, true, cy),
++        };
++        if matches!(self, Self::Topic { .. } | Self::Header(_)) {
++            sl.rect(None, right - 10.0, y - 0.75, 10.0, 1.5, p.muted, 0.0, 7);
++            sl.rect(None, right - 5.75, y - 5.0, 1.5, 10.0, p.muted, 0.0, 7);
++        }
++        sl.text_mut().draw(
++            x,
++            y - size / 2.0,
++            cache.label.text(),
++            &DrawOpts {
++                font_size: size,
++                color: color_u8(ink),
++                bold,
++                ..DrawOpts::default()
++            },
++        );
++        let (sx, sy) = match self {
++            Self::Topic { .. } => (x, cy + 10.0),
++            Self::Header(_) => (right - 24.0 - cache.secondary.advance(), cy),
++            _ => (right - cache.secondary.advance(), cy),
++        };
++        let detail = DrawOpts {
++            font_size: DETAIL_FONT,
++            color: color_u8(p.muted),
++            ..DrawOpts::default()
++        };
++        sl.text_mut()
++            .draw(sx, sy - DETAIL_FONT / 2.0, cache.secondary.text(), &detail);
++        if !cache.continuation.text().is_empty() {
++            sl.text_mut().draw(
++                sx + cache.secondary.advance(),
++                sy - DETAIL_FONT / 2.0,
++                cache.continuation.text(),
++                &detail,
++            );
 +        }
 +    }
 +}
