@@ -10,6 +10,7 @@
 import { visibleWidth } from "../../engine/tui.js";
 import {
 	cut,
+	drawActivity,
 	fitting,
 	type Ink,
 	mixInk,
@@ -69,9 +70,9 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 	const most = Math.min(rows, large ? MOST_ROWS : LEAST_OPEN_ROWS);
 	const count = things.length + (tasks ? 1 : 0);
 	// Two rows each and one for the last words; what does not fit is counted in a row of its own.
-	const fits = 2 * count + 3 <= most ? count : Math.floor((most - 4) / 2);
+	const fits = 2 * count + 4 <= most ? count : Math.floor((most - 5) / 2);
 	const means = week === null ? 7 : cost === null ? 8 : 9;
-	const height = Math.min(most, Math.max(means, 2 * fits + (fits < count ? 4 : 3)));
+	const height = Math.min(most, Math.max(means, 2 * fits + (fits < count ? 5 : 4)));
 	const sheet = new Sheet(cols, height, colours);
 	const middle = Math.floor(cols / 2) + (busy && !yolo ? 0.5 : 0);
 	const left = 1;
@@ -130,16 +131,8 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 	if (!crowded) onRight(2, [[level, ink]]);
 	const notice = facts.notice ?? (crowded && yolo?.limit ? { forms: [yolo.limit], alarm: true } : null);
 
-	let y = 1;
-	if (tasks) {
-		onLeft(y, [
-			[`${tasks.done} of ${tasks.total}`, k.ink, true],
-			facts.tasksKey ? [`  ${facts.tasksKey}`, k.amber, true] : [" tasks done", k.ink],
-		]);
-		if (facts.tasksKey) chosenMark(y);
-		slab("left", y + 1, tasks.done / tasks.total, k.work);
-		y += 2;
-	}
+	drawActivity(sheet, facts, k, room(1));
+	let y = 2;
 	const rowsForThings = fits - (tasks ? 1 : 0);
 	const from = Math.max(0, things.findIndex(({ keys }) => keys !== undefined) + 1 - rowsForThings);
 	const shown = things.slice(from, from + rowsForThings);
@@ -162,16 +155,15 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 		y += 2;
 	}
 	if (things.length > shown.length) onLeft(y, [[`and ${things.length - shown.length} more`, k.ink]]);
-	// The cut leaves a gap of four cells, which these words may cross in a narrow stone.
-	const none = busy ? ["Nothing else is running", "Nothing else runs"] : ["Nothing is running"];
-	if (count === 0)
-		onLeft(
-			1,
-			fitting(
-				none.map((text): Run[] => [[text, k.ink, true]]),
-				room(1) + 4,
-			),
-		);
+	if (tasks) {
+		onLeft(last - 2, [
+			[`${tasks.done} of ${tasks.total}`, k.ink, true],
+			facts.tasksKey ? [`  ${facts.tasksKey}`, k.amber, true] : [" tasks done", k.ink],
+		]);
+		if (facts.tasksKey) chosenMark(last - 2);
+		slab("left", last - 1, tasks.done / tasks.total, k.work);
+	}
+	if (!busy && !count && !foot && !ask) onLeft(y, [["Nothing is running", k.ink]]);
 	// The cut has almost closed down here.
 	const wideRoom = room(last) + 2;
 	if (notice) onLeft(last, noticeRuns(notice, wideRoom, k));
@@ -221,16 +213,7 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 	const start = yolo ? 2 : 1;
 	if (yolo) centred(1, [["YOLO", ink, true]]);
 	const wideAt = (line: number): number => 2 * (height - line - start) - (yolo ? 2 : 5);
-	const time = clock === null ? [] : [clock, clock.replace(/( h \d+)? min.*$/u, (_, hour?: string) => hour ?? " min")];
-	if (busy && ask === null)
-		centred(
-			start,
-			fitting(
-				time.map((text): Run[] => [[text, k.ink, true]]),
-				wideAt(0),
-			),
-		);
-	const words = ask ? ask.who.split(" ") : busy ? [] : ["your", "turn"];
+	const words = ask ? ask.who.split(" ") : [];
 	const named = !ask?.wants && words.every((word, line) => visibleWidth(word) <= wideAt(line));
 	for (const [line, word] of (named ? words : [words[0] ?? "", "needs", "you"]).entries())
 		centred(start + line, [[cut(word, wideAt(line)), yolo ? ink : k.dark, true]]);

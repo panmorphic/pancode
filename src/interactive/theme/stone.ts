@@ -23,9 +23,7 @@ const WIDE = 118;
 const ROOMY = 100;
 /** Where the light on the finished part stands still. */
 const STILL = 0.9;
-/** A notice cut shorter than this says nothing. */
-const LEAST_NOTICE = 16;
-/** Nor does what is asked, cut shorter than this. */
+/** The shortest useful description of a decision. */
 const LEAST_ASKED = 8;
 
 export interface StoneColours {
@@ -57,6 +55,7 @@ export interface StoneFacts {
 	readonly tasks: { readonly done: number; readonly total: number } | null;
 	/** Stands in the place of the tasks' words while it lasts, in its longest form that fits. */
 	readonly notice: { readonly forms: readonly string[]; readonly alarm: boolean } | null;
+	readonly activity: readonly string[];
 	/** Workers, shells and loops running, on the operator's turn too. */
 	readonly running: number;
 	/** The time of the turn at work; null on the operator's turn. */
@@ -228,11 +227,47 @@ export function noticeRuns(
 ): readonly Run[] {
 	const says = (text: string): Run[] => [[text, alarm ? k.hot : k.ink, alarm]];
 	const form = fitting(forms.map(says), room);
-	return form.length > 0 || room < LEAST_NOTICE ? form : says(cut(forms.at(-1) ?? "", room));
+	return form.length > 0 || room < 1 ? form : says(cut(forms.at(-1) ?? "", room));
+}
+
+/** The activity starts at the left inset. The turn clock always ends against the cut. */
+export function drawActivity(
+	sheet: Sheet,
+	facts: StoneFacts,
+	k: Tones,
+	room: number,
+	before: StoneFacts["notice"] = null,
+): void {
+	const { activity, clock, running } = facts;
+	const short = activity.at(-1) ?? "";
+	const first = activity[0] ?? short;
+	const time =
+		clock && (before || room < visibleWidth(first) + clock.length + 2)
+			? clock.replace(" min", "m").replaceAll(" ", "")
+			: clock;
+	const end = time && room >= time.length + 2 + Math.min(visibleWidth(short), 8) ? time : "";
+	const available = room - (end ? end.length + 2 : 0);
+	const noticeRoom = available - Math.min(visibleWidth(short), 14) - 2;
+	const notice = before && noticeRoom > 0 ? noticeRuns(before, noticeRoom, k) : [];
+	const indent = notice.length ? wide(notice) + 2 : 0;
+	const space = available - indent;
+	const label = activity.find((text) => visibleWidth(text) <= space) ?? cut(short, space);
+	const count = `${running} running`;
+	sheet.words(3, 1, notice);
+	sheet.words(3 + indent, 1, [[label, !clock && !facts.ask ? mixInk(k.amber, k.ink, 0.6) : k.ink, true]]);
+	if (end) sheet.words(3 + room - end.length, 1, [[end, k.ink, true]]);
+	else if (running && !clock && space >= visibleWidth(label) + count.length + 2)
+		sheet.words(3 + room - count.length, 1, [[count, k.ink]]);
 }
 
 /** The three rows. `glint` is where the light stands on the finished part, 0 at its left end and 1 at its right. */
-export function drawStone(facts: StoneFacts, cols: number, colours: StoneColours, glint = STILL): string[] {
+export function drawStone(
+	facts: StoneFacts,
+	cols: number,
+	colours: StoneColours,
+	glint = STILL,
+	compact = false,
+): string[] {
 	const k = tonesOn(colours);
 	const sheet = new Sheet(cols, 3, colours);
 	const { ask, yolo, clock, tasks } = facts;
@@ -244,7 +279,7 @@ export function drawStone(facts: StoneFacts, cols: number, colours: StoneColours
 	const right = cols - 1;
 	const side = middle - 5;
 
-	let turn: Run = clock === null && ask === null ? ["Your turn", k.amber, true] : [clock ?? "", k.ink, true];
+	let leftKeys = "";
 	let percent = facts.used === null ? "" : `${Math.round(facts.used * 100)}%`;
 
 	const exposed = yolo?.exposed ?? "";
@@ -254,17 +289,18 @@ export function drawStone(facts: StoneFacts, cols: number, colours: StoneColours
 			? ask.keys.map(({ key, short }) => `  ${key} ${short}`).join("")
 			: ` ${ask.keys.map(({ key, long }) => `   ${key} ${long}`).join("")}`;
 		// The point never reaches what stands beside it, so the words between the name and the keys give way.
+		const activityRoom = Math.min(18, middle - 20);
 		const roomBeside = (words: string): number =>
-			2 * Math.floor(middle - Math.max(wide([turn]), visibleWidth(words)) - (yolo ? 8 : 10)) - visibleWidth(keys);
+			2 * Math.floor(middle - Math.max(activityRoom, visibleWidth(words)) - (yolo ? 8 : 10)) - visibleWidth(keys);
 		const prefix = yolo ? "YOLO " : "";
 		if (yolo && roomBeside(exposed + percent) < visibleWidth(prefix + ask.who)) percent = "";
 		// On a narrow split the keys move left rather than cutting the mode or its sandbox warning.
 		if (yolo && roomBeside(exposed) < prefix.length + Math.min(6, visibleWidth(ask.who))) {
-			turn = [keys.trim(), k.ink, true];
+			leftKeys = keys.trim();
 			keys = "";
 		}
 		const room = roomBeside(yolo ? exposed + percent : percent + (small ? "" : name)) - prefix.length;
-		const terse = yolo && room < visibleWidth(ask.who) + 2 + LEAST_ASKED;
+		const terse = room < visibleWidth(ask.who) + 2 + LEAST_ASKED;
 		const what = terse ? "" : small ? ask.brief : ask.wants;
 		const who = cut(ask.who, what === "" ? room : Math.floor(room / 2));
 		const link = what === "" ? "" : small ? ": " : " ";
@@ -315,9 +351,7 @@ export function drawStone(facts: StoneFacts, cols: number, colours: StoneColours
 		const soft = mixInk(k.mid, k.ink, 0.65);
 		const [name, time] = rows.runs;
 		const took = time && `  ${time}`;
-		const spent = rows.spent && cols >= ROOMY ? `${rows.spent} this session` : rows.spent;
 		sheet.words(3, 0, [[cut(name, room - visibleWidth(took)) + took, k.ink]]);
-		sheet.words(3, 2, [[cut(spent, room), soft]]);
 		for (const [y, words] of [[0, rows.route] as const, [2, rows.context] as const]) {
 			const said = cut(words, room);
 			sheet.words(right - 2 - visibleWidth(said), y, [[said, soft]]);
@@ -336,21 +370,24 @@ export function drawStone(facts: StoneFacts, cols: number, colours: StoneColours
 	const limit = yolo?.limit ?? "";
 	const warnings = [exposed, limit].filter(Boolean).join("  ");
 	const crowded = visibleWidth(warnings) > span;
-	const notice = facts.notice ?? (crowded && limit ? { forms: [limit], alarm: true } : null);
-	const counted: Run = [`${tasks?.done} of ${tasks?.total}`, k.ink, true];
-	const ends: Run[][] =
-		tasks !== null && ask === null ? [[counted, [small ? " done" : " tasks done", k.ink]], [counted]] : [];
-	const shortest = notice?.forms.at(-1) ?? "";
-	// The count of what runs is the first to give way, to the question and to a notice.
-	const count = `${facts.running} running${turn[0] && "  "}`;
-	const free = near - 3 - wide([turn]) - (shortest ? visibleWidth(shortest) + 2 : 0);
-	const counts = facts.running > 0 && visibleWidth(count) <= free;
-	const beside: Run[] = [[counts ? count : "", k.ink], turn];
-	let room = near - wide(beside) - 2 - 3;
-	// The lit point says whose turn it is, so its words make room for a notice; the clock does where nothing else helps.
-	if (ask === null && visibleWidth(shortest) > room && (clock === null || room < LEAST_NOTICE)) room = near - 3;
-	else word(beside, near - wide(beside));
-	word(notice ? noticeRuns(notice, room, k) : fitting(ends, room), 3);
+	const notice =
+		facts.notice ??
+		(leftKeys ? { forms: [leftKeys], alarm: false } : crowded && limit ? { forms: [limit], alarm: true } : null);
+	const room = Math.floor(near) - 3;
+	drawActivity(sheet, facts, k, room, compact ? notice : null);
+	if (!compact) {
+		const message = notice ? noticeRuns(notice, room, k) : [];
+		if (notice) sheet.words(3, 2, message);
+		if (tasks) {
+			const count: Run = [`${tasks.done} of ${tasks.total}`, k.ink, true];
+			const free = room - (notice ? wide(message) + 2 : 0);
+			const done = fitting([[count, [small ? " done" : " tasks done", k.ink]], [count]], free);
+			sheet.words(notice ? near - wide(done) : 3, 2, done);
+		} else if (!notice && rows?.spent) {
+			const spent = cols >= ROOMY ? `${rows.spent} this session` : rows.spent;
+			sheet.words(3, 2, [[cut(spent, room), mixInk(k.mid, k.ink, 0.65)]]);
+		}
+	}
 
 	const rest = (...parts: string[]): string => {
 		const words = parts.filter(Boolean).join(", ");
@@ -375,11 +412,13 @@ export function drawStone(facts: StoneFacts, cols: number, colours: StoneColours
 		word([[warning + (model ? gap + model : ""), k.ink, true]], far);
 	} else {
 		const forms: Run[][] =
-			ask !== null
-				? small
-					? []
-					: each((model) => [[model, k.ink, true]])
-				: [...named(rest(facts.level, facts.autonomy), 8), ...named(rest(facts.autonomy), 4), ...named("", 1)];
+			compact && !ask
+				? named("", 1)
+				: ask !== null
+					? small
+						? []
+						: each((model) => [[model, k.ink, true]])
+					: [...named(rest(facts.level, facts.autonomy), 8), ...named(rest(facts.autonomy), 4), ...named("", 1)];
 		word(fitting(forms, span), far);
 	}
 	word([[percent, k.ink, true]], percentAt);
