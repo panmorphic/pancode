@@ -23,7 +23,7 @@ import { reapRemoteOrphan } from "./transport.js";
 import type { RunEnvelope } from "./types.js";
 
 interface StartupRecoveryDeps {
-	readonly options: DispatchBundleOptions | undefined;
+	readonly options: DispatchBundleOptions;
 	trackDurableWrite<T>(operation: Promise<T>): Promise<T>;
 	openRunLedger(): RunRegistry;
 }
@@ -37,7 +37,7 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 	/** Starts a boot recovery not yet started and settles once restart recovery has finished. */
 	async function awaitStartupRecovery(): Promise<void> {
 		if (startupRecovered) return;
-		void options?.bootRecovery?.start();
+		void options.bootRecovery?.start();
 		await startupRecovery;
 	}
 
@@ -116,7 +116,7 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 			let configuredHosts: ReturnType<typeof effectiveSettings>["fleet"]["hosts"] = [];
 			if (recovery.remoteOrphans.length > 0 || reservedRunIds.size > 0) {
 				try {
-					configuredHosts = effectiveSettings(options?.getSettings).fleet.hosts;
+					configuredHosts = effectiveSettings(options.getSettings).fleet.hosts;
 				} catch {
 					// Unreadable settings skips host config lookup rather than failing boot.
 				}
@@ -193,7 +193,7 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 			}
 			// Recover pending gate decisions once at startup (best-effort): one bad record must not
 			// fail boot or block non-gate modes. Compete, review, and apply-winner still fail closed lazily.
-			if (options?.recoverPendingGateEvidence && existsSync(gateDecisionsDirectory())) {
+			if (existsSync(gateDecisionsDirectory())) {
 				try {
 					await Promise.all(sealing);
 					const sessionId = options.getSessionId?.() ?? null;
@@ -223,7 +223,7 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 
 	/** Boot starts its worktree recovery after the first frame; the scan follows it, so abandoned rows observe the workers it terminated. */
 	function beginStartupRecovery(): Promise<void> {
-		const bootRecovery = options?.bootRecovery;
+		const bootRecovery = options.bootRecovery;
 		startupRecovery = bootRecovery ? bootRecovery.settled.then(recoverStartupRuns) : recoverStartupRuns();
 		void startupRecovery.then(() => {
 			startupRecovered = true;

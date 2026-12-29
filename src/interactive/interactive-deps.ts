@@ -292,7 +292,7 @@ export function expandInteractiveSubmitAsync(
 	text: string,
 	resources: HubContract | undefined,
 	cwd = process.cwd(),
-	options: Parameters<typeof expandSubmitText>[3] = {},
+	options: Partial<Parameters<typeof expandSubmitText>[3]> = {},
 ): Promise<SubmitExpansion> {
 	return expandSubmitText(text, resources, cwd, { expandFiles: expandInlineFileReferencesAsync, ...options });
 }

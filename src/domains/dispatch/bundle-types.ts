@@ -279,12 +279,12 @@ export interface DispatchBundleOptions {
 	/** A TUI paints before its run ledger is read; absent, start() reads the ledger and rejects when it does not read. */
 	ledgerAfterFrame?: boolean;
 	/** Role-aware prompt hints for admitted worker tools, handed in from the tool layer. */
-	toolPromptHints?: (
+	toolPromptHints: (
 		names: ReadonlyArray<ToolName>,
 		role: "worker" | "bound-worker",
 	) => ReadonlyArray<{ tool: string; hint: string; forWorkers?: boolean }>;
 	/** Pending gate evidence recovery handed in from the tool layer so startup keeps it lazy. */
-	recoverPendingGateEvidence?: (deps: {
+	recoverPendingGateEvidence: (deps: {
 		dispatch: Pick<DispatchContract, "getRun" | "owner" | "protectedArtifactState">;
 	}) => Promise<void>;
 }

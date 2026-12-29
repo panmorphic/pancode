@@ -36,7 +36,7 @@ export type { DispatchBundleOptions } from "./bundle-types.js";
  */
 export function createDispatchBundle(
 	context: DomainContext,
-	options?: DispatchBundleOptions,
+	options: DispatchBundleOptions,
 	boot: DispatchBoot = createDispatchBoot(context, options),
 ): DomainBundle<Required<DispatchContract>> {
 	// Every handle is bound below before the bundle returns, and no machine reads a handle it was built before.

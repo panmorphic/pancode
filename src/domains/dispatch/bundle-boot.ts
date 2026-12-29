@@ -18,13 +18,13 @@ import { openRunRegistry, type RunRegistry } from "./state.js";
  * ledger, and restart recovery over it. One boot state backs one engine, so recovery has one owner however late the
  * engine loads: createDispatchBundle takes the boot state it is given, and starting it again is a no-op.
  */
-export function createDispatchBoot(context: DomainContext, options?: DispatchBundleOptions) {
+export function createDispatchBoot(context: DomainContext, options: DispatchBundleOptions) {
 	// Main sessions claim their cache lanes in the admission store beside the workers' leases (M-11).
 	useMainCacheLaneStore(mainCacheLaneStore);
 	const config = context.getContract("config");
 	const agents = context.getContract("agents");
-	const getEffectiveSettings = (): EffectiveSettings => options?.getSettings?.() ?? config?.get();
-	const now = options?.now ?? (() => Date.now());
+	const getEffectiveSettings = (): EffectiveSettings => options.getSettings?.() ?? config?.get();
+	const now = options.now ?? (() => Date.now());
 	const durableWrites = new Set<Promise<unknown>>();
 	function trackDurableWrite<T>(operation: Promise<T>): Promise<T> {
 		durableWrites.add(operation);
