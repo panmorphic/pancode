@@ -137,10 +137,10 @@ index 0000000000000000000000000000000000000000..9ce0d139a4662787c3b086405c8fef9f
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/badge.rs b/frontends/rioterm/src/renderer/island/panterm/badge.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..dbb56b5953f1fed0ff15955c84203fc5442790aa
+index 0000000..f995a24
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/badge.rs
-@@ -0,0 +1,420 @@
+@@ -0,0 +1,427 @@
 +use super::*;
 +use crate::sidebar_tree::Summary;
 +
@@ -455,14 +455,12 @@ index 0000000000000000000000000000000000000000..dbb56b5953f1fed0ff15955c84203fc5
 +        }
 +    }
 +
-+    /// Plan tab-row badges after mandatory trailing swatch and pin gutters:
-+    /// mandatory `Resume` for any offer, then an optional state word when
-+    /// measured room remains (`Idle` only on the active non-offered row).
 +    pub(super) fn plan_tab(
 +        &mut self,
 +        style: TabStyle,
 +        offered: bool,
-+        selected: bool,
++        minutes: u64,
++        show_state: bool,
 +        mut measure: impl FnMut(&str) -> f32,
 +    ) {
 +        if offered {
@@ -481,41 +479,50 @@ index 0000000000000000000000000000000000000000..dbb56b5953f1fed0ff15955c84203fc5
 +            }
 +        }
 +
-+        let state_word = match style.status {
-+            TabStatus::Waiting => {
-+                Some(("Waiting", BadgeTone::Status(TabStatus::Waiting), true))
++        let mut text = if show_state {
++            match style.status {
++                TabStatus::Idle => "Idle",
++                TabStatus::Waiting => "Waiting",
++                TabStatus::Failed => "Failed",
++                TabStatus::Working => "Working",
++                TabStatus::Done => "Done",
 +            }
-+            TabStatus::Failed => {
-+                Some(("Failed", BadgeTone::Status(TabStatus::Failed), true))
-+            }
-+            TabStatus::Working => {
-+                Some(("Working", BadgeTone::Status(TabStatus::Working), true))
-+            }
-+            TabStatus::Done => Some(("Done", BadgeTone::Status(TabStatus::Done), true)),
-+            TabStatus::Idle if selected && !offered => {
-+                Some(("Idle", BadgeTone::Muted, false))
-+            }
-+            TabStatus::Idle => None,
++            .to_owned()
++        } else {
++            String::new()
 +        };
-+
-+        if let Some((word, tone, pill)) = state_word {
-+            let w = if pill {
-+                Self::chip_width(measure(word))
-+            } else {
-+                measure(word)
-+            };
-+            let soft_cap = (self.right - self.left - self.min_label).max(0.0);
-+            if w + BADGE_GAP <= soft_cap {
-+                let x = self.right - w;
-+                self.chips.push(PlannedBadge {
-+                    x,
-+                    width: w,
-+                    text: word.to_owned(),
-+                    tone,
-+                    pill,
-+                });
-+                self.right = (x - BADGE_GAP).max(self.left);
++        if minutes > 0 && style.status != TabStatus::Idle {
++            if !text.is_empty() {
++                text.push(' ');
 +            }
++            if minutes < 60 {
++                text.push_str(&format!("{minutes}m"));
++            } else {
++                text.push_str(&format!("{}h", minutes / 60));
++            }
++        }
++        if !text.is_empty() {
++            self.plan_text(text, BadgeTone::Status(style.status), measure);
++        }
++    }
++
++    pub(super) fn plan_text(
++        &mut self,
++        text: String,
++        tone: BadgeTone,
++        mut measure: impl FnMut(&str) -> f32,
++    ) {
++        let width = measure(&text);
++        if width + 8.0 <= self.budget() - self.min_label {
++            let x = self.right - width;
++            self.chips.push(PlannedBadge {
++                x,
++                width,
++                text,
++                tone,
++                pill: false,
++            });
++            self.right = x - 8.0;
 +        }
 +    }
 +}
@@ -563,7 +570,7 @@ index 0000000000000000000000000000000000000000..dbb56b5953f1fed0ff15955c84203fc5
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/geometry.rs b/frontends/rioterm/src/renderer/island/panterm/geometry.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..231313cf58c0275b594d586e0b8947b62478dc72
+index 0000000..847868a
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/geometry.rs
 @@ -0,0 +1,1061 @@
@@ -782,7 +789,7 @@ index 0000000000000000000000000000000000000000..231313cf58c0275b594d586e0b8947b6
 +        // Suppress the hidden badge whenever its complete width cannot fit
 +        // cleanly between left/right insets.
 +        let (hidden_rect, hidden_x, right_anchor) =
-+            if hidden && avail_after_toggle >= HIDDEN_COUNT_WIDTH {
++            if hidden && !effective_expanded && avail_after_toggle >= HIDDEN_COUNT_WIDTH {
 +                let hx = right_bound - HIDDEN_COUNT_WIDTH;
 +                let anchor = (hx - HIDDEN_COUNT_GAP).max(content_left);
 +                (
@@ -1513,7 +1520,7 @@ index 0000000000000000000000000000000000000000..231313cf58c0275b594d586e0b8947b6
 +                        let avail_after_toggle = (avail - toggle_w).max(0.0);
 +
 +                        // Hidden badge suppressed whenever its complete width cannot fit.
-+                        if avail_after_toggle < HIDDEN_COUNT_WIDTH {
++                        if geo.header.expanded || avail_after_toggle < HIDDEN_COUNT_WIDTH {
 +                            assert!(
 +                                geo.header.hidden.is_none(),
 +                                "hidden must be suppressed on {name} w={width} s={scale}"
@@ -1630,10 +1637,10 @@ index 0000000000000000000000000000000000000000..231313cf58c0275b594d586e0b8947b6
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/menu.rs b/frontends/rioterm/src/renderer/island/panterm/menu.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..d93772828fc06f29ccbbd723d2daabfdf09dd3f5
+index 0000000..3513950
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/menu.rs
-@@ -0,0 +1,666 @@
+@@ -0,0 +1,668 @@
 +use super::*;
 +use crate::context::panterm::{PaneId, Placement};
 +use rio_window::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -1642,6 +1649,8 @@ index 0000000000000000000000000000000000000000..d93772828fc06f29ccbbd723d2daabfd
 +use crate::sidebar_state::{Accent, IslandIcon, ProjectKey};
 +
 +pub(crate) enum SidebarAction {
++    NewSession,
++    NewIsland,
 +    Rename(String),
 +    Colors(String),
 +    Icons(String),
@@ -2302,10 +2311,10 @@ index 0000000000000000000000000000000000000000..d93772828fc06f29ccbbd723d2daabfd
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/mod.rs b/frontends/rioterm/src/renderer/island/panterm/mod.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e04ee9aab055a53c4db6673f537771955f0320e3
+index 0000000..c96e59f
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/mod.rs
-@@ -0,0 +1,3036 @@
+@@ -0,0 +1,3114 @@
 +// Copyright (c) 2023-present, Raphael Amorim.
 +//
 +// This source code is licensed under the MIT license found in the
@@ -2327,6 +2336,10 @@ index 0000000000000000000000000000000000000000..e04ee9aab055a53c4db6673f53777195
 +use crate::context::{panterm::TabId, StripSlot};
 +use crate::panterm_tab::{TabStatus, TabStyle, SWATCHES};
 +use crate::panterm_workspace::Binding;
++use rio_backend::sugarloaf::{
++    atlas_image_key, components::core::image::Handle, route_image_key, GraphicDataEntry,
++    GraphicOverlay,
++};
 +use badge::*;
 +pub use geometry::*;
 +pub(crate) use menu::*;
@@ -3060,7 +3073,45 @@ index 0000000000000000000000000000000000000000..e04ee9aab055a53c4db6673f53777195
 +    }
 +}
 +
++const TILE: usize = 256;
++
++fn paper_tile(palette: Palette) -> &'static Handle {
++    use std::sync::OnceLock;
++    static DARK: OnceLock<Handle> = OnceLock::new();
++    static LIGHT: OnceLock<Handle> = OnceLock::new();
++    let cache = if palette.light { &LIGHT } else { &DARK };
++    cache.get_or_init(|| {
++        let base = color_u8(palette.paper);
++        let mut pixels = Vec::with_capacity(TILE * TILE * 4);
++        let mut seed = 7u32;
++        let mut noise = || {
++            seed ^= seed << 13;
++            seed ^= seed >> 17;
++            seed ^= seed << 5;
++            let [a, b, c, _] = seed.to_le_bytes();
++            (a as f32 + b as f32 + c as f32 - 382.5) / 128.0
++        };
++        // Unit-variance grain with a little correlation between adjacent pixels.
++        let mut above = [0.0; TILE];
++        for _ in 0..TILE {
++            let mut left = 0.0;
++            for up in &mut above {
++                let n = noise();
++                let v = ((2.0 * n + left + *up) * (2.6 / 6.0_f32.sqrt())).round();
++                for &channel in &base[..3] {
++                    pixels.push((channel as f32 + v) as u8);
++                }
++                pixels.push(255);
++                left = n;
++                *up = n;
++            }
++        }
++        Handle::from_pixels(TILE as u32, TILE as u32, pixels)
++    })
++}
++
 +pub struct Strip {
++    paper_image: Option<(u64, bool)>,
 +    rio: RioIsland,
 +    pub(crate) window_chrome: WindowChrome,
 +    pub(crate) window_hover: Option<WindowButton>,
@@ -3113,6 +3164,7 @@ index 0000000000000000000000000000000000000000..e04ee9aab055a53c4db6673f53777195
 +        max_tab_width: f32,
 +    ) -> Self {
 +        Self {
++            paper_image: None,
 +            sidebar: Sidebar::default(),
 +            window_chrome: WindowChrome::Native,
 +            window_hover: None,
@@ -4033,6 +4085,58 @@ index 0000000000000000000000000000000000000000..e04ee9aab055a53c4db6673f53777195
 +        }
 +    }
 +
++    // The grid image pass precedes all chrome quads and text. Anchor it to
++    // a visible tiled pane, never a floating pane with its own scissor.
++    fn frame_paper(
++        &mut self,
++        sl: &mut Sugarloaf,
++        tabs: &ContextManager<EventProxy>,
++        dimensions: (f32, f32, f32),
++        sidebar: f32,
++        palette: Palette,
++    ) {
++        let (w, h, scale) = dimensions;
++        let grid = tabs.current_grid();
++        let pane = grid.zoomed.and_then(|node| grid.get(node))
++            .map_or_else(|| grid.primary_pane(), |item| item.context());
++        // Atlas IDs start at one, and kitty IDs occupy a separate range.
++        let id = route_image_key(pane.route_id, atlas_image_key(0));
++        let key = (id, palette.light);
++        if self.paper_image != Some(key) {
++            if let Some((prev, _)) = self.paper_image.replace(key) {
++                sl.remove_image(prev);
++            }
++        }
++        sl.image_data.entry(id).or_insert_with(|| GraphicDataEntry {
++            handle: paper_tile(palette).clone(),
++            width: TILE as f32,
++            height: TILE as f32,
++            transmit_time: Instant::now(),
++        });
++        let tiles = sl.image_overlays.entry(usize::MAX).or_default();
++        tiles.clear();
++        let mut fill = |top: usize, right: usize, bottom: usize| {
++            for y in (top..bottom).step_by(TILE) {
++                for x in (0..right).step_by(TILE) {
++                    let width = (right - x).min(TILE) as f32;
++                    let height = (bottom - y).min(TILE) as f32;
++                    tiles.push(GraphicOverlay {
++                        image_id: id,
++                        x: x as f32,
++                        y: y as f32,
++                        width,
++                        height,
++                        z_index: 0,
++                        source_rect: [0.0, 0.0, width / TILE as f32, height / TILE as f32],
++                    });
++                }
++            }
++        };
++        let bar = (ISLAND_HEIGHT * scale).round() as usize;
++        fill(0, w as usize, bar);
++        fill(bar, (sidebar * scale).round() as usize, h as usize);
++    }
++
 +    /// Render the top strip and sidebar in a single geometry pass per mode.
 +    #[inline]
 +    pub fn render(
@@ -4053,8 +4157,16 @@ index 0000000000000000000000000000000000000000..e04ee9aab055a53c4db6673f53777195
 +
 +        self.single_title = None;
 +
-+        let effective_expanded = self.sidebar.width(logical_w) > 0.0
-+            && crate::sidebar_state::allows_sidebar(logical_w);
++        let sidebar_width = self.sidebar.width(logical_w);
++        let effective_expanded = sidebar_width > 0.0;
++        let show_bar = effective_expanded || !self.hide_if_single || num_tabs != 1
++            || cfg!(target_os = "macos")
++            || self.window_chrome != WindowChrome::Native;
++        if show_bar {
++            self.frame_paper(sugarloaf, context_manager, dimensions, sidebar_width, palette);
++        } else {
++            sugarloaf.clear_image_overlays_for(usize::MAX);
++        }
 +        if self.header_hover_suppressed() {
 +            self.clear_header_hover();
 +        }
@@ -4072,7 +4184,6 @@ index 0000000000000000000000000000000000000000..e04ee9aab055a53c4db6673f53777195
 +                context_manager,
 +                true,
 +            );
-+            sugarloaf.rect(None, 0.0, 0.0, logical_w, ISLAND_HEIGHT, palette.paper, 0.0, 0);
 +            sugarloaf.rect(
 +                None,
 +                0.0,
@@ -4165,26 +4276,6 @@ index 0000000000000000000000000000000000000000..e04ee9aab055a53c4db6673f53777195
 +                    self.header_control_hover(HeaderHover::NewTab, header_pointer, rect);
 +                self.draw_expanded_new_tab(sugarloaf, rect, hover, scale_factor, palette);
 +            }
-+            let hidden = context_manager.hidden_tabs();
-+            if !hidden.is_empty() {
-+                if let Some(rect) = geometry.header.hidden {
-+                    let hover = self.header_control_hover(
-+                        HeaderHover::Hidden,
-+                        header_pointer,
-+                        rect,
-+                    );
-+                    self.draw_hidden_count(
-+                        sugarloaf,
-+                        hidden.len(),
-+                        context_manager.hidden_status(),
-+                        rect,
-+                        scale_factor,
-+                        hover,
-+                        palette,
-+                    );
-+                }
-+            }
-+
 +            self.window_chrome
 +                .draw(sugarloaf, dimensions, bg_color, self.window_hover);
 +            if self.color_picker_tab.is_some() && self.menu.is_none() {
@@ -4233,11 +4324,7 @@ index 0000000000000000000000000000000000000000..e04ee9aab055a53c4db6673f53777195
 +        );
 +
 +        let hide_title = self.hide_if_single && num_tabs == 1;
-+        let show_bar = !hide_title
-+            || cfg!(target_os = "macos")
-+            || self.window_chrome != WindowChrome::Native;
 +        if show_bar {
-+            sugarloaf.rect(None, 0.0, 0.0, logical_w, ISLAND_HEIGHT, palette.paper, 0.0, 0);
 +            sugarloaf.rect(
 +                None,
 +                0.0,
@@ -5826,10 +5913,10 @@ index 0000000000000000000000000000000000000000..44507ac36d3ea44d7699866133ee30f8
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/sidebar.rs b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd8350192df47bd
+index 0000000..5d838fa
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
-@@ -0,0 +1,4739 @@
+@@ -0,0 +1,5317 @@
 +//! Window-local sidebar layout. Keep one set of logical row rectangles for
 +//! painting, scrolling, pointer hit tests and drop feedback.
 +use super::badge::{
@@ -5841,19 +5928,22 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +    self, Accent, IslandIcon, ProjectKey, SidebarState, MAX_WIDTH, MIN_WIDTH, UNASSIGNED,
 +};
 +use crate::sidebar_tree::{
-+    Breadcrumb, DirectoryCache, Projection, ProjectionInput, SidebarRow,
++    Breadcrumb, DirectoryCache, Projection, ProjectionInput, SidebarRow, TabShortcut,
 +};
 +use rio_backend::event::EventListener;
 +use std::ops::Range;
 +use SidebarRow::{
-+    EmptyIslandDrop, GroupSubheader, Island, IslandsHeader, Project, Tab, UngroupedHeader,
++    EmptyIslandDrop, GroupSubheader, HiddenHeader, Island, IslandsHeader, NeedsHeader,
++    Project, Shortcut, Tab, UngroupedHeader,
 +};
 +
 +pub(crate) const RESIZE_GRIP: f32 = 6.0;
-+pub(crate) const LIST_TOP: f32 = ISLAND_HEIGHT + 36.0;
-+const CREATE_BUTTON_LEFT_INSET: f32 = 80.0;
-+const CREATE_BUTTON_RIGHT_INSET: f32 = 8.0;
-+const CREATE_BUTTON_TOP_OFFSET: f32 = 6.0;
++pub(crate) const LIST_TOP: f32 = ISLAND_HEIGHT + 44.0;
++const NARROW: f32 = 220.0;
++const WIDE: f32 = 320.0;
++const HEADER_FONT: f32 = 14.0;
++const DETAIL_STEP: f32 = 17.0;
++const CREATE_BUTTON_TOP_OFFSET: f32 = 10.0;
 +const CREATE_BUTTON_HEIGHT: f32 = 24.0;
 +const PROJECT_ADD_LEFT_INSET: f32 = 32.0;
 +const PROJECT_ADD_RIGHT_INSET: f32 = 8.0;
@@ -5862,17 +5952,21 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +const ROW_RIGHT_INSET: f32 = 12.0;
 +const ISLAND_FONT: f32 = 15.0;
 +const PROJECT_FONT: f32 = 13.5;
-+const TAB_FONT: f32 = 12.5;
-+const SECTION_FONT: f32 = 12.0;
++const TAB_FONT: f32 = 13.0;
++const SECTION_FONT: f32 = 11.5;
 +const ISLAND_ROW: f32 = 32.0;
-+const PROJECT_ROW: f32 = 28.0;
-+const TAB_ROW: f32 = 24.0;
++const PROJECT_ROW: f32 = 34.0;
++const PROJECT_GAP: f32 = 12.0;
++const TAB_ROW: f32 = 33.0;
++const NEEDS_ROW: f32 = 61.0;
++const DETAIL_FONT: f32 = 11.5;
 +const SECTION_ROW: f32 = 24.0;
 +const ISLAND_LABEL: f32 = 40.0;
 +const PROJECT_LABEL: f32 = 48.0;
 +const GROUP_LABEL: f32 = 68.0;
 +const TAB_X: f32 = 40.0;
 +const GUIDE: f32 = 34.0;
++const DIRECT_OUTDENT: f32 = 18.0;
 +const INDENT: f32 = 12.0;
 +const CLIP_MARGIN: f32 = 9.0;
 +
@@ -5886,7 +5980,7 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +pub(crate) enum SidebarTarget {
 +    None,
 +    ResizeGrip,
-+    CreateIsland,
++    New,
 +    ProjectAdd(ProjectKey),
 +    Row(SidebarRow),
 +}
@@ -6019,9 +6113,17 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +    }
 +}
 +
-+fn create_island_rect(width: f32) -> Rect {
-+    let x = (width - CREATE_BUTTON_LEFT_INSET).max(0.0);
-+    let right = (width - CREATE_BUTTON_RIGHT_INSET).max(x);
++fn padding(width: f32) -> f32 {
++    if width < NARROW {
++        10.0
++    } else {
++        14.0
++    }
++}
++
++fn new_button_rect(width: f32) -> Rect {
++    let right = width - padding(width);
++    let x = right - if width < NARROW { 26.0 } else { 56.0 };
 +    Rect::new(
 +        x,
 +        ISLAND_HEIGHT + CREATE_BUTTON_TOP_OFFSET,
@@ -6032,8 +6134,22 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +
 +fn row_drawable(y: f32, row_height: f32, viewport_height: f32) -> bool {
 +    let cy = y + row_height / 2.0;
-+    cy >= LIST_TOP + CLIP_MARGIN
-+        && (viewport_height <= LIST_TOP || cy <= viewport_height - CLIP_MARGIN)
++    let margin = if row_height >= NEEDS_ROW {
++        row_height / 2.0 - 3.0
++    } else {
++        CLIP_MARGIN
++    };
++    cy >= LIST_TOP + margin
++        && (viewport_height <= LIST_TOP || cy <= viewport_height - margin)
++}
++
++fn text_covered(menu: Option<&Range<f32>>, cy: f32, height: f32) -> bool {
++    let offset = if height >= NEEDS_ROW {
++        height / 2.0 - 13.0
++    } else {
++        0.0
++    };
++    menu.is_some_and(|m| m.start <= cy + offset && cy - offset < m.end)
 +}
 +
 +/// Pure row bounds shared across drawing, hover, `hit_target`, and `is_project_add_at`.
@@ -6113,11 +6229,24 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +                badges_right: (width - 10.0).max(28.0),
 +                interactive: false,
 +            },
-+            UngroupedHeader { .. } | IslandsHeader { .. } => Self {
++            Shortcut(row) => Self {
++                hover_rect: row.detail.is_none().then_some(hover_rect),
++                add_rect: None,
++                label_left: padding(width)
++                    + if row.detail.is_some() { 25.0 } else { 24.0 },
++                badges_right: width
++                    - padding(width)
++                    - if row.detail.is_some() { 9.0 } else { 0.0 },
++                interactive: true,
++            },
++            HiddenHeader { .. }
++            | NeedsHeader { .. }
++            | UngroupedHeader { .. }
++            | IslandsHeader { .. } => Self {
 +                hover_rect: None,
 +                add_rect: None,
-+                label_left: 12.0,
-+                badges_right: (width - ROW_RIGHT_INSET).max(12.0),
++                label_left: padding(width),
++                badges_right: width - padding(width),
 +                interactive: false,
 +            },
 +        }
@@ -6128,7 +6257,7 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +enum SidebarHit<'a> {
 +    None,
 +    ResizeGrip,
-+    CreateIsland,
++    New,
 +    ProjectAdd(&'a str),
 +    Row(&'a SidebarRow),
 +}
@@ -6138,7 +6267,7 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +        match self {
 +            Self::None => SidebarTarget::None,
 +            Self::ResizeGrip => SidebarTarget::ResizeGrip,
-+            Self::CreateIsland => SidebarTarget::CreateIsland,
++            Self::New => SidebarTarget::New,
 +            Self::ProjectAdd(key) => SidebarTarget::ProjectAdd(key.to_owned()),
 +            Self::Row(row) => SidebarTarget::Row(row.clone()),
 +        }
@@ -6150,12 +6279,13 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +    #[default]
 +    None,
 +    ResizeGrip,
-+    CreateIsland,
++    New,
 +    ProjectAdd(ProjectKey),
 +    Island(String),
 +    Project(ProjectKey),
 +    Group(ProjectKey, String),
 +    Tab(TabId),
++    Shortcut(TabId, bool),
 +}
 +
 +impl HoverTarget {
@@ -6163,7 +6293,7 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +        match (self, hit) {
 +            (Self::None, SidebarHit::None) => true,
 +            (Self::ResizeGrip, SidebarHit::ResizeGrip) => true,
-+            (Self::CreateIsland, SidebarHit::CreateIsland) => true,
++            (Self::New, SidebarHit::New) => true,
 +            (Self::ProjectAdd(a), SidebarHit::ProjectAdd(b)) => a == b,
 +            (Self::Island(a), SidebarHit::Row(Island { island_id: b, .. })) => a == b,
 +            (Self::Project(a), SidebarHit::Row(Project { project_key: b, .. })) => a == b,
@@ -6176,10 +6306,15 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +                }),
 +            ) => pa == pb && ga == gb,
 +            (Self::Tab(a), SidebarHit::Row(Tab { tab_id: b, .. })) => a == b,
++            (Self::Shortcut(a, detail), SidebarHit::Row(Shortcut(b))) => {
++                *a == b.tab_id && *detail == b.detail.is_some()
++            }
 +            (
 +                Self::None,
 +                SidebarHit::Row(
-+                    UngroupedHeader { .. }
++                    HiddenHeader { .. }
++                    | NeedsHeader { .. }
++                    | UngroupedHeader { .. }
 +                    | IslandsHeader { .. }
 +                    | EmptyIslandDrop { .. },
 +                ),
@@ -6192,7 +6327,7 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +        match hit {
 +            SidebarHit::None => Self::None,
 +            SidebarHit::ResizeGrip => Self::ResizeGrip,
-+            SidebarHit::CreateIsland => Self::CreateIsland,
++            SidebarHit::New => Self::New,
 +            SidebarHit::ProjectAdd(key) => Self::ProjectAdd(key.to_owned()),
 +            SidebarHit::Row(row) => match row {
 +                Island { island_id, .. } => Self::Island(island_id.clone()),
@@ -6203,7 +6338,10 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +                    ..
 +                } => Self::Group(project_key.clone(), group_key.clone()),
 +                Tab { tab_id, .. } => Self::Tab(*tab_id),
-+                UngroupedHeader { .. }
++                Shortcut(row) => Self::Shortcut(row.tab_id, row.detail.is_some()),
++                HiddenHeader { .. }
++                | NeedsHeader { .. }
++                | UngroupedHeader { .. }
 +                | IslandsHeader { .. }
 +                | EmptyIslandDrop { .. } => Self::None,
 +            },
@@ -6213,6 +6351,7 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +
 +#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 +struct LayoutKey {
++    narrow: bool,
 +    projection_gen: u64,
 +    state_revision: u64,
 +    reveal_tab: Option<TabId>,
@@ -6222,6 +6361,7 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +
 +#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 +enum SectionKind {
++    Shortcuts,
 +    Direct,
 +    IslandsHeading,
 +    Island { accent: Accent },
@@ -6245,17 +6385,53 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +
 +#[derive(Default)]
 +struct RowCache {
++    age_minutes: u64,
 +    label: TextFitSlot,
 +    secondary: TextFitSlot,
++    continuation: TextFitSlot,
 +    badge_key: Option<BadgePlanKey>,
 +    badges: Vec<PlannedBadge>,
 +    label_budget: f32,
 +}
 +
 +impl RowCache {
++    fn fit_detail(
++        &mut self,
++        line: &str,
++        key: FitKey,
++        budget: f32,
++        wrap: bool,
++        scratch: &mut String,
++        mut measure: impl FnMut(&str) -> f32,
++    ) {
++        let mut split = line.len();
++        if wrap && measure(line) > budget {
++            // Prefer a word boundary, but allow an unbroken path to use both lines.
++            let mut end = 0;
++            let mut word = 0;
++            for (i, ch) in line.char_indices() {
++                if ch.is_whitespace() {
++                    word = i;
++                }
++                let next = i + ch.len_utf8();
++                if measure(&line[..next]) > budget {
++                    break;
++                }
++                end = next;
++            }
++            split = if word > 0 { word } else { end };
++        }
++        let (first, second) = line.split_at(split);
++        self.secondary
++            .fit_with(first, key, budget, scratch, &mut measure);
++        self.continuation
++            .fit_with(second.trim_start(), key, budget, scratch, measure);
++    }
++
 +    fn clear(&mut self) {
 +        self.label.clear();
 +        self.secondary.clear();
++        self.continuation.clear();
 +        self.badge_key = None;
 +        self.badges.clear();
 +        self.label_budget = 0.0;
@@ -6271,6 +6447,26 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +}
 +
 +impl Placed {
++    fn layout(&self, y: f32, width: f32) -> RowLayout {
++        let mut layout = RowLayout::for_row(&self.row, y, self.height, width);
++        if self.in_island.is_none() {
++            match self.row {
++                Project { .. } => layout.label_left = padding(width) + 20.0,
++                GroupSubheader { .. } => layout.label_left -= DIRECT_OUTDENT,
++                Tab { grouped, .. } => {
++                    layout.label_left =
++                        padding(width) + if width < NARROW { 28.0 } else { 37.0 };
++                    if grouped {
++                        layout.label_left += INDENT;
++                    }
++                    layout.badges_right = width - padding(width);
++                }
++                _ => {}
++            }
++        }
++        layout
++    }
++
 +    fn bottom(&self) -> f32 {
 +        self.top + self.height
 +    }
@@ -6300,6 +6496,11 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +
 +#[derive(Default)]
 +pub(crate) struct Sidebar {
++    needs: Vec<TabShortcut>,
++    hidden: Vec<TabShortcut>,
++    states: std::collections::HashMap<TabId, (TabStatus, Instant)>,
++    age_deadline: Option<Instant>,
++    last_age_redraw: Option<Instant>,
 +    cache: DirectoryCache,
 +    projection: Projection,
 +    discovered_keys: Vec<ProjectKey>,
@@ -6337,6 +6538,23 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +}
 +
 +impl Sidebar {
++    pub(crate) fn age_due(
++        &mut self,
++        now: Instant,
++        deadline: &mut Option<Instant>,
++    ) -> bool {
++        let Some(next) = self.age_deadline else {
++            return false;
++        };
++        if now >= next {
++            self.age_deadline = None;
++            self.last_age_redraw = Some(now);
++            return true;
++        }
++        *deadline = Some(deadline.map_or(next, |d| d.min(next)));
++        false
++    }
++
 +    pub(crate) fn shows_project(&self, key: &str) -> bool {
 +        self.rows
 +            .iter()
@@ -6503,9 +6721,9 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +        if y < LIST_TOP {
 +            if !self.editing()
 +                && !self.is_moving_project_out()
-+                && create_island_rect(width).contains(x, y)
++                && new_button_rect(width).contains(x, y)
 +            {
-+                return SidebarHit::CreateIsland;
++                return SidebarHit::New;
 +            }
 +            return SidebarHit::None;
 +        }
@@ -6516,7 +6734,7 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +        if !row_drawable(row_y, placed.height, height) {
 +            return SidebarHit::None;
 +        }
-+        let layout = RowLayout::for_row(&placed.row, row_y, placed.height, width);
++        let layout = placed.layout(row_y, width);
 +        if !layout.interactive {
 +            return SidebarHit::None;
 +        }
@@ -6663,6 +6881,8 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +            if matches!(
 +                r.row,
 +                Project { .. }
++                    | NeedsHeader { .. }
++                    | HiddenHeader { .. }
 +                    | Island { .. }
 +                    | IslandsHeader { .. }
 +                    | UngroupedHeader { .. }
@@ -6842,7 +7062,11 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +                if *y < LIST_TOP {
 +                    return None;
 +                }
-+                let Some(target) = self.placed(*y) else {
++                let Some(target) = self.placed(*y).or_else(|| {
++                    // In a project gap, drop before the following folder.
++                    self.placed(*y + PROJECT_GAP)
++                        .filter(|p| matches!(p.row, Project { .. }))
++                }) else {
 +                    if let Some(sec) = self
 +                        .sections
 +                        .iter()
@@ -6889,7 +7113,10 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +                };
 +                let at_content = *y + self.scroll;
 +                match &target.row {
-+                    IslandsHeader { .. } => None,
++                    IslandsHeader { .. }
++                    | NeedsHeader { .. }
++                    | HiddenHeader { .. }
++                    | Shortcut(_) => None,
 +                    UngroupedHeader { .. } => {
 +                        if source_island.is_none()
 +                            && self.last_project_in_container(None)
@@ -7282,13 +7509,42 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +        let mut current_island: Option<Accent> = None;
 +        for row in rows {
 +            let idx = self.rows.len();
++            if matches!(row, Project { .. })
++                && self.rows.last().is_some_and(|prev| {
++                    matches!(
++                        prev.row,
++                        Project { .. } | Tab { .. } | GroupSubheader { .. }
++                    )
++                })
++            {
++                top += PROJECT_GAP;
++            }
++            if matches!(
++                row,
++                UngroupedHeader { .. } | HiddenHeader { .. } | IslandsHeader { .. }
++            ) && idx > 0
++            {
++                top += 12.0;
++            }
 +            let h = match row {
 +                Island { .. } => ISLAND_ROW,
 +                Project { .. } => PROJECT_ROW,
-+                UngroupedHeader { .. } | IslandsHeader { .. } => SECTION_ROW,
++                HiddenHeader { .. }
++                | NeedsHeader { .. }
++                | UngroupedHeader { .. }
++                | IslandsHeader { .. } => SECTION_ROW,
++                Shortcut(ref row) if row.detail.is_some() => {
++                    if self.viewport_width < NARROW {
++                        NEEDS_ROW + DETAIL_STEP
++                    } else {
++                        NEEDS_ROW
++                    }
++                }
++                Shortcut(_) => TAB_ROW,
 +                GroupSubheader { .. } | Tab { .. } | EmptyIslandDrop { .. } => TAB_ROW,
 +            };
 +            let starts_section = match &row {
++                HiddenHeader { .. } | NeedsHeader { .. } => Some(SectionKind::Shortcuts),
 +                UngroupedHeader { .. } => Some(SectionKind::Direct),
 +                IslandsHeader { .. } => Some(SectionKind::IslandsHeading),
 +                Island { accent, .. } => Some(SectionKind::Island { accent: *accent }),
@@ -7298,7 +7554,7 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +            if let Some(kind) = starts_section {
 +                current_island = match kind {
 +                    SectionKind::Island { accent } => Some(accent),
-+                    SectionKind::Direct | SectionKind::IslandsHeading => None,
++                    _ => None,
 +                };
 +                self.sections.push(Section {
 +                    kind,
@@ -7357,6 +7613,54 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +        store: &mut S,
 +    ) -> Option<&Breadcrumb> {
 +        let active = tabs.tabs().get(tabs.current_index()).map(|g| g.tab_id);
++        let mut needs_count = 0;
++        let mut shortcuts_changed = false;
++        // The clock follows the tab even while folded, parked or in strip mode.
++        for (i, grid) in tabs.tabs().iter().chain(tabs.hidden_tabs()).enumerate() {
++            let status = grid.status();
++            if expanded && matches!(status, TabStatus::Waiting | TabStatus::Failed) {
++                shortcuts_changed |= TabShortcut::sync(
++                    &mut self.needs,
++                    needs_count,
++                    grid,
++                    tabs.grid_title_ref(grid),
++                    status,
++                    true,
++                );
++                needs_count += 1;
++            }
++            if expanded && i >= tabs.tabs().len() {
++                shortcuts_changed |= TabShortcut::sync(
++                    &mut self.hidden,
++                    i - tabs.tabs().len(),
++                    grid,
++                    tabs.grid_title_ref(grid),
++                    status,
++                    false,
++                );
++            }
++            let state = self.states.entry(grid.tab_id).or_insert((status, now));
++            if state.0 != status {
++                *state = (status, now);
++            }
++        }
++        if self.needs.len() != needs_count {
++            self.needs.truncate(needs_count);
++            shortcuts_changed = true;
++        }
++        let hidden_count = if expanded {
++            tabs.hidden_tabs().len()
++        } else {
++            0
++        };
++        if self.hidden.len() != hidden_count {
++            self.hidden.truncate(hidden_count);
++            shortcuts_changed = true;
++        }
++        if self.states.len() > tabs.tabs().len() + tabs.hidden_tabs().len() {
++            self.states.retain(|id, _| tabs.grid(*id).is_some());
++        }
++        self.age_deadline = None;
 +        let delta = self.projection.sync_from_tabs_at(
 +            tabs,
 +            &mut self.cache,
@@ -7371,7 +7675,7 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +        if delta.keys_changed {
 +            store.remember(&self.discovered_keys);
 +        }
-+        if delta.projection_changed {
++        if delta.projection_changed || shortcuts_changed {
 +            self.projection_gen = self.projection_gen.wrapping_add(1);
 +        }
 +        if !expanded {
@@ -7392,6 +7696,7 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +        self.projection.unassigned_folded = self.unassigned_folded;
 +        let state_revision = store.revision();
 +        let key = LayoutKey {
++            narrow: self.viewport_width < NARROW,
 +            projection_gen: self.projection_gen,
 +            state_revision,
 +            reveal_tab: self.reveal_tab,
@@ -7407,7 +7712,21 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +                    active.and_then(|id| projection.breadcrumb(state, id)),
 +                )
 +            });
-+            self.layout(built_rows, height);
++            let mut rows = Vec::new();
++            if !self.needs.is_empty() {
++                rows.push(NeedsHeader {
++                    count: self.needs.len(),
++                });
++                rows.extend(self.needs.iter().cloned().map(Shortcut));
++            }
++            rows.extend(built_rows);
++            if !self.hidden.is_empty() {
++                rows.push(HiddenHeader {
++                    count: self.hidden.len(),
++                });
++                rows.extend(self.hidden.iter().cloned().map(Shortcut));
++            }
++            self.layout(rows, height);
 +            self.layout_key = Some(key);
 +            self.cached_breadcrumb = breadcrumb;
 +        } else {
@@ -7446,19 +7765,16 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +                    |s| measure(s, PROJECT_FONT, true),
 +                );
 +            } else if !self.editing() {
-+                let title_font = if width < 208.0 {
-+                    PROJECT_FONT
-+                } else {
-+                    ISLAND_FONT
-+                };
-+                let title_budget = (width - 84.0 - 24.0).max(0.0);
++                let title_font = HEADER_FONT;
++                let create = new_button_rect(width);
++                let title_budget = create.x - padding(width) - 25.0;
 +                let title_key = FitKey::new(
 +                    font_gen,
 +                    title_font,
 +                    true,
 +                    title_budget,
 +                    scale,
-+                    108.0,
++                    width - title_budget,
 +                );
 +                self.sticky_title_fit.fit_with(
 +                    "Workspace",
@@ -7467,7 +7783,6 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +                    &mut self.fit_scratch,
 +                    |s| measure(s, title_font, true),
 +                );
-+                let create = create_island_rect(width);
 +                let add_budget = (create.w - 8.0).max(0.0);
 +                let add_key = FitKey::new(
 +                    font_gen,
@@ -7478,7 +7793,7 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +                    8.0,
 +                );
 +                self.sticky_add_fit.fit_with(
-+                    "+ Island",
++                    if width < NARROW { "+" } else { "+ New" },
 +                    add_key,
 +                    add_budget,
 +                    &mut self.fit_scratch,
@@ -7492,6 +7807,7 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +        }
 +
 +        let vis = self.visible_row_range(height);
++        let now = Instant::now();
 +        let scroll = self.scroll;
 +        let active = self.active;
 +        let scratch = &mut self.fit_scratch;
@@ -7501,10 +7817,10 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +                continue;
 +            }
 +            let cy = y + placed.height / 2.0;
-+            if menu_occlusion.as_ref().is_some_and(|m| m.contains(&cy)) {
++            if text_covered(menu_occlusion.as_ref(), cy, placed.height) {
 +                continue;
 +            }
-+            let layout = RowLayout::for_row(&placed.row, y, placed.height, width);
++            let layout = placed.layout(y, width);
 +            match &placed.row {
 +                UngroupedHeader { tab_count } => {
 +                    let bkey = BadgePlanKey {
@@ -7556,7 +7872,9 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +                    placed.cache.label_budget = title_budget;
 +                    placed.cache.badge_key = Some(bkey);
 +                }
-+                IslandsHeader { count } => {
++                HiddenHeader { count }
++                | NeedsHeader { count }
++                | IslandsHeader { count } => {
 +                    let bkey = BadgePlanKey {
 +                        font_gen,
 +                        scale_bits: scale.to_bits(),
@@ -7593,7 +7911,11 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +                        count_w + 8.0,
 +                    );
 +                    placed.cache.label.fit_with(
-+                        "Islands",
++                        match placed.row {
++                            NeedsHeader { .. } => "Needs you",
++                            HiddenHeader { .. } => "Hidden",
++                            _ => "Islands",
++                        },
 +                        title_key,
 +                        title_budget,
 +                        scratch,
@@ -7667,7 +7989,6 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +                }
 +                Project {
 +                    label,
-+                    active: is_active,
 +                    collapsed,
 +                    summary,
 +                    ..
@@ -7684,9 +8005,19 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +                            layout.label_left,
 +                            MIN_PROJECT_LABEL,
 +                        );
-+                        badges.plan_summary(*summary, *collapsed, |s| {
-+                            measure(s, BADGE_FONT_SIZE, false)
-+                        });
++                        if *collapsed {
++                            badges.plan_summary(*summary, true, |s| {
++                                measure(s, BADGE_FONT_SIZE, false)
++                            });
++                        } else if width >= WIDE {
++                            let count = summary.tab_count;
++                            let unit = if count == 1 { "tab" } else { "tabs" };
++                            badges.plan_text(
++                                format!("{count} {unit}"),
++                                BadgeTone::Muted,
++                                |s| measure(s, BADGE_FONT_SIZE, false),
++                            );
++                        }
 +                        placed.cache.label_budget = badges.budget();
 +                        placed.cache.badges = badges.chips;
 +                        placed.cache.badge_key = Some(bkey);
@@ -7694,17 +8025,14 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +                    let budget = placed.cache.label_budget;
 +                    let gutter =
 +                        (layout.badges_right - layout.label_left - budget).max(0.0);
-+                    let lkey = FitKey::new(
-+                        font_gen,
-+                        PROJECT_FONT,
-+                        *is_active,
-+                        budget,
-+                        scale,
-+                        gutter,
-+                    );
-+                    placed.cache.label.fit_with(label, lkey, budget, scratch, |s| {
-+                        measure(s, PROJECT_FONT, *is_active)
-+                    });
++                    let lkey =
++                        FitKey::new(font_gen, PROJECT_FONT, true, budget, scale, gutter);
++                    placed
++                        .cache
++                        .label
++                        .fit_with(label, lkey, budget, scratch, |s| {
++                            measure(s, PROJECT_FONT, true)
++                        });
 +                }
 +                GroupSubheader {
 +                    group_key,
@@ -7745,31 +8073,93 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +                    tab_id,
 +                    title,
 +                    style,
-+                    offered,
 +                    ..
-+                } => {
-+                    let selected = active == Some(*tab_id);
++                }
++                | Shortcut(TabShortcut {
++                    tab_id,
++                    title,
++                    style,
++                    ..
++                }) => {
++                    let offered = matches!(placed.row, Tab { offered: true, .. });
++                    let attention = matches!(
++                        placed.row,
++                        Shortcut(TabShortcut {
++                            detail: Some(_),
++                            ..
++                        })
++                    );
++                    let selected = active == Some(*tab_id) || attention;
++                    let mut age = 0;
++                    if let Some(&(status, since)) = self.states.get(tab_id) {
++                        if width >= NARROW && status != TabStatus::Idle {
++                            let elapsed = now.saturating_duration_since(since).as_secs();
++                            let step = if elapsed < 3600 { 60 } else { 3600 };
++                            age = elapsed / step * step / 60;
++                            let mut next =
++                                since + Duration::from_secs((elapsed / step + 1) * step);
++                            // Marks from one launch burst should cross 1m together,
++                            // not leave the last few blank until the second tick.
++                            if age == 0 && self.states.len() > 1 {
++                                next += Duration::from_secs(1);
++                            }
++                            if let Some(last) = self.last_age_redraw {
++                                next = next.max(last + Duration::from_secs(60));
++                            }
++                            self.age_deadline =
++                                Some(self.age_deadline.map_or(next, |d| d.min(next)));
++                        }
++                    }
 +                    let bkey = BadgePlanKey {
 +                        font_gen,
 +                        scale_bits: scale.to_bits(),
 +                        width_bits: width.to_bits(),
 +                        selected,
 +                    };
-+                    if placed.cache.badge_key != Some(bkey) {
++                    if placed.cache.badge_key != Some(bkey)
++                        || placed.cache.age_minutes != age
++                    {
++                        if let Shortcut(TabShortcut {
++                            detail: Some(line), ..
++                        }) = &placed.row
++                        {
++                            let budget = layout.badges_right - layout.label_left;
++                            let key = FitKey::new(
++                                font_gen,
++                                DETAIL_FONT,
++                                false,
++                                budget,
++                                scale,
++                                0.0,
++                            );
++                            placed.cache.fit_detail(
++                                line,
++                                key,
++                                budget,
++                                width < NARROW,
++                                scratch,
++                                |s| measure(s, DETAIL_FONT, false),
++                            );
++                        }
++                        placed.cache.age_minutes = age;
 +                        let mut badges = Badges::new(
 +                            layout.badges_right,
 +                            layout.label_left,
-+                            MIN_TAB_LABEL,
++                            if age > 0 { 0.0 } else { MIN_TAB_LABEL },
 +                        );
-+                        if style.color.is_some() {
++                        if style.color.is_some() && !attention {
 +                            badges.reserve_gutter(8.0);
 +                        }
-+                        if style.pinned {
++                        if style.pinned && !attention {
 +                            badges.reserve_gutter(12.0);
 +                        }
-+                        badges.plan_tab(*style, *offered, selected, |s| {
-+                            measure(s, BADGE_FONT_SIZE, false)
-+                        });
++                        badges.plan_tab(
++                            *style,
++                            offered,
++                            age,
++                            width >= WIDE && !attention,
++                            |s| measure(s, BADGE_FONT_SIZE, false),
++                        );
 +                        placed.cache.label_budget = badges.budget();
 +                        placed.cache.badges = badges.chips;
 +                        placed.cache.badge_key = Some(bkey);
@@ -7983,17 +8373,6 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +        let sticky_occluded =
 +            picker_open || menu_occlusion.is_some_and(|m| m.contains(&cy));
 +
-+        sl.rect(
-+            None,
-+            0.0,
-+            ISLAND_HEIGHT,
-+            width,
-+            height - ISLAND_HEIGHT,
-+            palette.paper,
-+            0.0,
-+            3,
-+        );
-+
 +        if self.sidebar.editing() {
 +            let field_w = (width - 16.0).max(0.0);
 +            sl.rounded_rect(
@@ -8096,8 +8475,8 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +                );
 +            }
 +        } else {
-+            let create = create_island_rect(width);
-+            let create_hot = self.sidebar.hover == HoverTarget::CreateIsland;
++            let create = new_button_rect(width);
++            let create_hot = self.sidebar.hover == HoverTarget::New;
 +            if create_hot {
 +                sl.rounded_rect(
 +                    None,
@@ -8135,19 +8514,19 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +                );
 +            }
 +            if !sticky_occluded {
-+                let title_font = if width < 208.0 {
-+                    PROJECT_FONT
-+                } else {
-+                    ISLAND_FONT
-+                };
++                let title_font = HEADER_FONT;
 +                let mark_opts = DrawOpts {
 +                    font_size: title_font,
 +                    color: color_u8(palette.accent),
 +                    bold: true,
 +                    ..DrawOpts::default()
 +                };
-+                sl.text_mut()
-+                    .draw(8.0, cy - title_font / 2.0, "\u{2200}", &mark_opts);
++                sl.text_mut().draw(
++                    padding(width),
++                    cy - title_font / 2.0,
++                    "\u{2200}",
++                    &mark_opts,
++                );
 +                if !self.sidebar.sticky_title_fit.text().is_empty() {
 +                    let title_opts = DrawOpts {
 +                        font_size: title_font,
@@ -8156,7 +8535,7 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +                        ..DrawOpts::default()
 +                    };
 +                    sl.text_mut().draw(
-+                        24.0,
++                        padding(width) + 17.0,
 +                        cy - title_font / 2.0,
 +                        self.sidebar.sticky_title_fit.text(),
 +                        &title_opts,
@@ -8272,10 +8651,13 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +                        self.sidebar.scroll,
 +                        height,
 +                        |r| matches!(r, Tab { .. } | GroupSubheader { .. }),
-+                        |g_top, g_bottom| {
++                        |guide, g_top, g_bottom| {
++                            if guide != GUIDE {
++                                return;
++                            }
 +                            sl.rect(
 +                                None,
-+                                GUIDE,
++                                guide,
 +                                g_top,
 +                                1.0,
 +                                g_bottom - g_top,
@@ -8290,10 +8672,10 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +                        self.sidebar.scroll,
 +                        height,
 +                        |r| matches!(r, Tab { grouped: true, .. }),
-+                        |g_top, g_bottom| {
++                        |guide, g_top, g_bottom| {
 +                            sl.rect(
 +                                None,
-+                                GUIDE + INDENT,
++                                guide + INDENT,
 +                                g_top,
 +                                1.0,
 +                                g_bottom - g_top,
@@ -8312,7 +8694,7 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +                        }
 +                        let cy = y + placed.height / 2.0;
 +                        let text_occluded = picker_open
-+                            || menu_occlusion.is_some_and(|m| m.contains(&cy));
++                            || text_covered(menu_occlusion, cy, placed.height);
 +                        self.draw_sidebar_row(
 +                            sl,
 +                            placed,
@@ -8413,7 +8795,7 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +        palette: Palette,
 +        text_occluded: bool,
 +    ) {
-+        let layout = RowLayout::for_row(&placed.row, y, placed.height, width);
++        let layout = placed.layout(y, width);
 +        let surface = if placed.in_island.is_some() {
 +            palette.raised
 +        } else {
@@ -8441,9 +8823,16 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +                    && matches!(self.sidebar.hover, HoverTarget::Tab(id) if id == *tab_id),
 +                false,
 +            ),
-+            UngroupedHeader { .. } | IslandsHeader { .. } | EmptyIslandDrop { .. } => {
-+                (false, false)
-+            }
++            Shortcut(row) => (
++                self.sidebar.hover
++                    == HoverTarget::Shortcut(row.tab_id, row.detail.is_some()),
++                false,
++            ),
++            HiddenHeader { .. }
++            | NeedsHeader { .. }
++            | UngroupedHeader { .. }
++            | IslandsHeader { .. }
++            | EmptyIslandDrop { .. } => (false, false),
 +        };
 +
 +        if body_hot {
@@ -8468,7 +8857,7 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +                    if !placed.cache.label.text().is_empty() {
 +                        let opts = DrawOpts {
 +                            font_size: SECTION_FONT,
-+                            color: color_u8(palette.ink_soft),
++                            color: color_u8(palette.muted),
 +                            bold: true,
 +                            ..DrawOpts::default()
 +                        };
@@ -8496,7 +8885,7 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +                    }
 +                }
 +            }
-+            IslandsHeader { .. } => {
++            HiddenHeader { .. } | NeedsHeader { .. } | IslandsHeader { .. } => {
 +                if idx > 0 {
 +                    sl.rect(
 +                        None,
@@ -8513,7 +8902,13 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +                    if !placed.cache.label.text().is_empty() {
 +                        let opts = DrawOpts {
 +                            font_size: SECTION_FONT,
-+                            color: color_u8(palette.ink_soft),
++                            color: color_u8(
++                                if matches!(placed.row, NeedsHeader { .. }) {
++                                    palette.waiting
++                                } else {
++                                    palette.ink_soft
++                                },
++                            ),
 +                            bold: true,
 +                            ..DrawOpts::default()
 +                        };
@@ -8537,6 +8932,84 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +                            cy - SECTION_FONT / 2.0,
 +                            placed.cache.secondary.text(),
 +                            &opts,
++                        );
++                    }
++                }
++            }
++            Shortcut(row) if row.detail.is_some() => {
++                let status = row.style.status;
++                let tint = palette.status(status);
++                let fill = palette.status_soft(status).unwrap_or(palette.paper);
++                let border = if body_hot {
++                    tint
++                } else {
++                    std::array::from_fn(|i| tint[i] * 0.35 + fill[i] * 0.65)
++                };
++                let pad = padding(width);
++                let h = placed.height;
++                sl.rounded_rect(
++                    None,
++                    pad,
++                    y + 2.0,
++                    width - 2.0 * pad,
++                    h - 4.0,
++                    border,
++                    0.0,
++                    8.0,
++                    7,
++                );
++                sl.rounded_rect(
++                    None,
++                    pad + px,
++                    y + 2.0 + px,
++                    width - 2.0 * (pad + px),
++                    h - 4.0 - 2.0 * px,
++                    fill,
++                    0.0,
++                    8.0 - px,
++                    8,
++                );
++                let second = placed.cache.continuation.text();
++                let top = cy
++                    - 10.0
++                    - if second.is_empty() {
++                        0.0
++                    } else {
++                        DETAIL_STEP / 2.0
++                    };
++                super::draw_status_mark(sl, status, pad + 11.0, top, palette, fill, 9);
++                if !text_occluded {
++                    draw_planned_badges(sl, top, &placed.cache.badges, palette);
++                    let title = DrawOpts {
++                        font_size: TAB_FONT,
++                        color: color_u8(palette.ink),
++                        bold: true,
++                        ..DrawOpts::default()
++                    };
++                    sl.text_mut().draw(
++                        layout.label_left,
++                        top - TAB_FONT / 2.0,
++                        placed.cache.label.text(),
++                        &title,
++                    );
++                    let detail = DrawOpts {
++                        font_size: DETAIL_FONT,
++                        color: color_u8(tint),
++                        ..DrawOpts::default()
++                    };
++                    let line_y = top + 20.0 - DETAIL_FONT / 2.0;
++                    sl.text_mut().draw(
++                        layout.label_left,
++                        line_y,
++                        placed.cache.secondary.text(),
++                        &detail,
++                    );
++                    if !second.is_empty() {
++                        sl.text_mut().draw(
++                            layout.label_left,
++                            line_y + DETAIL_STEP,
++                            second,
++                            &detail,
 +                        );
 +                    }
 +                }
@@ -8605,9 +9078,12 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +                ..
 +            } => {
 +                if *collapsed && *active {
-+                    sl.rect(None, 16.0, cy - 8.0, 3.0, 16.0, palette.accent, 0.0, 8);
++                    let x = (layout.label_left - 32.0).max(2.0);
++                    sl.rect(None, x, cy - 8.0, 3.0, 16.0, palette.accent, 0.0, 8);
 +                }
-+                chevron(sl, 24.0, cy, *collapsed, palette.muted);
++                if placed.in_island.is_some() {
++                    chevron(sl, layout.label_left - 24.0, cy, *collapsed, palette.muted);
++                }
 +                if let Some(add_rect) = layout.add_rect {
 +                    let plus_cx = add_rect.x + add_rect.w / 2.0;
 +                    let plus_cy = add_rect.y + add_rect.h / 2.0;
@@ -8667,18 +9143,27 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +                        }),
 +                        ..DrawOpts::default()
 +                    };
-+                    sl.text_mut()
-+                        .draw(32.0, cy - PROJECT_FONT / 2.0, icon, &icon_opts);
++                    sl.text_mut().draw(
++                        layout.label_left
++                            - if placed.in_island.is_some() {
++                                16.0
++                            } else {
++                                20.0
++                            },
++                        cy - PROJECT_FONT / 2.0,
++                        icon,
++                        &icon_opts,
++                    );
 +                    draw_planned_badges(sl, cy, &placed.cache.badges, palette);
 +                    if !placed.cache.label.text().is_empty() {
 +                        let label_opts = DrawOpts {
 +                            font_size: PROJECT_FONT,
 +                            color: color_u8(palette.ink),
-+                            bold: *active,
++                            bold: true,
 +                            ..DrawOpts::default()
 +                        };
 +                        sl.text_mut().draw(
-+                            PROJECT_LABEL,
++                            layout.label_left,
 +                            cy - PROJECT_FONT / 2.0,
 +                            placed.cache.label.text(),
 +                            &label_opts,
@@ -8690,9 +9175,10 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +                active, collapsed, ..
 +            } => {
 +                if *collapsed && *active {
-+                    sl.rect(None, 37.0, cy - 8.0, 3.0, 16.0, palette.accent, 0.0, 8);
++                    let x = layout.label_left - 31.0;
++                    sl.rect(None, x, cy - 8.0, 3.0, 16.0, palette.accent, 0.0, 8);
 +                }
-+                chevron(sl, 44.0, cy, *collapsed, palette.muted);
++                chevron(sl, layout.label_left - 24.0, cy, *collapsed, palette.muted);
 +                if !text_occluded {
 +                    let icon_opts = DrawOpts {
 +                        font_size: TAB_FONT,
@@ -8703,8 +9189,12 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +                        }),
 +                        ..DrawOpts::default()
 +                    };
-+                    sl.text_mut()
-+                        .draw(52.0, cy - TAB_FONT / 2.0, "\u{e725}", &icon_opts);
++                    sl.text_mut().draw(
++                        layout.label_left - 16.0,
++                        cy - TAB_FONT / 2.0,
++                        "\u{e725}",
++                        &icon_opts,
++                    );
 +                    draw_planned_badges(sl, cy, &placed.cache.badges, palette);
 +                    if !placed.cache.label.text().is_empty() {
 +                        let label_opts = DrawOpts {
@@ -8714,7 +9204,7 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +                            ..DrawOpts::default()
 +                        };
 +                        sl.text_mut().draw(
-+                            GROUP_LABEL,
++                            layout.label_left,
 +                            cy - TAB_FONT / 2.0,
 +                            placed.cache.label.text(),
 +                            &label_opts,
@@ -8722,14 +9212,9 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +                    }
 +                }
 +            }
-+            Tab {
-+                tab_id,
-+                style,
-+                grouped,
-+                ..
-+            } => {
++            Tab { tab_id, style, .. } | Shortcut(TabShortcut { tab_id, style, .. }) => {
 +                let selected = self.sidebar.active == Some(*tab_id);
-+                let x = TAB_X + if *grouped { INDENT } else { 0.0 };
++                let x = layout.label_left - 22.0;
 +                let row_fill = if selected {
 +                    palette.accent_soft
 +                } else if body_hot {
@@ -8738,23 +9223,29 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +                    surface
 +                };
 +                if selected {
++                    let margin = padding(width) - 4.0;
++                    let left = if placed.in_island.is_some() {
++                        x
++                    } else {
++                        margin
++                    };
 +                    sl.rounded_rect(
 +                        None,
-+                        x,
-+                        cy - 10.0,
-+                        (width - x - 10.0).max(0.0),
-+                        20.0,
++                        left,
++                        cy - 15.0,
++                        (width - left - margin).max(0.0),
++                        30.0,
 +                        palette.accent_soft,
 +                        0.0,
-+                        4.0,
++                        6.0,
 +                        7,
 +                    );
-+                    sl.rect(None, x, cy - 8.0, 3.0, 16.0, palette.accent, 0.0, 8);
++                    sl.rect(None, left, cy - 9.0, 3.0, 18.0, palette.accent, 0.0, 8);
 +                }
 +                super::draw_status_mark(
 +                    sl,
 +                    style.status,
-+                    x + 12.0,
++                    layout.label_left - 14.0,
 +                    cy,
 +                    palette,
 +                    row_fill,
@@ -8904,30 +9395,35 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +    scroll: f32,
 +    height: f32,
 +    predicate: impl Fn(&SidebarRow) -> bool,
-+    mut emit: impl FnMut(f32, f32),
++    mut emit: impl FnMut(f32, f32, f32),
 +) {
-+    let mut current: Option<(f32, f32)> = None;
++    let mut current: Option<(f32, f32, f32)> = None;
 +    for p in rows {
 +        let y = p.top - scroll;
 +        if !row_drawable(y, p.height, height) || !predicate(&p.row) {
 +            continue;
 +        }
 +        let bottom = y + p.height;
++        let x = if p.in_island.is_some() {
++            GUIDE
++        } else {
++            GUIDE - DIRECT_OUTDENT
++        };
 +        match current {
-+            Some((top, end)) if (end - y).abs() < 0.01 => {
-+                current = Some((top, bottom));
++            Some((gx, top, end)) if gx == x && (end - y).abs() < 0.01 => {
++                current = Some((x, top, bottom));
 +            }
-+            Some((top, end)) => {
-+                emit(top, end);
-+                current = Some((y, bottom));
++            Some((gx, top, end)) => {
++                emit(gx, top, end);
++                current = Some((x, y, bottom));
 +            }
 +            None => {
-+                current = Some((y, bottom));
++                current = Some((x, y, bottom));
 +            }
 +        }
 +    }
-+    if let Some((top, end)) = current {
-+        emit(top, end);
++    if let Some((x, top, end)) = current {
++        emit(x, top, end);
 +    }
 +}
 +
@@ -9023,28 +9519,28 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +        } else {
 +            Self {
 +                light: false,
-+                paper: rgb(0x2a3439),
-+                raised: rgb(0x313c42),
-+                sunk: rgb(0x37434a),
-+                overlay: rgb(0x3d4a51),
-+                line: rgb(0x4a5860),
-+                line_strong: rgb(0x65757e),
-+                control: rgb(0x98a5ac),
-+                ink: rgb(0xebeff2),
-+                ink_soft: rgb(0xd5dbdf),
-+                muted: rgb(0xbcc5ca),
-+                accent: rgb(0x07e4b4),
-+                accent_soft: rgb(0x0d332c),
++                paper: rgb(0x14181b),
++                raised: rgb(0x1c2226),
++                sunk: rgb(0x262d32),
++                overlay: rgb(0x272e33),
++                line: rgb(0x2c3338),
++                line_strong: rgb(0x525f66),
++                control: rgb(0x8c979d),
++                ink: rgb(0xecf0f1),
++                ink_soft: rgb(0xcdd4d8),
++                muted: rgb(0x8c979d),
++                accent: rgb(0x26e2b4),
++                accent_soft: rgb(0x112c26),
 +                on_fill: rgb(0x0e1113),
-+                working: rgb(0x8fc7fe),
-+                working_soft: rgb(0x202b34),
-+                waiting: rgb(0xf2b106),
-+                waiting_soft: rgb(0x2a291b),
-+                done: rgb(0x61e165),
-+                done_soft: rgb(0x1c2e24),
-+                failed: rgb(0xff9a90),
-+                failed_soft: rgb(0x2c2729),
-+                idle: rgb(0xbcc5ca),
++                working: rgb(0x8ebefa),
++                working_soft: rgb(0x172432),
++                waiting: rgb(0xf5b034),
++                waiting_soft: rgb(0x2a2212),
++                done: rgb(0x78de78),
++                done_soft: rgb(0x16291c),
++                failed: rgb(0xf5968c),
++                failed_soft: rgb(0x2e1d1e),
++                idle: rgb(0x8c979d),
 +            }
 +        }
 +    }
@@ -9202,23 +9698,23 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +        let cases = [
 +            (
 +                false,
-+                0x2a3439,
-+                0x313c42,
-+                0x37434a,
-+                0x3d4a51,
-+                0x4a5860,
-+                0x65757e,
-+                0x98a5ac,
-+                0xebeff2,
-+                0xd5dbdf,
-+                0xbcc5ca,
-+                0x07e4b4,
-+                0x0d332c,
++                0x14181b,
++                0x1c2226,
++                0x262d32,
++                0x272e33,
++                0x2c3338,
++                0x525f66,
++                0x8c979d,
++                0xecf0f1,
++                0xcdd4d8,
++                0x8c979d,
++                0x26e2b4,
++                0x112c26,
 +                0x0e1113,
-+                (0x8fc7fe, 0x202b34),
-+                (0xf2b106, 0x2a291b),
-+                (0x61e165, 0x1c2e24),
-+                (0xff9a90, 0x2c2729),
++                (0x8ebefa, 0x172432),
++                (0xf5b034, 0x2a2212),
++                (0x78de78, 0x16291c),
++                (0xf5968c, 0x2e1d1e),
 +                [0x4aa8ff, 0xf2b106, 0xc3affe, 0x61e165, 0xff6b60, 0xa0a9ae],
 +            ),
 +            (
@@ -9335,12 +9831,18 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +    #[test]
 +    fn type_tiers_and_measured_badges_leave_disjoint_label_budgets() {
 +        assert_eq!(
-+            [ISLAND_FONT, PROJECT_FONT, TAB_FONT, BADGE_FONT_SIZE, SECTION_FONT],
-+            [15.0, 13.5, 12.5, 12.0, 12.0]
++            [
++                ISLAND_FONT,
++                PROJECT_FONT,
++                TAB_FONT,
++                BADGE_FONT_SIZE,
++                SECTION_FONT
++            ],
++            [15.0, 13.5, 13.0, 12.0, 11.5]
 +        );
 +        assert_eq!(
 +            [ISLAND_ROW, PROJECT_ROW, TAB_ROW, SECTION_ROW],
-+            [32.0, 28.0, 24.0, 24.0]
++            [32.0, 34.0, 33.0, 24.0]
 +        );
 +
 +        let busy = Summary {
@@ -9440,8 +9942,8 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +
 +        let path_y = LIST_TOP + SECTION_ROW;
 +        let path_cy = path_y + PROJECT_ROW / 2.0;
-+        let host_cy = path_y + PROJECT_ROW + PROJECT_ROW / 2.0;
-+        let un_cy = path_y + 2.0 * PROJECT_ROW + PROJECT_ROW / 2.0;
++        let host_cy = path_cy + PROJECT_ROW + PROJECT_GAP;
++        let un_cy = host_cy + PROJECT_ROW + PROJECT_GAP;
 +
 +        // Exact [W-32, W-8) x [cy-12, cy+12) hit edges for path: project.
 +        for &(x, y) in &[
@@ -9528,6 +10030,168 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +    }
 +
 +    #[test]
++    fn attention_follows_parked_panes_without_becoming_a_project_tab() {
++        let mut cm = test_tabs();
++        cm.add_context(false, 0);
++        let mut grid = cm.contexts_mut().pop().unwrap();
++        let id = grid.tab_id;
++        let pane = grid.current_mut();
++        let route = pane.route_id;
++        pane.status = TabStatus::Waiting;
++        pane.waiting_on = Some("Allow install?".into());
++        cm.park(grid);
++        let mut sidebar = Sidebar::default();
++        let mut store = TestState::new(SidebarState::default(), 0);
++        let now = Instant::now();
++        sidebar.sync_with_state(&cm, now, true, 600.0, &mut store);
++        assert!(matches!(sidebar.rows[0].row, NeedsHeader { count: 1 }));
++        assert!(matches!(
++            sidebar.hit_target(60.0, LIST_TOP + SECTION_ROW + 12.0, 248.0),
++            SidebarTarget::Row(Shortcut(row)) if row.pane == route
++                && row.tab_id == id && row.detail.as_deref() == Some("Allow install?")
++        ));
++        assert!(!sidebar.rows.iter().any(|r| matches!(
++            r.row, Tab { tab_id, .. } if tab_id == id
++        )));
++        cm.grid_mut(id).unwrap().current_mut().waiting_on = Some("Retry?".into());
++        sidebar.sync_with_state(&cm, now, true, 600.0, &mut store);
++        assert_eq!(sidebar.needs[0].detail.as_deref(), Some("Retry?"));
++        cm.set_progress_status(route, TabStatus::Failed);
++        sidebar.sync_with_state(&cm, now, true, 600.0, &mut store);
++        assert_eq!(sidebar.needs[0].detail.as_deref(), Some("Review the error"));
++        assert!(cm.grid(id).unwrap().current().waiting_on.is_none());
++        cm.set_progress_status(route, TabStatus::Done);
++        sidebar.sync_with_state(&cm, now, true, 600.0, &mut store);
++        assert!(!sidebar
++            .rows
++            .iter()
++            .any(|r| matches!(r.row, NeedsHeader { .. })));
++        assert!(matches!(
++            sidebar.rows[sidebar.rows.len() - 2].row,
++            HiddenHeader { count: 1 }
++        ));
++        assert!(matches!(&sidebar.rows.last().unwrap().row, Shortcut(row)
++            if row.tab_id == id && row.pane == route && row.detail.is_none()));
++    }
++
++    #[test]
++    fn resizing_reflows_attention_and_tab_labels_at_both_breakpoints() {
++        let mut cm = test_tabs();
++        cm.set_custom_title(0, Some("Fix flaky login test".into()));
++        let pane = cm.contexts_mut()[0].current_mut();
++        pane.status = TabStatus::Waiting;
++        pane.waiting_on = Some("run npm install -D vitest?".into());
++        let mut sidebar = Sidebar::default();
++        let mut store = TestState::new(SidebarState::default(), 0);
++        let since = Instant::now() - Duration::from_secs(181);
++        for w in [248.0, 188.0, 219.0, 220.0, 319.0, 320.0, 360.0, 188.0] {
++            sidebar.viewport_width = w;
++            sidebar.sync_with_state(&cm, since, true, 600.0, &mut store);
++            sidebar.prepare_visible_fits(w, 600.0, 1.5, None, false, fractional_measure);
++            let card = &sidebar.rows[1];
++            let tab = &sidebar.rows.last().unwrap().cache;
++            let project = &sidebar.rows[3].cache;
++            assert_eq!(card.cache.continuation.text().is_empty(), w >= 220.0);
++            assert_eq!(sidebar.age_deadline.is_some(), w >= 220.0);
++            assert_eq!(card.cache.badges.is_empty(), w < 220.0);
++            assert_eq!(project.badges.is_empty(), w < 320.0);
++            if w < 220.0 {
++                assert!(tab.badges.is_empty());
++                assert_eq!(card.height, NEEDS_ROW + DETAIL_STEP);
++            } else {
++                assert_eq!(card.height, NEEDS_ROW);
++                assert_eq!(card.cache.badges[0].text, "3m");
++                if w == 248.0 {
++                    assert_eq!(card.cache.label.text(), "Fix flaky login test");
++                    assert_eq!(tab.label.text(), "Fix flaky login test");
++                }
++                assert_eq!(
++                    tab.badges[0].text,
++                    if w < 320.0 { "3m" } else { "Waiting 3m" }
++                );
++            }
++        }
++        // At 220 even a decorated recovery row must shorten its title first.
++        sidebar.viewport_width = 220.0;
++        let id = cm.tabs()[0].tab_id;
++        sidebar.layout(vec![Tab {
++            tab_id: id,
++            project_key: UNASSIGNED.into(),
++            title: "Fix flaky login test".into(),
++            style: TabStyle {
++                status: TabStatus::Waiting,
++                pinned: true,
++                color: Some(SWATCHES[0].1),
++            },
++            grouped: true,
++            offered: true,
++        }], 600.0);
++        sidebar.rows[0].in_island = Some(Accent::Azure);
++        sidebar.prepare_visible_fits(220.0, 600.0, 1.5, None, false, |s, _, _| {
++            s.chars().count() as f32 * 7.5
++        });
++        let cache = &sidebar.rows[0].cache;
++        assert_eq!(cache.badges[0].text, "Resume");
++        assert_eq!(cache.badges[1].text, "3m");
++        assert!(cache.label.text().ends_with(TITLE_ELLIPSIS));
++    }
++
++    #[test]
++    fn state_age_preserves_titles_and_only_schedules_visible_changes() {
++        let mut cm = test_tabs();
++        let mut sidebar = Sidebar::default();
++        let mut store = TestState::new(SidebarState::default(), 0);
++        let since = Instant::now() - Duration::from_secs(7201);
++        let mut frame =
++            |sidebar: &mut Sidebar, cm: &ContextManager<VoidListener>, now, expanded| {
++                sidebar.sync_with_state(cm, now, expanded, 600.0, &mut store);
++                if expanded {
++                    sidebar.prepare_visible_fits(
++                        248.0,
++                        600.0,
++                        1.5,
++                        None,
++                        false,
++                        fractional_measure,
++                    );
++                }
++            };
++        cm.set_custom_title(0, Some("Rate limits per key".into()));
++        cm.contexts_mut()[0].style.status = TabStatus::Working;
++        frame(&mut sidebar, &cm, since, false);
++        assert!(sidebar.age_deadline.is_none());
++        frame(&mut sidebar, &cm, Instant::now(), true);
++        let row = &sidebar.rows.last().unwrap().cache;
++        assert_eq!(row.label.text(), "Rate limits per key");
++        assert_eq!(row.badges[0].text, "2h");
++        assert_eq!(
++            sidebar.age_deadline,
++            Some(since + Duration::from_secs(10800))
++        );
++
++        cm.contexts_mut()[0].style.status = TabStatus::Waiting;
++        let waiting = Instant::now() - Duration::from_secs(182);
++        frame(&mut sidebar, &cm, waiting, true);
++        cm.set_custom_title(0, Some("Fix flaky login test".into()));
++        frame(&mut sidebar, &cm, Instant::now(), true);
++        let row = &sidebar.rows.last().unwrap().cache;
++        assert_eq!(row.label.text(), "Fix flaky login test");
++        assert_eq!(row.badges[0].text, "3m");
++        assert_eq!(
++            sidebar.age_deadline,
++            Some(waiting + Duration::from_secs(240))
++        );
++        cm.contexts_mut()[0].style.status = TabStatus::Done;
++        frame(&mut sidebar, &cm, Instant::now(), true);
++        assert!(sidebar.rows.last().unwrap().cache.badges.is_empty());
++        assert!(sidebar.age_deadline.is_some());
++        cm.contexts_mut()[0].style.status = TabStatus::Idle;
++        frame(&mut sidebar, &cm, Instant::now(), true);
++        assert!(sidebar.rows.last().unwrap().cache.badges.is_empty());
++        assert!(sidebar.age_deadline.is_none());
++    }
++
++    #[test]
 +    fn pinned_grouped_offer_fits_at_min_width() {
 +        let cm = test_tabs();
 +        let tab_id = cm.tabs()[0].tab_id;
@@ -9566,11 +10230,12 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +                    pinned: true,
 +                },
 +                true,
-+                true,
++                0,
++                width >= WIDE,
 +                |s| fractional_measure(s, BADGE_FONT_SIZE, false),
 +            );
 +            assert!(badges.chips.iter().any(|c| c.text == "Resume"));
-+            assert!(!badges.chips.iter().any(|c| c.text == "Idle"));
++            assert_eq!(badges.chips.iter().any(|c| c.text == "Idle"), width >= WIDE);
 +            let budget = badges.budget();
 +            assert!(budget > 0.0);
 +            let adv = fit_text_into(&unicode_name, budget, &mut scratch, |s| {
@@ -9798,7 +10463,7 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +
 +        // Tail below last island on a taller viewport also targets IslandTail.
 +        sidebar.scroll = 0.0;
-+        let tall_h = 700.0;
++        let tall_h = sidebar.total_bottom + 80.0;
 +        sidebar.capture = Some(Capture::Row {
 +            source: a_row,
 +            origin: (80.0, 140.0),
@@ -10019,7 +10684,7 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +        let mut store = TestState::new(SidebarState::default(), 1);
 +        let mut sidebar = Sidebar::default();
 +        sidebar.editor = Some(IslandEdit::Create);
-+        sidebar.hover = HoverTarget::CreateIsland;
++        sidebar.hover = HoverTarget::New;
 +        let now = Instant::now();
 +
 +        // Compact first frame discovers keys in order, skips projection/layout, and clears transient state.
@@ -10132,7 +10797,7 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +        let mut store = TestState::new(state, 1);
 +        let mut sidebar = Sidebar::default();
 +        let now = Instant::now();
-+        let height = 220.0;
++        let height = 260.0;
 +        let width = 248.0;
 +
 +        let _ = sidebar.sync_with_state(&cm, now, true, height, &mut store);
@@ -10204,7 +10869,7 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +            sidebar.scroll,
 +            420.0,
 +            |r| matches!(r, Tab { .. } | GroupSubheader { .. }),
-+            |_, _| runs += 1,
++            |_, _, _| runs += 1,
 +        );
 +        assert_eq!(runs, 1);
 +
@@ -10234,7 +10899,7 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +        let mut sidebar = Sidebar::default();
 +        let now = Instant::now();
 +        let width = 248.0;
-+        let height = 260.0;
++        let height = LIST_TOP + SECTION_ROW + 3.0 * (PROJECT_ROW + TAB_ROW + PROJECT_GAP);
 +        let _ = sidebar.sync_with_state(&cm, now, true, height, &mut store);
 +        assert!(sidebar.max_scroll > 0.0);
 +
@@ -10530,12 +11195,12 @@ index 0000000000000000000000000000000000000000..9a9e0bb6f9fcb4fe0dd278faebd83501
 +    fn pane_roles_meet_contrast_on_both_themes() {
 +        for (bg, expected_accent, expected_control, expected_raised, expected_muted, expected_line) in [
 +            (
-+                rgb(0x2a3439), // Gunmetal dark
-+                rgb(0x07e4b4),
-+                rgb(0x98a5ac),
-+                rgb(0x313c42),
-+                rgb(0xbcc5ca),
-+                rgb(0x4a5860),
++                rgb(0x14181b),
++                rgb(0x26e2b4),
++                rgb(0x8c979d),
++                rgb(0x1c2226),
++                rgb(0x8c979d),
++                rgb(0x2c3338),
 +            ),
 +            (
 +                rgb(0xf6f1e6), // Cream light
@@ -11102,10 +11767,10 @@ index 0000000000000000000000000000000000000000..e0cf222ef9ae9f245de64b7fa4e47a25
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/sidebar_input.rs b/frontends/rioterm/src/screen/panterm/sidebar_input.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..a4b494077c0e80c0ac143029fd78e05ae863d556
+index 0000000..0465257
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/sidebar_input.rs
-@@ -0,0 +1,1382 @@
+@@ -0,0 +1,1410 @@
 +//! Sidebar input runs before pane and float hit testing. State-changing drops
 +//! resolve their stable IDs again at release, never a cached row index.
 +use super::*;
@@ -11146,7 +11811,11 @@ index 0000000000000000000000000000000000000000..a4b494077c0e80c0ac143029fd78e05a
 +        self.resize_top_or_bottom_line(self.ctx().len());
 +        self.mark_dirty();
 +    }
-+    pub(crate) fn sidebar_changed(&mut self, revision: u64) -> bool {
++    pub(crate) fn sidebar_changed(
++        &mut self,
++        revision: u64,
++        deadline: &mut Option<std::time::Instant>,
++    ) -> bool {
 +        let Some(strip) = &mut self.renderer.island else {
 +            return false;
 +        };
@@ -11156,7 +11825,9 @@ index 0000000000000000000000000000000000000000..a4b494077c0e80c0ac143029fd78e05a
 +        let size = self.sugarloaf.window_size();
 +        let width = strip.sidebar.width(size.width / scale);
 +        let height = size.height / scale;
-+        if (width > 0.0 && strip.sidebar.autoscroll(width, height)) || changed {
++        let aged =
++            width > 0.0 && strip.sidebar.age_due(std::time::Instant::now(), deadline);
++        if (width > 0.0 && strip.sidebar.autoscroll(width, height)) || changed || aged {
 +            self.mark_dirty();
 +            return true;
 +        }
@@ -11639,8 +12310,8 @@ index 0000000000000000000000000000000000000000..a4b494077c0e80c0ac143029fd78e05a
 +                        }
 +                        damage = Some(SidebarDamage::Overlay);
 +                    }
-+                    (MouseButton::Left, SidebarTarget::CreateIsland) => {
-+                        strip.edit_island(IslandEdit::Create, String::new());
++                    (MouseButton::Left, SidebarTarget::New) => {
++                        self.open_sidebar_new(width);
 +                        damage = Some(SidebarDamage::Overlay);
 +                    }
 +                    (MouseButton::Left, SidebarTarget::ProjectAdd(key)) => {
@@ -11700,8 +12371,24 @@ index 0000000000000000000000000000000000000000..a4b494077c0e80c0ac143029fd78e05a
 +        }
 +    }
 +
++    fn open_sidebar_new(&mut self, width: f32) {
++        let mut menu = Menu::new("New".into(), Some((width, ISLAND_HEIGHT)));
++        menu.add("New session", MenuAction::Sidebar(Action::NewSession));
++        menu.add("New island", MenuAction::Sidebar(Action::NewIsland));
++        self.open_strip_menu(menu, None);
++    }
++
 +    fn sidebar_click(&mut self, row: SidebarRow, clipboard: &mut Clipboard) {
 +        let result = match row {
++            Shortcut(row) => {
++                let shown = if self.ctx().is_parked(row.tab_id) {
++                    self.window_op(WindowOp::Show(row.tab_id))
++                } else {
++                    Ok(())
++                };
++                // Showing a parked split can retire its tab ID, not its pane ID.
++                shown.map(|()| self.select_strip_id(row.pane, clipboard))
++            }
 +            Island {
 +                island_id,
 +                collapsed,
@@ -11831,6 +12518,12 @@ index 0000000000000000000000000000000000000000..a4b494077c0e80c0ac143029fd78e05a
 +        let scale = self.sugarloaf.scale_factor();
 +        let anchor = Some((self.mouse.x as f32 / scale, self.mouse.y as f32 / scale));
 +        match action {
++            Action::NewSession => self.request_new_tab(clipboard),
++            Action::NewIsland => {
++                if let Some(strip) = &mut self.renderer.island {
++                    strip.edit_island(IslandEdit::Create, String::new());
++                }
++            }
 +            Action::Rename(id) => {
 +                let name = sidebar_state::read(|s| s.island(&id).map(|i| i.name.clone()))
 +                    .ok_or("island removed")?;
@@ -11998,7 +12691,7 @@ index 0000000000000000000000000000000000000000..a4b494077c0e80c0ac143029fd78e05a
 +    match target {
 +        SidebarTarget::ResizeGrip => CursorIcon::ColResize,
 +        SidebarTarget::None
-+        | SidebarTarget::CreateIsland
++        | SidebarTarget::New
 +        | SidebarTarget::ProjectAdd(_)
 +        | SidebarTarget::Row(_) => CursorIcon::Default,
 +    }
@@ -12279,7 +12972,7 @@ index 0000000000000000000000000000000000000000..a4b494077c0e80c0ac143029fd78e05a
 +        );
 +        assert_eq!(hover_cursor(&SidebarTarget::None), CursorIcon::Default);
 +        assert_eq!(
-+            hover_cursor(&SidebarTarget::CreateIsland),
++            hover_cursor(&SidebarTarget::New),
 +            CursorIcon::Default
 +        );
 +        assert_eq!(
@@ -12287,11 +12980,11 @@ index 0000000000000000000000000000000000000000..a4b494077c0e80c0ac143029fd78e05a
 +            CursorIcon::Default
 +        );
 +
-+        // First move onto + Island changes target -> Overlay redraw once.
++        // First move onto + New changes target -> Overlay redraw once.
 +        let add_a = (width - 44.0, ISLAND_HEIGHT + 18.0);
 +        assert!(matches!(
 +            strip.sidebar.hit_target(add_a.0, add_a.1, width),
-+            SidebarTarget::CreateIsland
++            SidebarTarget::New
 +        ));
 +        let changed = strip.sidebar.update_hover(Some(add_a), width, height);
 +        assert!(changed);
@@ -12304,7 +12997,7 @@ index 0000000000000000000000000000000000000000..a4b494077c0e80c0ac143029fd78e05a
 +        ));
 +        assert!(strip.sidebar.take_damage().is_none());
 +
-+        // Motion within the same semantic target (+ Island) is quiet -> Unchanged.
++        // Motion within the same semantic target (+ New) is quiet -> Unchanged.
 +        let add_b = (width - 40.0, ISLAND_HEIGHT + 19.0);
 +        let changed = strip.sidebar.update_hover(Some(add_b), width, height);
 +        assert!(!changed);
@@ -12490,10 +13183,10 @@ index 0000000000000000000000000000000000000000..a4b494077c0e80c0ac143029fd78e05a
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/strip.rs b/frontends/rioterm/src/screen/panterm/strip.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..70539a6c65b6056de463f5b150134a319adb98c5
+index 0000000..b1ff253
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/strip.rs
-@@ -0,0 +1,861 @@
+@@ -0,0 +1,862 @@
 +use super::*;
 +use crate::context::panterm::{
 +    CloseChoice, FloatRect, PaneId, Placement, TabId, WindowOp,
@@ -12522,7 +13215,8 @@ index 0000000000000000000000000000000000000000..70539a6c65b6056de463f5b150134a31
 +        MenuAction::Dismiss
 +            | MenuAction::Edit(_)
 +            | MenuAction::Sidebar(
-+                SidebarAction::Rename(_)
++                SidebarAction::NewIsland
++                    | SidebarAction::Rename(_)
 +                    | SidebarAction::Colors(_)
 +                    | SidebarAction::Icons(_)
 +                    | SidebarAction::Destinations(_)

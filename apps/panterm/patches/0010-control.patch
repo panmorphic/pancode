@@ -5,10 +5,10 @@ Subject: [PATCH] panterm: local control socket/pipe, window api verbs and watch-
 
 diff --git a/frontends/rioterm/src/panterm_control.rs b/frontends/rioterm/src/panterm_control.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..3cffd595ec17b3917af9d526d2226b27dde9c876
+index 0000000..6090ef5
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_control.rs
-@@ -0,0 +1,2193 @@
+@@ -0,0 +1,2220 @@
 +//! Local control channel: the PanTerm instance that owns `--config-dir` listens on
 +//! `<base>/pancode/control-<hash>.sock` (a 0600 unix socket inside a private user-owned directory
 +//! under `$XDG_RUNTIME_DIR`, or the macOS per-user temp dir, when it fits `sun_path`, falling
@@ -50,6 +50,7 @@ index 0000000000000000000000000000000000000000..3cffd595ec17b3917af9d526d2226b27
 +//!   A pane `id` takes a status only (`color` and `pinned` empty): the tab shows the most
 +//!   urgent status among itself and its panes, and `tab-style` answers that.
 +//! - `tab-style`, `id`: `ok`, color, status, pinned. `list` and `events` keep their v2 shape.
++//! - `waiting-on`, `id`, `text`: private sidebar detail, never a surface field.
 +//! - `workspace-target`, `pane`: `ok` for a normal launch, `ok`, absolute folder,
 +//!   session id (empty for a folder) for a local saved tab, or `ok`, remote folder (or empty),
 +//!   tmux session name, fleet host id for a saved fleet-host tab.
@@ -1935,6 +1936,29 @@ index 0000000000000000000000000000000000000000..3cffd595ec17b3917af9d526d2226b27
 +            }
 +            Ok(vec![tab.to_string(), pane.to_string()])
 +        }
++        ("waiting-on", [id, text]) => {
++            let (route, tab, node) = find(router, id)?;
++            let screen = &mut route.window.screen;
++            let grid = screen.ctx_mut().grid_mut(tab).ok_or("no tab")?;
++            let (status, detail) = if let Some(node) = node {
++                let pane = grid.get_mut(node).ok_or("no pane")?.context_mut();
++                (pane.status, &mut pane.waiting_on)
++            } else {
++                (grid.style.status, &mut grid.waiting_on)
++            };
++            if !text.is_empty() && status != crate::panterm_tab::TabStatus::Waiting {
++                return Err("surface is not waiting".into());
++            }
++            let line: String = text.chars().filter(|c| !c.is_control()).take(200).collect();
++            let line = line.trim();
++            let next = (!line.is_empty()).then_some(line);
++            if detail.as_deref() != next {
++                *detail = next.map(str::to_owned);
++                screen.mark_dirty();
++                route.request_control_overlay_redraw();
++            }
++            Ok(Vec::new())
++        }
 +        ("tab-style", [id]) | ("style-tab", [id, _, _, _]) => {
 +            let (route, tab, node) = find(router, id)?;
 +            let screen = &mut route.window.screen;
@@ -1965,6 +1989,9 @@ index 0000000000000000000000000000000000000000..3cffd595ec17b3917af9d526d2226b27
 +                    return Err("the pane's program has exited".into());
 +                }
 +                pane.status = status;
++                if status != crate::panterm_tab::TabStatus::Waiting {
++                    pane.waiting_on = None;
++                }
 +                screen.mark_dirty();
 +                changed();
 +                route.request_control_redraw();

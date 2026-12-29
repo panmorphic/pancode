@@ -918,6 +918,15 @@ export function markPantermTab(
 	return sendSurfaceRequest("style-tab", id, ["", status, ""], options);
 }
 
+/** Only the sanitized live activity text belongs here, never the tool arguments. */
+export function setPantermWaitingOn(
+	id: string,
+	text: string,
+	options: PantermControlOptions = {},
+): Promise<PantermControlResult> {
+	return sendSurfaceRequest("waiting-on", id, [text], options);
+}
+
 /** Set any subset of a tab's colour, status mark and pin state over `style-tab` (panes take only `status`). */
 export function stylePantermTab(
 	id: string,
