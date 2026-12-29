@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, doesNotMatch, match, ok, rejects, strictEqual } from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { renameSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { renameSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -245,7 +245,30 @@ describe("mailed task settlement", () => {
 		strictEqual(receipts?.length, 2);
 	});
 
-	it("keeps unread mail pending after owner death until restart answers the original UUID", async () => {
+	function abandonMailbox(recent?: "incoming" | "claimed") {
+		const dir = join(mailboxRoot(), "lost");
+		writeFileSync(join(dir, "owner.json"), JSON.stringify({ ...readMailboxOwner("lost"), pid: 2147483647 }));
+		const old = new Date(Date.now() - 2 * LAUNCH_TTL_MS);
+		for (const file of ["owner.json", "incoming", "claimed"]) {
+			if (file !== recent) utimesSync(join(dir, file), old, old);
+		}
+	}
+
+	it("refreshes the recovery clock when an idle long-running mailbox wakes", async (t) => {
+		const old = Date.now() - 2 * LAUNCH_TTL_MS;
+		const clock = t.mock.method(Date, "now", () => old);
+		const box = openMailbox("lost", () => undefined, { nudge: false, watch: false });
+		clock.mock.restore();
+		try {
+			const path = join(mailboxRoot(), "lost", "owner.json");
+			utimesSync(path, new Date(old), new Date(old));
+			await t.waitFor(() => ok(statSync(path).mtimeMs > Date.now() - LAUNCH_TTL_MS));
+		} finally {
+			box.close(true);
+		}
+	});
+
+	it("keeps new mail pending when a two-day-old session dies until restart answers the original UUID", async () => {
 		const box = openMailbox("lost", () => undefined, { nudge: false, watch: false });
 		try {
 			const id = randomUUID();
@@ -264,8 +287,7 @@ describe("mailed task settlement", () => {
 			);
 			const answered = randomUUID();
 			strictEqual(box.answer({ v: 1, id: answered, status: "accepted", at }), true);
-			const owner = readMailboxOwner("lost");
-			writeFileSync(join(mailboxRoot(), "lost", "owner.json"), JSON.stringify({ ...owner, pid: 2147483647 }));
+			abandonMailbox("incoming");
 			strictEqual(await awaitReceipt("lost", id, 0), null);
 			strictEqual((await awaitReceipt("lost", answered, 0))?.status, "accepted");
 			box.close(false);
@@ -284,6 +306,35 @@ describe("mailed task settlement", () => {
 			}
 		} finally {
 			box.close(false);
+		}
+	});
+
+	it("recovers a recent claim even when the owner and incoming directory are old", () => {
+		const box = openMailbox("lost", () => undefined, { nudge: false, watch: false });
+		const id = randomUUID();
+		strictEqual(
+			postLocalEnvelope({
+				v: 1,
+				id,
+				kind: "message",
+				from: "session:lead",
+				to: "session:lost",
+				createdAt: new Date().toISOString(),
+				body: { text: "work" },
+			}),
+			null,
+		);
+		strictEqual(box.take()[0]?.id, id);
+		box.close(false);
+		abandonMailbox("claimed");
+		const resumed = openMailbox("lost", () => undefined, { nudge: false, watch: false });
+		try {
+			strictEqual(readReceipt("lost", id), null);
+			const recovered = resumed.take();
+			strictEqual(recovered[0]?.id, id);
+			strictEqual(recovered[0]?.recovered, true);
+		} finally {
+			resumed.close(true);
 		}
 	});
 
@@ -312,10 +363,7 @@ describe("mailed task settlement", () => {
 		strictEqual(box.answer({ v: 1, id: accepted, status: "accepted", at: new Date().toISOString() }), true);
 		const incoming = post();
 		box.close(false);
-		const owner = join(root, "lost", "owner.json");
-		writeFileSync(owner, JSON.stringify({ ...readMailboxOwner("lost"), pid: 2147483647 }));
-		const old = new Date(Date.now() - LAUNCH_TTL_MS - 1000);
-		utimesSync(owner, old, old);
+		abandonMailbox();
 		const receipts = join(root, "lost", "receipts");
 		renameSync(receipts, `${receipts}.saved`);
 		writeFileSync(receipts, "not a directory");
@@ -359,10 +407,7 @@ describe("mailed task settlement", () => {
 			null,
 		);
 		box.close(false);
-		const owner = join(root, "lost", "owner.json");
-		writeFileSync(owner, JSON.stringify({ ...readMailboxOwner("lost"), pid: 2147483647 }));
-		const old = new Date(Date.now() - LAUNCH_TTL_MS - 1000);
-		utimesSync(owner, old, old);
+		abandonMailbox();
 		const receipt = await awaitReceipt("lost", id, 0, root, "lead", new AbortController().signal);
 		strictEqual(receipt?.status, "refused");
 		deepStrictEqual(readReceipt("lost", id), receipt);

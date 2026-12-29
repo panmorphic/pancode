@@ -72,6 +72,8 @@ export const RECEIPT_TTL_MS = 48 * 60 * 60 * 1000;
 export const ROUTED_OUTBOX_TTL_MS = 24 * 60 * 60 * 1000;
 /** A launch nobody claimed within a day is a child that never started. */
 export const LAUNCH_TTL_MS = 24 * 60 * 60 * 1000;
+/** Keep an idle session's recovery clock current without writing on every mail or poll. */
+const OWNER_REFRESH_MS = 60_000;
 /** A lost watch event or an exited mailbox owner still wakes a foreground sender. */
 const RECEIPT_RECHECK_MS = 250;
 /** sun_path holds 108 bytes on Linux and 104 on macOS, the terminating NUL included. */
@@ -372,12 +374,24 @@ export function openMailbox(
 	const stops: Array<() => void> = [];
 	let closed = false;
 	let queued = false;
+	let nextRefresh = Date.now() + OWNER_REFRESH_MS;
 	const signal = (): void => {
 		if (closed || queued) return;
 		queued = true;
 		setImmediate(() => {
 			queued = false;
-			if (!closed) wake();
+			if (closed) return;
+			const now = Date.now();
+			if (now >= nextRefresh && isCurrentOwner()) {
+				try {
+					const at = new Date(now);
+					utimesSync(join(dir, "owner.json"), at, at);
+					nextRefresh = now + OWNER_REFRESH_MS;
+				} catch {
+					// Retry on the next wake; a failed heartbeat must not prevent delivery.
+				}
+			}
+			wake();
 		});
 	};
 	if (options.nudge !== false) {
@@ -1495,23 +1509,36 @@ function ownerLock(root: string, sessionId: string): string {
 }
 
 function expiredOwner(dir: string, now: number): boolean {
+	const cutoff = now - LAUNCH_TTL_MS;
 	const owner = lstatSync(join(dir, "owner.json"), { throwIfNoEntry: false });
-	return owner !== undefined && owner.mtimeMs <= now - LAUNCH_TTL_MS;
+	if (!owner || owner.mtimeMs > cutoff) return false;
+	// Mail can land or be claimed between the last heartbeat and a crash, even in a days-old session.
+	return ["incoming", "claimed"].every((folder) => {
+		const entry = lstatSync(join(dir, folder), { throwIfNoEntry: false });
+		return !entry || entry.mtimeMs <= cutoff;
+	});
 }
 
 function answerUnread(dir: string, answer: (id: string) => boolean): boolean {
 	let complete = true;
+	const answered: string[] = [];
 	for (const folder of ["claimed", "incoming"]) {
 		const path = join(dir, folder);
 		for (const name of entryNames(path)) {
 			const id = ENVELOPE_FILE.exec(name)?.[1];
 			if (id === undefined) continue;
-			if (answer(id)) removeQuietly(join(path, name));
+			if (answer(id)) answered.push(join(path, name));
 			else complete = false;
 		}
+	}
+	// A partial sweep must not refresh the recovery clock by unlinking some of the batch.
+	if (!complete) return false;
+	for (const file of answered) removeQuietly(file);
+	for (const folder of ["claimed", "incoming"]) {
+		const path = join(dir, folder);
 		if (!entryNames(path).length) removeQuietly(path);
 	}
-	return complete && !hasUnreadMail(dir);
+	return !hasUnreadMail(dir);
 }
 
 function expireUnread(dir: string, sessionId: string): boolean {
