@@ -40,6 +40,22 @@ export type { ThemeBackground } from "../../core/theme-token-hex.js";
 /** Semantic roles plus the named colors a roster member may configure. */
 export type PancodeToken = SemanticRole | NamedColorToken;
 
+const VERB_COLORS = {
+	read: "orangeFocal",
+	edit: "success",
+	execute: "verbActs",
+	delegate: "verbDispatch",
+	knowledge: "cyanReading",
+	external: "neutralFocal",
+} as const satisfies Record<string, PaletteColor>;
+export type VerbInk = keyof typeof VERB_COLORS;
+
+// Give jade, teal and silver their own text swatches without changing success, links or prose.
+const VERB_SWATCHES = {
+	dark: { success: "#46dc97", cyanReading: "#42d5d5", neutralFocal: "#becbd8" },
+	light: { success: "#00672c", cyanReading: "#00494d", neutralFocal: "#45596d" },
+} as const;
+
 /** Strength of the light behind the header and footer, relative to the composer. */
 export const CHROME_LIGHT = 0.6;
 export const EMPTY_PROMPT_INK = { dark: hexRgb("#858d92"), light: hexRgb("#6f777b") };
@@ -97,12 +113,13 @@ function palette(
 	background: ThemeBackground | null,
 	theme: BuiltinThemeId = "auto",
 	contrast: ContrastMode = "normal",
+	verbs = false,
 ): Record<PaletteColor, ProjectedColor> {
 	if (palettesVersion !== terminalColorVersion()) {
 		palettesVersion = terminalColorVersion();
 		PALETTES.clear();
 	}
-	const key = `${background ?? "null"}:${theme}:${contrast}`;
+	const key = `${background ?? "null"}:${theme}:${contrast}:${verbs}`;
 	let colors = PALETTES.get(key);
 	if (colors === undefined) {
 		if (theme === "auto" && background === null) {
@@ -125,7 +142,14 @@ function palette(
 					? (reported ?? hexRgb(spec.ground.paper))
 					: (reported ?? (effective === "high" ? hexRgb(spec.ground.paper) : null));
 			const fixed = new Set(Object.keys(overrides ?? {}) as PaletteColor[]);
-			colors = projectThemePalette(spec, contrast, solveBg, fixed, skinOverridesFor(spec.mode));
+			const skin = skinOverridesFor(spec.mode);
+			colors = projectThemePalette(
+				spec,
+				contrast,
+				solveBg,
+				fixed,
+				verbs ? { ...VERB_SWATCHES[spec.mode], ...skin } : skin,
+			);
 		}
 		PALETTES.set(key, colors);
 	}
@@ -188,6 +212,7 @@ export interface PancodeTheme {
 	readonly truecolor: boolean;
 	readonly context: ThemeContext;
 	paint(text: string, mods: PaintMods): string;
+	verb(ink: VerbInk, text: string): string;
 	/** The parameters `paint` opens with and the exact ones that close them, for spans that must not reset a row. */
 	sgr(mods: PaintMods): Sgr;
 	fg(token: PancodeToken, text: string, state?: RoleState): string;
@@ -372,6 +397,16 @@ export function createPancodeTheme(
 			return context();
 		},
 		paint,
+		verb(ink, text) {
+			const name = VERB_COLORS[ink];
+			const background = currentBackground();
+			if (depth === "none") return paint(text, { bold: true });
+			const indexed = depth === "16" || background === null;
+			const fg = indexed ? name : palette(background, themeId, contrastMode, true)[name];
+			const { open } = sgrFor({ fg }, indexed ? "16" : depth, background ?? "light");
+			const bold = !indexed || ink === "external";
+			return `\u001b[${bold ? "1;" : ""}${open}m${text}${SGR_RESET}`;
+		},
 		sgr,
 		fg: (token, text, state) => paint(text, { fg: token, ...(state === undefined ? {} : { state }) }),
 		bg: (token, text) => paint(text, { bg: token }),

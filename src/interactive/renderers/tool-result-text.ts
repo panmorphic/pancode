@@ -29,7 +29,6 @@ import {
 	resultCharLimit,
 	resultRowLimit,
 	SEP,
-	shellMark,
 	stripShellWrapperForDisplay,
 	type ToolBodyRenderOptions,
 	theme,
@@ -438,7 +437,7 @@ export function renderBashResultBlock(
 	fact?: CallFact,
 ): string[] {
 	const out: string[] = [];
-	const commandLine = `${shellMark("$")} ${highlightBashCommand(stripShellWrapperForDisplay(args.command))}`;
+	const commandLine = `${toolMeta("$")} ${highlightBashCommand(stripShellWrapperForDisplay(args.command))}`;
 	out.push(...cardRows(commandLine, width, isError));
 	const unwrapped = unwrapResultEnvelope(result, fact, ToolNames.Bash);
 	if (isEmptyResult(unwrapped)) {

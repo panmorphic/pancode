@@ -60,9 +60,9 @@ import {
 	approvalWaitWords,
 	compactQuantity,
 	completedRunMark,
-	workerActionParts,
 	workerPhaseActivity,
 	workerSilenceWords,
+	workerVerb,
 } from "./worker-activity.js";
 
 // The `proof` row: the colored state marker, then the dim `/views` filter an operator would type.
@@ -106,10 +106,9 @@ export function progressActionLine(
 	if (phase !== null && current === null && silence === null) units.push(phase);
 	if (silence !== null) units.push(theme.fg("warning", silence));
 	if (progress.awaitingApproval === true && current !== null) {
-		const wanted = workerActionParts(current, "running");
 		units.push(
 			theme.fg("warning", approvalWaitWords(progress, { room: contentWidth - 12 })),
-			theme.fg("toolTarget", `${wanted.verb} ${wanted.object}`.trim()),
+			actionPhrase(current, "running", "approval"),
 		);
 	} else if (current !== null)
 		units.push(theme.base("body", `${theme.fg("toolMetadata", "now:")} ${actionPhrase(current, "running")}`));
@@ -416,8 +415,10 @@ export function dispatchCardBody(
 	const recentTools = row.recentTools ?? [];
 	if (!row.progress && (currentTool !== null || recentTools.length > 0)) {
 		const toolUnits = [
-			currentTool !== null ? theme.fg("body", `${currentTool} running`) : theme.fg("annotation", "idle"),
-			...(recentTools.length > 0 ? [theme.fg("body", `recent ${recentTools.join(" ")}`)] : []),
+			currentTool !== null
+				? `${theme.fg("toolTarget", sanitizeCallTargetText(currentTool))} ${workerVerb({ tool: currentTool }, "running")}`
+				: theme.fg("annotation", "idle"),
+			...(recentTools.length > 0 ? [`recent ${recentTools.map((tool) => workerVerb({ tool })).join(" ")}`] : []),
 		];
 		bodyLines.push(cardUnitsLine(theme, "tools", toolUnits, contentWidth));
 	}

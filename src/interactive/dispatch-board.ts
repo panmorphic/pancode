@@ -92,7 +92,7 @@ import {
 } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
 import { balanceWorkPage, roomyWorkPage, WORK_CARD_GAP, WORK_CARD_ROWS, workPageDeck } from "./work-page.js";
-import { compactQuantity, completedRunMark } from "./worker-activity.js";
+import { compactQuantity, completedRunMark, workerVerb } from "./worker-activity.js";
 
 export { USAGE_NOT_MEASURED } from "../core/views/usage-words.js";
 export const USAGE_NO_CALLS = "no calls yet";
@@ -168,7 +168,7 @@ function boardFactLines(
 	const trailUnits =
 		row.progress !== undefined && row.progress.recentActions.length > 0
 			? row.progress.recentActions.slice(0, 3).map((action) => actionPhrase(action, "finished"))
-			: (row.recentTools ?? []).slice(0, 3).map((tool) => theme.fg("toolCapability", sanitizeCallTargetText(tool)));
+			: (row.recentTools ?? []).slice(0, 3).map((tool) => workerVerb({ tool }));
 	const all: ReadonlyArray<readonly [string, string[]]> = [
 		["doing", doingLines(theme, row, width, now)],
 		["task", firstTask === undefined ? [] : [task.length > 1 ? cutRowWithEllipsis(firstTask, width) : firstTask]],

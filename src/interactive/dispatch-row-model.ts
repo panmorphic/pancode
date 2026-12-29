@@ -21,14 +21,13 @@ import type { TelemetrySnapshot } from "../domains/telemetry/index.js";
 import type { WorkerAction, WorkerProgressSnapshot } from "../domains/telemetry/worker-progress.js";
 import { visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
-import { builtinToolClass, classActs } from "../tools/presentation.js";
 import type { FleetPlanRunView } from "./fleet-plan-runs.js";
 import type { RouteHistory } from "./footer/silence-note.js";
 import type { CommitPlacement } from "./renderers/worker-answer.js";
 import type { PancodeTheme, PancodeToken } from "./theme/index.js";
-import { fitUnits, GLYPH, pancodeTheme, spinnerFrame, verbText } from "./theme/index.js";
+import { fitUnits, GLYPH, pancodeTheme, spinnerFrame } from "./theme/index.js";
 import { shortSessionId } from "./theme/labels.js";
-import { finishedActionFault, workerActionParts } from "./worker-activity.js";
+import { finishedActionFault, workerActionParts, workerVerb } from "./worker-activity.js";
 
 export type DispatchBoardStatus = TelemetryRunSummary["status"];
 
@@ -509,16 +508,28 @@ function displayActionTool(tool: string | null): string | null {
  * The descriptor was bounded and scrubbed at the worker seam, so this composes
  * text and never inspects an argument.
  */
-export function actionPhrase(action: WorkerAction, tense: "running" | "finished"): string {
+export function actionPhrase(
+	action: WorkerAction,
+	tense: "running" | "finished",
+	form: "inline" | "trail" | "approval" = "inline",
+): string {
 	const theme = pancodeTheme();
 	const parts = workerActionParts(action, tense);
-	const verb = verbText(theme, classActs(builtinToolClass(action.tool)), sanitizeCallTargetText(parts.verb));
+	const verb = workerVerb(action, parts.verb);
 	const object = parts.object.length === 0 ? "" : theme.fg("toolTarget", ` ${sanitizeCallTargetText(parts.object)}`);
-	const toolLabel = displayActionTool(parts.tool);
-	const tool = toolLabel === null ? "" : theme.fg("toolCapability", ` (${toolLabel})`);
+	const toolLabel = form === "inline" ? displayActionTool(parts.tool) : null;
+	const tool = toolLabel === null ? "" : theme.fg("toolMetadata", ` (${toolLabel})`);
 	const fault = finishedActionFault(action);
-	const failure = fault === null ? "" : theme.fg(fault.tone, ` ${GLYPH.error} ${fault.words}`);
-	return `${verb}${object}${tool}${failure}`;
+	const mark =
+		fault !== null
+			? theme.fg(fault.tone, `${GLYPH.error} `)
+			: form !== "trail"
+				? ""
+				: action.outcome === "ok"
+					? theme.fg("success", `${GLYPH.ok} `)
+					: `${GLYPH.phaseTool} `;
+	const failure = fault === null ? "" : theme.fg(fault.tone, ` ${fault.words}`);
+	return `${mark}${verb}${object}${tool}${failure}`;
 }
 
 /** How a worker reached its model, in words, for the runtimes that are not an ordinary model call. */

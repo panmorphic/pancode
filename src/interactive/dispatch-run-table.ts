@@ -56,6 +56,7 @@ import {
 	completedRunMark,
 	countFigure,
 	workerActivityWords,
+	workerVerb,
 } from "./worker-activity.js";
 
 export interface RunTableOptions {
@@ -186,7 +187,8 @@ export function liveActivityCell(
 		const tail = isStructuredAnswerText(line) ? "" : line;
 		return { text: `${theme.fg("verbDispatch", words)}${tail ? ` ${theme.fg("assistantProse", tail)}` : ""}` };
 	}
-	if (row.currentTool) return { text: `${sanitizeCallTargetText(row.currentTool)} running` };
+	if (row.currentTool)
+		return { text: `${sanitizeCallTargetText(row.currentTool)} ${workerVerb({ tool: row.currentTool }, "running")}` };
 	return { text: task ?? "" };
 }
 

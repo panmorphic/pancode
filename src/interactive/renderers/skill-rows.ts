@@ -13,15 +13,15 @@
 import type { SkillSurfaceChange } from "../../core/skill-activation.js";
 import { visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
-import { GLYPH, pancodeTheme, verbMark, verbText } from "../theme/index.js";
+import { GLYPH, pancodeTheme } from "../theme/index.js";
 
 const theme = pancodeTheme();
 const meta = (text: string): string => theme.fg("toolMetadata", text);
-const verb = (text: string): string => verbText(theme, false, text);
-const command = (text: string): string => theme.fg("guidance", text);
+const verb = (text: string): string => theme.verb("knowledge", text);
+const target = (text: string): string => theme.fg("toolTarget", text);
 const skillNames = (names: ReadonlyArray<string>): string =>
-	names.map((name) => theme.fg("skillIdentity", sanitizeCallTargetText(name))).join(meta(", "));
-const MARK = () => verbMark(theme, false, `${GLYPH.classKnowledge} `);
+	names.map((name) => target(sanitizeCallTargetText(name))).join(meta(", "));
+const MARK = () => meta(`${GLYPH.classKnowledge} `);
 
 /** A row too long for the terminal hangs its continuation in the content column. */
 function hanging(line: string, width: number): string[] {
@@ -51,7 +51,7 @@ export function renderSkillSurfaceRow(change: SkillSurfaceChange, width: number)
 				: null;
 	const facts = tools === null ? "" : `${meta(` ${GLYPH.sep} `)}${meta(sanitizeCallTargetText(tools))}`;
 	return hanging(
-		`${MARK()}${skillNames(change.names)} ${verb("armed")}${facts}${meta(` ${GLYPH.sep} `)}${command("/skill off")}`,
+		`${MARK()}${skillNames(change.names)} ${verb("armed")}${facts}${meta(` ${GLYPH.sep} `)}${target("/skill off")}`,
 		width,
 	);
 }
@@ -61,10 +61,10 @@ const SUGGESTED_SKILL = /\/skill\s+(\S+)/u;
 /**
  * The model's `Suggested skill: /skill <name>` line: a suggestion for the
  * operator to act on, so it reads `§ suggests /skill <name>` with the command
- * in the slash-command accent, never as the agent's prose.
+ * as the target, never as the agent's prose.
  */
 export function renderSkillSuggestionRow(line: string, width: number): string[] {
 	const name = SUGGESTED_SKILL.exec(line)?.[1];
 	if (name === undefined) return hanging(`${MARK()}${theme.fg("body", sanitizeCallTargetText(line))}`, width);
-	return hanging(`${MARK()}${verb("suggests")} ${command(`/skill ${sanitizeCallTargetText(name)}`)}`, width);
+	return hanging(`${MARK()}${verb("suggests")} ${target(`/skill ${sanitizeCallTargetText(name)}`)}`, width);
 }

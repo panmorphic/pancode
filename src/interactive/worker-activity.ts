@@ -11,10 +11,20 @@ import type {
 	WorkerApprovalDecider,
 	WorkerProgressSnapshot,
 } from "../domains/telemetry/worker-progress.js";
+import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
+import { builtinToolClass } from "../tools/presentation.js";
 import { type RouteHistory, usualFirstOutput } from "./footer/silence-note.js";
 import { TIER_THRESHOLDS_MS } from "./status/watchdog.js";
 import type { PancodeToken } from "./theme/index.js";
-import { GLYPH, pancodeTheme } from "./theme/index.js";
+import { GLYPH, pancodeTheme, verbText } from "./theme/index.js";
+
+export function workerVerb(action: WorkerAction, verb = action.tool): string {
+	return verbText(
+		pancodeTheme(),
+		builtinToolClass(action.descriptor?.capability ?? action.tool),
+		sanitizeCallTargetText(verb),
+	);
+}
 
 /** Map a trust integrity axis state to the run row's integrity vocabulary. */
 export function runIntegrityOf(state: string | undefined): RunIntegrity {
@@ -22,10 +32,26 @@ export function runIntegrityOf(state: string | undefined): RunIntegrity {
 }
 
 /** Paint a run row's cells: each cell's lead, then its glyph and text in its theme role. */
-export function paintRunCells(cells: readonly RunCell[], agentPaint?: (text: string) => string): string {
+export function paintRunCells(
+	cells: readonly RunCell[],
+	agentPaint?: (text: string) => string,
+	action?: WorkerAction | null,
+): string {
 	const theme = pancodeTheme();
 	let out = "";
 	for (const cell of cells) {
+		// Run layout clips plain graphemes. Paint only after it has chosen the visible part of the action.
+		if (action && (cell.slot === "phase" || cell.slot === "lastAction")) {
+			const last = cell.slot === "lastAction";
+			const prefix = last ? "last: " : "";
+			const { verb } = workerActionParts(action, last ? "finished" : "running");
+			if (cell.text.startsWith(prefix + verb)) {
+				const rest = cell.text.slice(prefix.length + verb.length);
+				out +=
+					cell.lead + (last ? theme.fg("metadata", prefix) : "") + workerVerb(action, verb) + theme.fg("toolTarget", rest);
+				continue;
+			}
+		}
 		const glyph = cell.glyph === undefined ? "" : GLYPH[cell.glyph];
 		const body =
 			cell.slot === "agent" && agentPaint !== undefined

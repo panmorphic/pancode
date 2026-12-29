@@ -40,12 +40,12 @@ import {
 	type WorkerRunResultSummary,
 	workerAskedByModel,
 } from "../../session-control/worker-stream.js";
-import { builtinToolClass, classActs } from "../../tools/presentation.js";
 import { cardRail, cardRows } from "../card.js";
 import { councilLabelText } from "../council-grid.js";
+import { actionPhrase } from "../dispatch-row-model.js";
 import type { RouteHistory } from "../footer/silence-note.js";
 import { actionKeyLabel } from "../keybinding-manager.js";
-import { fitUnits, GLYPH, joinFacts, pancodeTheme, type SemanticRole, verbText } from "../theme/index.js";
+import { fitUnits, GLYPH, joinFacts, pancodeTheme, type SemanticRole } from "../theme/index.js";
 import type { TranscriptDetailPolicy } from "../transcript-detail.js";
 import { transcriptDetail } from "../transcript-detail.js";
 import {
@@ -59,6 +59,7 @@ import {
 	workerPhaseActivity,
 	workerQuietWords,
 	workerSilenceWords,
+	workerVerb,
 } from "../worker-activity.js";
 import { previewBudget } from "./preview.js";
 import {
@@ -404,7 +405,7 @@ function toolLine(entry: WorkerEntryState, width: number): string | null {
 		fitUnits(
 			theme,
 			`${theme.fg("toolMetadata", GLYPH.phaseTool)} `,
-			entry.tools.map((tool) => verbText(theme, classActs(builtinToolClass(tool)), tool)),
+			entry.tools.map((tool) => workerVerb({ tool })),
 			contentWidth,
 		),
 	)}`;
@@ -512,16 +513,6 @@ function cancelLines(entry: WorkerEntryState, width: number): string[] {
 	];
 }
 
-/** A finished call as `verb object` in the past tense, or its tool name when the runtime sent no descriptor. */
-function finishedAction(action: WorkerAction): string {
-	const parts = workerActionParts(action, "finished");
-	const verb = verbText(theme, classActs(builtinToolClass(action.tool)), sanitizeCallTargetText(parts.verb));
-	const actionText =
-		parts.object.length === 0 ? verb : `${verb}${theme.fg("toolTarget", ` ${sanitizeCallTargetText(parts.object)}`)}`;
-	const fault = finishedActionFault(action);
-	return fault === null ? actionText : `${actionText} ${theme.fg(fault.tone, `${GLYPH.error} ${fault.words}`)}`;
-}
-
 /** The same call in plain words, for a telemetry sub-line whose role paints it. */
 function finishedActionWords(action: WorkerAction): string {
 	const parts = workerActionParts(action, "finished");
@@ -538,7 +529,7 @@ function finishedActionWords(action: WorkerAction): string {
 function trailCalls(recent: ReadonlyArray<WorkerAction>): Array<{ text: string; count: number }> {
 	const calls: Array<{ text: string; count: number }> = [];
 	for (const action of [...recent].reverse()) {
-		const text = finishedAction(action);
+		const text = actionPhrase(action, "finished", "trail");
 		const last = calls[calls.length - 1];
 		if (last?.text === text) last.count += 1;
 		else calls.push({ text, count: 1 });
@@ -923,7 +914,7 @@ function trailRows(entry: WorkerEntryState, limit: number, width: number): strin
 		rows.push(
 			`${GLYPH.ellipsis} ${earlier} earlier ${earlier === 1 ? "call" : "calls"}${SEPARATOR}/views dispatch:${entry.runId}`,
 		);
-	return rows.flatMap((row) => railLines(`${GLYPH.phaseTool} ${row}`, "body", width));
+	return rows.flatMap((row) => railLines(row, "body", width));
 }
 
 interface CardContext {
@@ -1022,9 +1013,11 @@ function workerCardRows(entry: WorkerEntryState, ctx: CardContext): string[] {
 		!rowOnly && !pending && (inspect || policy.runTrail > 0) ? trailRows(entry, budget(policy.runTrail), width) : [];
 	const tools = !rowOnly && !pending && detailed && trail.length === 0 ? toolLine(entry, width) : null;
 	const rows = [
-		paintRunCells(layout.cells, agentPaint),
+		paintRunCells(layout.cells, agentPaint, entry.progress?.currentAction),
 		...(layout.continuation === null ? [] : [paintRunCells(layout.continuation)]),
-		...(layout.telemetry === null ? [] : [paintRunCells(layout.telemetry)]),
+		...(layout.telemetry === null
+			? []
+			: [paintRunCells(layout.telemetry, undefined, (entry.progress?.recentActions ?? entry.recentActions)?.[0])]),
 		...(!outcomes && facts.length > 0 ? railLines(joinFacts(facts), "toolMetadata", width) : []),
 		...(!rowOnly && !pending && detailed ? railLines(joinFacts(routeRow(entry)), "metadata", width) : []),
 		...(inspect ? [...inspectFailureLines(entry, width), ...inspectQualityLines(entry, width)] : []),

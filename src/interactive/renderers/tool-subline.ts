@@ -14,17 +14,15 @@ import { stripTerminalSequences, truncateToWidth, visibleWidth } from "../../eng
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { redactToolArgsOnce } from "../../lib/secrets/redaction.js";
 import {
-	classActs,
 	classifyResourceRead,
 	type ResolvedToolRow,
 	resolveToolRow,
-	rowActs,
 	type ToolClass,
 	type ToolRowPair,
 } from "../../tools/presentation.js";
-/** The tool action row: status glyph, class mark, verb, object, and the settled ledger tail, for single calls and chains. */
+/** The tool action row: outcome, verb, object and ledger, for single calls and chains. */
 import { cardHead } from "../card.js";
-import { GLYPH, joinFacts, releaseSpaces, verbMark, verbText } from "../theme/index.js";
+import { GLYPH, joinFacts, releaseSpaces, verbText } from "../theme/index.js";
 import { fitMetricRow } from "./row-rail.js";
 import {
 	ARG_PREVIEW_LIMIT,
@@ -42,8 +40,6 @@ import {
 	red,
 	refusedTasksOf,
 	SEP,
-	STATUS_ERROR_GLYPH,
-	STATUS_OK_GLYPH,
 	stripShellWrapperForDisplay,
 	type ToolExecutionFinished,
 	type ToolExecutionStart,
@@ -60,40 +56,26 @@ import {
 	structuredExitCode,
 } from "./tool-facts.js";
 
-/** Longest URL label a row states; a narrower row gets a shorter one. */
-const URL_LABEL_LIMIT = 48;
-
 /**
  * A URL as a row names it: the host and the tail of the path, never the whole
  * URL. The label keeps as much of the path's tail as fits `budget`, so at 40
  * columns it still wraps as one token instead of splitting mid-path.
  */
-function urlLabel(raw: string, budget = URL_LABEL_LIMIT): string {
+function urlLabel(raw: string, budget: number): string {
 	let url: URL;
 	try {
 		url = new URL(raw);
 	} catch {
-		return truncate(sanitizeCallTargetText(raw), ARG_PREVIEW_LIMIT);
+		return truncateToWidth(sanitizeCallTargetText(raw), budget, GLYPH.ellipsis);
 	}
 	const host = sanitizeCallTargetText(url.host);
 	const segments = url.pathname
 		.split("/")
 		.filter((segment) => segment.length > 0)
 		.map((segment) => sanitizeCallTargetText(segment));
-	if (segments.length === 0) return host;
-	const whole = `${host}/${segments.join("/")}`;
-	if (whole.length <= budget) return whole;
-	for (const keep of [2, 1]) {
-		if (segments.length <= keep) continue;
-		const tail = `${host}/${GLYPH.ellipsis}/${segments.slice(-keep).join("/")}`;
-		if (tail.length <= budget || keep === 1) return truncate(tail, Math.max(budget, 24));
-	}
-	return truncate(whole, Math.max(budget, 24));
-}
-
-/** The URL label budget for a row `width` columns wide: its content column, capped. */
-function urlBudget(width: number | undefined): number {
-	return width === undefined ? URL_LABEL_LIMIT : Math.max(24, Math.min(URL_LABEL_LIMIT, contentWidth(width)));
+	const room = budget - visibleWidth(host) - 1;
+	if (segments.length === 0 || room <= 0) return truncateToWidth(host, budget, GLYPH.ellipsis);
+	return `${host}/${pathTail(segments.join("/"), room)}`;
 }
 
 /**
@@ -135,13 +117,6 @@ function refusalFact(refusal: SkillLoadRefusal): string {
 	}
 }
 
-/**
- * Header status follows Pi's call lifecycle before and during execution, then
- * becomes `"ok"` or `"error"` at settlement, or `"unfinished"` for a call that
- * returned without failing but ran out its own wait. The
- * glyph hangs off the right of the header line so the tool name + args read
- * left-to-right without extra punctuation.
- */
 type HeaderStatus =
 	| "forming"
 	| "ready"
@@ -161,6 +136,7 @@ const BLOCK_REASON_LIMIT = 72;
 const REFUSED_OBJECT_FLOOR = 32;
 
 interface StatusMeta {
+	omitMeasurements?: boolean;
 	durationMs?: number | undefined;
 	parkedMs?: number | undefined;
 	hookMs?: number | undefined;
@@ -170,7 +146,7 @@ interface StatusMeta {
 	blockReason?: string | undefined;
 	/** What an in-flight call has produced so far (`146 lines`, `3 edits`). */
 	live?: string | undefined;
-	/** The row already states a nonzero exit status, so its failed tail is the mark alone. */
+	/** A nonzero exit status already explains the failure mark. */
 	exitStated?: boolean;
 	/** The row's facts already state `timed out after <limit>`, so the tail omits a duplicate duration. */
 	timeoutStated?: boolean;
@@ -213,26 +189,24 @@ function refusalTail(reason: string): string {
 	const judged = /^PanCode's safety judge blocked this \S+ call \(rule ([^)]{1,40})\)/u.exec(reason);
 	if (judged) return `safety judge: ${judged[1]}`;
 	const clause = blockReasonClause(reason);
-	// The row already names the call and ends on `✗ blocked`; `this call at the permission prompt` only pushed the tail
+	// The row already names the call and ends on `blocked`; `this call at the permission prompt` only pushed the tail
 	// past an 82-column row.
 	if (/^User denied this call/u.test(clause)) return "you denied it";
 	// An attached approver's denial already names that client (`attach c2 (apr) denied this call…`).
-	// The row already leads with the tool and ends on `✗ blocked`, so the tail keeps only what was refused.
+	// The row already leads with the tool and ends on `blocked`, so the tail keeps only what was refused.
 	const blocked = /^\S+ blocked: ([a-z_]+)( in \S+)?$/u.exec(clause);
 	return blocked ? `${actionClassWords(blocked[1] ?? "")}${blocked[2] ?? ""}` : clause;
 }
 
-function statusGlyph(status: HeaderStatus, meta: StatusMeta = {}, omitGlyph = false): string {
+function statusTail(status: HeaderStatus, meta: StatusMeta): string {
 	if (status === undefined) return "";
-	const budget = meta.policy?.toolDurations;
-	const live = meta.live === undefined ? "" : toolMeta(`${SEP}${meta.live}`);
-	if (status === "forming") return ` ${toolMeta(GLYPH.queued)}${toolMeta(" receiving arguments")}${live}`;
-	if (status === "ready") return ` ${toolMeta(GLYPH.queued)}${toolMeta(" arguments ready")}${live}`;
+	const budget = meta.omitMeasurements ? "never" : meta.policy?.toolDurations;
+	const live = meta.live === undefined || meta.omitMeasurements ? "" : toolMeta(`${SEP}${meta.live}`);
+	if (status === "forming") return `${toolMeta(" receiving arguments")}${live}`;
+	if (status === "ready") return `${toolMeta(" arguments ready")}${live}`;
 	if (status === "running") {
-		// The progressive verb already says the call is running; the tail adds
-		// only the live mark and the elapsed time.
-		const elapsed = liveElapsed(meta.elapsedMs, budget);
-		return ` ${theme.fg("activity", GLYPH.running)}${elapsed === null ? "" : toolMeta(` ${elapsed}`)}${live}`;
+		const elapsed = meta.omitMeasurements ? null : liveElapsed(meta.elapsedMs, budget);
+		return `${elapsed === null ? "" : toolMeta(` ${elapsed}`)}${live}`;
 	}
 	const overheadNotes: string[] = [];
 	if (budget !== "never") {
@@ -248,40 +222,17 @@ function statusGlyph(status: HeaderStatus, meta: StatusMeta = {}, omitGlyph = fa
 			: duration
 		: overheadNotes.join(", ");
 	const durationSuffix = durationText ? toolMeta(`${SEP}${durationText}`) : "";
-	if (status === "ok") return omitGlyph ? durationSuffix : ` ${green(STATUS_OK_GLYPH)}${durationSuffix}`;
-	if (status === "partial") {
-		return omitGlyph
-			? durationSuffix
-				? `${durationSuffix} ${yellow(PARTIAL_WORK_LABEL)}`
-				: yellow(PARTIAL_WORK_LABEL)
-			: `${durationSuffix} ${yellow(`${GLYPH.warn} ${PARTIAL_WORK_LABEL}`)}`;
-	}
-	if (status === "unfinished") return omitGlyph ? durationSuffix : ` ${yellow(GLYPH.warn)}${durationSuffix}`;
-	if (status === "cancelled") return omitGlyph ? durationSuffix : ` ${toolMeta(GLYPH.cancelled)}${durationSuffix}`;
-	if (status === "not_run") {
-		return omitGlyph ? toolMeta("output limit") : ` ${yellow(GLYPH.warn)}${toolMeta(" output limit")}`;
-	}
-	if (status === "no_checks") {
-		return omitGlyph
-			? durationSuffix
-				? `${durationSuffix} ${toolMeta("no checks declared")}`
-				: toolMeta("no checks declared")
-			: `${durationSuffix} ${toolMeta("no checks declared")}`;
-	}
-	// A failed row ends on its state, glyph and word, in the error role: `✗ failed`, or the outcome that stands for it
-	// (`✗ aborted`, `✗ blocked`). The exit status and a refusal's reason are facts on the row, never a suffix, and a
-	// row that states a nonzero exit has said it failed, so it ends on the mark alone (`exit 1 ✗`).
-	const word = meta.outcome ?? (meta.exitStated === true ? null : "failed");
-	if (omitGlyph) {
-		if (word === null) return durationSuffix;
-		return durationSuffix ? `${durationSuffix} ${red(word)}` : red(word);
-	}
-	return `${durationSuffix} ${red(word === null ? STATUS_ERROR_GLYPH : `${STATUS_ERROR_GLYPH} ${word}`)}`;
+	if (status === "not_run") return toolMeta("output limit");
+	let word = "";
+	if (status === "partial") word = yellow(PARTIAL_WORK_LABEL);
+	if (status === "no_checks") word = toolMeta("no checks declared");
+	if (status === "error" && (meta.outcome !== undefined || !meta.exitStated)) word = red(meta.outcome ?? "failed");
+	return [durationSuffix, word].filter(Boolean).join(" ");
 }
 
 /**
  * A refusal that names no rule tells the operator only that something was stopped, so a refused or stopped row
- * states its reason as its last fact, ahead of `✗`. It rides the lead, so a narrow row cuts the reason, never the
+ * states its reason as its last fact. It rides the lead, so a narrow row cuts the reason, never the
  * state.
  */
 function refusalReason(status: HeaderStatus, meta: StatusMeta): string {
@@ -293,12 +244,6 @@ function refusalReason(status: HeaderStatus, meta: StatusMeta): string {
 /** A running process whose stop already went out: its card must not keep the live mark beside a stop row. */
 function stoppingCall(call: ToolExecutionStart | ToolExecutionFinished): boolean {
 	return !("result" in call) && call.stopping === true;
-}
-
-/** The stop mark and the call's own clock, in place of the live mark while the process ignores or works through a stop. */
-function stoppingGlyph(meta: StatusMeta): string {
-	const elapsed = optionalCompactMs(meta.elapsedMs);
-	return ` ${theme.fg("warning", GLYPH.cancelled)}${elapsed === null ? "" : toolMeta(` ${elapsed}`)}`;
 }
 
 const CLASS_MARKS: Readonly<Record<ToolClass, string>> = {
@@ -313,37 +258,19 @@ const CLASS_MARKS: Readonly<Record<ToolClass, string>> = {
 	external: GLYPH.classExternal,
 };
 
-/**
- * The class mark in the gutter with the space that separates it from the verb, in the verb's ink; a failed call's in the
- * error role.
- */
-export function classMark(
-	toolClass: ToolClass,
-	failed = false,
-	acts = classActs(toolClass),
-	toolName?: string,
-): string {
-	// A finish reports the model's claim. Only the receipt knows the assessed outcome.
-	const mark = `${toolName === ToolNames.Finish ? GLYPH.info : CLASS_MARKS[toolClass]} `;
-	return failed ? theme.fg("error", mark) : verbMark(theme, acts, mark);
-}
-
-/**
- * The 2-cell left-edge mark for a tool row: semantic outcome glyph once settled
- * (when `useOutcomeLead` is true), or the tool's class mark while unsettled or preserved.
- */
+/** A class mark stands in only where there is no verdict to report, including `/views` titles. */
 export function settledLeadMark(
 	toolClass: ToolClass,
 	status: HeaderStatus,
-	acts = classActs(toolClass),
 	toolName?: string,
 	useOutcomeLead = true,
 ): string {
-	if (!useOutcomeLead || status === undefined || status === "forming" || status === "ready" || status === "running") {
-		return classMark(toolClass, status === "error", acts, toolName);
-	}
-	if (status === "ok") return `${green(STATUS_OK_GLYPH)} `;
-	if (status === "error") return `${red(STATUS_ERROR_GLYPH)} `;
+	if (!useOutcomeLead || status === undefined)
+		return toolMeta(`${toolName === ToolNames.Finish ? GLYPH.info : CLASS_MARKS[toolClass]} `);
+	if (status === "forming" || status === "ready") return `${toolMeta(GLYPH.queued)} `;
+	if (status === "running") return `${theme.fg("activity", GLYPH.running)} `;
+	if (status === "ok") return `${green(GLYPH.ok)} `;
+	if (status === "error") return `${red(GLYPH.error)} `;
 	if (status === "cancelled") return `${toolMeta(GLYPH.cancelled)} `;
 	return `${yellow(GLYPH.warn)} `;
 }
@@ -420,25 +347,22 @@ export function rowObject(
 ): string {
 	if (row.externalLabel !== null) {
 		const [server, capability] = sanitizeCallTargetText(row.externalLabel).split(` ${UNICODE_GLYPH.crumb} `);
-		return `${theme.fg("toolMetadata", server ?? "")}${theme.fg("divider", ` ${GLYPH.crumb} `)}${theme.fg("toolCapability", capability ?? "")}`;
+		return `${toolMeta(server ?? "")}${theme.fg("divider", ` ${GLYPH.crumb} `)}${theme.fg("toolTarget", capability ?? "")}`;
 	}
 	const skill = finished === null ? null : skillLoadFacts(finished);
 	if (skill !== null)
-		return `skill ${theme.fg("skillIdentity", truncate(sanitizeCallTargetText(skill.name), ARG_PREVIEW_LIMIT))}`;
+		return `skill ${theme.fg("toolTarget", truncate(sanitizeCallTargetText(skill.name), ARG_PREVIEW_LIMIT))}`;
 	if (row.spec.object === undefined) return sanitizeCallTargetText(row.toolName);
 	const display = objectDisplay(row, width, budget);
 	if (display === null) return "";
-	if (display.style === "url" || display.style === "path") return theme.fg("toolTarget", display.shown);
-	const clean = display.shown.length < display.full.length ? `${display.shown}${GLYPH.ellipsis}` : display.shown;
-	return theme.fg(
-		display.style === "code" ? "toolCommand" : "toolTarget",
-		display.style === "code" ? `\`${clean}\`` : clean,
-	);
+	return display.style === "code"
+		? theme.fg("toolCommand", `\`${display.shown}\``)
+		: theme.fg("toolTarget", display.shown);
 }
 
 /**
  * The object as the row shows it: `full` is the sanitized one-line text, and
- * `shown` is what survives the row's length limit (without the ellipsis). A
+ * `shown` is what survives the row's length limit (including the ellipsis). A
  * URL shows as its host and path tail, and a cut path as `…` and its tail,
  * ellipsis included.
  */
@@ -449,21 +373,11 @@ export function objectDisplay(
 ): { full: string; shown: string; style?: "code" | "url" | "path" } | null {
 	const object = row.spec.object?.(row.args, row.context) ?? null;
 	if (object === null) return null;
-	if (object.style === "url")
-		return { full: object.text, shown: urlLabel(object.text, budget ?? urlBudget(width)), style: "url" };
-	const full = displayText(object.text, object.style);
 	const limit = budget ?? objectLimit(row.spec.class, width);
-	if (object.style === "path") {
-		// A path that fits beside its verb stays whole, so no `path ›` row repeats
-		// it. One that must be cut drops leading directories first and keeps the
-		// basename whole (`…/interactive-application.ts`).
-		if (width === undefined)
-			return { full, shown: visibleWidth(full) <= limit ? full : pathTail(full, limit), style: "path" };
-		const whole = Math.min(limit, contentWidth(width) - 10);
-		const cut = Math.max(budget === undefined ? 24 : 1, Math.min(limit, contentWidth(width) - 16));
-		return { full, shown: visibleWidth(full) <= whole ? full : pathTail(full, cut), style: "path" };
-	}
-	const shown = full.length <= limit ? full : full.slice(0, Math.max(0, limit - GLYPH.ellipsis.length));
+	if (object.style === "url") return { full: object.text, shown: urlLabel(object.text, limit), style: "url" };
+	const full = displayText(object.text, object.style);
+	if (object.style === "path") return { full, shown: pathTail(full, limit), style: "path" };
+	const shown = truncateToWidth(full, Math.max(1, limit - (object.style === "code" ? 2 : 0)), GLYPH.ellipsis);
 	return object.style === undefined ? { full, shown } : { full, shown, style: object.style };
 }
 
@@ -537,13 +451,7 @@ export function headerLine(finished: ToolExecutionFinished, status: HeaderStatus
 interface SublineParts {
 	/** Mark, verb, object and ledger facts. Breakable across wraps. */
 	lead: string;
-	/**
-	 * Status glyph, duration, and any offload path, composed as one unit. A
-	 * wrap may fall before the status glyph but never between the glyph, the
-	 * duration, and the offload path. Begins with a joining space so it attaches
-	 * to the lead's last line when they share a row. Empty for a call with no
-	 * status yet.
-	 */
+	/** Duration, outcome words and offload path, wrapped as one unit. */
 	tail: string;
 	/** Left-aligned action head without ledger facts, for right-aligned single-row layout. */
 	head?: string;
@@ -552,7 +460,7 @@ interface SublineParts {
 }
 
 /** Strip a leading ` · ` separator from styled ledger facts so they sit cleanly on the right rail. */
-export function stripLeadingFactSep(facts: string): string {
+function stripLeadingFactSep(facts: string): string {
 	const separator = ` ${GLYPH.sep} `;
 	const at = facts.indexOf(separator);
 	return at >= 0 && visibleWidth(facts.slice(0, at)) === 0
@@ -576,14 +484,16 @@ export function sublineParts(
 	// and the move that changes it.
 	const refusal = skillRefusalOf(finished);
 	// A skill already loaded is a no-op, not a failure (CLI-P56): the row says so without an error glyph.
-	if (refusal !== null && refusal.kind === "already-loaded") {
-		const lead = `${classMark("knowledge")}${toolMeta("skill")} ${theme.fg("skillIdentity", sanitizeCallTargetText(refusal.name))} ${toolMeta("already loaded")}`;
-		return { lead, tail: "" };
-	}
 	if (refusal !== null) {
-		const useOutcomeLead = !preserveClassMark;
-		const lead = `${settledLeadMark("knowledge", status, false, row.toolName, useOutcomeLead)}${toolMeta("skill")} ${theme.fg("skillIdentity", sanitizeCallTargetText(refusal.name))} ${verbText(theme, false, "not loaded")}${toolMeta(SEP)}${refusalFact(refusal)}${refusalReason(status, meta)}`;
-		return { lead, tail: statusGlyph(status, meta, useOutcomeLead) };
+		const already = refusal.kind === "already-loaded";
+		const mark = settledLeadMark("knowledge", already ? undefined : status, row.toolName, !preserveClassMark);
+		const skill = `${toolMeta("skill")} ${theme.fg("toolTarget", sanitizeCallTargetText(refusal.name))}`;
+		const lead = `${mark}${skill} ${theme.verb("knowledge", already ? "already loaded" : "not loaded")}`;
+		if (already) return { lead, tail: "" };
+		return {
+			lead: `${lead}${toolMeta(SEP)}${refusalFact(refusal)}${refusalReason(status, meta)}`,
+			tail: statusTail(status, meta),
+		};
 	}
 	const settled =
 		status === "ok" ||
@@ -616,9 +526,16 @@ export function sublineParts(
 					: !settled && stoppingCall(call)
 						? "stopping"
 						: row.spec.verbs[0];
-	const target = rowObject(row, finished, width, objectBudget);
+	const executed = !notRun && status !== "forming" && status !== "ready";
+	const actor = executed && call.actor === "operator" ? toolMeta(settled ? "you " : "you are ") : "";
+	const room =
+		width === undefined || row.spec.class === "interaction"
+			? undefined
+			: Math.max(1, Math.min(120, contentWidth(width) - visibleWidth(actor + verb) - 1));
+	const target = rowObject(row, finished, width, objectBudget ?? room);
 	// A target that starts with its own tool's name stands alone: the row reads `git log`, never `git git log`.
-	const namedTwice = namesTool && `${stripTerminalSequences(target)} `.startsWith(`${verb} `);
+	const plainTarget = namesTool ? stripTerminalSequences(target) : "";
+	const namedTwice = namesTool && `${plainTarget} `.startsWith(`${verb} `);
 	// A call cut off before its arguments named a target still says which tool it was.
 	// Nothing twice: the docked card states a single waiting question whole, so its row keeps only its head.
 	const cardStatesQuestion =
@@ -626,11 +543,13 @@ export function sublineParts(
 		row.toolName === ToolNames.AskUser &&
 		Array.isArray(row.args.questions) &&
 		row.args.questions.length === 1;
-	const object = cardStatesQuestion
-		? ""
-		: target.length === 0 && finished?.notRun === true
-			? sanitizeCallTargetText(row.toolName)
-			: target;
+	const object = namedTwice
+		? plainTarget.slice(verb.length).trimStart()
+		: cardStatesQuestion
+			? ""
+			: target.length === 0 && finished?.notRun === true
+				? sanitizeCallTargetText(row.toolName)
+				: target;
 	const scopeText = row.spec.scope?.(row.args, row.context) ?? null;
 	const scope = scopeText === null ? "" : ` in ${truncate(sanitizeCallTargetText(scopeText), ARG_PREVIEW_LIMIT)}`;
 	const inline = inlinePair(row, resolvedPairs(row, finished));
@@ -645,46 +564,47 @@ export function sublineParts(
 		resourceLabel !== null && !stripTerminalSequences(object).toLowerCase().includes(resourceLabel)
 			? toolMeta(`${SEP}${resourceLabel}`)
 			: "";
-	// A process the operator started says so; every other row is Panos's and names nobody.
-	const executed = !notRun && status !== "forming" && status !== "ready";
-	const actor = executed && call.actor === "operator" ? toolMeta(settled ? "you " : "you are ") : "";
 	const requestedBy =
 		executed && call.requestedBy && !omitRequester
 			? toolMeta(` (requested by ${sanitizeCallTargetText(call.requestedBy)})`)
 			: "";
 	// Arguments the row does not consume never ride the header; detailed states them as the card's `args` row.
-	const acts = rowActs(row);
-	const useOutcomeLead =
-		!preserveClassMark &&
-		!(status === "ok" && (row.context.cardAttached === true || tallied || row.toolName === ToolNames.Finish));
-	const head = `${settledLeadMark(row.spec.class, status, acts, row.toolName, useOutcomeLead)}${actor}${namedTwice ? "" : `${notRun || failedChange ? theme.fg("warning", verb) : verbText(theme, acts, verb)}${object.length > 0 ? " " : ""}`}${object}${requestedBy}${scope}${answer}${resource}`;
+	const cardOutcome =
+		status === "ok" && (row.context.cardAttached === true || tallied || row.toolName === ToolNames.Finish);
+	const stopping = status === "running" && stoppingCall(call);
+	const waiting = status === "running" && row.spec.class === "interaction";
+	const mark =
+		stopping && !preserveClassMark
+			? `${yellow(GLYPH.cancelled)} `
+			: waiting && !preserveClassMark
+				? `${theme.fg("attention", GLYPH.phaseBlocked)} `
+				: settledLeadMark(row.spec.class, status, row.toolName, !preserveClassMark && !cardOutcome);
+	const action = `${verbText(theme, row.spec.class, verb)}${object.length > 0 ? " " : ""}`;
+	const head = `${mark}${actor}${action}${object}${requestedBy}${scope}${answer}${resource}`;
 	const provenance = meta.policy === undefined || meta.policy.runSubRows > 0;
-	const ledger = finished === null ? null : ledgerTail(finished, row, provenance);
+	const ledger = finished === null ? null : ledgerTail(finished, row, provenance, !meta.omitMeasurements);
 	const local = call.excludeFromContext === true ? toolMeta(`${SEP}not sent to model`) : "";
 	const exit = finished !== null && row.spec.class === "execute" ? structuredExitCode(finished) : null;
 	const failedExit = status === "error" && exit !== null && exit !== "0";
 	const timeoutStated = finished !== null && hasStatedTimeoutDuration(finished, row);
 	// A check here would state the call beside a card whose run may read `!` or `✗`, so the card alone states the outcome.
 	// The batch's elapsed time is the run's own fact, so it shows at every tier, a failed batch's included.
-	const cardDuration = timeoutStated ? null : optionalCompactMs(meta.durationMs);
+	const cardDuration =
+		timeoutStated || meta.omitMeasurements ? null : optionalCompactMs(stopping ? meta.elapsedMs : meta.durationMs);
 	const tail =
-		status === "ok" && (row.context.cardAttached === true || tallied || row.toolName === ToolNames.Finish)
+		cardOutcome || stopping
 			? cardDuration === null
 				? ""
 				: toolMeta(`${SEP}${cardDuration}`)
-			: stoppingCall(call) && status === "running"
-				? stoppingGlyph(meta)
-				: status === "running" && row.spec.class === "interaction"
-					? // The person owns this wait: a ticking `● 5.7s` read as PanCode still working on it (HS11).
-						` ${theme.fg("attention", GLYPH.phaseBlocked)}${toolMeta(" waiting for you")}`
-					: // A failed or partial batch keeps its elapsed at every tier too, then ends on its state.
-						statusGlyph(
-							status,
-							(status === "error" || status === "partial" || status === "unfinished") && tallied
-								? { ...meta, policy: undefined, timeoutStated }
-								: { ...meta, exitStated: failedExit, timeoutStated },
-							useOutcomeLead,
-						);
+			: waiting
+				? toolMeta(" waiting for you")
+				: // A failed or partial batch keeps its elapsed at every tier too, then ends on its state.
+					statusTail(
+						status,
+						(status === "error" || status === "partial" || status === "unfinished") && tallied
+							? { ...meta, policy: undefined, timeoutStated }
+							: { ...meta, exitStated: failedExit, timeoutStated },
+					);
 	const reason = refusalReason(status, meta);
 	return ledger !== null
 		? {
@@ -756,10 +676,18 @@ function singleRowRightRail(parts: SublineParts): string {
 	const trimmedTail = rawTail.trimStart();
 	if (rawFacts.length === 0) return releaseSpaces(trimmedTail);
 	if (trimmedTail.length === 0) return releaseSpaces(rawFacts);
-	// Status markers (`!`, `✗`, `⊘`) attach with a single space; duration/offload facts join with ` · `.
+	// Outcome words attach with a single space; duration/offload facts join with ` · `.
 	const tailStartsWithSep = stripTerminalSequences(parts.tail).trimStart().startsWith(GLYPH.sep);
 	const joiner = tailStartsWithSep ? toolMeta(SEP) : " ";
 	return releaseSpaces(`${rawFacts}${joiner}${trimmedTail}`);
+}
+
+/** Optional measurements never shorten the action. */
+export function verbMetricRow(parts: SublineParts, width: number): string | null {
+	if (parts.head === undefined) return null;
+	const left = releaseSpaces(parts.head);
+	const fitted = fitMetricRow(left, singleRowRightRail(parts), width, visibleWidth(left));
+	return fitted === null ? null : theme.base("toolSummary", fitted);
 }
 
 /** Live previews keep the phase beside the target even when arguments grow. */
@@ -780,25 +708,20 @@ export function previewActionRows(
 	const status = sublineStatus(call);
 	const meta = "result" in call ? settledMeta(call, policy) : { elapsedMs: call.elapsedMs, live, policy };
 	let parts = sublineParts(call, status, meta, width);
-	const tryRightAligned = (candidate: SublineParts): string | null => {
-		if (!("result" in call) || candidate.head === undefined) return null;
-		const left = releaseSpaces(candidate.head);
-		const right = singleRowRightRail(candidate);
-		if (right.length === 0) return null;
-		const fitted = fitMetricRow(left, right, width, visibleWidth(left));
-		return fitted === null ? null : theme.base("toolSummary", fitted);
-	};
-	const directRight = tryRightAligned(parts);
-	if (directRight !== null) return [directRight];
-	// A narrow row gives up who requested the call before any of the command it ran.
-	if (
-		visibleWidth(`${parts.lead}${attachedTail(parts.tail)}`) > width ||
-		("result" in call && parts.head !== undefined)
-	) {
-		const withoutRequester = sublineParts(call, status, meta, width, undefined, true);
-		const rightNoReq = tryRightAligned(withoutRequester);
-		if (rightNoReq !== null) return [rightNoReq];
-		if (visibleWidth(`${parts.lead}${attachedTail(parts.tail)}`) > width) parts = withoutRequester;
+	const finished = "result" in call ? call : null;
+	if (finished && parts.head !== undefined) {
+		const direct = verbMetricRow(parts, width);
+		if (direct !== null) return [direct];
+		if (call.requestedBy) {
+			parts = sublineParts(call, status, meta, width, undefined, true);
+			const fitted = verbMetricRow(parts, width);
+			if (fitted !== null) return [fitted];
+		}
+		parts = sublineParts(call, status, { ...meta, omitMeasurements: true }, width, undefined, true);
+		const compact = verbMetricRow(parts, width);
+		if (compact !== null) return [compact];
+	} else if (visibleWidth(parts.lead + attachedTail(parts.tail)) > width) {
+		parts = sublineParts(call, status, { ...meta, omitMeasurements: true }, width, undefined, true);
 	}
 	const joinedTail = attachedTail(parts.tail);
 	const overflow = visibleWidth(`${parts.lead}${joinedTail}`) - width;
@@ -807,23 +730,21 @@ export function previewActionRows(
 	// A path or URL keeps its own tail when cut, so only a command wraps.
 	if (overflow > 0 && width < 60 && objectDisplay(resolveRow(call), width)?.style === "code")
 		return cardHead(parts.lead, joinedTail, width).map((line) => theme.base("toolSummary", line));
-	if (overflow > 0 || ("result" in call && parts.head !== undefined && singleRowRightRail(parts).length > 0)) {
+	if (overflow > 0 && parts.head !== undefined) {
 		const row = resolveRow(call);
-		const finished = "result" in call ? call : null;
-		const targetWidth = visibleWidth(rowObject(row, finished, width));
-		const rightWidth = parts.head !== undefined ? visibleWidth(singleRowRightRail(parts)) : 0;
-		const railOverflow =
-			parts.head !== undefined && rightWidth > 0
-				? visibleWidth(releaseSpaces(parts.head)) + 2 + rightWidth - width
-				: overflow;
-		if (railOverflow > 0) {
-			// A refusal's reason rides the lead's end, so the row cuts it before the command it refused falls to `…`.
-			const floor = refusalReason(status, meta) === "" ? 1 : Math.min(targetWidth, REFUSED_OBJECT_FLOOR);
-			const narrowed = sublineParts(call, status, meta, width, Math.max(floor, targetWidth - railOverflow - 2), true);
-			const narrowedRight = tryRightAligned(narrowed);
-			if (narrowedRight !== null) return [narrowedRight];
-			if (overflow > 0) parts = narrowed;
-		}
+		const targetWidth = visibleWidth(rowObject(row, finished, width, width));
+		// Cut a refusal reason before the command it refused falls to `…`.
+		const floor = refusalReason(status, meta) === "" ? 1 : Math.min(targetWidth, REFUSED_OBJECT_FLOOR);
+		parts = sublineParts(
+			call,
+			status,
+			{ ...meta, omitMeasurements: true },
+			width,
+			Math.max(floor, targetWidth - overflow - 2),
+			true,
+		);
+		const fitted = verbMetricRow(parts, width);
+		if (fitted !== null) return [fitted];
 	}
 	return [singleActionLine(parts.lead, parts.tail, width)];
 }
@@ -857,7 +778,7 @@ export function toolRowTitle(wire: ToolExecutionStart | ToolExecutionFinished): 
 }
 
 /**
- * The chain's own row: `◇ chained 3 steps · 1 failed · 1 not run ✗ · 1.2s`.
+ * The chain's own row: `✗ chained 3 steps · 1 failed · 1 not run · 1.2s failed`.
  * What each step did is stated on its nested row, never here.
  */
 function chainSublineParts(
@@ -900,7 +821,7 @@ function chainSublineParts(
 	const factText =
 		facts.length > 0 ? toolMeta(joinFacts(["", ...facts.map((fact) => sanitizeCallTargetText(fact))])) : "";
 	return {
-		lead: `${settledLeadMark(CHAIN_ROW.class, status, true, call.toolName, useOutcomeLead)}${verbText(theme, true, verb)}${object}${factText}${refusalReason(status, meta)}`,
-		tail: statusGlyph(status, meta, useOutcomeLead),
+		lead: `${settledLeadMark(CHAIN_ROW.class, status, call.toolName, useOutcomeLead)}${verbText(theme, CHAIN_ROW.class, verb)}${object}${factText}${refusalReason(status, meta)}`,
+		tail: statusTail(status, meta),
 	};
 }

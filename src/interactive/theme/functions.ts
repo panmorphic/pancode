@@ -1,13 +1,20 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { PancodeTheme } from "./tokens.js";
+import type { ToolClass } from "../../tools/presentation.js";
+import type { PancodeTheme, VerbInk } from "./tokens.js";
 
-/** A verb is amber when its call changed or ran something and plain when it only looked. */
-export function verbText(theme: PancodeTheme, acts: boolean, label: string): string {
-	return acts ? theme.fg("verbActs", label) : theme.style("heading", label, { bold: true });
-}
+const VERB_INK: Record<ToolClass, VerbInk> = {
+	observe: "read",
+	search: "read",
+	mutate: "edit",
+	execute: "execute",
+	delegate: "delegate",
+	knowledge: "knowledge",
+	network: "external",
+	external: "external",
+	interaction: "external",
+};
 
-/** A row's gutter mark: the verb's ink without its weight. */
-export function verbMark(theme: PancodeTheme, acts: boolean, mark: string): string {
-	return theme.style(acts ? "verbActs" : "heading", mark, { bold: false });
+export function verbText(theme: PancodeTheme, toolClass: ToolClass | undefined, label: string): string {
+	return theme.verb(VERB_INK[toolClass ?? "external"], label);
 }

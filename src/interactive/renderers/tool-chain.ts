@@ -11,7 +11,7 @@ import {
 import { tierPolicy } from "../../core/presentation-tier.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { redactSecretString, redactStreamingSecretString, redactToolArgsOnce } from "../../lib/secrets/redaction.js";
-import { resolveToolRow, rowActs } from "../../tools/presentation.js";
+import { resolveToolRow } from "../../tools/presentation.js";
 /** Gateway chain rendering: the planned and settled step rows, the chain output, preview and settled card. */
 import { cardHead, cardRows } from "../card.js";
 import { GLYPH, verbText } from "../theme/index.js";
@@ -83,8 +83,11 @@ function stepObjectWidth(width: number): number {
 function settledStepLine(step: ToolExecutionFinished, width: number, unresolved = false): string {
 	const row = resolveRow(step);
 	const status = settledStatus(step);
-	const glyph = settledLeadMark(row.spec.class, status, rowActs(row), step.toolName);
-	const name = verbText(theme, rowActs(row), sanitizeCallTargetText(row.externalLabel ?? step.toolName));
+	const glyph = settledLeadMark(row.spec.class, status, step.toolName);
+	const name =
+		row.externalLabel === null
+			? verbText(theme, row.spec.class, sanitizeCallTargetText(step.toolName))
+			: rowObject(row, step, stepObjectWidth(width));
 	const object = row.externalLabel === null ? rowObject(row, step, stepObjectWidth(width)) : "";
 	const scopeText = row.spec.scope?.(row.args, row.context) ?? null;
 	const scope = scopeText === null ? "" : ` in ${truncate(sanitizeCallTargetText(scopeText), ARG_PREVIEW_LIMIT)}`;

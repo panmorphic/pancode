@@ -9,7 +9,7 @@ import { ToolNames } from "../../core/tool-names.js";
 import { isRecord } from "../../core/type-guards.js";
 /** The tool-call wire shapes, the card ink, and the field readers every tool row renderer shares. */
 import { cardRail } from "../card.js";
-import { GLYPH, pancodeTheme, verbText } from "../theme/index.js";
+import { GLYPH, pancodeTheme } from "../theme/index.js";
 import type { TranscriptDetailPolicy } from "../transcript-detail.js";
 
 export const theme = pancodeTheme();
@@ -19,7 +19,6 @@ export const green = (text: string): string => theme.fg("success", text);
 export const yellow = (text: string): string => theme.fg("warning", text);
 export const informational = (text: string): string => theme.fg("info", text);
 export const guidance = (text: string): string => theme.fg("guidance", text);
-export const shellMark = (text: string): string => verbText(theme, true, text);
 
 // The transcript is a two-cell gutter plus a content column. The action row
 // puts `▸` in the gutter; its body nests under it with the rail in the content
@@ -34,8 +33,6 @@ export const CONTENT_INDENT_WIDTH = 2;
 export const ARG_PREVIEW_LIMIT = 60;
 export const FULL_RESULT_PREVIEW_LIMIT = 60_000;
 const FULL_RESULT_ROW_LIMIT = 120;
-export const STATUS_OK_GLYPH = GLYPH.ok;
-export const STATUS_ERROR_GLYPH = GLYPH.error;
 /** The fact separator, from the glyph table so ASCII mode replaces it. */
 export const SEP = ` ${GLYPH.sep} `;
 
