@@ -411,7 +411,6 @@ project file may change is in
 | `interface.mode` | `regular` | `regular` keeps terminal scrollback, `fullscreen` keeps composer and footer in place. The PanCode window uses `fullscreen` when unset. | restart |
 | `interface.frameRate` | `60` | Screen updates per second, 1 to 1000. The PanCode window follows the monitor when unset. | immediately |
 | `interface.fullscreenScrollbar` | `auto` | `hidden`, `auto` or `always`. | restart |
-| `interface.smoothStreaming` | `auto` | Even pacing of streamed text: `off`, `auto`, `on`. | immediately |
 | `interface.desktopNotifications` | `false` | Alert when a turn ends or needs approval, without content. | next turn |
 | `interface.autoUpdate` | `true` | Install new versions in the background; a user-writable npm, pnpm, Bun or Volta install updates after you quit. `false` only offers `/upgrade`. | immediately |
 | `interface.guiTurnCapacity` | `4` | Tasks the desktop app runs at once, 1 to 16; others wait. | next turn |

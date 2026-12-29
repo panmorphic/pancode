@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readPancodeVersionLabel } from "../core/build-info.js";
 import { readSettings, settingsPath, updateSettings } from "../core/config.js";
-import type { OutputStyle, SmoothStreaming, TuiMode, WorkerPermissionMode } from "../core/defaults.js";
+import type { OutputStyle, TuiMode, WorkerPermissionMode } from "../core/defaults.js";
 import type { FundingBinding, FundingPool } from "../core/funding-config.js";
 import { FUNDING_ID_PATTERN, FUNDING_PAYERS, FUNDING_PERIODS, isInstitutionalPool } from "../core/funding-config.js";
 import { resolvePackageRoot } from "../core/package-root.js";
@@ -585,7 +585,6 @@ const CONTENT_PARTS = {
 			return [
 				["TUI mode", settings.interface.mode],
 				["Output style", settings.interface.outputDetail],
-				["Smooth streaming", settings.interface.smoothStreaming],
 				["Terminal progress", onOff(settings.interface.terminalProgress)],
 				["Desktop notifications", onOff(settings.interface.desktopNotifications)],
 				["Retry transient errors", onOff(settings.chat.retry.enabled)],
@@ -593,24 +592,6 @@ const CONTENT_PARTS = {
 			];
 		},
 		actions: [
-			{
-				label: "Smooth streaming",
-				controlPath: "interface.smoothStreaming",
-				hint: "off | auto | on",
-				run: async (io) => {
-					await askChoice(
-						io,
-						"Smooth streaming",
-						leafChoices("interface.smoothStreaming"),
-						readSettings().interface.smoothStreaming,
-						(value) => {
-							updateSettings((draft) => {
-								draft.interface.smoothStreaming = value as SmoothStreaming;
-							});
-						},
-					);
-				},
-			},
 			{
 				label: "Terminal progress indicator",
 				controlPath: "interface.terminalProgress",
@@ -845,7 +826,6 @@ const GUIDED_CONTROL_PATHS = new Set([
 	"safety.limits.sessionCostUsd",
 	"safety.limits.chatToolCallsPerTurn",
 	"safety.review.enabled",
-	"interface.smoothStreaming",
 	"interface.terminalProgress",
 	"interface.mode",
 	"interface.outputDetail",

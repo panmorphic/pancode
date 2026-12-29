@@ -244,7 +244,6 @@ export function createAppOverlays(scope: ApplicationScope) {
 		if (!canStopWork()) return;
 		operatorExtensions?.cancel();
 		// The stop holds the queue as separate entries and announces it once the run settles (#447).
-		chatRenderer.flush();
 		notifications.dismiss("keyboard:escape");
 		deps.chat.cancel();
 		deps.toolRegistry?.cancelParkedCalls("run cancelled by operator");

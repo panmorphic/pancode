@@ -96,7 +96,6 @@ export function createAppSlash(scope: ApplicationScope) {
 			appendUser: (text, status, origin) => chatRenderer.mutate(() => chatPanel.appendUser(text, status, origin)),
 			stagePendingUser: (text, note) => chatPanel.stagePendingUser(text, note),
 		},
-		beforeSemanticSubmit: () => chatRenderer.flush(),
 		returnToLiveEdge: liveEdge,
 		// A `/run` or `/delegate` echo is recorded like the run it starts, so a
 		// resumed session states the command above its card. Best effort, and

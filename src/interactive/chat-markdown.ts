@@ -5,7 +5,6 @@
  * Assistant text as transcript rows: Markdown layout, table fit, fences and code wrap, and the streaming split of a
  * reply into a settled head rendered once per width and an open tail re-lexed per delta (#428).
  */
-import { performance } from "node:perf_hooks";
 import { AssistantProseProjection, sanitizeAssistantProse } from "../core/assistant-prose.js";
 import { MARKER } from "../core/glyphs.js";
 import { escapeTerminalControls } from "../core/terminal-controls.js";
@@ -696,7 +695,6 @@ export function renderTextSegmentParts(
 		}
 		return cached;
 	}
-	const startedAt = seg.finalized ? 0 : performance.now();
 	seg.prose ??= new AssistantProseProjection();
 	// A per-character map, so it composes with the projection's appends.
 	seg.secrets ??= new RedactedStringProjection((text) => redactUrlCredentials(escapeTerminalControls(text)));
@@ -728,7 +726,6 @@ export function renderTextSegmentParts(
 		parts = { chunks: EMPTY_CHUNKS, tail: withoutLeadingBlanks(rows) };
 	}
 	if (!seg.finalized) {
-		seg.liveRender = { durationMs: performance.now() - startedAt, codeUnits: seg.text.length };
 		rendered.parts.set(key, parts);
 		rendered.lastPartsKey = key;
 		if (rendered.parts.size > 3) {

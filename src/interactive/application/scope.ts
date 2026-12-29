@@ -24,9 +24,9 @@ import type { createProcessInteractiveShell, getActiveRenderTrace } from "../int
 import type { InteractiveSlashRuntime } from "../interactive-slash-runtime.js";
 import type { createInteractiveSubscriptions } from "../interactive-subscriptions.js";
 import type { OverlayLifecycleController } from "../overlay-lifecycle.js";
+import type { StreamIngress } from "../render-trace.js";
 import type { createSessionFileRecorder } from "../session-file.js";
 import type { SessionTranscript } from "../session-transcript.js";
-import type { StreamIngress } from "../stream-pacer.js";
 import type { SuggestionController } from "../suggestion-controller.js";
 import type { TerminalLease } from "../terminal-lease.js";
 import type { WorkspaceFacts } from "../workspace-facts.js";

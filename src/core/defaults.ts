@@ -258,7 +258,6 @@ export function nextOutputStyle(style: OutputStyle): OutputStyle {
 }
 export type TuiMode = "regular" | "fullscreen";
 type FullscreenScrollbar = "hidden" | "auto" | "always";
-export type SmoothStreaming = "off" | "auto" | "on";
 /** Whether a clean exit prints the session summary; `outputDetail` sizes it. */
 export type ExitSummaryStyle = "on" | "off";
 
@@ -277,8 +276,6 @@ interface InterfaceSettings {
 	frameRate: number;
 	/** Fullscreen transcript scrollbar visibility. */
 	fullscreenScrollbar: FullscreenScrollbar;
-	/** Presentation-only pacing for streamed assistant text and thinking. */
-	smoothStreaming: SmoothStreaming;
 	/**
 	 * Content-free desktop notifications on turn end, detached batch settlement,
 	 * and a parked approval. Interactive TTY runs only; headless, ACP, and

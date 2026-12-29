@@ -15,7 +15,7 @@ import { describeMissing } from "../../domains/install/setup-status.js";
 import { autonomyModeReadout, autonomyWindowReadout } from "../../domains/safety/autonomy-readout.js";
 import { taskBoardCounts } from "../../domains/session/task-board.js";
 import { getKeybindings, stripTerminalSequences } from "../../engine/tui.js";
-import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
+import { describeCallAction, sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
 import { rowNeedsInput } from "../activity-marks.js";
 import { contextActivityWords } from "../context-activity.js";
@@ -125,14 +125,60 @@ function pendingKey(state: FooterDashboardRenderState): string | null {
 	return `${leader} then a key`.trim();
 }
 
-/** What a request in trouble is doing. A wait the provider asked for spends no attempt, so it is not counted. */
-function requestTrouble({ silenceNotes, status }: FooterDashboardRenderState): readonly string[] {
-	if (status.phase === "cancelling") return ["stopping"];
-	if (silenceNotes) return silenceNotes;
-	const { retry } = status;
-	if (retry === undefined) return [];
-	if (retry.onProviderWait) return ["waiting as the provider asked", "provider's wait"];
-	return [`retrying ${retry.attempt - (retry.providerWaits ?? 0)} of ${retry.maxAttempts}`];
+/** What owns the turn, with a shorter reading for a narrow wing. */
+function activityWords(state: FooterDashboardRenderState, workers: number, ask: StoneAsk | null): readonly string[] {
+	const { status, session } = state;
+	const { phase, retry, activeTools = [] } = status;
+	if (phase === "cancelling") return ["Stopping"];
+	const current = phase === "stuck" ? status.resumePhase : phase;
+	if (ask || current === "tool_blocked" || status.humanWaitSince !== undefined) return ["Waiting for you", "Waiting"];
+	switch (current) {
+		case "idle":
+		case "ended":
+			return ["Your turn"];
+		case "preparing":
+			return [status.preparingSubmission ? "Preparing your message" : "Preparing next step", "Preparing"];
+		case "waiting_model": {
+			const model = status.modelRequest?.modelId ?? session.modelId;
+			const wait = phase === "stuck" ? "No reply from" : "Waiting for";
+			return [`${wait} ${model ? clean(modelNames(model)[0] ?? model) : "the model"}`, `${wait} model`, "Model wait"];
+		}
+		case "thinking":
+		case "writing":
+			if (phase === "stuck") return ["Waiting for output", "Waiting"];
+			if (status.preparingToolCall) return ["Preparing a tool call", "Preparing tool", "Tool prep"];
+			return [current === "thinking" ? "Thinking" : "Writing"];
+		case "tool_running": {
+			if (status.tool?.toolName === ToolNames.AskUser || activeTools.some((call) => call.toolName === ToolNames.AskUser))
+				return ["Waiting for you", "Waiting"];
+			const calls = activeTools.filter((call) => !call.judging);
+			if (calls.length > 1) return [`Running ${calls.length} tools`, `${calls.length} tools`];
+			const call = calls[0] ?? status.tool ?? activeTools[0];
+			if (!call) return ["Running a tool"];
+			const name = clean(call.toolName);
+			if (call.judging) return [`Checking permission for ${name}`, "Checking permission", "Safety check"];
+			if (call.toolName === ToolNames.Dispatch && workers)
+				return [`Waiting for ${workers} worker${workers === 1 ? "" : "s"}`, `Workers: ${workers}`];
+			if (phase === "stuck") return [`${name} silent`, "No tool output"];
+			const target = clean(call.target);
+			const verb =
+				call.toolName === ToolNames.Verify && target !== "checks"
+					? "checking"
+					: describeCallAction(call.toolName, undefined)?.verb;
+			if (!verb || !target || target === name) return [`Running ${name}`, name];
+			const action = verb.charAt(0).toUpperCase() + verb.slice(1);
+			return [`${action} ${target}`, `Running ${name}`, action];
+		}
+		case "compacting":
+			return ["Compacting context", "Compacting"];
+		case "retrying":
+			if (retry?.onProviderWait) return ["Waiting for provider", "Provider wait"];
+			return retry
+				? [`Retrying ${retry.attempt - (retry.providerWaits ?? 0)} of ${retry.maxAttempts}`, "Retrying"]
+				: ["Retrying"];
+		default:
+			return ["Waiting"];
+	}
 }
 
 /** The operator reads older text while new text arrives below; the key that returns stands beside it. */
@@ -159,7 +205,7 @@ function statusForms({ extensionFacts = [] }: FooterDashboardRenderState): strin
  * tasks and the week elsewhere and the loops there, which only a warning, an error or what is under way displaces.
  */
 function leftNotice(state: FooterDashboardRenderState, hasTasks: boolean, opened: boolean): StoneFacts["notice"] {
-	const { now, status } = state;
+	const { now } = state;
 	const say = (words: string | readonly string[] | null | undefined, alarm = false): StoneFacts["notice"] => {
 		const forms = (typeof words === "string" ? [words] : (words ?? []))
 			.map((text) => clean(stripTerminalSequences(text)).split("\n")[0]?.trim() ?? "")
@@ -174,14 +220,14 @@ function leftNotice(state: FooterDashboardRenderState, hasTasks: boolean, opened
 		say(noticeForms(live.find((entry) => entry.level === "error")), true) ??
 		say(routeFault(state), true) ??
 		say(displacedLoopAlertText(state.loops ?? [], now), true) ??
-		say(weekly?.severity === "critical" && !weekSaid ? weekly.label : null, true) ??
-		say(requestTrouble(state)) ??
-		say(state.scrolledAway ? scrolledWords() : null);
-	if (urgent !== null || (!opened && hasTasks && isMainBusy(status))) return urgent;
+		say(weekly?.severity === "critical" && !weekSaid ? weekly.label : null, true);
+	if (urgent || (!opened && tierPolicy().footerRows === 1)) return urgent;
 	const operation = state.agent.contextActivity;
 	const passes = (entry: Notification): boolean =>
 		entry.presentation === "setting" || tierPolicy().noticeFloor === "info";
 	const passing =
+		say(state.silenceNotes) ??
+		say(state.scrolledAway ? scrolledWords() : null) ??
 		say(noticeForms(live.find((entry) => entry.level === "warning") ?? (opened ? undefined : live.find(passes)))) ??
 		say(operation && operation.completedAtMs === null ? contextActivityWords(operation) : null);
 	// A waiting update and an extension's own line stand there for good, so the tasks come before them.
@@ -214,7 +260,7 @@ function yoloFacts(state: FooterDashboardRenderState): NonNullable<StoneFacts["y
 }
 
 const PAUSED: StoneAsk = {
-	who: "YOLO paused",
+	who: "paused",
 	wants: "",
 	brief: "",
 	keys: [{ key: GLYPH.enterKey, long: "continues", short: "continues" }],
@@ -301,12 +347,14 @@ function stoneFacts(
 	const tasks = board !== null && board.open > 0 ? { done: board.completed, total: board.total } : null;
 	const { used, contextWindow } = contextOccupancyFrom(state);
 	const yolo = session.autonomy === "yolo" ? yoloFacts(state) : null;
+	const ask = state.ask ?? (yolo?.paused ? PAUSED : workerAsk(state));
 	return {
 		tasks,
 		notice: leftNotice(state, tasks !== null, opened),
+		activity: activityWords(state, work.workers.length, ask),
 		running: work.workers.length + work.shells.length + (state.loops?.length ?? 0),
 		clock: isMainBusy(status) ? turnClock(turnMs(state)) : null,
-		ask: state.ask ?? (yolo?.paused ? PAUSED : workerAsk(state)),
+		ask,
 		model: modelNames(session.modelId),
 		level: !session.modelId || !thinking || thinking.quiet ? "" : (LEVEL_WORDS[thinking.label] ?? thinking.label),
 		autonomy: session.modelId ? "asks first" : "",
@@ -391,8 +439,9 @@ export function openFooterFacts(
 	const opens = `${GLYPH.enterKey} opens`;
 	const loops = state.loops ?? [];
 	// The turn's own command has no id: Esc stops it.
-	const choices: FooterChoice[] = facts.tasks === null ? [] : [{ kind: "tasks", id: "tasks" }];
+	const choices: FooterChoice[] = [];
 	for (const thing of things) if (thing.id !== "") choices.push(thing);
+	if (facts.tasks) choices.push({ kind: "tasks", id: "tasks" });
 	for (const { id } of loops) choices.push({ kind: "loop", id });
 	const chosen = chosenId == null ? undefined : choices.find(({ id }) => id === chosenId);
 	const loop = chosen?.kind === "loop" ? loops.findIndex(({ id }) => id === chosen.id) : -1;
@@ -434,8 +483,7 @@ export const renderOpenFooterRows = (facts: OpenStoneFacts, width: number, room:
 export function renderFooterRows(facts: StoneFacts, now: number, width: number): string[] {
 	// It enters and leaves dark, so the start of the next crossing is no jump.
 	const glint = footerMoves(facts) ? ((now % MOTION_FLOW_MS) / MOTION_FLOW_MS) * 1.8 - 0.4 : undefined;
-	const draw = (shown: StoneFacts) => drawStone(shown, Math.max(1, Math.floor(width)), footerColours(), glint);
-	if (tierPolicy().footerRows > 1) return draw(facts);
-	// The one row is the middle one, with the words it cannot do without.
-	return draw({ ...facts, level: "", autonomy: "" }).slice(1, 2);
+	const compact = tierPolicy().footerRows === 1;
+	const rows = drawStone(facts, Math.max(1, Math.floor(width)), footerColours(), glint, compact);
+	return compact ? rows.slice(1, 2) : rows;
 }

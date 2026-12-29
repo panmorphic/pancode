@@ -10,6 +10,7 @@ import { formatCountdown } from "../core/format-time.js";
 import { asciiOnly } from "../core/terminal-preferences.js";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
 import { MOTION_BASE_MS, tuiMotionAllowed } from "./motion.js";
+import type { BoxInk } from "./theme/box.js";
 import {
 	GLYPH,
 	keyName,
@@ -78,17 +79,12 @@ export interface IslandWindow {
 
 /**
  * The rule under a card, which is also the input box's upper one, as the card's timer: a heavy line that drains from the
- * right against the whole window, quiet until the last 30 seconds, when it takes the attention tone and the time shows
- * in digits. A hold with no limit says `held`; a hold that still ends at a ceiling keeps draining and shows that clock.
+ * right against the whole window. In the last 30 seconds the time shows in digits in the attention tone.
+ * A hold with no limit says `held`; a hold that still ends at a ceiling keeps draining and shows that clock.
  * Without a known window the line reads full: it never claims a share of a wait it cannot measure.
  */
-export function timerRule(
-	theme: PancodeTheme,
-	clock: IslandClock | null,
-	cells: number,
-	line: (text: string) => string,
-): string {
-	if (clock === null) return line(GLYPH.rule.repeat(cells));
+export function timerRule(theme: PancodeTheme, clock: IslandClock | null, cells: number, line: BoxInk["line"]): string {
+	if (clock === null) return line(GLYPH.laneRule.repeat(cells));
 	const remaining = clock.remainingMs;
 	const active = !clock.held && remaining !== null;
 	const urgent = active && remaining <= TIMER_DIGITS_MS;
@@ -120,8 +116,8 @@ export function timerRule(
 		const units = Math.min(track * step, Math.max(1, Math.round((track * step * remaining) / whole)));
 		filled = GLYPH.meterFull.repeat(Math.floor(units / step)) + (units % step === 1 ? GLYPH.meterHalf : "");
 	}
-	const bar = `${filled ? paintTone(filled) : ""}${line(GLYPH.meterEmpty.repeat(track - visibleWidth(filled)))}`;
-	return tail ? `${bar} ${paintTone(tail)} ${line(GLYPH.rule)}` : bar;
+	const bar = line(filled + GLYPH.meterEmpty.repeat(track - visibleWidth(filled)), 0, cells);
+	return tail ? `${bar} ${paintTone(tail)} ${line(GLYPH.laneRule, cells - 1, cells)}` : bar;
 }
 
 /**

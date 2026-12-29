@@ -107,7 +107,7 @@ PanCode uses the system's clipboard tool: `clip.exe` or PowerShell on Windows an
 | Order of chat, dock and footer | `layout.ts` |
 | Terminal setup and restore | `terminal-lease.ts` |
 | Welcome, header row | `welcome-dashboard.ts`, `header-band.ts` |
-| Chat entries and streaming | `chat-panel.ts`, `chat-renderer.ts`, `stream-pacer.ts` |
+| Chat entries and streaming | `chat-panel.ts`, `chat-renderer.ts` |
 | Tool rows and cards | `renderers/`, `card.ts`, `transcript-detail.ts` |
 | Markdown, Mermaid | `chat-markdown.ts`, `renderers/mermaid.ts` |
 | Composer, suggestions, dictation | `pancode-editor.ts`, `suggestion-controller.ts`, `dictation.ts` |

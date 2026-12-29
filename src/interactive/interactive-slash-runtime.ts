@@ -150,7 +150,6 @@ export interface InteractiveSlashRuntimeDeps {
 	stateDir: string;
 	shutdown: () => void | Promise<void>;
 	requestRender: () => void;
-	beforeSemanticSubmit?: () => void;
 	/**
 	 * Record an operator command's echo in the session, so `/resume` states it
 	 * above the run it started. Absent hosts do not persist it.

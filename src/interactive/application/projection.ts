@@ -466,7 +466,6 @@ export function createAppProjection(scope: ApplicationScope) {
 			presentation.announceSettingChanges();
 			footer.refresh();
 			tui.requestRender();
-			chatRenderer.setSmoothStreamingMode(effective.interface.smoothStreaming);
 		},
 	});
 	const disposePrimary = (): void => {

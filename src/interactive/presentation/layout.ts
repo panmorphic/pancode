@@ -12,7 +12,6 @@ import { createCoalescingChatRenderer } from "../chat-renderer.js";
 import { createCommandOutputRunIo } from "../command-output.js";
 import { createDispatchBoardView } from "../dispatch-board.js";
 import { buildLayout } from "../layout.js";
-import { processAutoPacingAllowed } from "../stream-pacing-policy.js";
 import type { PresentationScope } from "./scope.js";
 
 const NO_ROWS: string[] = [];
@@ -39,25 +38,11 @@ export function createPresentationLayout(
 		() => scope.telemetrySnapshot,
 		{ failureReview: scope.factsStage.failureReview, ...(deps.stateDir ? { stateDir: deps.stateDir } : {}) },
 	);
-	const autoEligible = processAutoPacingAllowed();
 	const chatRenderer = createCoalescingChatRenderer({
 		chatPanel,
-		frameClock: deps.tui.frameClock,
 		requestRender,
-		...(deps.getSettings
-			? {
-					getSmoothStreamingMode: () => deps.getSettings?.().interface.smoothStreaming ?? "off",
-					isAutoPacingAllowed: () => autoEligible && !deps.hasObservedBackpressure?.(),
-					...(deps.onPacingChange ? { onPacingChange: deps.onPacingChange } : {}),
-					...(deps.commitFrame ? { commitFrame: deps.commitFrame } : {}),
-				}
-			: {}),
-		...(renderTrace
-			? {
-					onQueue: (eventSeq, action) => renderTrace.recordQueue(eventSeq, action),
-					onPanelApplied: (eventSeq) => renderTrace.recordPanelApplied(eventSeq),
-				}
-			: {}),
+		...(deps.commitFrame ? { commitFrame: deps.commitFrame } : {}),
+		...(renderTrace ? { onPanelApplied: renderTrace.recordPanelApplied } : {}),
 	});
 	const io = createCommandOutputRunIo({
 		appendReplayBlock: (renderBlock) => chatRenderer.mutate(() => chatPanel.appendReplayBlock(renderBlock)),

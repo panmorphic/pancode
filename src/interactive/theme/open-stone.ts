@@ -10,10 +10,12 @@
 import { visibleWidth } from "../../engine/tui.js";
 import {
 	cut,
+	drawActivity,
 	fitting,
 	type Ink,
 	mixInk,
 	noticeRuns,
+	pointGround,
 	type Run,
 	Sheet,
 	type StoneColours,
@@ -21,6 +23,7 @@ import {
 	tonesOn,
 	wide,
 } from "./stone.js";
+import { CHROME_LIGHT } from "./tokens.js";
 
 /** The rows a screen has to give before it opens, and the most it takes; on a large screen it takes up to `MOST_ROWS`. */
 export const LEAST_OPEN_ROWS = 12;
@@ -67,11 +70,11 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 	const most = Math.min(rows, large ? MOST_ROWS : LEAST_OPEN_ROWS);
 	const count = things.length + (tasks ? 1 : 0);
 	// Two rows each and one for the last words; what does not fit is counted in a row of its own.
-	const fits = 2 * count + 3 <= most ? count : Math.floor((most - 4) / 2);
+	const fits = 2 * count + 4 <= most ? count : Math.floor((most - 5) / 2);
 	const means = week === null ? 7 : cost === null ? 8 : 9;
-	const height = Math.min(most, Math.max(means, 2 * fits + (fits < count ? 4 : 3)));
+	const height = Math.min(most, Math.max(means, 2 * fits + (fits < count ? 5 : 4)));
 	const sheet = new Sheet(cols, height, colours);
-	const middle = Math.floor(cols / 2) + (busy ? 0.5 : 0);
+	const middle = Math.floor(cols / 2) + (busy && !yolo ? 0.5 : 0);
 	const left = 1;
 	const right = cols - 1;
 	const last = height - 2;
@@ -83,17 +86,21 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 			(x < left + near || x > right - near) && (y < high || y > height - high);
 		if (x < left || x > right || corner(1, 0.5) || corner(0.5, 1)) return null;
 		if (off > up + 0.8) return x < middle ? "work" : "means";
-		return off < up - 0.8 ? "you" : null;
+		return !yolo && off < up - 0.8 ? "you" : null;
 	};
-	const deep = colours.light ? 0.2 : 0.12;
+	const deep = (colours.light ? 0.2 : 0.12) * CHROME_LIGHT;
 	const lit = !busy || ask !== null;
+	const point = pointGround(k, colours.light, lit);
 	sheet.shape(where, (piece, x, y) => {
-		const near = 0.09 * (1 - Math.min(1, Math.abs(x - middle) / middle));
+		const near = 0.09 * CHROME_LIGHT * (1 - Math.min(1, Math.abs(x - middle) / middle));
 		if (piece === "you")
-			return lit ? mixInk(k.youTop, k.youFoot, y / (height - 2)) : mixInk(k.ground, k.youTop, colours.light ? 0.24 : 0.17);
+			return lit
+				? mixInk(point, mixInk(k.youTop, k.youFoot, y / (height - 2)), CHROME_LIGHT)
+				: mixInk(k.ground, k.youTop, (colours.light ? 0.24 : 0.17) * CHROME_LIGHT);
 		if (piece === "work") return mixInk(k.ground, k.work, (busy ? deep : deep * 0.7) + near);
-		return yolo ? k.yolo : mixInk(k.ground, mixInk(k.contextTop, k.contextFoot, y / height), deep + near);
+		return mixInk(k.ground, mixInk(k.contextTop, k.contextFoot, y / height), deep + near);
 	});
+	if (yolo) sheet.outline(middle, height);
 
 	/** The cells a row has between the stone's edge and the cut. */
 	const room = (y: number): number => Math.floor(middle) - height + y - 5;
@@ -104,6 +111,7 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 	/** A slab grows from the outer edge towards the middle; its end is cut like the stone. */
 	const slab = (side: "left" | "right", y: number, share: number, ink: Ink): void => {
 		const length = middle - height + y - 5;
+		const fill = mixInk(k.ground, ink, CHROME_LIGHT);
 		sheet.shape(
 			(x, at) => {
 				const from = side === "left" ? x - left - 2 : right - 2 - x;
@@ -111,34 +119,20 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 				if (at - y > 0.5 || from < 0 || from > length + slant) return null;
 				return from > share * length + slant ? "rest" : "lit";
 			},
-			(piece, x) => (piece === "lit" ? ink : mixInk(sheet.groundAt(x, y) ?? k.ground, k.ink, 0.07)),
+			(piece, x) => (piece === "lit" ? fill : mixInk(sheet.groundAt(x, y) ?? k.ground, k.ink, 0.07)),
 			y,
 			y + 1,
 		);
 	};
 
-	const ink = yolo ? k.dark : k.ink;
-	const fill = yolo ? k.white : k.contextFoot;
-	// The level stands under the model. A limit with no room beside what YOLO runs without stands at the left end.
-	const level = (...warns: Array<string | null>): Run[] => [
-		[yolo ? "YOLO" : facts.autonomy, ink, yolo !== null],
-		[warns.flatMap((text) => (text ? ` ${text}` : [])).join(","), ink],
-	];
-	const whole = level(yolo?.limit ?? null, yolo?.exposed ?? null);
-	const crowded = wide(whole) > room(2) + 4;
-	onRight(2, crowded ? level(yolo?.exposed ?? null) : whole);
+	const ink = k.ink;
+	const level = yolo ? (yolo.limit ?? "") : facts.autonomy;
+	const crowded = visibleWidth(level) > room(2) + 4;
+	if (!crowded) onRight(2, [[level, ink]]);
 	const notice = facts.notice ?? (crowded && yolo?.limit ? { forms: [yolo.limit], alarm: true } : null);
 
-	let y = 1;
-	if (tasks) {
-		onLeft(y, [
-			[`${tasks.done} of ${tasks.total}`, k.ink, true],
-			facts.tasksKey ? [`  ${facts.tasksKey}`, k.amber, true] : [" tasks done", k.ink],
-		]);
-		if (facts.tasksKey) chosenMark(y);
-		slab("left", y + 1, tasks.done / tasks.total, k.work);
-		y += 2;
-	}
+	drawActivity(sheet, facts, k, room(1));
+	let y = 2;
 	const rowsForThings = fits - (tasks ? 1 : 0);
 	const from = Math.max(0, things.findIndex(({ keys }) => keys !== undefined) + 1 - rowsForThings);
 	const shown = things.slice(from, from + rowsForThings);
@@ -161,16 +155,15 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 		y += 2;
 	}
 	if (things.length > shown.length) onLeft(y, [[`and ${things.length - shown.length} more`, k.ink]]);
-	// The cut leaves a gap of four cells, which these words may cross in a narrow stone.
-	const none = busy ? ["Nothing else is running", "Nothing else runs"] : ["Nothing is running"];
-	if (count === 0)
-		onLeft(
-			1,
-			fitting(
-				none.map((text): Run[] => [[text, k.ink, true]]),
-				room(1) + 4,
-			),
-		);
+	if (tasks) {
+		onLeft(last - 2, [
+			[`${tasks.done} of ${tasks.total}`, k.ink, true],
+			facts.tasksKey ? [`  ${facts.tasksKey}`, k.amber, true] : [" tasks done", k.ink],
+		]);
+		if (facts.tasksKey) chosenMark(last - 2);
+		slab("left", last - 1, tasks.done / tasks.total, k.work);
+	}
+	if (!busy && !count && !foot && !ask) onLeft(y, [["Nothing is running", k.ink]]);
 	// The cut has almost closed down here.
 	const wideRoom = room(last) + 2;
 	if (notice) onLeft(last, noticeRuns(notice, wideRoom, k));
@@ -185,6 +178,8 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 		if (facts.footChosen) chosenMark(last);
 	}
 
+	const exposed = yolo?.exposed ?? "";
+	const nameRoom = room(1) - (exposed ? visibleWidth(exposed) + 2 : 0);
 	const name = fitting(
 		[facts.level && ` ${facts.level}`, ""].flatMap((tail) =>
 			facts.model.map((model): Run[] => [
@@ -192,9 +187,10 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 				[tail, ink],
 			]),
 		),
-		room(1),
+		nameRoom,
 	);
-	onRight(1, name.length > 0 ? name : [[cut(facts.model.at(-1) ?? "", room(1)), ink, true]]);
+	const model: readonly Run[] = name.length > 0 ? name : [[cut(facts.model.at(-1) ?? "", nameRoom), ink, true]];
+	onRight(1, [[exposed, ink, true], [exposed && wide(model) ? "  " : "", ink], ...model]);
 	const percent = (at: number, share: number, of: string) =>
 		onRight(at, [
 			[`${Math.round(share * 100)}%`, ink, true],
@@ -202,11 +198,11 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 		]);
 	if (used !== null) {
 		percent(3, used, facts.window);
-		slab("right", 4, used, fill);
+		slab("right", 4, used, k.contextFoot);
 	}
 	if (week !== null) {
 		percent(5, week, "the week");
-		slab("right", 6, week, fill);
+		slab("right", 6, week, k.contextFoot);
 	}
 	if (cost !== null)
 		onRight(last, [
@@ -214,19 +210,12 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 			[" this session", ink],
 		]);
 
-	const wideAt = (line: number): number => 2 * (height - line) - 7;
-	const time = clock === null ? [] : [clock, clock.replace(/( h \d+)? min.*$/u, (_, hour?: string) => hour ?? " min")];
-	if (busy && ask === null)
-		centred(
-			1,
-			fitting(
-				time.map((text): Run[] => [[text, k.ink, true]]),
-				wideAt(0),
-			),
-		);
-	const words = ask ? ask.who.split(" ") : busy ? [] : ["your", "turn"];
+	const start = yolo ? 2 : 1;
+	if (yolo) centred(1, [["YOLO", ink, true]]);
+	const wideAt = (line: number): number => 2 * (height - line - start) - (yolo ? 2 : 5);
+	const words = ask ? ask.who.split(" ") : [];
 	const named = !ask?.wants && words.every((word, line) => visibleWidth(word) <= wideAt(line));
 	for (const [line, word] of (named ? words : [words[0] ?? "", "needs", "you"]).entries())
-		centred(1 + line, [[cut(word, wideAt(line)), k.dark, true]]);
+		centred(start + line, [[cut(word, wideAt(line)), yolo ? ink : k.dark, true]]);
 	return sheet.lines();
 }

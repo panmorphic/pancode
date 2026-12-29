@@ -25,46 +25,6 @@ export interface TuiRenderObserver {
 	endPhase(frame: unknown, phase: TuiRenderPhase, phaseToken: unknown): void;
 }
 
-interface TuiRenderAdmission {
-	readonly blocked: boolean;
-	onWritable(listener: () => void): () => void;
-}
-
-class DeferredRenderAdmission {
-	private pending = false;
-	private force = false;
-	private release: (() => void) | null = null;
-
-	constructor(
-		private readonly admission: TuiRenderAdmission | undefined,
-		private readonly render: (force: boolean) => void,
-	) {}
-
-	request(force: boolean): boolean {
-		if (!this.admission?.blocked) return false;
-		this.pending = true;
-		this.force ||= force;
-		this.release ??= this.admission.onWritable(() => {
-			this.release?.();
-			this.release = null;
-			if (!this.pending) return;
-			const pendingForce = this.force;
-			this.pending = false;
-			this.force = false;
-			this.render(pendingForce);
-		});
-		return true;
-	}
-
-	/** A direct/final render supersedes any older request held behind the gate. */
-	settled(): void {
-		this.pending = false;
-		this.force = false;
-		this.release?.();
-		this.release = null;
-	}
-}
-
 /** A width change within this long of the one before belongs to the same window-edge drag. */
 const WIDTH_SETTLE_MS = 100;
 
@@ -127,20 +87,14 @@ export class InstrumentedTuiMainScreen extends ApplicationInputTuiMainScreen {
 		private readonly renderObserver: TuiRenderObserver,
 		showHardwareCursor?: boolean,
 		logDirectory?: string,
-		renderAdmission?: TuiRenderAdmission,
 	) {
 		super(terminal, showHardwareCursor, logDirectory);
-		this.deferredAdmission = new DeferredRenderAdmission(renderAdmission, (force) => super.requestRender(force));
 		this.widthChanges = new WidthChangeCoalescer(() => this.requestRender());
 	}
 
 	override requestRender(force = false): void {
 		if (force) this.widthChanges.bypass = true;
-		if (!this.deferredAdmission.request(force)) super.requestRender(force);
-	}
-
-	protected override requestViewRender(): void {
-		if (!this.deferredAdmission.request(false)) super.requestViewRender();
+		super.requestRender(force);
 	}
 
 	override renderNow(force = false): void {
@@ -149,16 +103,10 @@ export class InstrumentedTuiMainScreen extends ApplicationInputTuiMainScreen {
 			return;
 		}
 		this.widthChanges.bypass = true;
-		this.directRender = true;
-		try {
-			super.renderNow(force);
-		} finally {
-			this.directRender = false;
-		}
+		super.renderNow(force);
 	}
 
 	override stop(options?: TuiStopOptions): void {
-		this.deferredAdmission.settled();
 		this.widthChanges.cancel();
 		this.invalidateFrameRows();
 		super.stop(options);
@@ -202,8 +150,6 @@ export class InstrumentedTuiMainScreen extends ApplicationInputTuiMainScreen {
 	}
 
 	protected override doRender(): void {
-		if (!this.directRender && this.deferredAdmission.request(false)) return;
-		this.deferredAdmission.settled();
 		const columns = this.terminal.columns;
 		if (this.widthChanges.defer(columns)) return;
 		this.widthChanges.painted(columns);
@@ -294,11 +240,9 @@ export class InstrumentedTuiMainScreen extends ApplicationInputTuiMainScreen {
 	private normalizationActive = false;
 	private normalizationToken: unknown;
 	private afterCursor = false;
-	private readonly deferredAdmission: DeferredRenderAdmission;
 	private readonly widthChanges: WidthChangeCoalescer;
 	private keptRoot: unknown;
 	private keptRootRenders = -1;
-	private directRender = false;
 	/** A frame is being drawn. Its line buffers are shared, so `renderNow` from inside it asks for the next frame. */
 	private drawing = false;
 }
@@ -362,21 +306,15 @@ export class InstrumentedTuiAltScreen extends ApplicationInputTuiAltScreen {
 		showHardwareCursor?: boolean,
 		logDirectory?: string,
 		options?: TuiAltScreenOptions,
-		renderAdmission?: TuiRenderAdmission,
 	) {
 		super(terminal, showHardwareCursor, logDirectory, options);
 		this.capturesMouse = options?.mouse ?? true;
-		this.deferredAdmission = new DeferredRenderAdmission(renderAdmission, (force) => super.requestRender(force));
 		this.widthChanges = new WidthChangeCoalescer(() => this.requestRender());
 	}
 
 	override requestRender(force = false): void {
 		if (force) this.widthChanges.bypass = true;
-		if (!this.deferredAdmission.request(force)) super.requestRender(force);
-	}
-
-	protected override requestViewRender(): void {
-		if (!this.deferredAdmission.request(false)) super.requestViewRender();
+		super.requestRender(force);
 	}
 
 	override renderNow(force = false): void {
@@ -385,16 +323,10 @@ export class InstrumentedTuiAltScreen extends ApplicationInputTuiAltScreen {
 			return;
 		}
 		this.widthChanges.bypass = true;
-		this.directRender = true;
-		try {
-			super.renderNow(force);
-		} finally {
-			this.directRender = false;
-		}
+		super.renderNow(force);
 	}
 
 	override stop(options?: TuiStopOptions): void {
-		this.deferredAdmission.settled();
 		this.widthChanges.cancel();
 		super.stop(options);
 	}
@@ -423,8 +355,6 @@ export class InstrumentedTuiAltScreen extends ApplicationInputTuiAltScreen {
 	}
 
 	protected override doRender(): void {
-		if (!this.directRender && this.deferredAdmission.request(false)) return;
-		this.deferredAdmission.settled();
 		// pi-tui keeps a selection as content row and column, and a new width re-wraps
 		// every row, so the old selection would highlight text the operator never chose.
 		// A height-only change moves no content row and keeps it.
@@ -490,9 +420,7 @@ export class InstrumentedTuiAltScreen extends ApplicationInputTuiAltScreen {
 		}
 	}
 
-	private readonly deferredAdmission: DeferredRenderAdmission;
 	private readonly widthChanges: WidthChangeCoalescer;
-	private directRender = false;
 	/** A frame is being drawn and commits its screen last, so `renderNow` from inside it asks for the next frame. */
 	private drawing = false;
 }

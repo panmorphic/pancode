@@ -72,7 +72,7 @@ PanCode sets these two for the commands it runs, so a `pancode` started there ca
 | `NO_COLOR` | unset | Any value turns colors off, as do `TERM=dumb` and `TERM=unknown`. |
 | `PANCODE_THEME` | asks the terminal | `dark`, `light` or `neutral`. |
 | `PANCODE_ASCII` | off | Plain ASCII without animation. Also on with `TERM=dumb`, `TERM=unknown` and the locales `C` and `POSIX`. |
-| `PANCODE_REDUCE_MOTION` | off | No animation and no smooth streaming. |
+| `PANCODE_REDUCE_MOTION` | off | No animation. |
 | `PANCODE_SCREEN_READER` | off | One-line welcome, words in place of pictures, no animation. |
 | `PANCODE_INSTANT_SHELL` | on | `0` shows the editor only after startup has finished. |
 | `PANCODE_CLIPBOARD_OSC52` | off | Also sends each copy through the terminal, for remote sessions PanCode does not recognize. |

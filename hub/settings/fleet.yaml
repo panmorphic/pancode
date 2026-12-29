@@ -131,7 +131,6 @@ settings:
     outputDetail: standard
     mode: regular
     fullscreenScrollbar: auto
-    smoothStreaming: auto
     desktopNotifications: true
     autoUpdate: true
     guiTurnCapacity: 8

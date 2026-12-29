@@ -40,6 +40,25 @@ export type { ThemeBackground } from "../../core/theme-token-hex.js";
 /** Semantic roles plus the named colors a roster member may configure. */
 export type PancodeToken = SemanticRole | NamedColorToken;
 
+/** Strength of the light behind the header and footer, relative to the composer. */
+export const CHROME_LIGHT = 0.6;
+export const EMPTY_PROMPT_INK = { dark: hexRgb("#858d92"), light: hexRgb("#6f777b") };
+
+const stoneTones = (light: boolean) => ({
+	ground: hexRgb(light ? "#fafaf7" : "#0c0c0c"),
+	ink: hexRgb(light ? "#17211f" : "#eef3f1"),
+	mid: hexRgb(light ? "#5f6b68" : "#97a3a0"),
+	amber: hexRgb(light ? "#b4560a" : "#ffa24d"),
+	hot: hexRgb(light ? "#d3222a" : "#ff5a4a"),
+	work: hexRgb("#07e4b4"),
+	contextTop: hexRgb("#28c6da"),
+	contextFoot: hexRgb("#4aa8ff"),
+	youTop: hexRgb("#ffa24d"),
+	youFoot: hexRgb("#f2b106"),
+	dark: hexRgb("#06120f"),
+});
+export const STONE_TONES = { light: stoneTones(true), dark: stoneTones(false) };
+
 const PALETTES = new Map<string, Record<PaletteColor, ProjectedColor>>();
 let palettesVersion = terminalColorVersion();
 let overrides: Record<string, { dark: string; light: string }> | undefined;

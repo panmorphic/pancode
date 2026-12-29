@@ -263,9 +263,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 			const panels = panelRouter.canSwitch();
 			return { workers: panels, tasks: panels };
 		},
-		commitFrame: (reason) => shell.commitCurrentFrame(reason === "teardown" ? 300 : 30_000),
-		hasObservedBackpressure: () => shell.hasObservedBackpressure(),
-		onPacingChange: shell.setStreamPacingActive,
+		commitFrame: () => shell.commitCurrentFrame(),
 		providers: deps.providers,
 		stateDir: deps.stateDir,
 		dispatch: deps.dispatch,
@@ -388,7 +386,6 @@ export function createAppPresentation(scope: ApplicationScope) {
 			if (settingScope === "session") {
 				if (ids.includes("interface.keybindings"))
 					keybindings.reload(deps.getSettings?.().interface.keybindings ?? next.interface.keybindings ?? {});
-				if (ids.includes("interface.smoothStreaming")) chatRenderer.setSmoothStreamingMode(next.interface.smoothStreaming);
 			}
 			return committed;
 		}),

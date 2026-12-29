@@ -670,15 +670,15 @@ describe("autonomy window", () => {
 		match(footerAt(status, 200, "deck"), /YOLO/u);
 		const ending = footerAt({ ...status, usage: { ...status.usage, activeMs: 116 * 60_000 } }, 80).split("\n");
 		strictEqual(ending.length, 3);
-		match(ending[1] ?? "", /YOLO {2}.*116\/120 min/u);
+		match(ending[1] ?? "", /╲ YOLO ╱[▟ ]+116\/120 min/u);
 
 		for (const width of [60, 74, 80, 86, 96, 104, 160]) {
 			const deck = footerAt({ ...status, osSandbox: false }, width, "deck").split("\n");
-			match(deck.join("\n"), /YOLO no sandbox/u, `${width} columns`);
+			match(deck[1] ?? "", /╲ +YOLO +╱[▟ ]+no sandbox/u, `${width} columns`);
 			doesNotMatch(footerAt(status, width, "deck"), /sandbox|contained/u);
 			strictEqual(deck[3], footerAt(status, width, "deck").split("\n")[3]);
 			const statusRow = footerAt(status, width, "standard");
-			if (width >= 74) match(statusRow, /YOLO {2}Sonnet 4\.6/u);
+			if (width >= 74) match(statusRow, /╲ YOLO ╱[▟ ]+Sonnet 4\.6/u);
 			ok(deck.every((row) => visibleWidth(row) === width));
 		}
 		match(
@@ -686,7 +686,7 @@ describe("autonomy window", () => {
 			/YOLO paused +↵ continues/u,
 		);
 		const turn = { ...status, turn: { toolCalls: 70, budget: 73 } };
-		match(footerAt(turn, 160, "standard", true), /YOLO {2}.*turn 70\/73/u);
+		match(footerAt(turn, 160, "standard", true), /╲ YOLO ╱[▟ ]+turn 70\/73/u);
 		match(footerAt(turn, 50, "standard", true), /turn 70\/73/u);
 		ok(!footerAt(turn, 50, "standard", true).includes("412/600"));
 		ok(!footerAt({ ...turn, caps: NO_CAPS }, 160, "standard", true).includes("turn 70/73"));

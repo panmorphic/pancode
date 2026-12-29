@@ -57,7 +57,6 @@ export function createAppEditor(scope: ApplicationScope) {
 		chatPanel: {
 			appendReplayBlock: (...args) => chatRenderer.mutate(() => chatPanel.appendReplayBlock(...args)),
 		},
-		beforeSemanticBoundary: () => chatRenderer.flush(),
 		settleVisibleFrame: (reason) => chatRenderer.flushAndCommit(reason),
 		dispatchCommand: slashRuntime.dispatchCommand,
 		dispatchCommandAsync: slashRuntime.admitCommand,

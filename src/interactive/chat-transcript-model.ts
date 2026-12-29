@@ -81,12 +81,6 @@ export interface ChatPanelTurnUsage {
 	openPoints?: string;
 }
 
-/** What one Markdown layout of the open reply cost and how long the reply was then. */
-export interface LiveTextRender {
-	durationMs: number;
-	codeUnits: number;
-}
-
 export type RowMemo = {
 	width: number;
 	bareFences: boolean;
@@ -156,8 +150,6 @@ export type TextSegment = {
 	};
 	/** Fitted rows by Markdown row, so an unchanged row is not measured again on the next delta. Streaming only. */
 	rowMemo?: RowMemo | undefined;
-	/** Read by the stream renderer to price the next repaint; a new segment starts unpriced. */
-	liveRender?: LiveTextRender;
 	/**
 	 * Live denoising state while a diffusion model streams whole frames. The
 	 * text before `settled` agreed between the last two frames and is shown as

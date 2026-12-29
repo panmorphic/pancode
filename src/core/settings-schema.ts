@@ -1498,7 +1498,6 @@ export const SETTINGS_SCHEMA = {
 				"nextPromptSuggestions",
 				"exitSummary",
 				"whatsNew",
-				"smoothStreaming",
 				"mode",
 				"fullscreenScrollbar",
 				"home",
@@ -1572,14 +1571,6 @@ export const SETTINGS_SCHEMA = {
 					place: at("chat", "Transcript"),
 					flags: ["menu", "portable", "guiHidden"],
 					labels: { hidden: "Hidden", auto: "Automatic", always: "Always" },
-				},
-				smoothStreaming: {
-					check: oneOf(["off", "auto", "on"]),
-					default: "auto",
-					kind: "hotReload",
-					place: at("chat", "Replies"),
-					flags: ["menu", "portable", "guiHidden", "everyday"],
-					labels: { off: "Off", auto: "Automatic", on: "On" },
 				},
 				desktopNotifications: {
 					check: BOOL,
@@ -1951,7 +1942,7 @@ type LeafPaths<N, P extends string> = N extends { readonly fields: infer F }
 	? { [K in keyof F & string]: LeafPaths<F[K], P extends "" ? K : `${P}.${K}`> }[keyof F & string]
 	: P;
 
-/** Every settings leaf path, such as `interface.smoothStreaming` or `fleet.hosts`. */
+/** Every settings leaf path, such as `interface.outputDetail` or `fleet.hosts`. */
 export type SettingsLeafPath = LeafPaths<typeof SETTINGS_SCHEMA, "">;
 
 function isMapNode(node: SettingsNode): node is SettingsMapNode {

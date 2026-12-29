@@ -32,8 +32,6 @@ import {
 	traceComponentRenders,
 	traceProcessStdout,
 } from "./render-trace.js";
-import type { StdoutBackpressureGate } from "./stdout-backpressure.js";
-import { installStdoutBackpressureGate } from "./stdout-backpressure.js";
 import { pancodeTheme, transcriptSearchTheme } from "./theme/index.js";
 
 export interface InteractiveShellTui {
@@ -68,12 +66,8 @@ export interface InteractiveShell<
 	anchor(): Promise<number>;
 	releaseAnchor(): void;
 	stop(): void;
-	/** Issue the latest model frame and wait a finite bound for stdout drain. */
-	commitCurrentFrame(timeoutMs?: number): Promise<number | null>;
-	/** True after this process has observed stdout saturation at least once. */
-	hasObservedBackpressure(): boolean;
-	/** Enable admission control only while presentation pacing is actually active. */
-	setStreamPacingActive(active: boolean): void;
+	/** Issue and await the latest model frame. */
+	commitCurrentFrame(): Promise<number | null>;
 	/** Await asynchronous teardown work started by stop(), including trace-file settlement. */
 	settle(): Promise<void>;
 	/** Resolve after the next render transaction that reaches terminal commit. */
@@ -159,8 +153,6 @@ function createInteractiveShell<TTerminal extends Terminal, TTui extends Interac
 			tui.renderNow(false);
 			return null;
 		},
-		hasObservedBackpressure: () => false,
-		setStreamPacingActive: () => {},
 		settle(): Promise<void> {
 			return stopSettlement ?? Promise.resolve();
 		},
@@ -186,22 +178,6 @@ let activeRenderTrace: RenderTrace | null = null;
 
 export function getActiveRenderTrace(): RenderTrace | null {
 	return activeRenderTrace;
-}
-
-/**
- * Wait for ordinary admission, but never let a missing drain erase the final
- * model state. After the finite pre-render bound, exactly one caller-supplied
- * final frame is still issued; a post-render drain wait is likewise bounded.
- */
-async function settleLatestInteractiveFrame(
-	gate: Pick<StdoutBackpressureGate, "whenWritable"> | null,
-	timeoutMs: number,
-	renderFrame: () => Promise<number>,
-): Promise<number> {
-	const writableBeforeRender = gate ? await gate.whenWritable(timeoutMs) : true;
-	const frameId = await renderFrame();
-	if (writableBeforeRender && gate) await gate.whenWritable(timeoutMs);
-	return frameId;
 }
 
 /** Production factories stay here so the composition root does not own them. */
@@ -269,7 +245,6 @@ export function createProcessInteractiveShell(
 	options: {
 		tuiMode?: TuiMode;
 		onFirstFrameCommit?: (frameId: number) => void;
-		streamPacingActive?: boolean;
 		/** Construction fault seams for process-global rollback contracts. */
 		testing?: {
 			createTerminal?: () => ProcessTerminal;
@@ -282,8 +257,6 @@ export function createProcessInteractiveShell(
 	let restoreStdout: (() => void) | null = null;
 	let restoreFirstFrameStdout: (() => void) | null = null;
 	let restoreRoot: (() => void) | null = null;
-	let backpressure: StdoutBackpressureGate | null = null;
-	let observedBackpressure = false;
 	let candidate: RenderTrace | null = null;
 	try {
 		// A null path is the ring-only mode: no file, but the input-wedge ring still
@@ -361,26 +334,6 @@ export function createProcessInteractiveShell(
 			if (frame.primaryActive) primaryObserver?.endPhase(frame.primary, phase, phaseToken);
 		},
 	};
-	const renderAdmission = {
-		get blocked() {
-			return backpressure?.blocked ?? false;
-		},
-		onWritable(listener: () => void) {
-			if (backpressure) return backpressure.onWritable(listener);
-			queueMicrotask(listener);
-			return () => {};
-		},
-	};
-	const setStreamPacingActive = (active: boolean): void => {
-		if (active) {
-			backpressure ??= installStdoutBackpressureGate();
-			return;
-		}
-		if (!backpressure) return;
-		observedBackpressure ||= backpressure.observed;
-		backpressure.restore();
-		backpressure = null;
-	};
 	let instrumentationCleanupStarted = false;
 	let instrumentationCleanupPromise: Promise<void> = Promise.resolve();
 	const cleanupInstrumentation = (): Promise<void> => {
@@ -394,7 +347,6 @@ export function createProcessInteractiveShell(
 				errors.push(error);
 			}
 		};
-		attempt(() => setStreamPacingActive(false));
 		attempt(() => restoreRoot?.());
 		restoreRoot = null;
 		attempt(() => restoreStdout?.());
@@ -416,7 +368,6 @@ export function createProcessInteractiveShell(
 	};
 	let shell: InteractiveShell<ProcessTerminal, ApplicationInputTui>;
 	try {
-		setStreamPacingActive(options.streamPacingActive === true);
 		shell = createInteractiveShell({
 			createTerminal:
 				options.testing?.createTerminal ??
@@ -433,15 +384,8 @@ export function createProcessInteractiveShell(
 				const logDirectory = join(pancodeStateDir(), "tui");
 				makeDirectorySync(logDirectory, 0o700);
 				return options.tuiMode === "fullscreen"
-					? new InstrumentedTuiAltScreen(
-							terminal,
-							renderObserver,
-							undefined,
-							logDirectory,
-							fullscreenTuiOptions(terminal),
-							renderAdmission,
-						)
-					: new InstrumentedTuiMainScreen(terminal, renderObserver, undefined, logDirectory, renderAdmission);
+					? new InstrumentedTuiAltScreen(terminal, renderObserver, undefined, logDirectory, fullscreenTuiOptions(terminal))
+					: new InstrumentedTuiMainScreen(terminal, renderObserver, undefined, logDirectory);
 			},
 			prepareRoot: (root) => {
 				if (trace) restoreRoot = traceComponentRenders(root, trace);
@@ -459,31 +403,21 @@ export function createProcessInteractiveShell(
 				frameWaiters.push({ resolve });
 			});
 		},
-		async commitCurrentFrame(timeoutMs = 30_000): Promise<number | null> {
-			return await settleLatestInteractiveFrame(backpressure, timeoutMs, async () => {
-				const tui = shell.tui as ApplicationInputTui & { renderNow(force?: boolean): void };
-				const waiter: { resolve: (frameId: number) => void } = { resolve: () => {} };
-				const frame = new Promise<number>((resolve) => {
-					waiter.resolve = resolve;
-					frameWaiters.push(waiter);
-				});
-				try {
-					// Even when the writable never drains, issue exactly one bounded
-					// final frame. Preserve the renderer's cursor/history state: forcing
-					// a reset here makes TuiMainScreen repaint from the current physical
-					// column and can concatenate the full frame onto the footer. A direct
-					// differential render is still synchronous and commits every newest
-					// component mutation without reopening ordinary frame production.
-					tui.renderNow(false);
-				} catch (error) {
-					const index = frameWaiters.indexOf(waiter);
-					if (index >= 0) frameWaiters.splice(index, 1);
-					throw error;
-				}
-				return await frame;
+		async commitCurrentFrame(): Promise<number | null> {
+			const waiter: { resolve: (frameId: number) => void } = { resolve: () => {} };
+			const frame = new Promise<number>((resolve) => {
+				waiter.resolve = resolve;
+				frameWaiters.push(waiter);
 			});
+			try {
+				// A forced reset can repaint from the current column and append the frame to the footer.
+				shell.tui.renderNow(false);
+			} catch (error) {
+				const index = frameWaiters.indexOf(waiter);
+				if (index >= 0) frameWaiters.splice(index, 1);
+				throw error;
+			}
+			return frame;
 		},
-		hasObservedBackpressure: () => observedBackpressure || backpressure?.observed === true,
-		setStreamPacingActive,
 	};
 }
