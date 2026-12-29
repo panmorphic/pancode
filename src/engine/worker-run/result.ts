@@ -369,6 +369,8 @@ export function createWorkerResult(scope: WorkerRunScope) {
 		// Detect the whole terminal batch before any call is prepared/executed.
 		// beforeToolCall rejects every sibling, regardless of ordering or parallelism.
 		if (helperSchema !== null && event.type === "message_end" && isAssistantMessage(event.message)) {
+			// A partial handoff from a cut batch must not lock the retry into the result phase.
+			if (event.message.stopReason === "aborted" || event.message.stopReason === "error") return;
 			const calls = event.message.content.filter((block) => block.type === "toolCall");
 			if (calls.some((call) => call.name === INTERNAL_HELPER_RESULT_TOOL)) {
 				if (mutationResult && calls.length === 1 && phase.name === "work") return;

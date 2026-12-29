@@ -21,6 +21,7 @@ import {
 	RATE_LIMIT_WAIT_BUDGET_MS,
 	type RetryWaitCause,
 	recoveryRetryDelayMs,
+	repetitionRetryLimit,
 	statedRetryWaitMs,
 } from "../domains/session/retry.js";
 import { LOCAL_CONTEXT_OVERFLOW_PREFIX } from "../engine/apis/output-budget.js";
@@ -82,7 +83,7 @@ export interface RetryForecast {
 	maxAttempts: number;
 	providerWaits?: number;
 	onProviderWait?: boolean;
-	/** A harness recovery runs next (a re-prompt after a stopped repetition), not this request again: nothing waits. */
+	/** A harness recovery runs next (a thinking-length re-prompt), not this request again: nothing waits. */
 	recovery?: true;
 }
 
@@ -99,6 +100,7 @@ export interface TurnRecoveryDeps {
 	persistence: TurnPersistence;
 	context: TurnContext;
 	retrySettings: () => RetrySettings;
+	retryRepeatedText?: (runtime: AgentRuntime, stopped: AgentMessage, reason: string, stage: 1 | 2) => Promise<void>;
 	/** Put the agent on `state.routeMove` for its next call. Null when no move is pending or the turn stopped owning it. */
 	applyRouteMove?: (agentRuntime: AgentRuntime) => Promise<{ from: MovedRoute; to: MovedRoute } | null>;
 	/** Autonomy yolo waits out a rate limit, because nobody is there to send the turn again (#445). */
@@ -432,6 +434,7 @@ export function createTurnRecovery(deps: TurnRecoveryDeps): TurnRecovery {
 	const streamStallLimit = (): number => deps.retrySettings().maxRetries;
 	/** Whether the next attempt can happen at all: a stated wait spends the chain's time, anything else its attempts. */
 	const mayAttempt = (attempt: number, failure: RecoveryFailure, message?: unknown): boolean => {
+		if (failure.kind === "repetition") return state.repetitionRetries < repetitionRetryLimit(deps.retrySettings());
 		if (statedRetryWaitMs(message, failure) !== null) return true;
 		if (isStreamStallMessage(failure.message)) {
 			return scope.chainStreamStalls < streamStallLimit() && attempt <= deps.retrySettings().maxRetries;
@@ -445,8 +448,10 @@ export function createTurnRecovery(deps: TurnRecoveryDeps): TurnRecovery {
 			Math.max(statedMs, recoveryRetryDelayMs(scope.chainAttempt + 1, deps.retrySettings(), failure)) >
 		RATE_LIMIT_WAIT_BUDGET_MS;
 	/** The chain's retry limit as a status states it: never below what PanCode has spent of its own. */
-	const retryLimit = (attempt: number, waits: number, errorMessage?: string | null): number =>
-		Math.max(attempt - waits, isStreamStallMessage(errorMessage) ? streamStallLimit() : deps.retrySettings().maxRetries);
+	const retryLimit = (attempt: number, waits: number, failure: RecoveryFailure): number =>
+		failure.kind === "repetition"
+			? repetitionRetryLimit(deps.retrySettings())
+			: Math.max(attempt - waits, deps.retrySettings().maxRetries);
 	const refreshesAuth = (agentRuntime: AgentRuntime): boolean => {
 		const rejected = agentRuntime.lastAuthResolution;
 		return deps.auth !== undefined && rejected?.source === "stored-oauth" && rejected.apiKey !== undefined;
@@ -467,8 +472,7 @@ export function createTurnRecovery(deps: TurnRecoveryDeps): TurnRecovery {
 			message: failure.errorMessage,
 			runtimeId: agentRuntime.runtimeId,
 			...(agentRuntime.lastProviderStatus !== undefined ? { status: agentRuntime.lastProviderStatus } : {}),
-			cancelled:
-				deps.turnSignal?.()?.aborted === true || state.activeInterruptReason !== null || failure.stopReason === "aborted",
+			cancelled: deps.turnSignal?.()?.aborted === true || state.activeInterruptReason !== null,
 			failedResponse: message,
 		});
 		if (classified.kind === "auth") {
@@ -485,8 +489,8 @@ export function createTurnRecovery(deps: TurnRecoveryDeps): TurnRecovery {
 		const onWait = statedMs !== null || waitsOutRateLimit(classified);
 		const waits = scope.chainProviderWaits + (onWait ? 1 : 0);
 		openForecast = {
-			attempt: scope.chainAttempt + 1,
-			maxAttempts: retryLimit(scope.chainAttempt + 1, waits, failure.errorMessage),
+			attempt: classified.kind === "repetition" ? state.repetitionRetries + 1 + waits : scope.chainAttempt + 1,
+			maxAttempts: retryLimit(scope.chainAttempt + 1, waits, classified),
 			...waitFacts(waits, onWait),
 		};
 		return openForecast;

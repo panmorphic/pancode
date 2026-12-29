@@ -149,12 +149,15 @@ export function toolArgumentStage(
 		stopReason: "aborted",
 		errorMessage: reason,
 	});
-	const stop = (detail: string, ctl: RelayControl): null => {
+	const stop = (
+		detail: string,
+		ctl: RelayControl,
+		cause: "tool_argument_generation" | "repetition" = "tool_argument_generation",
+	): null => {
 		const reason = `Tool argument generation stopped: ${detail}. No tools from this response were executed.`;
-		const message = { ...aborted(reason), pancodeAbortReason: "tool_argument_generation" };
-		// Settle immediately even if a provider ignores abort or sends a late
-		// successful terminal event. "aborted" bypasses both Pi dispatch and the
-		// host transient retry ladder; this is not a retryable stream timeout.
+		// Abort the entire batch before dispatch, even if the provider sends a late success.
+		// Only a detected cycle, not a byte ceiling or trailing JSON, may retry the round.
+		const message = { ...aborted(reason), pancodeAbortReason: cause };
 		ctl.settle(message);
 		return null;
 	};
@@ -193,6 +196,7 @@ export function toolArgumentStage(
 					return stop(
 						`arguments repeated a ${repeated.period}-character cycle for ${repeated.chars} characters over ${Math.round(repeated.elapsedMs / 1000)}s`,
 						ctl,
+						"repetition",
 					);
 				}
 				const tail = trailing.get(event.contentIndex) ?? new TrailingArguments();

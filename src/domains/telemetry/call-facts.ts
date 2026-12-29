@@ -198,6 +198,8 @@ function failureCause(failure: Record<string, unknown>): FailureCause | undefine
 /** The cause a PanCode stream bound wrote on the message it ended, so a call it cut off names who stopped it (cf1h-D3). */
 export function abortReasonCause(message: unknown): FailureCause | undefined {
 	switch (record(message).pancodeAbortReason) {
+		case "repetition":
+			return "repetition";
 		case "tool_argument_generation":
 			return "generation_guard";
 		case "worker_turn_timeout":

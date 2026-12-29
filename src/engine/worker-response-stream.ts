@@ -22,6 +22,7 @@ export function workerResponseStage(
 		locked: boolean;
 		responseSeconds: number;
 		round: number;
+		hasResultContract: boolean;
 		onLimit: (code: WorkerResponseLimitCode, detail: string) => void;
 		onRepetition: (reason: string) => void;
 	},
@@ -207,10 +208,13 @@ export function workerResponseStage(
 					// Stop just this provider call. Pi must still deliver the prefix to normal result validation and repair;
 					// neither a partial tool call nor private reasoning is part of the worker's answer.
 					const answer = (reasoning ? text(event.partial, undefined) : streamed.slice(0, hit.start)).trimEnd();
+					// A contract owns its bounded repair. Without one, an empty prefix would just end the worker.
+					const retryEmpty = !answer && !limits.hasResultContract;
 					const message: AssistantMessage = {
 						...structuredClone(event.partial),
 						content: answer ? [{ type: "text", text: answer }] : [],
-						stopReason: "stop",
+						stopReason: retryEmpty ? "aborted" : "stop",
+						...(retryEmpty ? { pancodeAbortReason: "repetition", errorMessage: "the model repeated itself" } : {}),
 					};
 					settleUsage(message);
 					limits.onRepetition("the model repeated itself");

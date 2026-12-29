@@ -395,11 +395,10 @@ export interface ChatTurnState {
 	readonly runEvidence: RunEvidenceLog;
 	/** Reason a streaming tool-prose cutoff (or hard-block reminder) aborted the run. */
 	toolProseAbortReason: string | null;
-	/** Set when the repetition check stopped a looping stream; consumed by the one nudge after it (`repetition-detector.ts`). */
+	/** A cut by the text or call-flood detector gets a nudge when the ladder retries it. */
 	repetitionAbortReason: string | null;
-	/** The operator turn that spent repetition recoveries, and how many (`repetitionRecoveryStage`). */
-	repetitionRepromptTurnId: string | null;
-	repetitionRepromptStages: number;
+	/** Shared by text and argument cycles across every round of the turn. */
+	repetitionRetries: number;
 	/** The operator turn that already spent its one recovery from a thinking-only length stop (`thinking-length-recovery.ts`). */
 	thinkingLengthRecoveryTurnId: string | null;
 	/** Per-turn output cap override active during a single raise-cap thinking-length recovery retry. */
@@ -626,7 +625,12 @@ export type TurnPersistenceState = TurnStateView<
 /** turn-recovery: owns the route move and consumes the stall watchdog's reason. */
 export type TurnRecoveryState = TurnStateView<
 	"activeInterruptReason" | "continuation" | "runEvidence",
-	"routeMove" | "routeMoveSeat" | "streamStallReason" | "streamStallStage"
+	| "routeMove"
+	| "routeMoveSeat"
+	| "streamStallReason"
+	| "streamStallStage"
+	| "repetitionAbortReason"
+	| "repetitionRetries"
 >;
 
 /** The stall reclassification seam: consumes the watchdog's reason. */
@@ -655,8 +659,6 @@ export type ChatLoopCompositionState = TurnStateView<
 	| "lastRunSnapshot"
 	| "moveForeground"
 	| "promptOrigin"
-	| "repetitionRepromptStages"
-	| "repetitionRepromptTurnId"
 	| "runEvidence"
 	| "sessionToolLimits"
 	| "phase"
@@ -680,6 +682,7 @@ export type ChatLoopCompositionState = TurnStateView<
 	| "providerRetryAttempts"
 	| "refreshModelRequest"
 	| "repetitionAbortReason"
+	| "repetitionRetries"
 	| "replayedContextMessages"
 	| "routeMove"
 	| "routeMoveSeat"
@@ -785,8 +788,7 @@ export type ChatLoopSubmitState = TurnStateView<
 	| "providerRetryAttempts"
 	| "queueSessionId"
 	| "repetitionAbortReason"
-	| "repetitionRepromptStages"
-	| "repetitionRepromptTurnId"
+	| "repetitionRetries"
 	| "routeMove"
 	| "routeMoveSeat"
 	| "stepPolicyStop"
@@ -963,8 +965,7 @@ export function createTurnState(_initialThinkingLevel?: ThinkingLevel): ChatTurn
 		runEvidence: new RunEvidenceLog(),
 		toolProseAbortReason: null,
 		repetitionAbortReason: null,
-		repetitionRepromptTurnId: null,
-		repetitionRepromptStages: 0,
+		repetitionRetries: 0,
 		thinkingLengthRecoveryTurnId: null,
 		thinkingLengthRecoveryMaxOutputTokens: null,
 		streamStallReason: null,

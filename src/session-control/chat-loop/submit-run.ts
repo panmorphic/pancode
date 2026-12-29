@@ -19,11 +19,7 @@ import type { AgentMessage, ImageContent } from "../../engine/types.js";
 import type { ChatSubmitOptions } from "../chat-loop.js";
 import type { PathMessage } from "../message-path.js";
 import { resolveFitOutputReserve } from "../output-reserve.js";
-import {
-	REPETITION_REPROMPT_NOTICE_KEY,
-	repetitionRecoveryStage,
-	repetitionRepromptMessages,
-} from "../repetition-detector.js";
+import { repetitionRepromptMessages } from "../repetition-detector.js";
 import {
 	type LowerThinkingOptions,
 	lowerThinkingLevel,
@@ -74,6 +70,34 @@ function recoveryLowerThinkingOptions(agentRuntime: AgentRuntime): LowerThinking
 		...(harmony ? { harmony: true } : {}),
 		...(thinkingFormat ? { thinkingFormat } : {}),
 	};
+}
+
+/** Text loops keep the existing nudge and second-attempt effort reduction; the retry ladder owns the attempts. */
+export async function retryRepeatedText(
+	{ context, recordRecovery }: Pick<ChatLoopScope, "context" | "recordRecovery">,
+	runtime: AgentRuntime,
+	stopped: AgentMessage,
+	reason: string,
+	stage: 1 | 2,
+): Promise<void> {
+	const { agent } = runtime;
+	const { model, thinkingLevel } = agent.state;
+	const level =
+		stage === 1
+			? thinkingLevel
+			: lowerThinkingLevel(
+					thinkingLevel,
+					runtime.runtimeResolution.modelRuntime.thinking,
+					recoveryLowerThinkingOptions(runtime),
+				);
+	if (level !== thinkingLevel && !effortChangeKeepsCache(model)) context.noteColdReason("thinking_change");
+	agent.state.thinkingLevel = level;
+	try {
+		const origin = { provider: model.provider, api: model.api, model: model.id };
+		await agent.prompt(recordRecovery("repetition-recovery", repetitionRepromptMessages(origin, reason, stage), stopped));
+	} finally {
+		agent.state.thinkingLevel = thinkingLevel;
+	}
 }
 
 /** What `submit` hands its prompt run: the admitted turn's runtime, the prompt it sends and the commit that records it. */
@@ -183,61 +207,6 @@ export async function runSubmittedTurn(
 					}),
 				),
 			);
-		}
-		// The repetition check stopped a looping stream. The stopped reply is replaced by a nudge and the model
-		// runs again, at most twice per operator turn (`repetitionRecoveryStage`): a plain nudge that keeps the
-		// request, then, when that run is stopped too, a changed request with a firmer instruction and thinking one
-		// step lower (SC-5). An operator's Esc in the same window wins. The stopped reply already carries the
-		// reason (turn-runtime), so a stop with no recovery left ends the turn on it.
-		for (
-			let stage = repetitionRecoveryStage(state);
-			stage !== null && admissionCurrent();
-			stage = repetitionRecoveryStage(state)
-		) {
-			const turnId = state.activeUserTurnId;
-			const stoppedFor = state.repetitionAbortReason;
-			if (turnId === null || stoppedFor === null || capBlocksRecovery()) break;
-			state.repetitionRepromptStages = stage;
-			state.repetitionRepromptTurnId = turnId;
-			state.repetitionAbortReason = null;
-			const last = agentRuntime.agent.state.messages.at(-1);
-			// The looping reply is in the ledger; replaying it would resend the loop.
-			const stopped =
-				last?.role === "assistant" && (last as { stopReason?: unknown }).stopReason === "aborted" ? last : undefined;
-			if (stopped) agentRuntime.agent.state.messages = agentRuntime.agent.state.messages.slice(0, -1);
-			const priorLevel = agentRuntime.agent.state.thinkingLevel;
-			const recoveryLevel =
-				stage === 1
-					? priorLevel
-					: lowerThinkingLevel(
-							priorLevel,
-							agentRuntime.runtimeResolution.modelRuntime.thinking,
-							recoveryLowerThinkingOptions(agentRuntime),
-						);
-			emitNotice(
-				stage === 1
-					? "[PanCode] Asking the model to act or answer instead of repeating."
-					: recoveryLevel === priorLevel
-						? "[PanCode] The model repeated itself again; asking once more with a firmer instruction."
-						: // The operator's level, not the route's clamp of it, as the thinking-length recovery says.
-							`[PanCode] The model repeated itself again; asking once more with a firmer instruction, with thinking ${recoveryLevel} instead of ${agentRuntime.runtimeResolution.requestedThinkingLevel}.`,
-				"warning",
-				REPETITION_REPROMPT_NOTICE_KEY,
-			);
-			const model = agentRuntime.agent.state.model;
-			if (recoveryLevel !== priorLevel && !effortChangeKeepsCache(model)) context.noteColdReason("thinking_change");
-			agentRuntime.agent.state.thinkingLevel = recoveryLevel;
-			try {
-				await agentRuntime.agent.prompt(
-					recordRecovery(
-						"repetition-recovery",
-						repetitionRepromptMessages({ provider: model.provider, api: model.api, model: model.id }, stoppedFor, stage),
-						stopped,
-					),
-				);
-			} finally {
-				agentRuntime.agent.state.thinkingLevel = priorLevel;
-			}
 		}
 		// The output cap ran out while the model was still thinking. Once per
 		// operator turn the cut-off reply is dropped and replaced by a concise

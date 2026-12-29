@@ -305,6 +305,7 @@ function finishSubmittedTurn(
 	state.toolProseAbortReason = null;
 	state.toolProseAssessedChars = 0;
 	state.repetitionAbortReason = null;
+	state.repetitionRetries = 0;
 	clearActiveInterrupt(state);
 	state.interruptedAssistantMessage = null;
 	state.interruptedCall = null;

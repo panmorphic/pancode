@@ -69,6 +69,7 @@ interface ScriptedCall {
 export type CaptureReply =
 	| { text: string; reasoning?: string }
 	| { calls: ScriptedCall[]; text?: string; reasoning?: string }
+	| { toolDeltas: AsyncIterable<Record<string, unknown>> }
 	| { thinkingOnlyLength: string }
 	| { status: number; error: string }
 	| { drop: true };
@@ -251,6 +252,16 @@ export async function startCaptureServer(script: CaptureScript): Promise<Capture
 			return;
 		}
 		const model = typeof body.model === "string" ? body.model : "capture";
+		if ("toolDeltas" in reply) {
+			res.writeHead(200, { "content-type": "text/event-stream" });
+			for await (const delta of reply.toolDeltas) {
+				if (res.destroyed) return;
+				const choices = [{ index: 0, delta, finish_reason: null }];
+				res.write(`data: ${JSON.stringify({ id: "capture", object: "chat.completion.chunk", model, choices })}\n\n`);
+			}
+			res.end("data: [DONE]\n\n");
+			return;
+		}
 		if (
 			("thinkingOnlyLength" in reply || ("reasoning" in reply && reply.reasoning !== undefined)) &&
 			family !== "openai-completions"

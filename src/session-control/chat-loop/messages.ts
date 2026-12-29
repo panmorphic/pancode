@@ -15,6 +15,7 @@ import type { TurnNoAnswerCause } from "../../core/telemetry/enums.js";
 import { isFreeRule, type Pricing, type PricingSum, sumPricing } from "../../core/telemetry/pricing.js";
 import type { CallSettled } from "../../core/telemetry/schemas.js";
 import type { EffectivePricing } from "../../domains/providers/catalog.js";
+import { isRepetitionAbort } from "../../domains/session/retry.js";
 import { callSettlementFromMessage, type InterruptedUsageEstimate } from "../../domains/telemetry/call-facts.js";
 import { addCallTotals, type CallTotals, emptyCallTotals } from "../../domains/telemetry/folds.js";
 import type { TurnFailureRecord } from "../../lib/turn-control/outcome.js";
@@ -1082,13 +1083,15 @@ export function pruneFailedAssistantFromContext(agent: AgentStateView): void {
  * when either surface matches the heuristic in src/domains/providers/errors.ts.
  */
 export function detectOverflowFromState(agent: AgentStateView): ReturnType<typeof toContextOverflowError> {
+	const msgs = agent.state.messages;
+	const tail = Array.isArray(msgs) ? msgs[msgs.length - 1] : undefined;
+	// The guard's diagnostic quotes the repeated text, not a provider refusal.
+	if (isRepetitionAbort(tail)) return null;
 	const direct = agent.state.errorMessage;
 	if (typeof direct === "string" && direct.length > 0) {
 		const match = toContextOverflowError(direct);
 		if (match) return match;
 	}
-	const msgs = agent.state.messages;
-	const tail = Array.isArray(msgs) ? msgs[msgs.length - 1] : undefined;
 	if (tail && typeof tail === "object" && (tail as { stopReason?: unknown }).stopReason === "error") {
 		const em = (tail as { errorMessage?: unknown }).errorMessage;
 		if (typeof em === "string") return toContextOverflowError(em);
