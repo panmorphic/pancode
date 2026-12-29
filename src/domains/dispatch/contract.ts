@@ -349,6 +349,8 @@ export interface DispatchPrefixGroup {
 
 /** Invocation-owned admission bounds; never serialized into model-authored requests. */
 export interface DispatchPreparationOptions {
+	/** A playbook's opening inspection only. Revoked before the first writer starts; never part of a worker request. */
+	onInitialReviewTree?: (cwd: string) => Promise<boolean>;
 	turnConstraints?: TurnConstraints;
 	/** #425: a detached invocation owns its pending grants even before its batch record is durable. */
 	detached?: boolean;

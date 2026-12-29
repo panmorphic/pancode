@@ -24,10 +24,15 @@ import { pancodeStateDir } from "../../core/xdg.js";
 import { normalizeLedgerId } from "../agentives/index.js";
 import { activeDecisionRefs } from "../session/decision-board.js";
 import { fleetAdmissionRefusal } from "./capacity-lease.js";
-import { snapshotCheckout } from "./checkout-changes.js";
+import { snapshotCheckout, takeCheckoutBaseline } from "./checkout-changes.js";
 import { codeStepDir, commitPointSnapshot, readCommitBaseline, writeCommitBaseline } from "./code-step.js";
 import type { DispatchRequest } from "./contract.js";
-import { type ExecutionPlanCodeStep, type ExecutionPlanStep, executionPlanIdentityHash } from "./execution-plan.js";
+import {
+	type ExecutionPlanCodeStep,
+	type ExecutionPlanStep,
+	executionPlanAncestors,
+	executionPlanIdentityHash,
+} from "./execution-plan.js";
 import type { ExecutionPlanResult, ExecutionStepResult } from "./execution-scheduler.js";
 import { isMaterialAuthoringStep } from "./fleet-commit-attribution.js";
 import { createFleetEventJournal } from "./fleet-event-journal.js";
@@ -50,6 +55,7 @@ import { launchDispatchPlan } from "./launch-dispatch-plan.js";
 import { taskWorktreeCommitMessage } from "./merge-gate.js";
 import { dispatchOwnerOf } from "./ownership.js";
 import { type FleetRootTelemetry, openFleetRootTelemetry } from "./run-telemetry.js";
+import { isWorkspaceMutator } from "./scheduler/run.js";
 import { type FleetRunRecord, writeFleetRun } from "./state.js";
 import type { RunResult } from "./types.js";
 import { gitCheckoutRootAsync, type TaskWorktree } from "./worktree/task-worktree.js";
@@ -291,6 +297,46 @@ function stepCoverage(
 		ranStepCount: steps.filter((step) => result.results.has(step.id)).length,
 	};
 }
+/** Only an opening inspection that a later writer depends on is pre-build, never a gate or a resumed step. */
+async function openingReview(input: ExecuteFleetRunInput, root: string) {
+	if (input.resume || input.intent?.verification.length) return;
+	const readers = input.plan.steps.filter(
+		(step) =>
+			step.kind === "agent" &&
+			step.scope === "readonly" &&
+			step.executionRole === "checker" &&
+			(step.expectedResultContract === "review-verdict" || step.expectedResultContract === "verifier-report") &&
+			!step.dependencies.length &&
+			!step.loop &&
+			!step.gate &&
+			!step.expect &&
+			!step.plan &&
+			!step.planParentId,
+	);
+	if (!readers.length) return;
+	const beforeBuild = new Set<string>();
+	for (const step of input.plan.steps) {
+		if (!isWorkspaceMutator(step)) continue;
+		const prior = executionPlanAncestors(input.plan, step.id);
+		for (const reader of readers) if (prior.has(reader.id)) beforeBuild.add(reader.id);
+	}
+	if (!beforeBuild.size) return;
+	const start = await takeCheckoutBaseline(root);
+	if (!start?.cleanHead) return;
+	let open = true;
+	return {
+		beforeBuild,
+		close() {
+			open = false;
+		},
+		async onInitialReviewTree(cwd: string) {
+			if (!open || cwd !== root) return false;
+			const current = await takeCheckoutBaseline(cwd);
+			return open && current?.root === start.root && current.cleanHead === start.cleanHead;
+		},
+	};
+}
+
 async function runFleetHoldingWorkspace(
 	input: ExecuteFleetRunInput,
 	place: FleetRunPlace,
@@ -308,6 +354,7 @@ async function runFleetHoldingWorkspace(
 	};
 	const decisionRefs = activeDecisionRefs(input.getDecisionBoard?.() ?? []);
 	let livePlan = input.plan;
+	const opening = await openingReview(input, workspaceRoot);
 	const notice = (text: string, kind?: FleetNoticeKind): void => input.onNotice?.(text, kind);
 	const receiptsByStep = new Map<string, StepRun>();
 	// Verify every replayed step against its sealed record before writing the new manifest or announcing replay:
@@ -672,6 +719,12 @@ async function runFleetHoldingWorkspace(
 				ledgerId: normalizeLedgerId(dispatchOwnerOf(dispatch).sessionId ?? fleetRootId),
 				fleetRoot: { id: fleetRootId, resumedFrom: input.resume?.record.id ?? null },
 				beforeDispatch: ({ step, signal }, request) => prepareFleetAgent(fleet, step, request, signal),
+				preparation: ({ step, signal }, request) => ({
+					...(signal ? { signal } : {}),
+					...(opening?.beforeBuild.has(step.id) && !request.gate && !request.predecessorHandoffs?.length
+						? { onInitialReviewTree: opening.onInitialReviewTree }
+						: {}),
+				}),
 				register: (handle, _request, step) => registerFleetAgent(fleet, step, handle),
 				complete: ({ step, signal }, completion, succeeded) =>
 					completeFleetAgent(fleet, step, completion, succeeded, signal),
@@ -681,7 +734,10 @@ async function runFleetHoldingWorkspace(
 				beginWriteBoundary: (window, stepIds) => boundaryEnforcer.begin(window, stepIds),
 				verifyWriteBoundary: (window, stepIds) => boundaryEnforcer.verify(window, stepIds),
 				drainMember: (assignmentId) => dispatch.drainMember?.(assignmentId) ?? Promise.resolve(),
-				beforeWriters: (stepIds) => starts?.begin(stepIds),
+				beforeWriters(stepIds) {
+					opening?.close();
+					starts?.begin(stepIds);
+				},
 				async onStepSettled(step, stepResult) {
 					await onFleetStepSettled(fleet, step, stepResult);
 					// A loop goes on after a check that said no or broke: going back to before it would undo the repair that followed.
