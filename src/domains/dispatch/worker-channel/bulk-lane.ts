@@ -32,6 +32,7 @@ type BulkLaneScope = Pick<
 	| "finishing"
 	| "bulkDiscarding"
 	| "bulkOverflowed"
+	| "onDrainProgress"
 	| "settled"
 	| "stdoutReader"
 	| "abort"
@@ -61,6 +62,7 @@ export function createBulkLane(scope: BulkLaneScope): BulkLane {
 		// Held bytes precede anything still in the pipe, so they are split
 		// first, and a backlog they rebuild keeps the pipe paused.
 		scope.stdoutReader.resume();
+		scope.onDrainProgress?.();
 		if (!scope.bulkHeld) child.stdout?.resume();
 	}
 
@@ -130,6 +132,8 @@ export function createBulkLane(scope: BulkLaneScope): BulkLane {
 		next(): Promise<IteratorResult<unknown>> {
 			if (queue.size > 0) {
 				const value = queue.shift();
+				// While stdout is paused the consumer, not the pipe, makes progress.
+				if (scope.bulkHeld) scope.onDrainProgress?.();
 				scheduleBulkRelease();
 				return Promise.resolve({ value, done: false });
 			}
