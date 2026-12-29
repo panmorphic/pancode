@@ -721,18 +721,55 @@ describe("settledByObservedPass: final-tree observed passes settle matching repo
 		};
 	}
 
+	it("compares a shared checkout only to its clean launch HEAD, including TAP diagnostics", async (t) => {
+		if (sandboxAvailability().backend !== "bwrap") return t.skip("requires sandboxed base replay");
+		const cwd = project([]);
+		writeFileSync(join(cwd, "package.json"), JSON.stringify({ scripts: { test: "node --test --test-reporter=tap" } }));
+		writeFileSync(
+			join(cwd, "suite.test.cjs"),
+			[
+				"const { test } = require('node:test'), assert = require('node:assert/strict');",
+				"const state = require('node:fs').readFileSync('input.txt', 'utf8').trim();",
+				"test('bug 1', () => assert.notEqual(state, 'base'));",
+				"test('bug 2', () => assert.equal(state === 'changed' ? 2 : 1, 0));",
+			].join("\n"),
+		);
+		execFileSync("git", ["-C", cwd, "add", "package.json", "suite.test.cjs"]);
+		execFileSync("git", ["-C", cwd, "commit", "-qm", "red suite"]);
+		for (const state of ["fixed", "changed", "dirty"]) {
+			writeFileSync(join(cwd, "input.txt"), state === "dirty" ? "dirty\n" : "base\n");
+			const call = toolCallEvents(cwd);
+			const { receipt } = await settleStubBuilder({
+				cwd,
+				beforeExit: () => writeFileSync(join(cwd, "input.txt"), state),
+				events: call("edit", "edit", { path: "input.txt", edits: [] }),
+				report: {
+					completion: { state: "done", limitations: [], unverified: [] },
+					mutatedPaths: ["input.txt"],
+					validations: [],
+				},
+				resolvedVerification: [{ check: "test", argv: ["npm", "test"], cwd, timeoutMs: 10000 }],
+			});
+			const host = receipt.hostVerification;
+			strictEqual(host?.status, state === "fixed" ? "not_implicated" : "rejected", receipt.outcomeDetail ?? state);
+			strictEqual(host.checks[0]?.baseComparison?.status, state === "dirty" ? "not_compared" : "failed");
+		}
+	});
+
 	for (const [label, state, request, lands] of [
 		["verify red from sibling bugs", "fixed", null, true],
 		["a new failure after a fix", "new", null, false],
 		["a changed assertion in the same test", "changed", null, false],
 		["requested node suite", "fixed", "node --test", true],
+		["requested package id", "fixed", "test", true],
+		["a changed test config", "config", "node --test", false],
 		["annotated package request", "fixed", "npm test (full suite) — intentionally not run: siblings still red", true],
 		["requested green suite", "green", "node --test", true],
 		["requested suite with a new failure", "new", "node --test", false],
 	] as const) {
 		it(`compares the final worker tree to its base: ${label}`, async (t) => {
 			if (sandboxAvailability().backend !== "bwrap") return t.skip("requires sandboxed base replay");
-			const root = project([{ id: "test", command: ["npm", "run", "test"] }]);
+			const root = project([{ id: "node-suite", command: ["node", "--test"] }]);
 			writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: { test: "node --test" } }));
 			writeFileSync(
 				join(root, "suite.test.cjs"),
@@ -753,6 +790,7 @@ describe("settledByObservedPass: final-tree observed passes settle matching repo
 					const cwd = options?.cwd;
 					ok(cwd);
 					writeFileSync(join(cwd, "input.txt"), state);
+					if (state === "config") writeFileSync(join(cwd, "jest.config.js"), "module.exports = {};\n");
 					const call = toolCallEvents(cwd);
 					const report = {
 						completion: { state: "done", limitations: [], unverified: [] },

@@ -22,6 +22,7 @@ import { sandboxLaunchFilters } from "../../core/sandbox/unix-sockets.js";
 import { physicalSandboxPath, settingsFileMasks, workerSandboxMasks } from "../../core/sandbox/worker-process.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { PLAYBOOK_COMMAND_BASE_ENV } from "../agents/playbook-commands.js";
+import type { CheckoutSnapshot } from "./checkout-changes.js";
 import { CODE_STEP_CAPTURE_MAX_BYTES } from "./code-step.js";
 import type { DispatchRequest } from "./contract.js";
 import { BASE_PREFLIGHT_EXIT, BASE_PREFLIGHT_SCRIPT, baseModulesLinks } from "./host-verification-base.js";
@@ -42,8 +43,10 @@ import {
 } from "./host-verification-replay.js";
 import { checkDedupeKey, outputTail, runResolvedCheck } from "./host-verification-runner.js";
 import {
+	comparableTestTree,
 	lintFormatScopeArgv,
 	lintScriptFollowUpChecks,
+	nodeTestCommand,
 	type ResolvedCheck,
 	taskChecks,
 } from "./host-verification-scope.js";
@@ -66,6 +69,21 @@ const CHECK_OUTPUT_PATH_RE =
 /** Implicated paths recorded on a receipt, matching the intent path-list cap. */
 const IMPLICATED_PATH_CAP = PATH_BOUNDARY_MAX_ENTRIES;
 
+/** Exact, complete failures travel only to the comparison, never onto the public receipt. */
+const completeFailures = new WeakMap<RunHostVerificationCheck, string>();
+
+/** A shared checkout's only reproducible base is the clean HEAD measured before the worker started. */
+export function verificationBase(
+	request: Pick<DispatchRequest, "taskWorktree" | "candidateWorktree">,
+	checkout?: CheckoutSnapshot | null,
+) {
+	return (
+		request.taskWorktree ??
+		request.candidateWorktree ??
+		(checkout?.cleanHead ? { path: checkout.root, root: checkout.root, base: checkout.cleanHead } : undefined)
+	);
+}
+
 /**
  * Compare each failing whole-repo check against the task's base commit.
  *
@@ -84,6 +102,7 @@ export async function compareHostVerificationBase(input: {
 	verification: RunHostVerification | undefined;
 	/** Host reruns of worker tests need positive failure identities, not just a matching exit or an output tail. */
 	testOutputs?: ReadonlyMap<string, string>;
+	checkoutBaseline?: CheckoutSnapshot | null;
 	request: Pick<DispatchRequest, "resolvedVerification" | "taskWorktree" | "candidateWorktree">;
 	stateDir?: string;
 	env?: NodeJS.ProcessEnv;
@@ -96,8 +115,7 @@ export async function compareHostVerificationBase(input: {
 }): Promise<void> {
 	const failures = input.verification?.checks.filter((check) => check.exitCode !== 0) ?? [];
 	if (failures.length === 0) return;
-	// A compete candidate's checkout is isolated from the base it was cut from, as a task worktree is.
-	const worktree = input.request.taskWorktree ?? input.request.candidateWorktree;
+	const worktree = verificationBase(input.request, input.checkoutBaseline);
 	for (const check of failures)
 		check.baseComparison = { status: "not_compared", reason: "no isolated task base available" };
 	if (worktree === undefined) return;
@@ -151,9 +169,20 @@ export async function compareHostVerificationBase(input: {
 			};
 		return;
 	}
+	let comparable: boolean | undefined;
 	for (const { check, declared } of candidates) {
 		if (input.signal?.aborted) break;
-		const testFailures = input.testOutputs !== undefined;
+		const suite = nodeTestCommand(declared.argv) && (!declared.argv[2] || /^test(?:[:.-]|$)/u.test(declared.argv[2]));
+		const testFailures = input.testOutputs !== undefined || suite;
+		if (suite && !input.testOutputs) comparable ??= comparableTestTree(worktree);
+		if (suite && comparable === false) {
+			check.baseComparison = {
+				status: "not_compared",
+				base: worktree.base,
+				reason: "test inputs changed or could not be verified",
+			};
+			continue;
+		}
 		const relativeCwd = relative(worktree.path, declared.cwd);
 		if (
 			relativeCwd === ".." ||
@@ -362,7 +391,9 @@ export async function compareHostVerificationBase(input: {
 				incomplete || exitCode === 0
 					? []
 					: outputLines(
-							testFailures ? (input.testOutputs?.get(check.check) ?? "") : taskCheckOutput(check),
+							testFailures
+								? (input.testOutputs?.get(check.check) ?? completeFailures.get(check) ?? "")
+								: taskCheckOutput(check),
 							taskRoots(worktree.path),
 							testFailures,
 						);
@@ -545,6 +576,8 @@ export async function runHostVerification(input: {
 			...(input.slot !== undefined ? { slot: input.slot } : {}),
 		});
 		results.push(outcome.check);
+		if (outcome.check.exitCode === 1 && outcome.completeOutput !== undefined)
+			completeFailures.set(outcome.check, outcome.completeOutput);
 	}
 	if (input.signal?.aborted) return { status: "skipped", reason: "canceled", checks: results };
 	const passed = results.every((check) => check.exitCode === 0);
@@ -792,7 +825,7 @@ export function createBatchVerificationGate(
 				else distinct.set(key, { resolvedCheck, declarers: [member], index: distinct.size });
 			}
 		}
-		const ran = new Map<string, { check: RunHostVerificationCheck; owner: string; outputExcerpt: string }>();
+		const ran = new Map<string, Awaited<ReturnType<typeof runResolvedCheck>> & { owner: string }>();
 		// Every member of the wave is parked on these checks, so each card says when they wait for the slot.
 		const waveSlot: VerificationSlotEvents = {
 			onWaiting: () => {
@@ -835,7 +868,7 @@ export function createBatchVerificationGate(
 					slot: { ...waveSlot, onUnavailable: (error) => owner.slot?.onUnavailable?.(error) },
 				});
 				const survivor = entry.declarers.find((member) => !member.signal?.aborted);
-				if (survivor) ran.set(key, { check: outcome.check, owner: survivor.runId, outputExcerpt: outcome.outputExcerpt });
+				if (survivor) ran.set(key, { ...outcome, owner: survivor.runId });
 			} finally {
 				for (const member of members) member.signal?.removeEventListener("abort", leave);
 			}
@@ -876,11 +909,10 @@ export function createBatchVerificationGate(
 			for (const key of checks.keys()) {
 				const shared = ran.get(key);
 				if (shared === undefined) continue;
-				own.push(
-					shared.owner === member.runId || shared.check.evidenceRunId !== undefined
-						? { ...shared.check, argv: [...shared.check.argv] }
-						: { ...shared.check, argv: [...shared.check.argv], evidenceRunId: shared.owner },
-				);
+				const check = { ...shared.check, argv: [...shared.check.argv] };
+				if (shared.owner !== member.runId && check.evidenceRunId === undefined) check.evidenceRunId = shared.owner;
+				own.push(check);
+				if (check.exitCode === 1 && shared.completeOutput !== undefined) completeFailures.set(check, shared.completeOutput);
 				if (shared.check.exitCode === 0) continue;
 				if (chargedByKey.get(key)?.has(member.runId) === true) rejected = true;
 				else unimplicated = true;

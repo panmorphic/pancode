@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { accessSync, existsSync, constants as fsConstants } from "node:fs";
-import { delimiter, join, relative, resolve as resolvePath } from "node:path";
+import { delimiter, join, resolve as resolvePath } from "node:path";
 import { callFactsIn } from "../../core/call-fact.js";
 import {
 	HOST_VERIFICATION_EVENT,
@@ -17,9 +17,7 @@ import { shellLikeArgv } from "../../core/shell-argv.js";
 import { isTestFilePath } from "../../core/test-paths.js";
 import { ToolNames } from "../../core/tool-names.js";
 import type { TurnEndReview } from "../../core/turn-end.js";
-import { isVerificationScriptName, isWriteCapableScriptName } from "../../core/verification-scripts.js";
 import { pancodeStateDir } from "../../core/xdg.js";
-import { reportedCheckCommand } from "../agents/result-contract-builder-report.js";
 import { bindHostVerificationHypotheses } from "../claims/index.js";
 import { mergeFlowRestrictions } from "../safety/index.js";
 import { activeRunAborted } from "./active-run-state.js";
@@ -34,17 +32,23 @@ import {
 	snapshotCheckoutSince,
 } from "./checkout-changes.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
-import { compareHostVerificationBase, hostVerificationRejection, runHostVerification } from "./host-verification.js";
+import {
+	compareHostVerificationBase,
+	hostVerificationRejection,
+	runHostVerification,
+	verificationBase,
+} from "./host-verification.js";
 import { checkedTree } from "./host-verification-memo.js";
 import { failsTheSameOnBase, unavailableHostChecks } from "./host-verification-note.js";
 import { runResolvedCheck } from "./host-verification-runner.js";
-import { type ResolvedCheck, taskChangedPaths } from "./host-verification-scope.js";
+import { comparableTestTree, nodeTestCommand, type ResolvedCheck } from "./host-verification-scope.js";
 import {
 	boundedCheck,
 	compromisedCause,
 	mergeGateVerdict,
 	preservesPartialResult,
 	removedTestCases,
+	requestedCheckCommand,
 	taskRequestsTestRemoval,
 } from "./merge-gate.js";
 import { receiptAssurance } from "./run-settlement.js";
@@ -53,7 +57,7 @@ import { cloneValidationGrounding } from "./validation-grounding.js";
 import type { VerificationSlotEvents } from "./verification-slot.js";
 import { refreshTaskWorktreeIndex, taskWorktreeBaseDiff } from "./worktree/task-worktree.js";
 import { taskWorktreeHoldsWork } from "./worktree/task-worktree-claims.js";
-import { hasSharedWorktreeVenv, taskWorktreeManifestsChanged } from "./worktree/task-worktree-dependencies.js";
+import { hasSharedWorktreeVenv } from "./worktree/task-worktree-dependencies.js";
 
 function executableAvailableForCheck(argv: ReadonlyArray<string>, cwd: string, env: NodeJS.ProcessEnv): boolean {
 	const bin = argv[0] ?? "";
@@ -185,21 +189,7 @@ function workerTestArgv(command: string): string[] | null {
 	// Workers often switch pytest's cache off; both host runs get a private one, so the flag changes nothing here.
 	const argv = shellLikeArgv(command.replace(/ -p no:cacheprovider(?= |$)/gu, ""), { rejectComments: true });
 	if (argv instanceof Error) return null;
-	const [program, verb, script] = argv;
-	if (program === "node" && verb === "--test" && argv.length === 2) return argv;
-	if (program === "npm" || program === "pnpm" || program === "yarn") {
-		if (verb === "test" && argv.length === 2) return argv;
-		if (
-			verb !== "run" ||
-			argv.length !== 3 ||
-			!script ||
-			!/^[\w:.-]+$/u.test(script) ||
-			!isVerificationScriptName(script) ||
-			isWriteCapableScriptName(script)
-		)
-			return null;
-		return script === "test" ? [program, "test"] : argv;
-	}
+	if (nodeTestCommand(argv)) return argv;
 	const moduleFlag = argv[1] === "-B" ? 2 : 1;
 	const module = /^python3?$/u.test(argv[0] ?? "") && argv[moduleFlag] === "-m";
 	const [runner, ...args] = module ? argv.slice(moduleFlag + 1) : argv;
@@ -208,19 +198,6 @@ function workerTestArgv(command: string): string[] | null {
 		return null;
 	// Both host runs get fresh private scratch. Neither should depend on (or update) a previous pytest cache.
 	return runner === "pytest" ? [...argv, "-o", "cache_dir=/tmp/pytest-cache"] : argv;
-}
-
-function testInputChanged(file: string): boolean {
-	return (
-		isTestFilePath(file) ||
-		/(?:^|\/)(?:test[^/]*\.py|conftest\.py|\.?pytest\.(?:ini|toml)|pyproject\.toml|setup\.cfg|tox\.ini|(?:pytest|unittest)(?:\.py|\/.+))$/u.test(
-			file,
-		) ||
-		/(?:^|\/)(?:tests?|__tests__|specs?|__snapshots__)\//iu.test(file) ||
-		/(?:^|\/)(?:test(?:[-_][^/]*)?\.[cm]?js|.*\.snap|(?:jest|vitest|mocha|playwright|vite|node(?:\.test)?)\.config\.[^/]+|\.mocharc[^/]*|tsconfig[^/]*\.json|\.yarnrc[^/]*|\.npmrc|package(?:-lock)?\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|\.pancode\/verifiers\.yaml)$/iu.test(
-			file,
-		)
-	);
 }
 
 /** One host execution per command, whether requested, reported red, or observed red under several receipt keys. */
@@ -239,12 +216,7 @@ export async function confirmWorkerChecks(
 	// Independent SSH trees are judged only after import into the local task checkout, never on a partial return.
 	if (remoteReturn && (!remoteImport || remoteImport.unaccountedWork || remoteImport.applyPhase === "held"))
 		return result;
-	const worktree =
-		req.taskWorktree ??
-		req.candidateWorktree ??
-		(checkoutBaseline?.cleanHead
-			? { path: checkoutBaseline.root, root: checkoutBaseline.root, base: checkoutBaseline.cleanHead }
-			: undefined);
+	const worktree = verificationBase(req, checkoutBaseline);
 	if (!worktree || sandboxAvailability().backend !== "bwrap") return result;
 	const tests = new Map<string, { argv: string[]; command: string; reds: string[]; requests: string[] }>();
 	const add = (name: string, command: string, kind: "reds" | "requests") => {
@@ -260,18 +232,15 @@ export async function confirmWorkerChecks(
 		test[kind].push(name);
 	};
 	for (const [name, command] of failures) add(name, command, "reds");
-	for (const name of requested) add(name, reportedCheckCommand(name.split(/\s+[—–]\s+/u, 1)[0] ?? ""), "requests");
+	for (const name of requested) {
+		const command = requestedCheckCommand(name, lifecycle.cwd);
+		if (command) add(name, command, "requests");
+	}
 	if (!tests.size) return result;
 	const { cwd } = lifecycle;
 	const sandbox = hostVerificationSandbox(lifecycle.settings, worktree);
 	if (!sandbox) return result;
-	const changed = taskChangedPaths(worktree, true);
-	if (
-		!changed?.length ||
-		changed.some((file) => testInputChanged(relative(worktree.path, file))) ||
-		taskWorktreeManifestsChanged(worktree)
-	)
-		return result;
+	if (!comparableTestTree(worktree)) return result;
 	const { signal } = rt.control.cancellationFor(rt.control.controlRootOf(envelope.id));
 	// The network stays as declared checks have it. The base replay is always offline, so a test that needs the network
 	// differs there and stays red; offline on both sides, one connection error would hide what the change broke.
@@ -308,7 +277,8 @@ export async function confirmWorkerChecks(
 			await compareHostVerificationBase({
 				verification: { status: "rejected", checks: [check] },
 				testOutputs: new Map([[check.check, completeOutput]]),
-				request: { candidateWorktree: worktree, resolvedVerification: [resolvedCheck] },
+				request: { ...req, resolvedVerification: [resolvedCheck] },
+				checkoutBaseline,
 				...(sandbox.homeReads ? { homeReads: sandbox.homeReads } : {}),
 				signal,
 			});
@@ -450,6 +420,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	if (hostVerification !== undefined) {
 		await compareHostVerificationBase({
 			verification: hostVerification,
+			checkoutBaseline,
 			signal,
 			request,
 			slot: hostVerificationSlot,

@@ -1,11 +1,19 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { resolve } from "node:path";
 import { taskCommitSubject } from "../../core/commit-message.js";
+import { shellJoin } from "../../core/shell-quote.js";
 import type { WithheldChecks } from "../../core/telemetry/run-schemas.js";
 import type { RunAssurance } from "../../core/telemetry/run-vocabulary.js";
 import { isTestFilePath } from "../../core/test-paths.js";
-import { mutationReportDeclaredChecks, mutationReportFailures } from "../agents/result-contract-builder-report.js";
+import { isProjectVerifierCheckId } from "../../core/verification-scripts.js";
+import {
+	mutationReportDeclaredChecks,
+	mutationReportFailures,
+	reportedCheckCommand,
+} from "../agents/result-contract-builder-report.js";
 import type { ResultContract } from "../agents/result-contract-types.js";
+import { resolveVerifyCall } from "../safety/index.js";
 import { unavailableHostChecks } from "./host-verification-note.js";
 import type { RunHostVerificationCheck } from "./types.js";
 
@@ -124,6 +132,23 @@ const DECLARED_CHECK_DETAIL_MAX_CHARS = 120;
  */
 const NO_CHECK_APPLIES =
 	/^\s*(?:none|n\/a)\s*\.?\s*$|^\s*no\b[^.;]*?\bchecks?\b[^.;]*?\b(?:appl(?:y|ies)|(?:is|are)\s+(?:needed|required))\b(?![\s\S]*(?:`|\b(?:but|however|except|unless|although|beyond|besides|other\s+than|apart\s+from|instead|must|should)\b|[,.;]\s*run\b))/iu;
+
+/** A request names a command, never a claim that it passed. Resolve bare ids as verify does, at the same root. */
+export function requestedCheckCommand(name: string, cwd: string): string | null {
+	const command = reportedCheckCommand(name.split(/\s+[—–]\s+/u, 1)[0] ?? "");
+	const id = command.replace(/^verify\s+/u, "");
+	if (!isProjectVerifierCheckId(id)) return command;
+	try {
+		const resolution = resolveVerifyCall(cwd, { check: id });
+		if (resolution.kind !== "package" && resolution.kind !== "catalog") return null;
+		const { check } = resolution;
+		if (check.kind !== "command" || check.runs || resolve(cwd, check.cwd) !== resolve(cwd)) return null;
+		if (resolution.kind === "package" && resolve(resolution.packageRoot) !== resolve(cwd)) return null;
+		return shellJoin(check.command);
+	} catch {
+		return null;
+	}
+}
 
 interface MergeGateInput {
 	/** The run's assurance (DESIGN 4.8): the one verdict value the gate reads. */
