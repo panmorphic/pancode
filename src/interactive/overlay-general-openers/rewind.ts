@@ -42,7 +42,7 @@ export function createRewindOpener(
 		| "backgroundWork"
 		| "jobs"
 	>,
-): () => void {
+): (snapshot?: number) => void {
 	/** What still runs and can write in this work tree. A task worktree has its own root, also under `.pancode/`. */
 	const stillWriting = (): string[] => {
 		const root = repositoryRoot(process.cwd());
@@ -140,7 +140,7 @@ export function createRewindOpener(
 						// The preview is a layer over the snapshot list, so Esc goes back to the list with nothing changed.
 						onCancel: () => {
 							deps.closeOverlay();
-							openRewind();
+							openRewind(n);
 						},
 						// A file saved while the preview was open is not named in it yet. One look again: a program that keeps
 						// making files would move every plan.
@@ -160,7 +160,7 @@ export function createRewindOpener(
 			});
 	};
 
-	const openRewind = (): void => {
+	const openRewind = (snapshot?: number): void => {
 		if (deps.transitions.state !== "closed") return;
 		const sessionId = deps.getSessionId?.() ?? null;
 		if (sessionId === null) {
@@ -183,6 +183,11 @@ export function createRewindOpener(
 			onClose: deps.closeOverlay,
 		});
 		deps.transitions.handle = list;
+		if (snapshot !== undefined && !list.selectById(String(snapshot))) {
+			deps.closeOverlay();
+			deps.notify("warning", `Snapshot #${snapshot} is no longer available.`, "rewind:missing");
+			return;
+		}
 		if (records.length > 0) {
 			void snapshots.differences().then(
 				(counts) => {

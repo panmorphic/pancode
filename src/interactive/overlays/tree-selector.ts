@@ -15,7 +15,7 @@ import {
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "../../engine/tui.js";
-import { userRowSpeaker } from "../chat-entry-rows.js";
+import { userRowSpeaker } from "../chat-panel/prompts.js";
 import { localKey } from "../keyboard-owner.js";
 import {
 	centeredWindow,
