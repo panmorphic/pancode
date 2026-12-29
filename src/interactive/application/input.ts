@@ -867,6 +867,58 @@ function createOpenPointsOpener(
 	};
 }
 
+function createWorkerStop(scope: ApplicationScope) {
+	const { deps, tui } = scope;
+	const { footer, notify } = scope.appPresentation;
+	const { canStopWork, cancelActiveRun } = scope.appOverlays;
+	const { detachedBatchWake } = scope.appTurnSources;
+	const clearStop = (stopped = false): false => {
+		if (!scope.workerStop) return false;
+		clearTimeout(scope.workerStop.timer);
+		delete scope.workerStop;
+		if (stopped) notify("info", "Workers stopped.", "escape-workers");
+		footer.refresh();
+		tui.requestRender();
+		return false;
+	};
+	const unsubscribe = deps.bus.subscribe("session.parked", () => {
+		clearStop();
+	});
+	return {
+		handleEscape(pressed: boolean): boolean {
+			if (!pressed) return clearStop();
+			if (!canStopWork()) {
+				clearStop();
+				return true;
+			}
+			const sessionId = deps.session?.current()?.id ?? deps.chat.getSessionId();
+			const turnId = deps.chat.activeTurnId();
+			if (scope.workerStop?.sessionId === sessionId && Date.now() - scope.workerStop.at <= APPLICATION_DOUBLE_TAP_MS) {
+				const { stop, turnId: armedTurn } = scope.workerStop;
+				clearStop(true);
+				stop();
+				// A later turn, including a wake after the original dispatch, never belonged to this gesture.
+				if (turnId !== null && turnId === armedTurn && deps.chat.turnPhase().kind !== "idle") cancelActiveRun();
+				return true;
+			}
+			// A delayed expiry callback must not disarm a new pair of presses.
+			clearStop();
+			const stop = deps.backgroundWork?.backgroundDispatch?.(sessionId);
+			if (!stop) return false;
+			const timer = setTimeout(clearStop, APPLICATION_DOUBLE_TAP_MS).unref();
+			scope.workerStop = { at: Date.now(), sessionId, turnId, stop, timer };
+			footer.refresh();
+			tui.requestRender();
+			setTimeout(() => detachedBatchWake.poke(), 150).unref();
+			return true;
+		},
+		dispose() {
+			unsubscribe();
+			clearTimeout(scope.workerStop?.timer);
+		},
+	};
+}
+
 export function createAppInput(scope: ApplicationScope) {
 	const { deps, tui, shell, lease, exitSummary, renderTrace } = scope;
 	const { updateAbort, extensionKeys, operatorExtensions, devSession, workspaceSurfaces, ambientSurfaces } =
@@ -897,7 +949,6 @@ export function createAppInput(scope: ApplicationScope) {
 		steerSelectedDispatch,
 		openInlineSteer,
 		handleInlineSteerInput,
-		canStopWork,
 		cancelActiveRun,
 		announceEmptyScopedSet,
 		backgroundActiveDispatch,
@@ -1032,18 +1083,7 @@ export function createAppInput(scope: ApplicationScope) {
 	// An external SIGTSTP (kill -TSTP, a job-control stop) suspends as Ctrl+Z does, so the terminal leaves raw,
 	// mouse and keyboard-protocol modes first and gets them back on fg. Pi listens only while the TUI owns the terminal.
 	if (process.platform !== "win32") tui.setSuspendSignalHandler(suspendProcess);
-	const clearStop = (stopped = false): false => {
-		if (!scope.workerStop) return false;
-		clearTimeout(scope.workerStop.timer);
-		delete scope.workerStop;
-		if (stopped) notify("info", "Workers stopped.", "escape-workers");
-		footer.refresh();
-		tui.requestRender();
-		return false;
-	};
-	const unsubscribeWorkerStop = deps.bus.subscribe("session.parked", () => {
-		clearStop();
-	});
+	const workerStop = createWorkerStop(scope);
 	const hasStoppableCommand = () => editorSubmit.hasActiveEditorBash() || hasOperatorWaits();
 	const openTurnRecord = (): void => {
 		const lines = turnRecordLines(
@@ -1204,33 +1244,7 @@ export function createAppInput(scope: ApplicationScope) {
 		// A settling turn has nothing left to stop, so Esc and Ctrl+C go back to the draft and the exit.
 		isStreaming: () => !["idle", "settling"].includes(deps.chat.turnPhase().kind) || (operatorExtensions?.busy ?? false),
 		cancelActiveRun,
-		handleEscape: (pressed) => {
-			if (!pressed) return clearStop();
-			if (!canStopWork()) {
-				clearStop();
-				return true;
-			}
-			const sessionId = deps.session?.current()?.id ?? deps.chat.getSessionId();
-			const turnId = deps.chat.activeTurnId();
-			if (scope.workerStop?.sessionId === sessionId && Date.now() - scope.workerStop.at <= APPLICATION_DOUBLE_TAP_MS) {
-				const { stop, turnId: armedTurn } = scope.workerStop;
-				clearStop(true);
-				stop();
-				// A later turn, including a wake after the original dispatch, never belonged to this gesture.
-				if (turnId !== null && turnId === armedTurn && deps.chat.turnPhase().kind !== "idle") cancelActiveRun();
-				return true;
-			}
-			// A delayed expiry callback must not disarm a new pair of presses.
-			clearStop();
-			const stop = deps.backgroundWork?.backgroundDispatch?.(sessionId);
-			if (!stop) return false;
-			const timer = setTimeout(clearStop, APPLICATION_DOUBLE_TAP_MS).unref();
-			scope.workerStop = { at: Date.now(), sessionId, turnId, stop, timer };
-			footer.refresh();
-			tui.requestRender();
-			setTimeout(() => detachedBatchWake.poke(), 150).unref();
-			return true;
-		},
+		handleEscape: workerStop.handleEscape,
 		continueInterruptedPlan() {
 			if (deps.chat.turnPhase().kind !== "idle") return false;
 			const item = scope.resumablePlans?.[0];
@@ -1280,8 +1294,7 @@ export function createAppInput(scope: ApplicationScope) {
 				deps.chat.dispose();
 			},
 			disposeSubscriptions: () => {
-				unsubscribeWorkerStop();
-				clearTimeout(scope.workerStop?.timer);
+				workerStop.dispose();
 				clearTimeout(scope.updateTimer);
 				updateAbort.abort();
 				clearTimeout(scope.operatorTimer);
