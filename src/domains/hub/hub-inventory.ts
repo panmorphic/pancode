@@ -1530,8 +1530,7 @@ export function listOperatorCopies(options: {
 		for (const entry of entries) {
 			const kind = entry.kind ?? "plugin";
 			if ((options.kind && kind !== options.kind) || (options.scope && entry.scope !== options.scope)) continue;
-			if (!options.all && !options.scope && !entry.effective && !entry.trustBlocked && entry.valid && entry.compatible)
-				continue;
+			if (!options.all && !options.scope && entry.overriddenBy) continue;
 			const { extension: ext, record } = entry;
 			const base = projectHubCopyBase(
 				entry,
