@@ -242,7 +242,8 @@ export function routeAroundCoolingConnection(
 	settings: EffectiveSettings,
 	hostId = req.host ?? "local",
 ): DispatchRequest | null {
-	if (req.lineage !== undefined || req.delegationAgentId !== undefined) return null;
+	if (req.lineage !== undefined || req.delegationAgentId !== undefined || !connectionBreaker.hasBlockedRoutes())
+		return null;
 	const mode = failoverModeFor(req);
 	if (mode === "none") return null;
 	const recipe = agents.get(req.agentId);
