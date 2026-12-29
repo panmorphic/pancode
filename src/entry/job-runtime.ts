@@ -14,7 +14,7 @@ import { narrowTurnConstraints, snapshotTurnConstraints, turnAllowsTool } from "
 import { UNTRUSTED_CONTENT_BANNER } from "../core/untrusted-content.js";
 import { evaluateAdmission } from "../domains/safety/admission.js";
 import type { SafetyContract } from "../domains/safety/contract.js";
-import { jobPendingConditions } from "../domains/scheduling/index.js";
+import { jobPendingConditions, loopName } from "../domains/scheduling/index.js";
 import type {
 	JobAdmission,
 	JobAdmissionContext,
@@ -24,7 +24,6 @@ import type {
 } from "../domains/scheduling/job-types.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import type { ChatLoop } from "../session-control/chat-loop.js";
-import { loopName } from "../session-control/loop-command.js";
 import { attestJobCommand, jobCommandEffect } from "../tools/job-command.js";
 import type { HostEffectCall } from "../tools/registry/contract.js";
 

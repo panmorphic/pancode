@@ -4,9 +4,13 @@ import { formatElapsed } from "../core/format-time.js";
 import type { JobControlAction, JobOwner, JobPredicate, JobRecord } from "../core/job-types.js";
 import { jobPollFailure } from "../core/job-types.js";
 import { plainOutcomeLabel } from "../domains/dispatch/failure-headline.js";
-import { jobExecutionTimeoutMs, jobHasUnresolvedCleanup, jobIsComplete } from "../domains/scheduling/job-model.js";
-import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
-import { redactSecretString } from "../lib/secrets/redaction.js";
+import {
+	jobExecutionTimeoutMs,
+	jobHasUnresolvedCleanup,
+	jobIsComplete,
+	loopCommandText,
+	loopName,
+} from "../domains/scheduling/index.js";
 import type { JobOperations } from "../tools/job-types.js";
 import type { ToolResult } from "../tools/tool-spec.js";
 import type { NoticeLevel } from "./notice-source.js";
@@ -464,16 +468,12 @@ function predicateText(predicate: JobPredicate): string {
 		: `${path} ${OPERATOR_SYMBOLS[predicate.op]} ${JSON.stringify(predicate.value)}`;
 }
 
-function commandName([program = "", ...rest]: readonly string[]): string {
-	return [program.split("/").pop() ?? program, ...rest].join(" ");
-}
-
 /** A job's further conditions, one line each, so status shows everything the host waits on. */
 function alsoLines(job: JobRecord): string[] {
 	const runner = job.spec.runner;
 	if (runner.kind !== "command" || runner.also === undefined) return [];
 	return runner.also.map(
-		({ argv, until }) => `and command ${preview(commandName(argv), 72)} until ${predicateText(until)}`,
+		({ argv, until }) => `and command ${preview(loopCommandText(argv), 72)} until ${predicateText(until)}`,
 	);
 }
 
@@ -481,14 +481,6 @@ function runnerText(job: JobRecord): string {
 	const { kind } = job.spec.runner;
 	if (kind === "main") return `main turn ${loopLabel(job, TASK_PREVIEW_CHARS)}`;
 	return `${kind === "mcp_event" ? "MCP event" : "command"} ${preview(loopName(job), 72)}`;
-}
-
-/** Name the schedule, not the occurrence or the payload it sends to the model. */
-export function loopName(job: JobRecord): string {
-	const run = job.spec.runner;
-	const task =
-		run.kind === "main" ? run.prompt : run.kind === "command" ? commandName(run.argv) : `${run.server} ${run.event}`;
-	return redactSecretString(sanitizeCallTargetText(task)) || "Loop";
 }
 
 export function loopLabel(job: JobRecord, chars = NOTICE_LABEL_CHARS): string {

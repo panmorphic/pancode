@@ -43,6 +43,7 @@ import type { TeamRouting } from "../core/session-routing.js";
 import type { TurnEnd } from "../core/turn-end.js";
 import { MAIL_HOST_ORIGIN } from "../core/turn-origin.js";
 import { isRecord } from "../core/type-guards.js";
+import { countNoun } from "../core/views/count-words.js";
 import { type MailDelivery, type MailHost, mailIdsIn, openMailHost } from "../domains/agentives/index.js";
 import { setSessionLiveTeamRoutes } from "../lib/heartbeat/heartbeat.js";
 import type { ChatLoop, ChatLoopEvent } from "./chat-loop.js";
@@ -83,8 +84,7 @@ interface MailDeliveryDeps {
 	/** True while the active run is being cancelled (for example during a session switch settlement). */
 	isCancelling?(): boolean;
 	/** The queue entry's id, or null when the run could not take it (it ended in the same instant). */
-	queueFollowUp(text: string, origin: string): string | null;
-	steer(text: string, origin: string, interruptCommand?: boolean): string | null;
+	queue(delivery: Pick<MailDelivery, "text" | "origin" | "urgent" | "interruptCommand" | "display">): string | null;
 	headless: boolean;
 	emitNotice(text: string): void;
 }
@@ -375,7 +375,14 @@ export function createMailDelivery(deps: MailDeliveryDeps) {
 		const prior = noticeEntry !== null && queued.has(noticeEntry) ? noticeEntry : null;
 		if (prior !== null) api.removeQueuedEntry(prior, "withdrawn");
 		noticeEntry =
-			waiting.length > 0 && (arrived || prior !== null) ? deps.steer(waitingNotice(waiting), MAIL_HOST_ORIGIN) : null;
+			waiting.length > 0 && (arrived || prior !== null)
+				? deps.queue({
+						text: waitingNotice(waiting),
+						display: { text: `${countNoun(waiting.length, "mail waits", "mails wait")} until this turn ends` },
+						origin: MAIL_HOST_ORIGIN,
+						urgent: true,
+					})
+				: null;
 	};
 
 	/** The inbox action: every mail still waiting for the turn boundary, taken out of the queue and counted delivered. */
@@ -665,9 +672,7 @@ export function createMailDelivery(deps: MailDeliveryDeps) {
 				for (const [id, mail] of queuedMail) if (!queued.has(mail.entry)) queuedMail.delete(id);
 			}
 			pending = pending.filter((delivery) => {
-				const entry = delivery.urgent
-					? deps.steer(delivery.text, delivery.origin, delivery.interruptCommand === true)
-					: deps.queueFollowUp(delivery.text, delivery.origin);
+				const entry = deps.queue(delivery);
 				if (entry !== null && !delivery.urgent) {
 					waiting.push({ delivery, entry });
 					arrived = true;
@@ -698,11 +703,7 @@ export function createMailDelivery(deps: MailDeliveryDeps) {
 		let refused = false;
 		let expiredBeforeStart = false;
 		const body = batch.map((d) => d.text).join("\n\n");
-		const displayLine = batch
-			.map((d) =>
-				d.label ? (d.task && d.subject ? `${d.label}: ${d.subject}` : d.label) : d.text.split("\n", 1)[0] || d.origin,
-			)
-			.join(" · ");
+		const displayLine = batch.map((d) => d.display?.text ?? (d.text.split("\n", 1)[0] || d.origin)).join("\n");
 		const titleText = batch.flatMap((d) => d.subject ?? []).join("\n");
 		const common = {
 			jobId: "mail",

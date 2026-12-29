@@ -16,7 +16,7 @@
  * emitted line is width-clamped.
  */
 
-import type { NotificationLevel } from "../../core/views/notice-words.js";
+import { type NotificationLevel, shortBatchId } from "../../core/views/notice-words.js";
 import type { TurnStopReason } from "../status/index.js";
 
 export interface NotificationInput {
@@ -197,7 +197,7 @@ function desktopNotifyBody(event: DesktopNotifyEvent): string {
 	if (event.kind === "turn-ended") return event.reason ? TURN_NOTIFICATION[event.reason] : "turn ended";
 	// One event for a worker permission and an ask_user question alike, so the words fit both.
 	if (event.kind === "operator-waiting") return "waiting for you";
-	const shortId = boundNotifyBytes(sanitizeNotifyText(event.shortId), 32);
+	const shortId = sanitizeNotifyText(event.shortId);
 	return shortId.length > 0 ? `batch ${shortId} settled` : "batch settled";
 }
 
@@ -290,9 +290,6 @@ export interface InteractiveDesktopNotifications {
 	approvalParked(): void;
 }
 
-/** Batch ids stay short in the payload: enough to tell two fan-outs apart. */
-const BATCH_SHORT_ID_CHARS = 8;
-
 /**
  * The three notification events, wired to the surfaces that produce them.
  *
@@ -326,7 +323,7 @@ export function createInteractiveDesktopNotifications(
 				if (view.total <= 0 || view.terminal < view.total) continue;
 				if (announcedBatches.has(view.id)) continue;
 				announcedBatches.add(view.id);
-				notifier.notify({ kind: "batch-settled", shortId: view.id.slice(0, BATCH_SHORT_ID_CHARS) });
+				notifier.notify({ kind: "batch-settled", shortId: shortBatchId(view.id) });
 			}
 			// A collected batch leaves the open list; forget it so its id can be
 			// announced again if the store ever reuses it.

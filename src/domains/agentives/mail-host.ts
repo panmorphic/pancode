@@ -20,6 +20,7 @@ import type { TeamRouteTable, TeamRouting } from "../../core/session-routing.js"
 import { runInOwnTurn } from "../../core/timers.js";
 import { COMPLETION_FACT_NOTES, factsRaiseDoubt, type TurnEnd } from "../../core/turn-end.js";
 import { UNTRUSTED_CONTENT_BANNER } from "../../core/untrusted-content.js";
+import { sanitizeCallTargetText, sanitizeMultilineDisplayText } from "../../lib/call-target/call-target.js";
 import {
 	type LiveSessionView,
 	listLiveSessions,
@@ -151,6 +152,8 @@ export interface MailDelivery {
 	subject?: string;
 	/** Its kind, sender and task id or subject in a few words, for the waiting-mail notice. A host notice has none. */
 	label?: string;
+	/** Plain transcript block, without the model's envelope or instructions. */
+	display?: { text: string };
 }
 
 export interface MailHost extends AgentCommsOps {
@@ -315,14 +318,23 @@ function deliveryOf(
 	relayedKind?: "launch" | "peer",
 ): MailDelivery {
 	const who = `${shortId(envelope.from)}${name === undefined ? "" : ` (${name})`}`;
-	const label =
-		envelope.kind === "task.assign" || envelope.kind === "task.status"
-			? `${RENDER_KIND[envelope.kind]} ${envelope.body.taskId} from ${who}`
-			: `${envelope.operator === true ? "operator message via" : `${RENDER_KIND[envelope.kind]} from`} ${who}: ${quoted(brief(envelope.body.text))}`;
+	const taskMail = envelope.kind === "task.assign" || envelope.kind === "task.status";
+	const label = taskMail
+		? `${RENDER_KIND[envelope.kind]} ${envelope.body.taskId} from ${who}`
+		: `${envelope.operator === true ? "operator message via" : `${RENDER_KIND[envelope.kind]} from`} ${who}: ${quoted(brief(envelope.body.text))}`;
+	const body = taskMail
+		? [envelope.kind === "task.assign" ? envelope.body.title : envelope.body.state, envelope.body.note]
+				.filter(Boolean)
+				.join("\n")
+		: envelope.body.text;
+	const sender = sanitizeCallTargetText(name ?? "") || shortId(envelope.from).replace(/^session:/u, "");
+	// Only the host writes flush-left headings, even if the message itself says "Mail from ...".
+	const display = `Mail from ${sender}\n  ${sanitizeMultilineDisplayText(body).text.replaceAll("\n", "\n  ")}`;
 	const interruptCommand = grantsCommandInterrupt(envelope, creator, relayedKind);
 	return {
 		id: envelope.id,
 		text: renderMail(envelope, name, me),
+		display: { text: display },
 		origin: `mail from ${who}`,
 		urgent:
 			envelope.urgent === true ||

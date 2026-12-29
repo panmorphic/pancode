@@ -33,6 +33,7 @@ import {
 import type { PantermOpenTabRequest, PantermSurface } from "./control-types.js";
 
 const MAX_TAB_TITLE_CHARS = 44;
+const SMALL_TITLE_WORD = /^(?:and|or|to|the|a|an|of|in|on|for|with|from|at|by|as)[.,:;!?]*$/iu;
 const TITLE_SEGMENTS = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const VALID_WSL_TOKEN = /^[A-Za-z0-9_][\w.-]{0,63}$/u;
 
@@ -66,11 +67,18 @@ const processHost = (): PantermTabHost => {
 
 /** Automatic titles name the task, not the agent or its group. Explicit renames bypass this. */
 export function pantermTabTitle(text: string): string {
-	const line = redactSecretString(sanitizeCallTargetText(text))
+	const words = redactSecretString(sanitizeCallTargetText(text))
 		.replace(/[\p{Cc}\p{Cf}]+/gu, " ")
 		.trim()
 		.replace(/^(?:please\s+|(?:can|could|would) you\s+)+/iu, "")
-		.split(/\s+/u, 3)
+		.split(/\s+/u);
+	let end = 1;
+	for (const [i, word] of words.entries()) {
+		if (i >= 3 && end > 1) break;
+		if (!SMALL_TITLE_WORD.test(word)) end = i + 1;
+	}
+	const line = words
+		.slice(0, end)
 		.join(" ")
 		.replace(/[.,:;!?]+$/u, "");
 	if (line.length <= MAX_TAB_TITLE_CHARS) return line;

@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** Watches detached batches, fleet roots, background shells, and worker permission asks; feeds the shared wake queue. */
 import { countNoun } from "../core/views/count-words.js";
+import { shortBatchId } from "../core/views/notice-words.js";
 import { mailHost } from "../domains/agentives/index.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import { fleetRootResultNotSavedMessage } from "../domains/dispatch/fleet-root-record.js";
@@ -109,17 +110,12 @@ function workWakeItem(
 	unsaved: ReadonlyArray<DetachedBatchNudgeView>,
 	callbacks: Pick<WakeItem, "sessionId" | "isAdmissionCurrent" | "onQueued" | "onAdmitted">,
 ): WakeItem {
-	const commands = ready.filter((v) => v.id.startsWith(BACKGROUND_SHELL_PREFIX)).length;
-	const batches = ready.filter((v) => !v.id.startsWith(BACKGROUND_SHELL_PREFIX));
-	const runs = batches.reduce((s, v) => s + v.total, 0);
-	const facts: string[] = [];
-	if (runs) {
-		const parts = [`${countNoun(runs, "background run")} finished`];
-		const counts = countRunOutcomes(batches.flatMap((batch) => Object.entries(batch.terminalOutcomes ?? {})));
-		for (const [state, count] of Object.entries(counts)) if (count) parts.push(`${count} ${state}`);
-		facts.push(parts.join(", "));
-	}
-	if (commands) facts.push(`${countNoun(commands, "background command")} finished`);
+	const facts = ready.map(({ id, terminalOutcomes = {} }) => {
+		if (id.startsWith(BACKGROUND_SHELL_PREFIX)) return `Command ${id} finished`;
+		const counts = { passed: terminalOutcomes.succeeded, ...countRunOutcomes(Object.entries(terminalOutcomes)) };
+		const parts = Object.entries(counts).flatMap(([state, count]) => (count ? [`${count} ${state}`] : []));
+		return `Batch ${shortBatchId(id)} finished${parts.length ? `   ${parts.join(", ")}` : ""}`;
+	});
 	for (const v of unsaved)
 		facts.push(`a background fleet run finished, but its result was not saved: ${v.resultNotSaved}`);
 	if (decisions.length)
@@ -139,7 +135,7 @@ function workWakeItem(
 			...decisions.map((d) => `decision ${d.id} (batch ${d.batchId})`),
 		].join("; "),
 		result: results.join("\n"),
-		displayLine: facts.join(" · "),
+		displayLine: facts.join("\n"),
 		origin: DETACHED_BATCH_WAKE_ORIGIN,
 		announcedWork: ready.map((v) => v.id),
 		...callbacks,

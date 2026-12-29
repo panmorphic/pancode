@@ -7,3 +7,7 @@ export type NotificationLevel = (typeof NOTIFICATION_LEVELS)[number];
 /** Severity of a transcript notice, shared by every surface that reports one. Ordered quietest first. */
 export const NOTICE_LEVELS = ["info", "success", "warn", "error"] as const;
 export type NoticeLevel = (typeof NOTICE_LEVELS)[number];
+
+export function shortBatchId(id: string): string {
+	return id.replace(/^batch-/u, "");
+}
