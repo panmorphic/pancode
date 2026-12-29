@@ -168,7 +168,7 @@ test("SSH playbook steps use the project preflight and carry their changes throu
 	const { host, path } = clone("mini");
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.safety.autonomy = "yolo";
-	settings.safety.sandbox = "off";
+	settings.safety.sandbox = "auto";
 	settings.fleet.retry.maxRetries = 0;
 	settings.fleet.hosts = [{ ...host, maxWorkers: 2 }];
 	settings.connections = [{ id: "fixture", runtime: "openai", defaultModel: "model" }];
@@ -215,6 +215,7 @@ test("SSH playbook steps use the project preflight and carry their changes throu
 		getSettings: () => settings,
 		fleet,
 		transportForHost: () => transport,
+		hostSandbox: () => ({ available: true, backend: "bwrap" as const, reason: null, network: null }),
 		preflightVerdict: (_host: unknown, project: string) => ({
 			ok: project === root,
 			current: true,

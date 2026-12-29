@@ -160,18 +160,23 @@ function fillDependencyDir(source: string, destination: string): Promise<void> {
 }
 
 /**
- * Reuse installed environments (`node_modules`, `.venv`) from `worktree.root` inside an isolated worktree
+ * Reuse installed environments (`node_modules`, `.venv`) from the source checkout inside an isolated worktree
  * (task or compete), only when the caller enforces `readOnlyRoots` as read-only.
  * Creates real ignored directories in the worktree containing symlinks to the operator's entries minus
  * ephemeral build/cache dirs (`.tmp`, `.cache`, `.vite`), gated by lockfile equality and `git check-ignore`.
  */
-export async function shareWorktreeDependencies(worktree: {
-	root: string;
-	path: string;
-	ownerToken?: string;
-}): Promise<SharedWorktreeDependencies> {
+export async function shareWorktreeDependencies(
+	worktree: { root: string; path: string; ownerToken?: string },
+	fleetWorktree?: TaskWorktree,
+): Promise<SharedWorktreeDependencies> {
 	if (worktree.ownerToken !== undefined) assertOwnership(worktree as TaskWorktree);
-	const [canonicalPath, packageDirs] = await Promise.all([realpath(worktree.path), workspacePackageDirs(worktree.root)]);
+	// A step's claim lives in the playbook tree, but the installed environments belong to the project.
+	if (fleetWorktree) {
+		if (worktree.root !== fleetWorktree.path) throw new Error("step does not belong to this playbook worktree");
+		assertOwnership(fleetWorktree);
+	}
+	const checkout = fleetWorktree?.root ?? worktree.root;
+	const [canonicalPath, packageDirs] = await Promise.all([realpath(worktree.path), workspacePackageDirs(checkout)]);
 	const readOnlyRoots = new Set<string>();
 	let sharedVenv = false;
 	const targets: Array<{ name: string; inputs: string[] }> = Object.entries(DEPENDENCY_INPUTS).map(([name, inputs]) => ({
@@ -185,7 +190,7 @@ export async function shareWorktreeDependencies(worktree: {
 	for (const { name, inputs } of targets) {
 		let source: string;
 		try {
-			source = await realpath(join(worktree.root, name));
+			source = await realpath(join(checkout, name));
 			if (!(await lstat(source)).isDirectory()) continue;
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
@@ -197,7 +202,7 @@ export async function shareWorktreeDependencies(worktree: {
 		const matched = await Promise.all(
 			inputs.map(async (inputName) => {
 				const [parent, task] = await Promise.all([
-					dependencyInput(join(worktree.root, inputName)),
+					dependencyInput(join(checkout, inputName)),
 					dependencyInput(join(worktree.path, inputName)),
 				]);
 				return parent === null ? task === null : task !== null && sameInput(parent, task);
@@ -218,7 +223,7 @@ export async function shareWorktreeDependencies(worktree: {
 			if (!existsSync(dirname(destination))) continue;
 			await fillDependencyDir(source, destination);
 		}
-		readOnlyRoots.add(worktree.root);
+		readOnlyRoots.add(checkout);
 		readOnlyRoots.add(sourceRoot);
 		readOnlyRoots.add(source);
 		if (name === ".venv") sharedVenv = true;
