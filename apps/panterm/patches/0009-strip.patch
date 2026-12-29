@@ -5913,10 +5913,10 @@ index 0000000..44507ac
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/sidebar.rs b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
 new file mode 100644
-index 0000000..a6efc1f
+index 0000000..650e0c6
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
-@@ -0,0 +1,5284 @@
+@@ -0,0 +1,5289 @@
 +//! Window-local sidebar layout. Keep one set of logical row rectangles for
 +//! painting, scrolling, pointer hit tests and drop feedback.
 +use super::badge::{
@@ -8098,6 +8098,11 @@ index 0000000..a6efc1f
 +                            age = elapsed / step * step / 60;
 +                            let mut next =
 +                                since + Duration::from_secs((elapsed / step + 1) * step);
++                            // Marks from one launch burst should cross 1m together,
++                            // not leave the last few blank until the second tick.
++                            if age == 0 && self.states.len() > 1 {
++                                next += Duration::from_secs(1);
++                            }
 +                            if let Some(last) = self.last_age_redraw {
 +                                next = next.max(last + Duration::from_secs(60));
 +                            }
@@ -11734,10 +11739,10 @@ index 0000000..e0cf222
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/sidebar_input.rs b/frontends/rioterm/src/screen/panterm/sidebar_input.rs
 new file mode 100644
-index 0000000..c7bd045
+index 0000000..4b3e8d8
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/sidebar_input.rs
-@@ -0,0 +1,1411 @@
+@@ -0,0 +1,1410 @@
 +//! Sidebar input runs before pane and float hit testing. State-changing drops
 +//! resolve their stable IDs again at release, never a cached row index.
 +use super::*;
@@ -12348,14 +12353,13 @@ index 0000000..c7bd045
 +    fn sidebar_click(&mut self, row: SidebarRow, clipboard: &mut Clipboard) {
 +        let result = match row {
 +            Shortcut(row) => {
-+                if self.ctx().is_parked(row.tab_id) {
-+                    if let Err(err) = self.window_op(WindowOp::Show(row.tab_id)) {
-+                        tracing::warn!("Cannot show tab: {err}");
-+                        return;
-+                    }
-+                }
-+                self.select_strip_id(row.pane, clipboard);
-+                Ok(())
++                let shown = if self.ctx().is_parked(row.tab_id) {
++                    self.window_op(WindowOp::Show(row.tab_id))
++                } else {
++                    Ok(())
++                };
++                // Showing a parked split can retire its tab ID, not its pane ID.
++                shown.map(|()| self.select_strip_id(row.pane, clipboard))
 +            }
 +            Island {
 +                island_id,
