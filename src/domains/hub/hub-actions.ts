@@ -18,7 +18,6 @@ import {
 	type HubCardLine,
 	type HubCardNetworkInput,
 	type HubCardServerInput,
-	hubAllowCommand,
 	requestedHubLines,
 } from "../../core/views/hub-card.js";
 import {
@@ -37,13 +36,14 @@ import {
 import type { HubImportApplyResult, HubImportPlan } from "../interop/import.js";
 import {
 	inspectPluginMcpTrust,
+	isPinnedCorePlugin,
 	loadPluginMcpFile,
 	type McpServerDeclaration,
-	mcpCredentialRoutes,
+	type PluginServerReview,
+	pluginCredentialRoutes,
 	trustPluginMcpServers,
 } from "../mcp/index.js";
 import {
-	bundledPluginCatalog,
 	disablePlugin,
 	enablePlugin,
 	extensionProgramDigest,
@@ -187,10 +187,7 @@ export interface HubStepReview {
 	egressPresets?: HubEgressPresetEntry[];
 	/** Unified card lines for this step (text, program, servers, network, model, credentials). */
 	card: HubCardLine[];
-	/** Update only: server ids whose declaration and files did not change and stay trusted. */
-	carryOverServers?: string[];
-	/** Update only: approval lines whose content did not change and carry over automatically. */
-	carryOverLines?: HubApprovalLine[];
+	servers?: { contentDigest: string; reviewed: PluginServerReview[] };
 }
 
 export interface HubActionPlan {
@@ -743,44 +740,12 @@ export function planHubAction(request: HubActionRequest): HubActionPlan {
 	};
 }
 
-const WORKER_NETWORK_COMMANDS = new Set(["uvx", "npx", "bunx", "pnpx", "pipx"]);
-
-let cachedCorePins: ReadonlyMap<string, string> | undefined;
-function bundledCorePin(name: string): string | undefined {
-	if (cachedCorePins === undefined) {
-		try {
-			cachedCorePins = new Map(
-				bundledPluginCatalog([])
-					.filter((row) => row.kind === "plugin" && row.tier === "core" && row.sha256 !== undefined)
-					.map((row) => [row.name, row.sha256 as string]),
-			);
-		} catch {
-			cachedCorePins = new Map(); // Bundled index absent (e.g., stripped test layout).
-		}
-	}
-	return cachedCorePins.get(name);
-}
-
 function serverDisplayTarget(server: McpServerDeclaration, root: string): string {
 	if (server.url !== undefined) return server.url;
 	return [server.command, ...server.args].map((part) => part.replaceAll(root, `\${PLUGIN_ROOT}`)).join(" ");
 }
 
-function serverWantsWorkerNet(server: McpServerDeclaration, diagnostics: ReadonlyArray<{ message: string }>): boolean {
-	if (server.url !== undefined) return true;
-	if (WORKER_NETWORK_COMMANDS.has(path.basename(server.command))) return true;
-	return diagnostics.some((entry) => entry.message.startsWith(`mcpServers.${server.id}.network is ignored`));
-}
-
-interface BuiltPackageCard {
-	card: HubCardLine[];
-	envelope?: ExtensionCapabilityEnvelope;
-	envelopeDigest?: string;
-	growth?: string[];
-	egressPresets?: HubEgressPresetEntry[];
-	carryOverServers?: string[];
-	carryOverLines?: HubApprovalLine[];
-}
+type BuiltPackageCard = Omit<HubStepReview, "ref" | "scope" | "pairs">;
 
 /**
  * Inspect one package root (staged or installed) and build its unified card
@@ -802,8 +767,6 @@ function buildPackageCard(input: {
 }): BuiltPackageCard {
 	const { root, kind, name, scope, cwd, installed, mode } = input;
 	const saved = mode !== "install" && installed?.valid && !installed.trustBlocked ? installed.record : undefined;
-	const carryOverLines: HubApprovalLine[] = [];
-	const carryOverServers: string[] = [];
 
 	if (kind === "extension") {
 		const manifest = loadManifestFromRoot(root).manifest;
@@ -824,7 +787,6 @@ function buildPackageCard(input: {
 			sameProgram &&
 			saved?.allow?.program === saved?.contentDigest &&
 			(!envReview || saved?.envelopeDigest === envReview.digest);
-		if (programApproved) carryOverLines.push("program");
 		const programGrowth = [...(envReview?.growth ?? [])];
 		if (mode === "update" && program && !sameProgram && !programGrowth.length)
 			programGrowth.push("program files or declarations changed");
@@ -834,7 +796,6 @@ function buildPackageCard(input: {
 		if (mode === "update" && wantsNet && !prevManifest?.runtimeV2?.permissions.net)
 			netGrowth.push("program network added");
 		const netApproved = wantsNet && saved?.allow?.network === true && netGrowth.length === 0;
-		if (netApproved) carryOverLines.push("network");
 
 		const services = manifest?.runtimeV2?.services;
 		const prevServices = prevManifest?.runtimeV2?.services;
@@ -860,7 +821,6 @@ function buildPackageCard(input: {
 				services?.model?.sessionTokens === prevServices?.model?.sessionTokens &&
 				services?.model?.maxOutputTokens === prevServices?.model?.maxOutputTokens);
 		const modelApproved = wantsModel && saved?.allow?.model === true && sameModel;
-		if (modelApproved) carryOverLines.push("model");
 
 		const assigned = saved?.services?.model
 			? `${saved.services.model.connection}/${saved.services.model.model}`
@@ -928,12 +888,10 @@ function buildPackageCard(input: {
 						...(envReview.growth ? { growth: envReview.growth } : {}),
 					}
 				: {}),
-			...(carryOverLines.length > 0 ? { carryOverLines } : {}),
 		};
 	}
 
 	// Plugin or skill package.
-	const manifest = readPluginManifest(root).manifest;
 	const hasMcp = existsSync(path.join(root, "mcp.json"));
 	const loaded = hasMcp
 		? loadPluginMcpFile({
@@ -954,7 +912,13 @@ function buildPackageCard(input: {
 
 	let prevServers = new Map<string, McpServerDeclaration>();
 	let filesSame = false;
-	if (mode === "update" && installed && existsSync(path.join(installed.rootPath, "mcp.json"))) {
+	if (
+		loaded.servers.length &&
+		mode === "update" &&
+		installed &&
+		saved &&
+		existsSync(path.join(installed.rootPath, "mcp.json"))
+	) {
 		const prevLoaded = loadPluginMcpFile({
 			id: name,
 			scope,
@@ -965,7 +929,8 @@ function buildPackageCard(input: {
 			core: false,
 		});
 		prevServers = new Map(prevLoaded.servers.map((server) => [server.id, server]));
-		if (manifest && installed.manifest && saved) {
+		const manifest = readPluginManifest(root).manifest;
+		if (manifest && installed.manifest) {
 			const referenced = loaded.servers
 				.flatMap((server) =>
 					server.url === undefined ? [server.command, server.cwd, ...server.args, ...Object.values(server.env)] : [],
@@ -994,55 +959,44 @@ function buildPackageCard(input: {
 	const serverInputs: HubCardServerInput[] = [];
 	const workerServers: Array<{ id: string; detail: string; unchanged: boolean; changed: boolean }> = [];
 	const credRoutes: string[] = [];
-	const prevCredRoutes = new Set<string>();
-	for (const prev of prevServers.values())
-		if (prev.url !== undefined && Object.keys(prev.headers).length > 0)
-			for (const route of mcpCredentialRoutes(prev.url, prev.headers)) prevCredRoutes.add(`${prev.id}: ${route}`);
+	const credGrowth: string[] = [];
+	let credUnchanged = true;
+	const reviewed: PluginServerReview[] = [];
 
 	for (const server of loaded.servers) {
 		const isBundledNode = server.plugin?.core === true;
-		const trustInfo = trustMap.get(server.id);
-		let unchanged = false;
-		let change: string | undefined;
-		if (!isBundledNode) {
-			if (mode === "installed") {
-				unchanged = Boolean(trustInfo?.trusted || trustInfo?.recordPresent);
-			} else if (mode === "update") {
-				const prev = prevServers.get(server.id);
-				const sameDecl = prev !== undefined && prev.digest === server.digest;
-				if (sameDecl && filesSame && trustInfo?.recordPresent) {
-					unchanged = true;
-					carryOverServers.push(server.id);
-				} else if (prev === undefined) {
-					change = "new server";
-				} else if (!sameDecl) {
-					change = "declaration changed";
-				} else if (!filesSame) {
-					change = "server files changed";
-				}
-			}
-		}
+		const prev = prevServers.get(server.id);
+		const change =
+			mode !== "update"
+				? undefined
+				: !prev
+					? "new server"
+					: prev.digest !== server.digest
+						? "declaration changed"
+						: !filesSame
+							? "server files changed"
+							: undefined;
+		const trustInfo = change ? undefined : trustMap.get(server.id);
+		reviewed.push({ id: server.id, ...(trustInfo?.previous ? { previous: trustInfo.previous } : {}) });
 		serverInputs.push({
 			id: server.id,
 			target: serverDisplayTarget(server, root),
 			...(isBundledNode ? { bundledNode: true } : {}),
-			...(unchanged ? { unchanged: true } : {}),
+			...(trustInfo?.trusted ? { unchanged: true } : {}),
 			...(change ? { change } : {}),
 		});
-		if (serverWantsWorkerNet(server, loaded.diagnostics)) {
-			const netUnchanged =
-				mode === "installed"
-					? trustInfo?.network === true
-					: mode === "update" && trustInfo?.network === true && (isBundledNode || unchanged);
+		if (server.plugin?.requestsNetwork) {
 			workerServers.push({
 				id: server.id,
 				detail: server.url ?? `${server.command} (sandboxed worker network)`,
-				unchanged: netUnchanged,
-				changed: mode === "update" && !netUnchanged && (change !== undefined || !prevServers.has(server.id)),
+				unchanged: trustInfo?.network === true,
+				changed: mode === "update" && (!!change || !prev?.plugin?.requestsNetwork),
 			});
 		}
-		if (server.url !== undefined && Object.keys(server.headers).length > 0) {
-			for (const route of mcpCredentialRoutes(server.url, server.headers)) credRoutes.push(`${server.id}: ${route}`);
+		for (const route of pluginCredentialRoutes(server)) {
+			credRoutes.push(`${server.id}: ${route}`);
+			if (!trustInfo?.credentials) credUnchanged = false;
+			if (change) credGrowth.push(`${server.id}: ${change}; ${route}`);
 		}
 	}
 
@@ -1061,17 +1015,6 @@ function buildPackageCard(input: {
 			: [];
 	const allWorkerNetUnchanged = workerServers.every((server) => server.unchanged);
 	const networkUnchanged = missingUserPresets.length === 0 && allWorkerNetUnchanged && netGrowth.length === 0;
-	if ((egressPresets?.length || workerServers.length) && networkUnchanged) carryOverLines.push("network");
-
-	const credGrowth = mode === "update" ? credRoutes.filter((route) => !prevCredRoutes.has(route)) : [];
-	const credServersTrusted = loaded.servers
-		.filter((server) => server.url !== undefined && Object.keys(server.headers).length > 0)
-		.every((server) => trustMap.get(server.id)?.credentials === true);
-	const credUnchanged =
-		credRoutes.length > 0 &&
-		credGrowth.length === 0 &&
-		(mode === "installed" ? credServersTrusted : credServersTrusted && filesSame);
-	if (credUnchanged) carryOverLines.push("credentials");
 
 	const networkInput: HubCardNetworkInput | undefined =
 		egressPresets?.length || workerServers.length
@@ -1106,12 +1049,15 @@ function buildPackageCard(input: {
 				}
 			: {}),
 	});
-	return {
-		card,
-		...(egressPresets ? { egressPresets } : {}),
-		...(carryOverServers.length > 0 ? { carryOverServers } : {}),
-		...(carryOverLines.length > 0 ? { carryOverLines } : {}),
-	};
+	if (mode === "update" && saved) {
+		for (const line of card) {
+			if (line.decision === "ask" && !line.growth?.length) {
+				line.decision = "off";
+				line.note = "unchanged, stays off";
+			}
+		}
+	}
+	return { card, ...(reviewed.length ? { servers: { contentDigest: input.contentDigest, reviewed } } : {}) };
 }
 
 /**
@@ -1154,13 +1100,13 @@ function reviewSteps(
 					? stagedPlan.entry.kind === "plugin" &&
 						stagedPlan.entry.tier === "core" &&
 						(stagedPlan.entry.origin === "catalog" || stagedPlan.entry.origin === "index") &&
-						bundledCorePin(identity.name) === stagedPlan.sha256
+						isPinnedCorePlugin(identity.name, stagedPlan.sha256)
 					: Boolean(
 							existing &&
 								existing.kind === "plugin" &&
 								existing.trust === "trusted" &&
 								existing.record?.origin.kind === "catalog" &&
-								bundledCorePin(identity.name) === existing.record.contentDigest,
+								isPinnedCorePlugin(identity.name, existing.record.contentDigest),
 						);
 			built = buildPackageCard({
 				root: inspectRoot,
@@ -1181,12 +1127,8 @@ function reviewSteps(
 		reviews.push({
 			ref: identity.ref,
 			scope: identity.scope,
-			...(built.envelope ? { envelope: built.envelope, envelopeDigest: built.envelopeDigest } : {}),
-			...(built.growth ? { growth: built.growth } : {}),
+			...built,
 			...(egressPresets ? { egressPresets } : {}),
-			...(built.carryOverServers ? { carryOverServers: built.carryOverServers } : {}),
-			...(built.carryOverLines ? { carryOverLines: built.carryOverLines } : {}),
-			card: built.card,
 			pairs: own,
 		});
 	}
@@ -1305,7 +1247,10 @@ function runWriter(
 		const stagedPlan = staged.get(plan.id)?.get(stepKey(identity));
 		if (!stagedPlan) throw new Error(`plan ${plan.id} has no staged source for ${identity.ref}; it was released`);
 		const review = plan.reviews?.find((item) => item.ref === identity.ref && item.scope === identity.scope);
-		const effective = new Set<HubApprovalLine>([...(review?.carryOverLines ?? []), ...allowed]);
+		const effective = new Set([
+			...allowed,
+			...(review?.card.filter((line) => line.decision === "unchanged").map((line) => line.kind) ?? []),
+		]);
 		if (identity.kind === "extension") {
 			// Apply only the envelope the operator reviewed; a review that could not be read leaves none to match.
 			stagedPlan.expectedEnvelopeDigest = review?.envelopeDigest ?? null;
@@ -1438,7 +1383,7 @@ function unattempted(step: HubPlanStep): HubStepOutcome {
 export function inspectInstalledHubCard(
 	copy: InstalledPlugin,
 	cwd: string,
-): { card: HubCardLine[]; off: HubApprovalLine[] } {
+): BuiltPackageCard & { off: HubApprovalLine[] } {
 	if (!copy.valid || !copy.compatible || !existsSync(copy.rootPath)) return { card: [], off: [] };
 	const kind = copy.kind ?? "plugin";
 	const egressPresets = copy.manifest?.pancode.egressPresets?.length
@@ -1461,7 +1406,7 @@ export function inspectInstalledHubCard(
 		kind === "plugin" &&
 		copy.trust === "trusted" &&
 		copy.record?.origin.kind === "catalog" &&
-		bundledCorePin(copy.id) === copy.record.contentDigest;
+		isPinnedCorePlugin(copy.id, copy.record.contentDigest);
 	const built = buildPackageCard({
 		root: copy.rootPath,
 		kind,
@@ -1474,73 +1419,31 @@ export function inspectInstalledHubCard(
 		mode: "installed",
 		...(egressPresets ? { egressPresets } : {}),
 	});
-	return { card: built.card, off: requestedHubLines(built.card) };
+	return { ...built, off: requestedHubLines(built.card) };
 }
 
-/** Which approval lines are currently off for one installed copy (by ref + scope). */
-export function installedCopyOffLines(ref: HubRequirementRef, scope: PluginScope, cwd: string): HubApprovalLine[] {
-	const copies = listInstalledPackages(cwd, { scope, all: true });
-	const copy = installedCopiesNamed(copies, ref).find((item) => item.scope === scope);
-	return copy ? inspectInstalledHubCard(copy, cwd).off : [];
-}
-
-/** Apply plugin MCP server trust records after a committed install/update/enable step. */
-function applyCommittedMcpApprovals(
-	plan: HubActionPlan,
-	committed: ReadonlyArray<HubStepOutcome>,
-	approvals: ReadonlyMap<string, ReadonlySet<HubApprovalLine>>,
-): string[] {
-	const notes: string[] = [];
-	const entries = listInstalledPackages(plan.cwd, { all: true });
-	for (const outcome of committed) {
-		if (outcome.identity.kind === "extension" || outcome.operation === "disable" || outcome.operation === "remove")
-			continue;
-		const copy = copyOf(entries, outcome.identity);
-		if (!copy?.loadable) continue;
-		const review = plan.reviews?.find(
-			(item) => item.ref === outcome.identity.ref && item.scope === outcome.identity.scope,
+function applyServerGrants(
+	cwd: string,
+	identity: HubItemIdentity,
+	servers: HubStepReview["servers"],
+	allowed: ReadonlySet<HubApprovalLine>,
+	notes: string[],
+): void {
+	if (!servers || (!allowed.size && !servers.reviewed.some((server) => server.previous))) return;
+	const result = trustPluginMcpServers({
+		cwd,
+		pluginId: identity.name,
+		scope: identity.scope,
+		...servers,
+		launch: allowed.has("servers"),
+		network: allowed.has("network"),
+		credentials: allowed.has("credentials"),
+	});
+	if (!result.ok) notes.push(`${identity.ref}: MCP trust failed: ${result.message}`);
+	else if (result.skipped.length)
+		notes.push(
+			`${identity.ref}: ${result.skipped.join(", ")} unavailable or shadowed; check workspace trust, foreign imports and server id conflicts before allowing`,
 		);
-		const hasServers = review?.card.some((line) => line.kind === "servers") === true;
-		if (!hasServers) continue;
-		const allowed = approvals.get(stepKey(outcome.identity)) ?? new Set<HubApprovalLine>();
-		const effective = new Set<HubApprovalLine>([...(review?.carryOverLines ?? []), ...allowed]);
-		if (allowed.has("servers")) {
-			const res = trustPluginMcpServers({
-				cwd: plan.cwd,
-				pluginId: outcome.identity.name,
-				scope: outcome.identity.scope,
-				network: effective.has("network"),
-				credentials: effective.has("credentials"),
-			});
-			if (!res.ok) notes.push(`${outcome.identity.ref}: MCP trust failed: ${res.message}`);
-		} else if (review?.carryOverServers?.length) {
-			const res = trustPluginMcpServers({
-				cwd: plan.cwd,
-				pluginId: outcome.identity.name,
-				scope: outcome.identity.scope,
-				serverIds: review.carryOverServers,
-				existingOnly: true,
-				...(allowed.has("network") ? { network: true } : {}),
-				...(allowed.has("credentials") ? { credentials: true } : {}),
-			});
-			if (!res.ok) notes.push(`${outcome.identity.ref}: MCP trust carry-over failed: ${res.message}`);
-		} else if (allowed.has("network") || allowed.has("credentials")) {
-			const res = trustPluginMcpServers({
-				cwd: plan.cwd,
-				pluginId: outcome.identity.name,
-				scope: outcome.identity.scope,
-				existingOnly: true,
-				...(allowed.has("network") ? { network: true } : {}),
-				...(allowed.has("credentials") ? { credentials: true } : {}),
-			});
-			if (!res.ok) notes.push(`${outcome.identity.ref}: MCP trust update failed: ${res.message}`);
-			else if (res.skipped.length > 0)
-				notes.push(
-					`${outcome.identity.ref}: allow servers first (${hubAllowCommand(outcome.identity.ref, ["servers"], outcome.identity.scope)})`,
-				);
-		}
-	}
-	return notes;
 }
 
 export function applyHubAction(
@@ -1607,7 +1510,12 @@ export function applyHubAction(
 		preRemovalAdded,
 		(identity) => approvals.get(stepKey(identity))?.has("network") === true,
 	);
-	const notes = applyCommittedMcpApprovals(plan, committed, approvals);
+	const notes: string[] = [];
+	for (const { identity, error } of committed) {
+		if (error) continue;
+		const review = plan.reviews?.find((item) => item.ref === identity.ref && item.scope === identity.scope);
+		applyServerGrants(plan.cwd, identity, review?.servers, approvals.get(stepKey(identity)) ?? new Set(), notes);
+	}
 	const refresh = committed.length
 		? retryHubRefresh(plan.cwd, options.refresh, hubRefreshTouch(outcomes))
 		: ({ status: "not-applicable", reason: "nothing committed" } as const);
@@ -1702,11 +1610,8 @@ export function allowHubLines(request: {
 			}
 		}
 	} else {
-		const grantCredentials = requested.has("credentials") && hasKind("credentials");
-		const grantServers = requested.has("servers") && hasKind("servers");
 		const grantNetwork = requested.has("network") && hasKind("network");
 		const hasEgress = (copy.manifest?.pancode.egressPresets?.length ?? 0) > 0;
-		const hasServers = hasKind("servers");
 		if (grantNetwork && hasEgress) {
 			if (copy.scope === "project") {
 				notes.push("project-scope plugins never modify user safety.egress.main.presets");
@@ -1716,46 +1621,29 @@ export function allowHubLines(request: {
 					cwd,
 				);
 				notes.push(egress.message);
-				if (egress.status === "granted" || egress.status === "unchanged") allowed.push("network");
 			}
 		}
-		if (hasServers && (grantServers || grantNetwork || grantCredentials)) {
-			if (!copy.enabled) {
-				notes.push(`enable ${ref} first before trusting its MCP servers`);
-			} else {
-				const res = trustPluginMcpServers({
-					cwd,
-					pluginId: copy.id,
-					scope: copy.scope,
-					...(grantServers ? {} : { existingOnly: true }),
-					...(grantNetwork ? { network: true } : {}),
-					...(grantCredentials ? { credentials: true } : {}),
-				});
-				if (!res.ok) throw new Error(res.message);
-				if (grantCredentials && res.trusted.length) allowed.push("credentials");
-				if (grantServers) {
-					if (res.trusted.length > 0) allowed.push("servers");
-					else if (copy.trust === "foreign")
-						notes.push(`foreign package ${copy.id} declares no MCP servers until integrations.hub.trustProjectImports is on`);
-				}
-				if (grantNetwork && !allowed.includes("network") && res.trusted.length > 0) allowed.push("network");
-				if (res.skipped.length > 0 && !grantServers)
-					notes.push(
-						`servers ${res.skipped.join(", ")} are not trusted yet; run ${hubAllowCommand(ref, ["servers"], copy.scope)}`,
-					);
-			}
-		}
+		applyServerGrants(cwd, identityOf(kind, copy.id, copy.scope), before.servers, requested, notes);
 	}
 
 	const afterCopy = listInstalledPackages(cwd, { scope: copy.scope, all: true }).find(
 		(item) => item.id === copy.id && (item.kind ?? "plugin") === kind,
 	);
 	const off = afterCopy ? inspectInstalledHubCard(afterCopy, cwd).off : [];
+	if (kind !== "extension") for (const line of requested) if (hasKind(line) && !off.includes(line)) allowed.push(line);
 	const refresh =
 		allowed.length > 0
 			? retryHubRefresh(cwd, request.refresh, { extensions: kind === "extension" })
 			: ({ status: "not-applicable", reason: "nothing changed" } as const);
-	return { ok: true, ref, scope: copy.scope, allowed, off, notes, refresh };
+	return {
+		ok: [...requested].every((line) => allowed.includes(line)),
+		ref,
+		scope: copy.scope,
+		allowed,
+		off,
+		notes,
+		refresh,
+	};
 }
 
 /**

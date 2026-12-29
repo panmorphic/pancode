@@ -33,7 +33,6 @@ export {
 	hubImportOutcome,
 	hubRefreshTouch,
 	inspectInstalledHubCard,
-	installedCopyOffLines,
 	planHubAction,
 	releaseHubAction,
 	retryHubRefresh,

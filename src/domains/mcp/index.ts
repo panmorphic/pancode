@@ -18,6 +18,7 @@ export {
 	type McpToolListing,
 } from "./client.js";
 export {
+	isPinnedCorePlugin,
 	loadPluginMcpFile,
 	MCP_CONFIG_CAPS,
 	MCP_CONFIG_VERSION,
@@ -29,6 +30,7 @@ export {
 	mcpConfigPaths,
 	mcpServerFileArguments,
 	parseMcpConfigText,
+	pluginCredentialRoutes,
 	pluginServerRevocation,
 } from "./config.js";
 export {
@@ -174,6 +176,7 @@ export {
 	type McpTrustActionClass,
 	type McpTrustOptions,
 	mcpSkillApprovalsFor,
+	type PluginServerReview,
 	type ResolvedMcpServer,
 	resolveMcpServers,
 	revokeMcpSkill,

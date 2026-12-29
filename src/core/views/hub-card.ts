@@ -167,7 +167,7 @@ export function buildStepCardLines(input: HubCardStepInput, options: { detail?: 
 		lines.push({
 			kind: "servers",
 			title: "MCP servers",
-			summary: input.servers.map((server) => `${server.id} (${server.target})`).join("; "),
+			summary: input.servers.map((server) => server.id).join(", "),
 			details: input.servers.map((server) => {
 				const tag = server.bundledNode ? " [bundled node, no yes needed]" : server.unchanged ? " [already trusted]" : "";
 				return `${server.id}: ${server.target}${tag}`;
@@ -262,7 +262,7 @@ export function buildStepCardLines(input: HubCardStepInput, options: { detail?: 
 		lines.push({
 			kind: "credentials",
 			title: "Credentials",
-			summary: `${credentials.routes.length} stored credential ${credentials.routes.length === 1 ? "header" : "headers"}`,
+			summary: `${credentials.routes.length} credential ${credentials.routes.length === 1 ? "route" : "routes"}`,
 			details: [...credentials.routes],
 			...(credentials.growth?.length ? { growth: [...credentials.growth] } : {}),
 			decision: credentials.unchanged ? "unchanged" : "ask",
