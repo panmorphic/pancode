@@ -13,7 +13,6 @@ import type { ExecutionStepResult } from "../domains/dispatch/execution-schedule
 import type { ResumableDispatchPlan } from "../domains/dispatch/fleet-resume.js";
 import * as gd from "../domains/dispatch/gate-decisions.js";
 import * as pr from "../domains/dispatch/gate-role-prompts.js";
-import { narrowDispatchIntentToReadOnly, withDispatchIntentWriteRoots } from "../domains/dispatch/intent.js";
 import * as measure from "../domains/dispatch/measure-commit.js";
 import { recordRunLanding } from "../domains/dispatch/run-directory-records.js";
 import { deleteDispatchPlan } from "../domains/dispatch/state.js";
@@ -28,29 +27,19 @@ import { buildCompeteJudgePacket, renderCompeteJudgeTask } from "./compete-judge
 import type { ContestUnit } from "./contest-unit.js";
 import * as call from "./dispatch-call.js";
 import * as detach from "./dispatch-detach.js";
+import * as gatePlan from "./dispatch-gate-plan.js";
 import * as gr from "./dispatch-gate-runs.js";
 import * as out from "./dispatch-output.js";
 import * as plan from "./dispatch-plan.js";
 import * as dt from "./dispatch-types.js";
-import type { OperatorMailChannel } from "./registry/contract.js";
 import type { ToolResult, ToolResultDetails } from "./tool-spec.js";
 import * as pg from "./verify/paired-grade.js";
 
 const DIFF_MAX = 16_384;
 const CLEANED = "; candidate worktrees were cleaned, their run records remain; re-run compete or build directly";
-const JCOPY = [
-	"budget",
-	"record",
-	"turnConstraints",
-	"plan",
-	"parentToolCallId",
-	"rootRequestOrigin",
-	"decisionRefs",
-] as const;
 const JUDGE_STUB = "Judge the blinded compete candidates.";
 const EMPTY_OUT: NonNullable<RunResult["output"]> = { state: "final", text: "", bytes: 0, truncated: false };
 
-type Dec = { artifact: gd.GateDecisionArtifact; path: string };
 type Auth = { outcome: "operator-confirmed"; requestId: string; requestedBy: string } | { outcome: "yolo-applied" };
 type KeptDiff = { candidate: number; member?: number; runId: string; ref: string; stat: string; diff: string };
 type ScoreRow = {
@@ -88,7 +77,7 @@ type Cand = Pick<
 };
 type CompeteOutcome = {
 	runs: out.CompletedRun[];
-	decisions: Dec[];
+	decisions: gatePlan.GateDecisionEntry[];
 	group: string;
 	winner: Winner | null;
 	isolation: ag.ContestIsolation;
@@ -116,7 +105,7 @@ export interface ContestRound {
 	onRefused: (candidate: string, reason: string) => void;
 	onSettled: () => void;
 }
-export interface CompeteInput {
+export interface CompeteInput extends gatePlan.GatePlanOptions {
 	deps: call.RegisteredDispatchToolDeps;
 	base: DispatchRequest;
 	compete: dt.DispatchCompeteSettings;
@@ -129,14 +118,10 @@ export interface CompeteInput {
 	turnConstraints?: TurnConstraints | undefined;
 	hostRun?: DispatchPreparationOptions["hostRun"] | undefined;
 	reservationOwnerId?: string | undefined;
-	background?: detach.BackgroundSwitch | undefined;
 	onUpdate?: ((result: ToolResult) => void) | undefined;
-	operatorMail?: OperatorMailChannel | undefined;
 	envelope?: dt.DispatchEnvelopeSettings | undefined;
 	deadlineAt?: number | undefined;
 	resume?: ResumableDispatchPlan | undefined;
-	detach?: boolean;
-	onStarted?: (() => void) | undefined;
 	contest?: ContestRound | undefined;
 }
 type JudgePrep = {
@@ -446,30 +431,21 @@ function buildRequests(
 	});
 	if (!hasJudge) return cands;
 	const j = compete.judge;
-	const copied = Object.fromEntries(JCOPY.filter((k) => base[k] !== undefined).map((k) => [k, base[k]]));
-	const jIntent = gr.judgeIntent(
-		narrowDispatchIntentToReadOnly(base.intent ?? withDispatchIntentWriteRoots(undefined, [])),
-	);
 	const jReq = plan.withResolvedPlanTaskPin(
 		{
 			agentId: gateDeciderAgentId(j?.agent),
-			...copied,
+			...gatePlan.gateDeciderScope(base, j),
 			executionRole: "judge",
 			task: JUDGE_STUB,
 			systemPrompt: pr.JUDGE_GATE_PROMPT,
-			readOnly: true,
 			cwd: root,
 			reservation: { ownerId, memberId: "judge-1" },
-			intent: jIntent,
 			gate: {
 				role: "judge",
 				group,
 				cycle: 1,
 				subjects: wts.map((_, i) => ({ runId: `plan-candidate-${i + 1}`, digest: null })),
 			},
-			...(j?.route ? { route: j.route } : {}),
-			...(j?.host ? { host: j.host } : {}),
-			...(j?.hosts ? { hosts: [...j.hosts] } : {}),
 		},
 		compete.resolvedTasks?.find((t) => t.role === "judge"),
 		{ pinTask: false },
@@ -482,7 +458,7 @@ async function applyWinnerBranch(
 	branch: string,
 	baseline: string | undefined,
 	group: string,
-	winDec: Dec,
+	winDec: gatePlan.GateDecisionEntry,
 	auth: Auth,
 	planHash: string,
 	tel?: TelemetryContext,
@@ -697,7 +673,7 @@ async function saveVerdict(
 async function tryYolo(
 	st: RoundState,
 	w: { index: number; member?: number; branch: string },
-	winDec: Dec,
+	winDec: gatePlan.GateDecisionEntry,
 	vid: string | null,
 	aid?: string,
 ) {
@@ -933,7 +909,6 @@ export async function runCompete(input: CompeteInput): Promise<CompeteOutcome | 
 	const resume =
 		prior ??
 		(retry && { replayed: retry.replayed, ...(retry.view.policy.root && { resumedFrom: retry.view.policy.root }) });
-	const configured: ag.ContestIsolation = deps.getSandboxIsolation?.() ?? "unenforced";
 	const baseline =
 		prior?.record.dispatch.baseCommit ??
 		(retry && wt.loadCompeteGroup(reqRoot, group)?.baseline) ??
@@ -1031,7 +1006,7 @@ export async function runCompete(input: CompeteInput): Promise<CompeteOutcome | 
 				title: base.task,
 				...(base.intent?.writeRoots ? { writes: base.intent.writeRoots } : {}),
 				...(base.plan?.hash ? { plan: base.plan.hash } : {}),
-				isolation: configured,
+				isolation: deps.getSandboxIsolation?.() ?? "unenforced",
 				...(lim ? { envelope: lim } : {}),
 			});
 		}
@@ -1139,18 +1114,10 @@ export async function runCompete(input: CompeteInput): Promise<CompeteOutcome | 
 				},
 			},
 		};
-		if (input.detach) return await detach.runDetached(launchInput, input.onStarted);
-		const launch = detach.startToolPlan(launchInput, false);
-		await detach.waitDispatchPlan(deps, launch, input);
-		const isStopped = st.stopped || launch.expired() || signal?.aborted === true;
-		const runs = launch.runs();
-		const sbs = [...st.completed.values()].map((r) => ({ sandbox: r.receipt.safety?.sandbox }));
-		const isolation: ag.ContestIsolation =
-			(deps.getSandboxIsolation && configured !== "enforced") ||
-			[...(retry?.runs.values() ?? [])].some((r) => !r.record.settled.envelope?.sandbox?.confinesWrites)
-				? "unenforced"
-				: ag.contestIsolationOf(sbs);
-		const board = ag.renderCompetitorsBoard(st.colRef, isolation, teams.values());
+		const launch = await gatePlan.runGatePlan(launchInput, input, retry?.runs, teams.values());
+		if (launch.kind !== "settled") return launch;
+		const { runs, isolation, board } = launch;
+		const isStopped = st.stopped || launch.expired || signal?.aborted === true;
 		if (isStopped)
 			st.needsDecision = signal?.aborted
 				? "compete dispatch aborted"
@@ -1281,37 +1248,22 @@ export function competeResult(
 			isolation: outcome.isolation,
 			...(outcome.board ? { board: outcome.board } : {}),
 			...(outcome.scoreboard ? { scoreboard: outcome.scoreboard } : {}),
-			decisions: outcome.decisions.map(({ artifact: a, path }) => ({
-				id: a.id,
-				outcome: a.outcome,
-				path,
-				digest: a.integrity.digest,
-			})),
-			...(outcome.needsDecision ? { needsDecision: outcome.needsDecision } : {}),
+			...gatePlan.gateDecisionDetails(outcome.decisions, outcome.needsDecision),
 			...(outcome.preservedDiffs?.length ? { preservedDiffs: outcome.preservedDiffs } : {}),
 		},
 	};
-	const iso = outcome.isolation === "unenforced" ? "\nisolation: unenforced (sandbox off or unavailable)" : "";
 	const note = [...(outcome.scoreboard ? [formatScoreboard(outcome.scoreboard)] : []), ...(outcome.foldersLeft ?? [])]
 		.map((n) => `\n${n}`)
 		.join("");
 	const lbl = (w: Winner) =>
 		`candidate ${wt.competeCandidateTag(w.index, w.member)}${w.member !== undefined ? ` (team ${w.index}, member ${w.member})` : ""}`;
-	if (outcome.winner?.applied)
-		return {
-			kind: "ok",
-			output: `compete winner ${lbl(outcome.winner)} applied (branch ${outcome.winner.branch} merged); candidate states remain under refs/pancode/compete/ (list with git for-each-ref)${iso}${note}\n\n${body}`,
-			details,
-		};
-	if (outcome.winner && outcome.needsDecision === undefined)
-		return {
-			kind: "ok",
-			output: `compete winner: ${lbl(outcome.winner)} (branch ${outcome.winner.branch}), preserved for confirmation at autonomy ${autonomy}\nApply it with dispatch apply_winner={branch: "${outcome.winner.branch}"}; the approval prompt is the winner confirmation. Losing candidate states remain under refs/pancode/compete/; list them with git for-each-ref.${iso}${note}\n\n${body}`,
-			details,
-		};
-	return {
-		kind: "error",
-		message: `dispatch: compete needs an operator decision: ${outcome.needsDecision ?? "no winner"}${iso}${note}${formatKeptDiffs(outcome.preservedDiffs ?? [])}\n\n${body}`,
-		details,
-	};
+	const { winner, isolation, needsDecision } = outcome;
+	const failed = !winner || needsDecision !== undefined;
+	const summary = failed
+		? `needs an operator decision: ${needsDecision ?? "no winner"}`
+		: winner.applied
+			? `winner ${lbl(winner)} applied (branch ${winner.branch} merged); candidate states remain under refs/pancode/compete/ (list with git for-each-ref)`
+			: `winner: ${lbl(winner)} (branch ${winner.branch}), preserved for confirmation at autonomy ${autonomy}\nApply it with dispatch apply_winner={branch: "${winner.branch}"}; the approval prompt is the winner confirmation. Losing candidate states remain under refs/pancode/compete/; list them with git for-each-ref.`;
+	const notes = failed ? note + formatKeptDiffs(outcome.preservedDiffs ?? []) : note;
+	return gatePlan.gateResult({ mode: "compete", failed, summary, isolation, notes, body, details });
 }

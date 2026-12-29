@@ -332,9 +332,8 @@ export function buildCouncilReport(
 export function formatCouncilSections(
 	report: CouncilReport,
 	routes: ReadonlyMap<string, { connectionId?: string; wireModelId?: string }>,
-	isolation: "enforced" | "unenforced",
 	synthesisFailure: string | undefined,
-): { sections: string[]; failed: boolean } {
+) {
 	const last = report.members.filter((m) => m.round === report.members.at(-1)?.round);
 	const timedOut = new Set(report.partial?.timedOut);
 	const sections = last.map((m) => {
@@ -348,17 +347,15 @@ export function formatCouncilSections(
 	});
 	const { kind, text, verdict } = report.synthesis;
 	const failedJudge = kind === "judge" && !verdict;
-	const summary = failedJudge ? text : (synthesisFailure ?? [verdict, text].filter(Boolean).join("\n"));
-	sections.push(`[synthesis] ${kind}${summary ? `\n${summary}` : ""}`);
-	if (isolation === "unenforced") sections.push("isolation: unenforced (sandbox off or unavailable)");
+	const synthesis = failedJudge ? text : (synthesisFailure ?? [verdict, text].filter(Boolean).join("\n"));
+	sections.push(`[synthesis] ${kind}${synthesis ? `\n${synthesis}` : ""}`);
 	const finals = last.filter((m) => !isCouncilSeatNotRun(m));
+	const answered = finals.filter((m) => !m.failed).length;
 	if (timedOut.size)
-		sections.unshift(
-			`[partial] council returned without ${[...timedOut].join(", ")}: member deadline passed; ${finals.filter((m) => !m.failed).length} of ${finals.length} members answered`,
-		);
-	const answered = finals.some((m) => !m.failed);
-	return {
-		sections,
-		failed: !answered || failedJudge || !!synthesisFailure || finals.some((m) => m.failed && !timedOut.has(m.label)),
-	};
+		sections.unshift(`[partial] council returned without ${[...timedOut].join(", ")}: member deadline passed`);
+	const failed =
+		!answered || failedJudge || !!synthesisFailure || finals.some((m) => m.failed && !timedOut.has(m.label));
+	const status = failed ? "failed" : answered < last.length ? "partial" : "completed";
+	const summary = `${status}: ${answered} of ${last.length} members answered`;
+	return { sections, failed, summary };
 }

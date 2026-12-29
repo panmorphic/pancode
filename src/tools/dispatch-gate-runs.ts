@@ -31,7 +31,6 @@ import {
 	reviewerInspectionOf,
 	verdictCitesDetail,
 } from "../domains/dispatch/gate-decisions.js";
-import type { DispatchIntent } from "../domains/dispatch/intent.js";
 import { dispatchOwnerOf, dispatchOwnership } from "../domains/dispatch/ownership.js";
 import { ABANDONED_RUN_DETAIL } from "../domains/dispatch/run-result-facts.js";
 import type { RunEnvelope, RunGateSubjectRef, RunResult } from "../domains/dispatch/types.js";
@@ -131,11 +130,6 @@ export function gateCorrelationOf(subject: GateRunFacts, decider: GateRunFacts):
 		facts(decider),
 	);
 	return { agent, connection, modelFamily, runtime, host, independent };
-}
-
-/** A compete judge's intent declares no check of its own; a compete with no check keeps its intent object as is. */
-export function judgeIntent(intent: DispatchIntent): DispatchIntent {
-	return intent.verification.length === 0 ? intent : { ...intent, verification: [] };
 }
 
 /** What gate decisions read of a finished run: its identity, route and verdict. A run in memory and a sealed run both carry it. */
