@@ -123,7 +123,8 @@ function narrativeId(timeline: readonly TimelineItem[], turnId: string, kind: Na
 	let broken = false;
 	for (let index = timeline.length - 1; index >= 0; index -= 1) {
 		const item = timeline[index];
-		if (item === undefined || item.turnId !== turnId) break;
+		// A prompt queued behind a running turn can already be on the timeline.
+		if (item === undefined || item.turnId !== turnId) continue;
 		if (item.id === base || item.id.startsWith(`${base}#`)) {
 			if (!broken) return item.id;
 			return `${base}#${(timeline.at(-1)?.sequence ?? 0) + 1}`;
