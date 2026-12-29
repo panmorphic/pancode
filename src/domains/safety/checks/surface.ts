@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { sha256Hex } from "../../../core/hash.js";
+import { shellJoin } from "../../../core/shell-quote.js";
 import { checkQueryOnly } from "../validation-check-match.js";
 
-/** Tolerate the weak-model shape of `args` sent as a JSON string. */
+/** Weak models send an empty argument list as null or "", or an array as a JSON string. */
 export function prepareVerifyArguments(args: Record<string, unknown>): Record<string, unknown> {
 	if (!args || typeof args !== "object" || Array.isArray(args)) return args;
 	const next: Record<string, unknown> = { ...args };
-	if (typeof next.args === "string") {
+	if (next.args === null || next.args === "") next.args = [];
+	else if (typeof next.args === "string") {
 		try {
 			const parsed = JSON.parse(next.args) as unknown;
 			if (Array.isArray(parsed)) next.args = parsed;
@@ -15,6 +18,19 @@ export function prepareVerifyArguments(args: Record<string, unknown>): Record<st
 		}
 	}
 	return next;
+}
+
+/** Only an absent or empty argument list names the whole check. Never print malformed input as a command. */
+export function verifyArgumentScope(
+	args: Record<string, unknown> | undefined,
+): { name: string; argv: string[] | null } | null {
+	if (args?.args === undefined || typeof args.check !== "string") return null;
+	const extra = prepareVerifyArguments(args).args;
+	const id = args.check.trim();
+	if (Array.isArray(extra) && extra.every((word): word is string => typeof word === "string")) {
+		return extra.length ? { name: shellJoin(["verify", id, ...extra]), argv: extra } : null;
+	}
+	return { name: `verify ${id} [unreadable args ${sha256Hex(JSON.stringify(extra))}]`, argv: null };
 }
 
 /**

@@ -299,7 +299,7 @@ export function verifyResolutionArgv(
 		case "task":
 			return resolution.check.command;
 		case "package":
-			return packageCheckArgv(resolution.check, args);
+			return packageCheckArgv(resolution.check, prepareVerifyArguments(args));
 		default:
 			return null;
 	}
