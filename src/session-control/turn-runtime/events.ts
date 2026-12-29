@@ -38,6 +38,7 @@ import { readDiffusionFrame } from "../../engine/apis/diffusion-frames.js";
 import { hasAssistantGenerationDelta } from "../../engine/generation-delta.js";
 import { sanitizeLockedSynthesisMessage } from "../../engine/loop-guard-synthesis.js";
 import type { AgentEvent, AgentMessage, Usage } from "../../engine/types.js";
+import { createRepetitionCheck } from "../../lib/turn-control/repetition.js";
 import { closeAskUserInterviewOnAssistantTurn } from "../../tools/ask-user.js";
 import { completionOfToolResult, missingFinishReply } from "../../tools/finish.js";
 import {
@@ -55,11 +56,8 @@ import {
 	toolResultSummary,
 } from "../chat-loop/messages.js";
 import {
-	assessDraftLoop,
-	assessRepetition,
 	assessToolCallFlood,
 	repetitionAbortReason,
-	shouldAssessRepetition,
 	thinkingOverrunReason,
 	toolCallFloodAbortReason,
 } from "../repetition-detector.js";
@@ -169,20 +167,15 @@ function enrichToolExecutionEnd(
 
 function assessStreamGrowth(
 	scope: AgentBuildScope,
-	assessed: { text: number; thinking: number },
+	check: ReturnType<typeof createRepetitionCheck>,
 	partial: AgentMessage | undefined,
 	streamed: string,
 	thinking: boolean,
 ): void {
 	const { deps, state } = scope.rt;
 	if (state.repetitionAbortReason !== null || state.activeInterruptReason !== null) return;
-	const key = thinking ? "thinking" : "text";
-	// Replacement frames can shrink. Measure growth from what the frame now holds.
-	assessed[key] = Math.min(assessed[key], streamed.length);
-	if (!shouldAssessRepetition(streamed.length, assessed[key])) return;
-	assessed[key] = streamed.length;
-	const repetition = assessRepetition(streamed);
-	const drafting = thinking && repetition.kind === "ok" ? assessDraftLoop(streamed) : repetition;
+	const drafting = check(streamed, thinking);
+	if (drafting === null) return;
 	// Reasoning only: no text or call yet, on a route whose server enforces no thinking budget (bt-25).
 	const blocks = Array.isArray(partial?.content) ? partial.content : [];
 	const overrun =
@@ -267,9 +260,7 @@ export function createAgentEventHandler(scope: AgentBuildScope, calls: CallTelem
 	const { stampCallFailure, settleModelCall, abandonModelCall, openModelCall } = calls;
 	const { clearStallTimer, armStallTimer, noteFirstOutput, firstOutputMs } = watchdog;
 
-	// Per streamed assistant message: how far each block was last checked for repetition. The prose filter
-	// hands every delta a fresh partial object, so the counters reset on the message lifecycle, not identity.
-	const repetitionCheck = { text: 0, thinking: 0 };
+	let repetitionCheck = createRepetitionCheck();
 	let text = streamedBlocks("text");
 	let thinkingText = streamedBlocks("thinking");
 	let streamedReply = "";
@@ -554,8 +545,7 @@ export function createAgentEventHandler(scope: AgentBuildScope, calls: CallTelem
 			text = streamedBlocks("text");
 			thinkingText = streamedBlocks("thinking");
 			streamedReply = "";
-			repetitionCheck.text = 0;
-			repetitionCheck.thinking = 0;
+			repetitionCheck = createRepetitionCheck();
 			state.toolProseAssessedChars = 0;
 		}
 		if (publicEvent?.type === "message_update") {
