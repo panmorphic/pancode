@@ -85,7 +85,7 @@ function createCouncilRuntime(
 	const seats = councilSeats(labels, rounds).flat();
 	const byStep = new Map(seats.map((s) => [s.id, s]));
 	const down = new Map<string, string>((meta.downSeats ?? []).map((s) => [s.label, s.reason]));
-	const timedOut = new Set<string>();
+	const timedOutSteps = new Set<string>();
 	const briefings = new Map<string, BuiltBriefing>();
 	const answers = new Map<string, ReturnType<typeof seatAnswer> | undefined>();
 	const planned = seats.filter((s) => !down.has(s.label));
@@ -93,10 +93,7 @@ function createCouncilRuntime(
 		const { result } = receipt.record;
 		const text = result?.state === "resolved" ? (result.value.output?.text ?? "").trim() : "";
 		answers.set(id, seatAnswer(receipt, text));
-		if (receipt.row.council && memberDeadlineMs) {
-			if (receipt.outcome === "timed_out") timedOut.add(receipt.row.council.label);
-			else if (!gateRuns.isPipelineStepFailure(receipt)) timedOut.delete(receipt.row.council.label);
-		}
+		if (memberDeadlineMs && receipt.outcome === "timed_out" && byStep.has(id)) timedOutSteps.add(id);
 	}
 	const withAnswer = (s: (typeof seats)[number]) => ({ ...s, answer: answers.get(s.id), down: down.get(s.label) });
 	const roundSeats = (round: number) => seats.filter((s) => s.round === round).map(withAnswer);
@@ -109,7 +106,11 @@ function createCouncilRuntime(
 			synthesis,
 			rc.COUNCIL_SEAT_NOT_RUN_ID,
 			rc.councilVerdictKey,
-			timedOut,
+			new Set(
+				roundSeats(rounds)
+					.filter((s) => s.answer?.failure && timedOutSteps.has(s.id))
+					.map((s) => s.label),
+			),
 			answers.get("synthesis-1"),
 		));
 	const synthesize = async () => {
@@ -145,11 +146,11 @@ function createCouncilRuntime(
 		if (!ledger || !view || view.round !== round) return;
 		const present: string[] = [];
 		const missing: Array<{ member: string; reason: string }> = [];
-		for (const { member, label, answer, down } of roundSeats(round)) {
+		for (const { id, member, answer, down } of roundSeats(round)) {
 			if (!view.members.some((m) => m.id === member)) continue;
 			if (answer && !answer.failure) present.push(member);
 			else {
-				const reason = timedOut.has(label) ? "timed_out" : (answer?.failure ?? down ?? "seat not run");
+				const reason = timedOutSteps.has(id) ? "timed_out" : (answer?.failure ?? down ?? "seat not run");
 				missing.push({ member, reason: reason.slice(0, 200) });
 			}
 		}
@@ -202,11 +203,10 @@ function createCouncilRuntime(
 				clipTelemetry,
 			);
 		},
-		stepDeadline: (step) => {
-			const label = byStep.get(step.id)?.label;
-			return label && memberDeadlineMs !== undefined
-				? { ms: memberDeadlineMs, onTimeout: () => timedOut.add(label) }
-				: undefined;
+		stepDeadline: ({ id }) => {
+			if (!byStep.has(id) || memberDeadlineMs === undefined) return undefined;
+			timedOutSteps.delete(id);
+			return { ms: memberDeadlineMs, onTimeout: () => timedOutSteps.add(id) };
 		},
 		async onStepSettled(step, run) {
 			const seat = byStep.get(step.id);
@@ -214,7 +214,6 @@ function createCouncilRuntime(
 			const answer = run && seatAnswer(run.receipt, gateRuns.normalizedAssistantText(run.summary));
 			answers.set(step.id, answer);
 			if (!seat && run && deps.dispatch.sealCouncilSynthesis) sealedRun = await synthesize();
-			if (seat && answer && !answer.failure) timedOut.delete(seat.label);
 			if (seat && complete(seat.round)) {
 				if (seat.round === 1 && labels.length - down.size < prompts.COUNCIL_MIN_MEMBERS)
 					throw new Error(prompts.councilTooFewLiveSeats(labels.length, meta.downSeats ?? []));

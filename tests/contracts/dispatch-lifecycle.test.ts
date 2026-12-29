@@ -2452,14 +2452,19 @@ describe("council gate results", () => {
 	beforeEach(async () => isolateDispatchState());
 	afterEach(() => restoreDispatchState());
 
-	async function judged(failed?: string) {
+	async function judged(failed?: string, timeoutRound?: 1 | 2) {
 		let sealed = "";
+		const rounds = timeoutRound ? 2 : 1;
+		let abort!: (id: string) => void;
+		const aborted = new Promise<string>((resolve) => {
+			abort = resolve;
+		});
 		const deps = {
 			getAgentSpecs: () => [],
 			runEvents: createDispatchRunEventRegistry({ journal: null }),
 			dispatch: {
 				getRun: () => null,
-				abort: () => {},
+				abort,
 				dispatch: async ({ council, gate, briefing }: DispatchRequest) => {
 					const label = council?.label;
 					if (label === "offline") throw new Error("dispatch: connection 'lab' unavailable: offline");
@@ -2469,14 +2474,21 @@ describe("council gate results", () => {
 						strictEqual(gate?.subjects?.length, 2);
 					}
 					const content = judge ? '{"verdict":"Keep","text":"Both agree."}' : "Keep.";
-					const runId = `run-${label}`;
+					const runId = judge ? "run-synthesis" : `run-${label}-${council?.round}`;
 					const result = { ...gateFixtureReceipt(runId), gate, council };
+					const delayed = label === "one" && council?.round === timeoutRound;
+					const finalPromise = delayed
+						? aborted.then((id) => {
+								strictEqual(id, runId);
+								return { ...result, exitCode: 1, outcome: "timed_out" };
+							})
+						: Promise.resolve(label === failed ? { ...result, exitCode: 1, outcome: "failed" } : result);
 					return {
 						runId,
 						events: (async function* () {
 							yield { type: "message_end", message: { role: "assistant", content } };
 						})(),
-						finalPromise: Promise.resolve(label === failed ? { ...result, exitCode: 1, outcome: "failed" } : result),
+						finalPromise,
 					};
 				},
 				sealCouncilSynthesis: async ({ text }: { text: string }) => {
@@ -2488,7 +2500,12 @@ describe("council gate results", () => {
 		const result = await runCouncil({
 			deps,
 			base: { agentId: "scout", executionRole: "seat", task: "Keep it?" },
-			council: { members: [{ label: "one" }, { label: "offline" }, { label: "two" }], rounds: 1, synthesis: "judge" },
+			council: {
+				members: [{ label: "one" }, { label: "offline" }, { label: "two" }],
+				rounds,
+				synthesis: "judge",
+				...(timeoutRound ? { memberDeadlineMs: 70 } : {}),
+			},
 			sessionId: null,
 		});
 		const report = parseCouncilReport(sealed);
@@ -2516,6 +2533,22 @@ describe("council gate results", () => {
 		const { result } = await judged("two");
 		ok(result.kind === "error");
 		match(result.message, /\[two\].*\nfailed: outcome=failed/);
+	});
+
+	it("does not excuse a final-round failure because the same seat timed out earlier", async () => {
+		const { result, report } = await judged("one", 1);
+		ok(result.kind === "error");
+		match(result.message, /\[one\].*\nfailed: outcome=failed/);
+		assert.doesNotMatch(result.message, /member deadline passed/);
+		strictEqual(report.members[0]?.failed?.reason, "outcome=timed_out");
+		strictEqual(report.partial, undefined);
+	});
+
+	it("keeps a final-round member deadline partial when another member answers", async () => {
+		const { result, report } = await judged(undefined, 2);
+		ok(result.kind === "ok");
+		match(result.output, /without one: member deadline passed/);
+		deepStrictEqual(report.partial?.timedOut, ["one"]);
 	});
 });
 
