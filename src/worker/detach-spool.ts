@@ -463,7 +463,7 @@ export function openWorkerDetachSpool(opts: OpenWorkerDetachSpoolOptions): Worke
 					...(opts.fault !== undefined ? { fault: opts.fault } : {}),
 				});
 			}
-			finishedMeta = writer.commitFinalMeta({ exitCode, work: workSummary, includeWorkLanes });
+			finishedMeta = await writer.commitFinalMeta({ exitCode, work: workSummary, includeWorkLanes });
 			if (
 				opts.scheduleSweeper !== false &&
 				opts.clock === undefined &&
@@ -677,7 +677,7 @@ async function handleStatusHandshake(input: {
 	stderr: NodeJS.WritableStream;
 }): Promise<number> {
 	const { req, paths, keys, clock, io, stdout, stderr } = input;
-	const response = await withSpoolLockAsync(paths, io, () => {
+	const response = await withSpoolLockAsync(paths, () => {
 		const view = inspectAuthenticatedSpool(paths, req.runId, req.deliveryId, keys);
 		if (view.tombstone === null && view.finalMeta === null && view.runningMeta === null) {
 			return null;
@@ -832,7 +832,7 @@ async function handleReceiptHandshake(input: {
 		return 0;
 	};
 
-	const decision = await withSpoolLockAsync(paths, io, () => {
+	const decision = await withSpoolLockAsync(paths, () => {
 		const view = inspectAuthenticatedSpool(paths, req.runId, req.deliveryId, keys);
 
 		if (view.tombstone !== null) {
@@ -955,7 +955,7 @@ async function handleAttachReplayHandshake(input: {
 	const { req, paths, keys, clock, io, storeOptions, lines, closeReadline, stdout, stderr } = input;
 	const secretsToMask = [req.token];
 
-	const initialCheck = await withSpoolLockAsync(paths, io, () => {
+	const initialCheck = await withSpoolLockAsync(paths, () => {
 		const view = inspectAuthenticatedSpool(paths, req.runId, req.deliveryId, keys);
 		if (view.tombstone !== null) return { kind: "gone" as const };
 		if (view.quarantine !== null) return { kind: "conflict" as const };
@@ -1112,7 +1112,7 @@ async function handleAttachReplayHandshake(input: {
 					stderr.write("[worker] attach cursor exceeds committed spool sequence\n");
 					return 255;
 				}
-				const leaseCheck = await withSpoolLockAsync(paths, io, () => {
+				const leaseCheck = await withSpoolLockAsync(paths, () => {
 					const evalResult = evaluateSpoolExpiry(
 						{
 							finishedBootId: meta.finishedBootId,
@@ -1377,7 +1377,7 @@ export async function runWorkerReap(
 		return targetAlive(pid) ? 1 : 0;
 	}
 
-	return withSpoolLockAsync(paths, io, async () => {
+	return withSpoolLockAsync(paths, async () => {
 		if (!existsSync(paths.dir)) return targetAlive(pid) ? 1 : 0;
 
 		// Fence v1 recoverable deliveries: never kill or delete active, retained, or quarantined v1 spools.

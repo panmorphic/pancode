@@ -3,7 +3,7 @@
 
 import { deepStrictEqual, doesNotMatch, match, ok, rejects, strictEqual, throws } from "node:assert/strict";
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -94,6 +94,7 @@ import {
 } from "../../src/lib/worker-wire/protocol.js";
 import { evaluateSpoolExpiry, type SpoolClock, sweepExpiredRemoteSpools } from "../../src/worker/detach-expiry.js";
 import { openWorkerDetachSpool, runWorkerReap } from "../../src/worker/detach-spool.js";
+import { remoteSpoolPaths, withSpoolLockAsync } from "../../src/worker/detach-store.js";
 import { createRemoteEventSink, projectWorkerEventForStdout } from "../../src/worker/event-projection.js";
 import { createOrderedSteerHandler, createWorkerStdinDemux } from "../../src/worker/stdin-demux.js";
 import { makeDispatchBundle } from "../harness/dispatch.js";
@@ -1543,6 +1544,56 @@ describe("worker channel facts", () => {
 		}
 	});
 
+	it("admits one spool reclaimer at a time after SIGKILL and recovers a torn lock", {
+		timeout: 20_000,
+		skip: process.platform === "win32",
+	}, async (t) => {
+		const env = await isolatePancodeEnv("pancode-spool-owner-");
+		t.after(() => env.restore());
+		const paths = remoteSpoolPaths("race-reclaim", env.dir);
+		const trace = join(env.dir, "owners");
+		const script = `
+			import { once } from "node:events";
+			import { appendFileSync } from "node:fs";
+			import { setTimeout as sleep } from "node:timers/promises";
+			import { remoteSpoolPaths, withSpoolLockAsync } from "${new URL("../../src/worker/detach-store.ts", import.meta.url).href}";
+			const paths = remoteSpoolPaths("race-reclaim", ${JSON.stringify(env.dir)});
+			process.stdout.write("ready");
+			await once(process.stdin, "data");
+			await withSpoolLockAsync(paths, async () => {
+				if (process.argv[1] === "owner") process.kill(process.pid, "SIGKILL");
+				const log = event => appendFileSync(${JSON.stringify(trace)}, event + ":" + process.pid + "\\n");
+				log("enter");
+				await sleep(125);
+				log("leave");
+			});
+		`;
+		const peer = (mode: string) => {
+			const child = spawn(process.execPath, ["--import", TSX_LOADER_PATH, "--input-type=module", "-e", script, mode], {
+				stdio: ["pipe", "pipe", "inherit"],
+			});
+			t.after(() => child.kill("SIGKILL"));
+			return { child, ready: once(child.stdout, "data"), exit: once(child, "exit") };
+		};
+		const owner = peer("owner");
+		const contenders = [peer("waiter"), peer("waiter")];
+		await Promise.all([owner.ready, ...contenders.map((p) => p.ready)]);
+		owner.child.stdin.end("go");
+		deepStrictEqual(await owner.exit, [null, "SIGKILL"]);
+		const lock = `${paths.dir}.lock`;
+		ok(existsSync(lock));
+		for (const { child } of contenders) child.stdin.end("go");
+		for (const { exit } of contenders) deepStrictEqual(await exit, [0, null]);
+		match(readFileSync(trace, "utf8"), /^enter:(\d+)\nleave:\1\nenter:(\d+)\nleave:\2\n$/u);
+		strictEqual(existsSync(lock), false);
+
+		writeFileSync(lock, '{"pid":', { mode: 0o600 });
+		const stale = new Date(Date.now() - 60_000);
+		utimesSync(lock, stale, stale);
+		await withSpoolLockAsync(paths, () => strictEqual(JSON.parse(readFileSync(lock, "utf8")).pid, process.pid));
+		strictEqual(existsSync(lock), false);
+	});
+
 	it("rejects pgid <= 1, guards reap by meta.json freshness (no PID-reuse kill), and expires unattached spools (219b)", {
 		timeout: 15_000,
 		skip: process.platform === "win32",
@@ -1644,6 +1695,10 @@ describe("worker channel facts", () => {
 			strictEqual(evalExpired.expired, true);
 			strictEqual(evalExpired.remainingMs, 0);
 			strictEqual(evalExpired.reason, "ttl_elapsed");
+			await withSpoolLockAsync(remoteSpoolPaths(v1RunId, remoteState), () => {
+				deepStrictEqual(sweepExpiredRemoteSpools(remoteState, fakeClock).purgedSpools, []);
+				ok(existsSync(v1Spool.dir), "the expiry sweep must respect the writer's lock");
+			});
 			const sweepAfter = sweepExpiredRemoteSpools(remoteState, fakeClock);
 			deepStrictEqual(sweepAfter.purgedSpools, [v1RunId]);
 			strictEqual(existsSync(v1Spool.dir), false, "sweepExpiredRemoteSpools must remove expired spool dir at 8h 00m");

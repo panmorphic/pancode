@@ -18,13 +18,13 @@ import {
 	readFileSync,
 	rmSync,
 	unlinkSync,
-	writeSync,
 } from "node:fs";
 import { uptime } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { fsyncDirectory, safeResourceWrite } from "../core/safe-resource-write.js";
+import { StateFileLockTimeoutError, tryWithStateFileLockSync, withStateFileLock } from "../core/state-file-lock.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import {
 	canonicalDeliveryJson,
@@ -40,7 +40,6 @@ const RECEIPT_FILE_RE = /^receipt-([0-9a-f]{32})\.json$/u;
 const REMOTE_SPOOL_DIR_RE = /^remote-([a-zA-Z0-9_-]{4,64})$/u;
 const SWEEPER_POLL_INTERVAL_MS = 60_000;
 const SWEEPER_MAX_LIFETIME_MS = DELIVERY_TTL_MS + 120_000;
-const LOCK_STALE_CHECK_ATTEMPTS = 40;
 
 export interface SpoolClock {
 	bootId(): string | null;
@@ -247,85 +246,15 @@ function isOwnedDirectory(dirPath: string): boolean {
 	}
 }
 
-function isPidAlive(pid: number): boolean {
-	if (!Number.isSafeInteger(pid) || pid <= 1) return false;
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (error) {
-		return (error as NodeJS.ErrnoException).code === "EPERM";
-	}
-}
-
-function tryAcquireFileLock(lockPath: string): (() => void) | null {
-	const ownPayload = `${JSON.stringify({
-		pid: process.pid,
-		startId: observeProcessStartId(process.pid),
-		at: Date.now(),
-	})}\n`;
-	for (let attempt = 0; attempt < LOCK_STALE_CHECK_ATTEMPTS; attempt += 1) {
-		try {
-			const fd = openSync(lockPath, fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY | O_NOFOLLOW, 0o600);
-			try {
-				const buf = Buffer.from(ownPayload, "utf8");
-				for (let off = 0; off < buf.length; ) off += writeSync(fd, buf, off, buf.length - off);
-			} finally {
-				closeSync(fd);
-			}
-			let released = false;
-			return () => {
-				if (released) return;
-				released = true;
-				try {
-					unlinkSync(lockPath);
-				} catch {
-					// Lock already removed.
-				}
-			};
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "EEXIST") return null;
-			// Inspect holder; reclaim only when holder PID is proven dead or reused.
-			try {
-				const holderStat = lstatSync(lockPath);
-				if (!holderStat.isFile() || (typeof process.getuid === "function" && holderStat.uid !== process.getuid())) {
-					return null;
-				}
-				const fd = openSync(lockPath, fsConstants.O_RDONLY | O_NOFOLLOW);
-				let raw: string;
-				try {
-					raw = readFileSync(fd, "utf8");
-				} finally {
-					closeSync(fd);
-				}
-				const parsed = JSON.parse(raw) as { pid?: unknown; startId?: unknown };
-				const holderPid = typeof parsed.pid === "number" && Number.isSafeInteger(parsed.pid) ? parsed.pid : null;
-				if (holderPid === null) return null;
-				if (holderPid === process.pid) return null;
-				if (!isPidAlive(holderPid)) {
-					try {
-						unlinkSync(lockPath);
-					} catch {
-						// Race with another reclaimer.
-					}
-					continue;
-				}
-				const recordedStart = typeof parsed.startId === "string" ? parsed.startId : null;
-				const currentStart = observeProcessStartId(holderPid);
-				if (recordedStart !== null && currentStart !== null && recordedStart !== currentStart) {
-					try {
-						unlinkSync(lockPath);
-					} catch {
-						// Race with another reclaimer.
-					}
-					continue;
-				}
-				return null;
-			} catch {
-				return null;
-			}
+/** Keep the spool's ownership and link checks on both files the state lock may inspect. */
+export function checkedSpoolLockTarget(target: string): string {
+	for (const path of [`${target}.lock`, `${target}.lock.reclaim.lock`]) {
+		const stat = lstatSync(path, { throwIfNoEntry: false });
+		if (stat && (!stat.isFile() || stat.nlink !== 1 || (process.getuid && stat.uid !== process.getuid()))) {
+			throw new Error(`unsafe remote spool lock: ${path}`);
 		}
 	}
-	return null;
+	return target;
 }
 
 function readUnauthenticatedLease(
@@ -428,6 +357,13 @@ export function sweepExpiredRemoteSpools(
 		return result;
 	}
 
+	const trySweep = (spoolDir: string, sweep: () => void): void => {
+		try {
+			if (!tryWithStateFileLockSync(checkedSpoolLockTarget(spoolDir), sweep).held) result.skippedActive += 1;
+		} catch {
+			// Leave intact on unexpected I/O error.
+		}
+	};
 	for (const name of entries) {
 		const spoolMatch = REMOTE_SPOOL_DIR_RE.exec(name);
 		if (spoolMatch?.[1] !== undefined) {
@@ -436,37 +372,27 @@ export function sweepExpiredRemoteSpools(
 			const spoolDir = join(runsDir, name);
 			if (!isOwnedDirectory(spoolDir)) continue;
 
-			const lockPath = join(runsDir, `.lock-remote-${runId}`);
-			const release = tryAcquireFileLock(lockPath);
-			if (release === null) {
-				result.skippedActive += 1;
-				continue;
-			}
-			try {
+			trySweep(spoolDir, () => {
 				const metaPath = join(spoolDir, "meta.json");
 				const parsed = readUnauthenticatedLease(metaPath);
 				if (parsed === null || parsed.runId !== runId) {
 					// Either still running (running.json only), legacy, or corrupt metadata; never purge live/corrupt data here.
-					continue;
+					return;
 				}
 				const evaluation = evaluateSpoolExpiry(parsed.lease, clock);
 				if (evaluation.state === "active") {
 					result.skippedActive += 1;
-					continue;
+					return;
 				}
 				if (evaluation.state === "unknown_age" && evaluation.reason !== "boot_changed") {
 					result.skippedUnknownClock += 1;
-					continue;
+					return;
 				}
 				writeExpiredTombstone(runsDir, runId, parsed.deliveryId, evaluation.reason, clock.wallNowMs());
 				rmSync(spoolDir, { recursive: true, force: true });
 				fsyncDirectory(runsDir);
 				result.purgedSpools.push(runId);
-			} catch {
-				// Leave intact on unexpected I/O error.
-			} finally {
-				release();
-			}
+			});
 			continue;
 		}
 
@@ -483,19 +409,20 @@ export function sweepExpiredRemoteSpools(
 		for (const file of files) {
 			const receiptMatch = RECEIPT_FILE_RE.exec(file);
 			if (receiptMatch?.[1] === undefined) continue;
-			const fullPath = join(runDir, file);
-			const parsed = readUnauthenticatedLease(fullPath);
-			if (parsed === null || parsed.runId !== name || parsed.deliveryId !== receiptMatch[1]) continue;
-			const evaluation = evaluateSpoolExpiry(parsed.lease, clock);
-			if (evaluation.state === "expired" || (evaluation.state === "unknown_age" && evaluation.reason === "boot_changed")) {
-				try {
+			trySweep(join(runsDir, `remote-${name}`), () => {
+				const fullPath = join(runDir, file);
+				const parsed = readUnauthenticatedLease(fullPath);
+				if (parsed === null || parsed.runId !== name || parsed.deliveryId !== receiptMatch[1]) return;
+				const evaluation = evaluateSpoolExpiry(parsed.lease, clock);
+				if (
+					evaluation.state === "expired" ||
+					(evaluation.state === "unknown_age" && evaluation.reason === "boot_changed")
+				) {
 					unlinkSync(fullPath);
 					fsyncDirectory(runDir);
 					result.purgedTombstones.push(`${name}/${parsed.deliveryId}`);
-				} catch {
-					// Best-effort cleanup.
 				}
-			}
+			});
 		}
 	}
 
@@ -562,31 +489,34 @@ export async function runDetachedSpoolSweeper(
 ): Promise<number> {
 	const runsDir = join(stateDir, "runs");
 	if (!isOwnedDirectory(runsDir)) return 0;
-	const lockPath = join(runsDir, ".sweeper.lock");
-	const release = tryAcquireFileLock(lockPath);
-	if (release === null) return 0;
-
-	const startSample = sampleSpoolClock(clock);
 	try {
-		for (;;) {
-			sweepExpiredRemoteSpools(stateDir, clock);
-			const nextRemaining = findNextSpoolWakeMs(stateDir, clock);
-			if (nextRemaining === null) return 0;
-			const nowSample = sampleSpoolClock(clock);
-			if (
-				startSample !== null &&
-				nowSample !== null &&
-				(nowSample.bootId !== startSample.bootId ||
-					nowSample.bootElapsedMs - startSample.bootElapsedMs >= SWEEPER_MAX_LIFETIME_MS)
-			) {
-				return 0;
-			}
-			const waitMs = Math.max(1_000, Math.min(SWEEPER_POLL_INTERVAL_MS, nextRemaining + 50));
-			await new Promise<void>((resolve) => {
-				setTimeout(resolve, waitMs);
-			});
-		}
-	} finally {
-		release();
+		return await withStateFileLock(
+			checkedSpoolLockTarget(join(runsDir, ".sweeper")),
+			async () => {
+				const startSample = sampleSpoolClock(clock);
+				for (;;) {
+					sweepExpiredRemoteSpools(stateDir, clock);
+					const nextRemaining = findNextSpoolWakeMs(stateDir, clock);
+					if (nextRemaining === null) return 0;
+					const nowSample = sampleSpoolClock(clock);
+					if (
+						startSample !== null &&
+						nowSample !== null &&
+						(nowSample.bootId !== startSample.bootId ||
+							nowSample.bootElapsedMs - startSample.bootElapsedMs >= SWEEPER_MAX_LIFETIME_MS)
+					) {
+						return 0;
+					}
+					const waitMs = Math.max(1_000, Math.min(SWEEPER_POLL_INTERVAL_MS, nextRemaining + 50));
+					await new Promise<void>((resolve) => {
+						setTimeout(resolve, waitMs);
+					});
+				}
+			},
+			{ timeoutMs: 0 },
+		);
+	} catch (error) {
+		if (error instanceof StateFileLockTimeoutError) return 0;
+		throw error;
 	}
 }
