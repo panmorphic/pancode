@@ -217,6 +217,25 @@ test("only a transient host failure is a missing worker, not a wrong pin, failed
 	strictEqual(lostHostReason({ ...failed, record: { settled: { frameType: null } } }), null);
 });
 
+test("an offline council candidate cannot mask the first refused host", () => {
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	settings.fleet.hosts = [{ id: "away", host: "away.invalid", maxWorkers: 1 }];
+	const fleet = createFleetRegistry(() => settings.fleet.hosts);
+	for (let i = 0; i < 10; i++) fleet.recordChannelFailure("away", "lost SSH link");
+	const preview = createFleetPlacementPreviewResolver({ getSettings: () => settings, fleet });
+	throws(
+		() =>
+			preview({
+				agentId: "scout",
+				task: "Inspect",
+				executionRole: "explorer",
+				readOnly: true,
+				hosts: ["away", "unknown", "another"],
+			}),
+		/unknown fleet host 'unknown'/,
+	);
+});
+
 test("a durable SSH join without a run row cannot be silently repeated on council readmission", async (t) => {
 	const env = await isolatePancodeEnv();
 	t.after(() => env.restore());
