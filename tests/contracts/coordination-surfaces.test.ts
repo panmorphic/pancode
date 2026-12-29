@@ -430,6 +430,53 @@ describe("monitor and steer tools", () => {
 			}
 		});
 
+		it("collects an assignment and its terminal retry once, without skipping ownership of later aliases", async () => {
+			const f = await fixture(scratch);
+			try {
+				const { runId, finalPromise } = await f.contract.dispatch(f.request);
+				f.workers[0]?.finish();
+				strictEqual((await finalPromise).outcome, "succeeded");
+				const terminal = f.contract.getRun(runId);
+				if (!terminal) throw new Error("missing terminal run");
+				const initial = { ...fixtureEnvelope("initial"), sessionId: SESSION_ID, outcome: "failed" as const, exitCode: 1 };
+				const retry = { ...terminal, lineage: { attempt: 1, parentRunId: initial.id, rootRunId: initial.id, depth: 0 } };
+				const monitor = createMonitorTool({
+					dispatch: {
+						...f.contract,
+						getRun: (id) => (id === runId ? retry : id === "foreign" ? { ...initial, id, sessionId: "other" } : initial),
+						assignments: {
+							get: () => null,
+							getStored: (id) =>
+								id === runId
+									? null
+									: {
+											assignmentId: id,
+											attempts: [id, runId],
+											terminalRunId: runId,
+											status: "succeeded",
+										},
+						},
+					},
+				});
+				for (const target of [
+					[initial.id, runId],
+					[runId, initial.id, runId],
+				]) {
+					const collected = okResult(await monitor.run({ action: "collect", target }));
+					match(collected.output, /collect complete for 1 run\(s\): total=1 failed=0 recovered=1/);
+					strictEqual(collected.output.match(/after attempt 0 initial failed/g)?.length, 1);
+					strictEqual(collected.output.match(/confirmedFacts/g)?.length, 1);
+					strictEqual(collected.details?.runCount, 1);
+					strictEqual(collected.details?.recoveredCount, 1);
+					const runs = collected.details?.runs;
+					deepStrictEqual(Array.isArray(runs) && runs.map((r) => [r.runId, r.assignmentId]), [[runId, initial.id]]);
+				}
+				match(errorMessage(await monitor.run({ action: "collect", target: [runId, "foreign"] })), /another session/);
+			} finally {
+				await f.stop();
+			}
+		});
+
 		it("does not present a prior attempt's sealed answer or calls as a pruned terminal retry", async () => {
 			const f = await fixture(scratch);
 			try {

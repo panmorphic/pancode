@@ -14,6 +14,7 @@ import {
 import { agentLedgerFlows, type LedgerBoardRef } from "../domains/dispatch/agent-ledger.js";
 import type { AssignmentStatus } from "../domains/dispatch/assignment.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
+import type { DetachedBatchRun } from "../domains/dispatch/detached-batches.js";
 import { ANSWER_BUDGET_BYTES, BATCH_RESULT_BYTES } from "../domains/dispatch/handback.js";
 import type { DispatchOwnership } from "../domains/dispatch/ownership.js";
 import { runResultWord } from "../domains/dispatch/report-words.js";
@@ -178,14 +179,14 @@ export function resolveMonitorRun(dispatch: DispatchContract, id: string, firstR
 	return { assignment, runId, run: dispatch.getRun(runId) };
 }
 
-function resolveCollectRow(deps: MonitorToolDeps, id: string, agentId: string, firstRunId = id): CollectRow {
-	const { assignment, runId, run } = resolveMonitorRun(deps.dispatch, id, firstRunId);
+function resolveCollectRow(dispatch: DispatchContract, target: DetachedBatchRun): CollectRow {
+	const { assignment, runId, run } = resolveMonitorRun(dispatch, target.assignmentId, target.runId);
 	return {
 		runId,
 		assignmentId: assignment?.assignmentId ?? null,
-		attemptRunIds: assignment?.attempts ?? [firstRunId],
+		attemptRunIds: assignment?.attempts ?? [target.runId],
 		assignmentStatus: assignment?.status ?? null,
-		agentId: run?.agentId ?? agentId,
+		agentId: run?.agentId ?? target.agentId,
 		run,
 	};
 }
@@ -512,8 +513,8 @@ export async function collectRuns(
 	ownership: DispatchOwnership,
 	preparing?: AbortSignal,
 ): Promise<ToolResult> {
-	let rows: CollectRow[];
-	let scope: string;
+	let targets: ReadonlyArray<DetachedBatchRun>;
+	let batchScope: string | undefined;
 	let ledgerBoard: LedgerBoardRef | null = null;
 	let collectiveRef: LedgerBoardRef | null = null;
 	if (batchId.length > 0) {
@@ -528,23 +529,28 @@ export async function collectRuns(
 			);
 		ledgerBoard = record.board ?? null;
 		collectiveRef = collectiveRefForBatch(record.id, ledgerBoard);
-		rows = record.runs.map((e) => resolveCollectRow(deps, e.assignmentId, e.agentId, e.runId));
+		targets = record.runs;
 		const by =
 			record.collectedBy && record.collectedBy !== ownership.owner.sessionId ? ` by session ${record.collectedBy}` : "";
-		scope = `batch ${batchId}${record.collectedAt !== null ? ` (already collected${by})` : ""}`;
+		batchScope = `batch ${batchId}${record.collectedAt !== null ? ` (already collected${by})` : ""}`;
 	} else {
-		rows = runIds.map((id) => resolveCollectRow(deps, id, "unknown"));
-		const foreign = rows.find((row, index) => {
-			const requested = runIds[index];
-			const source = row.run ?? (requested && requested !== row.runId ? deps.dispatch.getRun(requested) : null);
-			return source !== null && !ownership.readsRun(source);
-		});
-		if (foreign)
-			return monitorErr(
-				`run '${foreign.assignmentId ?? foreign.runId}' belongs to another session; collect only runs this session dispatched`,
-			);
-		scope = `${rows.length} run(s)`;
+		targets = runIds.map((runId) => ({ runId, assignmentId: runId, agentId: "unknown" }));
 	}
+	const byRun = new Map<string, CollectRow>();
+	for (const target of targets) {
+		const row = resolveCollectRow(deps.dispatch, target);
+		if (!batchId) {
+			const original = target.runId !== row.runId ? deps.dispatch.getRun(target.runId) : null;
+			if ((original && !ownership.readsRun(original)) || (row.run && !ownership.readsRun(row.run)))
+				return monitorErr(`run '${target.runId}' belongs to another session; collect only runs this session dispatched`);
+		}
+		// An assignment and its retry can name one answer. Check every alias before folding it into the first slot.
+		const key = row.assignmentStatus === "running" ? (row.assignmentId ?? row.runId) : row.runId;
+		const prior = byRun.get(key);
+		if (!prior || (prior.assignmentId === null && row.assignmentId !== null)) byRun.set(key, row);
+	}
+	const rows = [...byRun.values()];
+	const scope = batchScope ?? `${rows.length} run(s)`;
 	const collectiveView = readCollectiveView(collectiveRef);
 	const openProposals = collectiveView && !collectiveView.close ? pendingGraphProposals(collectiveView) : [];
 	const liveCollective = collectiveRef
