@@ -7,7 +7,7 @@ import { isSecretBearingPath } from "../../safety/index.js";
 import type { MeasuredDiff } from "../evidence-packet.js";
 import type { TaskWorktreeReceipt } from "./task-worktree.js";
 import { LEFT_UNCOMMITTED_LIST_LIMIT } from "./worktree-commit.js";
-import { git, gitBytes } from "./worktree-git.js";
+import { git, gitBytes, WORKTREE_DIFF_LIMIT } from "./worktree-git.js";
 
 /** The bounded account of new files a host commit left out, or undefined when it left none. */
 export function leftUncommittedReport(paths: ReadonlyArray<string>): TaskWorktreeReceipt["leftUncommitted"] {
@@ -248,7 +248,7 @@ function protectedPathsChangedByDiff(
 			return rel.length > 0 && !relativePathEscapes(rel);
 		});
 	if (protectedInside.length === 0) return [];
-	const changed = git(canonical, ["diff", "--name-only", "-z", "--no-renames", ...range])
+	const changed = git(canonical, ["diff", "--name-only", "-z", "--no-renames", ...range], WORKTREE_DIFF_LIMIT)
 		.split("\0")
 		.filter((path) => path.length > 0)
 		.map((path) => resolve(canonical, path));

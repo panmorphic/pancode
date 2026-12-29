@@ -67,7 +67,7 @@ import {
 	untrackedPaths,
 	untrackedState,
 } from "./worktree-commit.js";
-import { git, gitAsync, gitBytes, isCanonicalWorktreePathInside } from "./worktree-git.js";
+import { git, gitAsync, gitBytes, isCanonicalWorktreePathInside, WORKTREE_DIFF_LIMIT } from "./worktree-git.js";
 import { mergeWorktreeBranch } from "./worktree-merge.js";
 import { diskWorktreeParent } from "./worktree-root.js";
 
@@ -379,11 +379,11 @@ export function snapshotTaskWorktree(
 	if (!head.ok) return headMovedReceipt(worktree, apply, head.detail);
 	// Against the base, not HEAD: commits the worker made on its task branch
 	// (Phase C) are part of what it produced, alongside uncommitted edits.
-	const tracked = gitBytes(worktree.path, ["diff", "--binary", worktree.base]);
+	const tracked = gitBytes(worktree.path, ["diff", "--binary", worktree.base], WORKTREE_DIFF_LIMIT);
 	const untracked = untrackedPaths(worktree.path).filter((entry) => !leftOut.includes(entry));
 	const changedPaths = [
 		...new Set([
-			...nullDelimitedPaths(gitBytes(worktree.path, ["diff", "--name-only", "-z", worktree.base])),
+			...nullDelimitedPaths(gitBytes(worktree.path, ["diff", "--name-only", "-z", worktree.base], WORKTREE_DIFF_LIMIT)),
 			...untracked,
 		]),
 	].sort();
@@ -445,7 +445,9 @@ function committedReceipt(worktree: TaskWorktree, commit: string, apply: TaskWor
 	const deletedPaths: string[] = [];
 	const empty = worktree.base === commit;
 	if (!empty) {
-		const fields = gitBytes(worktree.root, ["diff", "--name-status", "-z", range]).toString("utf8").split("\0");
+		const fields = gitBytes(worktree.root, ["diff", "--name-status", "-z", range], WORKTREE_DIFF_LIMIT)
+			.toString("utf8")
+			.split("\0");
 		for (let i = 0; i < fields.length - 1; ) {
 			const status = fields[i++];
 			// Renames and copies carry both paths; --name-only reports the destination.
@@ -459,7 +461,7 @@ function committedReceipt(worktree: TaskWorktree, commit: string, apply: TaskWor
 	return {
 		path: worktree.path,
 		branch: worktree.branch,
-		diffHash: sha256Hex(empty ? "" : gitBytes(worktree.root, ["diff", range])),
+		diffHash: sha256Hex(empty ? "" : gitBytes(worktree.root, ["diff", range], WORKTREE_DIFF_LIMIT)),
 		changedPaths: changedPaths.sort(),
 		...(deletedPaths.length > 0 ? { deletedPaths: deletedPaths.sort() } : {}),
 		commit,

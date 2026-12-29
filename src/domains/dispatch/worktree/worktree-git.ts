@@ -12,6 +12,9 @@ interface GitOptions {
 	maxBuffer?: number;
 }
 
+/** Batch edits can exceed Node's 1 MiB default in path names alone, before the receipt hashes the patch. */
+export const WORKTREE_DIFF_LIMIT = { maxBuffer: 64 * 1024 * 1024 } as const;
+
 export function gitBytes(root: string, args: string[], options: GitOptions = {}): Buffer {
 	return gitExecFileSync(["-C", root, ...args], {
 		stdio: ["ignore", "pipe", "pipe"],

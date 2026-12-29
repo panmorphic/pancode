@@ -16,7 +16,7 @@ import type { TaskWorktree } from "./task-worktree.js";
 import { checkTaskWorktreeHead } from "./task-worktree-ownership.js";
 import { WORKTREE_DESTINATION_BUSY } from "./task-worktree-reasons.js";
 import { hostCommitIdentity, nullDelimitedPaths } from "./worktree-commit.js";
-import { git, gitBytes, gitErrorOutput, gitFailureReason } from "./worktree-git.js";
+import { git, gitBytes, gitErrorOutput, gitFailureReason, WORKTREE_DIFF_LIMIT } from "./worktree-git.js";
 
 /** Git refuses local edits before checkout. An unknown failure is not evidence it began writing either. */
 function checkoutWriteFailed(error: unknown): boolean {
@@ -67,9 +67,7 @@ function prepareCheckoutMerge(top: string, head: string, ref: string, target: st
 		target,
 	];
 	const changed = (range: string): string[] =>
-		nullDelimitedPaths(
-			gitBytes(top, ["diff", "--name-only", "--no-renames", "-z", range], { maxBuffer: 64 * 1024 * 1024 }),
-		);
+		nullDelimitedPaths(gitBytes(top, ["diff", "--name-only", "--no-renames", "-z", range], WORKTREE_DIFF_LIMIT));
 	const edited = new Set(changed(head));
 	const incoming = changed(`${head}...${target}`).filter((entry) => !edited.has(entry));
 	const absent = new Set(incoming.filter((entry) => !onDisk(join(top, entry))));

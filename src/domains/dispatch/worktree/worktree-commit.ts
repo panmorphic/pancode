@@ -8,7 +8,7 @@ import { relativePathEscapes } from "../../../core/path-containment.js";
 import { DERIVED_CACHE } from "../../../core/workspace-files.js";
 import { BUILD_OUTPUT_PATHS } from "../../safety/index.js";
 import type { TaskWorktreePreview } from "./task-worktree-preview.js";
-import { git, gitAsync, gitBytes, gitBytesAsync, gitFailureReason } from "./worktree-git.js";
+import { git, gitAsync, gitBytes, gitBytesAsync, gitFailureReason, WORKTREE_DIFF_LIMIT } from "./worktree-git.js";
 
 /** Identity of commits the host makes on a task branch, and of worker commits when the repository names none. */
 export const COMMIT_IDENTITY = "pancode-task";
@@ -96,7 +96,7 @@ const GIT_PATHSPEC_BATCH = 256;
 const UNTRACKED_ARGS = ["ls-files", "--others", "--exclude-standard", "-z"];
 
 export function untrackedPaths(path: string): string[] {
-	return nullDelimitedPaths(gitBytes(path, UNTRACKED_ARGS));
+	return nullDelimitedPaths(gitBytes(path, UNTRACKED_ARGS, WORKTREE_DIFF_LIMIT));
 }
 
 /** The reports a coverage run writes anew each time. Only for ignored paths: a source folder can have the same name. */
@@ -248,14 +248,18 @@ export async function commitWorktreePath(
 			await gitAsync(path, ["add", "-u"]);
 			return;
 		}
-		const modified = await gitBytesAsync(path, [
-			"ls-files",
-			"--modified",
-			"-z",
-			"--",
-			...(roots ?? []).map((root) => `:(top,literal)${root}`),
-			...excludedPaths.map((entry) => `:(top,exclude,literal)${entry}`),
-		]);
+		const modified = await gitBytesAsync(
+			path,
+			[
+				"ls-files",
+				"--modified",
+				"-z",
+				"--",
+				...(roots ?? []).map((root) => `:(top,literal)${root}`),
+				...excludedPaths.map((entry) => `:(top,exclude,literal)${entry}`),
+			],
+			WORKTREE_DIFF_LIMIT,
+		);
 		if (modified.length > 0)
 			await gitBytesAsync(path, ["--literal-pathspecs", "add", "-u", "--pathspec-from-file=-", "--pathspec-file-nul"], {
 				input: modified,
@@ -270,7 +274,14 @@ export async function commitWorktreePath(
 			const batch = take.slice(index, index + GIT_PATHSPEC_BATCH);
 			await gitAsync(path, ["add", "--", ...batch.map((entry) => `:(top,literal)${entry}`)]);
 		}
-		if ((await gitAsync(path, ["diff", "--cached", "--name-only", "-z"])).length > 0) {
+		const staged = await gitAsync(path, ["diff", "--cached", "--quiet"]).then(
+			() => false,
+			(error: unknown) => {
+				if ((error as { status?: number }).status === 1) return true;
+				throw error;
+			},
+		);
+		if (staged) {
 			const { authorship, message: attributed } = landCommitAttribution(
 				path,
 				message,
@@ -278,7 +289,7 @@ export async function commitWorktreePath(
 			);
 			await gitAsync(
 				path,
-				[...hostCommitIdentity(path, identity), "commit", "-m", attributed, "--no-verify"],
+				[...hostCommitIdentity(path, identity), "commit", "--quiet", "-m", attributed, "--no-verify"],
 				authorship === null ? {} : { env: { ...withoutRepositoryEnv(), ...authorship.env } },
 			);
 			committed = true;
@@ -288,8 +299,10 @@ export async function commitWorktreePath(
 	const taken = new Set(take);
 	const [commit, remaining, tracked] = await Promise.all([
 		gitAsync(path, ["rev-parse", "HEAD"]),
-		gitBytesAsync(path, UNTRACKED_ARGS),
-		roots === null ? null : gitBytesAsync(path, ["diff", "--name-only", "--no-renames", "-z", "HEAD"]),
+		gitBytesAsync(path, UNTRACKED_ARGS, WORKTREE_DIFF_LIMIT),
+		roots === null
+			? null
+			: gitBytesAsync(path, ["diff", "--name-only", "--no-renames", "-z", "HEAD"], WORKTREE_DIFF_LIMIT),
 	]);
 	const leftUncommitted = nullDelimitedPaths(remaining).filter((entry) => !excluded.has(entry) && !taken.has(entry));
 	const ignoredAuthored = ignoredAuthoredPaths(path, authoredPaths, excludedPaths);

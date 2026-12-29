@@ -176,6 +176,33 @@ test("a kept landing refuses to autostash an operator edit and report a conflict
 	strictEqual(git(worktree.path, "rev-parse", "HEAD"), plan.tip);
 });
 
+test("a rooted landing carries more than 1 MiB of tracked names through staging and the receipt", {
+	skip: process.platform !== "linux",
+}, async () => {
+	const root = repository();
+	// Long shared prefixes exercise the listing bound without creating a monorepo's worth of files.
+	const prefix = join("scope", ...Array<string>(10).fill("x".repeat(210)));
+	const names = Array.from({ length: 512 }, (_, i) => join(prefix, `${i}.txt`));
+	mkdirSync(join(root, prefix), { recursive: true });
+	for (const name of names) writeFileSync(join(root, name), "old\n");
+	git(root, "add", "scope");
+	git(root, "commit", "-qm", "tracked files");
+	const worktree = await createTaskWorktree(root, "run-large");
+	for (const name of names) writeFileSync(join(worktree.path, name), "new\n");
+	writeFileSync(join(worktree.path, "a.txt"), "outside\n");
+	const receipt = await applyTaskWorktree({
+		worktree,
+		apply: "merge",
+		authoredPaths: [],
+		mergeRoots: [join(worktree.path, "scope")],
+		protectedPaths: [join(root, "a.txt")],
+	});
+	strictEqual(receipt.applied, true, receipt.detail ?? receipt.reason);
+	strictEqual(receipt.changedPaths?.length, names.length);
+	strictEqual(readFileSync(join(root, prefix, "511.txt"), "utf8"), "new\n");
+	strictEqual(readFileSync(join(root, "a.txt"), "utf8"), "one\n");
+});
+
 test("settling a new-file write root does not require a tracked match or stage a sibling edit", async () => {
 	const root = repository();
 	const worktree = await createTaskWorktree(root, "run-new-only");
