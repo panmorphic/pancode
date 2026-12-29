@@ -16,8 +16,8 @@
 
 import { pancodeStateDir } from "../../core/xdg.js";
 import { inspectRunEvidence } from "./run-evidence.js";
-import { formatTrustSummary, type TrustVerdict, trustVerdict } from "./trust-projection.js";
-import { TRUST_STATUS_AXES, type TrustStatusAxis } from "./trust-status.js";
+import { formatTrustSummary, type TrustVerdict, trustAxisStates, trustVerdict } from "./trust-projection.js";
+import type { TrustStatusAxis } from "./trust-status.js";
 import type { RunEvidence } from "./types.js";
 
 interface EvidenceDetailSnapshot {
@@ -58,10 +58,7 @@ function detailSnapshot(run: RunEvidence, now: () => number): EvidenceDetailSnap
 		assessed: run.assessedAt !== null,
 		integrity: run.integrity.state,
 		verdict: trustVerdict(run.trust),
-		axes: Object.fromEntries(TRUST_STATUS_AXES.map((axis) => [axis, run.trust[axis].state])) as Record<
-			TrustStatusAxis,
-			string
-		>,
+		axes: trustAxisStates(run.trust),
 		quality:
 			run.quality === null
 				? null

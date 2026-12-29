@@ -9,7 +9,7 @@
 
 import { PARTIAL_WORK_LABEL } from "../../core/views/run-lifecycle.js";
 import type { TrustSummaryProjection } from "../evidence/trust-projection.js";
-import { trustFailureWords, trustVerdict } from "../evidence/trust-projection.js";
+import { trustAxisStates, trustFailureWords, trustVerdict } from "../evidence/trust-projection.js";
 import type { CanonicalTrustStatus } from "../evidence/trust-status.js";
 import { TRUST_STATUS_AXES } from "../evidence/trust-status.js";
 import type { RunResultSummary } from "./run-result-facts.js";
@@ -244,10 +244,7 @@ function trustVerdictOf(partial: Partial<CanonicalTrustStatus>): Pick<TrustSumma
 	) as unknown as CanonicalTrustStatus;
 	return {
 		verdict: trustVerdict(filled),
-		axes: Object.fromEntries(TRUST_STATUS_AXES.map((axis) => [axis, filled[axis].state])) as Record<
-			(typeof TRUST_STATUS_AXES)[number],
-			string
-		>,
+		axes: trustAxisStates(filled),
 	};
 }
 
