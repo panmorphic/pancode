@@ -461,6 +461,7 @@ function prepareWithoutRefused(
 						`[dispatch normalize] task ${position} (${request.agentId}): worktree: true, because ${host} has its own checkout.`,
 					);
 				}
+				if (request.apply !== undefined && !request.worktree) throw new Error("dispatch: apply requires worktree: true");
 				if (request.worktree && (mode === "sequential" || mode === "pipeline")) {
 					if (precedingTree) request.checkoutExposure = "inherited";
 					precedingTree = true;

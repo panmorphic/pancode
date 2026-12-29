@@ -347,6 +347,11 @@ test("remoteesc plans isolate only writers on independent hosts and check return
 	const shared = prepare({ ...coder, host: "shared" });
 	ok(shared.kind === "dispatch");
 	strictEqual(shared.planView.tasks[0]?.worktree, undefined);
+	const preserve = prepare({ ...coder, apply: "preserve" });
+	ok(preserve.kind === "dispatch", JSON.stringify(preserve));
+	strictEqual(preserve.planView.tasks[0]?.worktree, true);
+	strictEqual(preserve.planView.tasks[0]?.apply, "preserve");
+	strictEqual(prepare({ ...coder, host: "shared", apply: "preserve" }).kind, "refused");
 	const refused = prepare({ ...coder, worktree: false });
 	ok(refused.kind === "refused");
 	match(refused.message, /mini.*worktree: true/u);

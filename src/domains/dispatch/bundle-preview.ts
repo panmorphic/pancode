@@ -109,6 +109,10 @@ export function createRoutePreview(rt: DispatchRuntime) {
 			return null;
 		if (req.rootsInPlace || req.candidateWorktree || req.gate?.role === "candidate")
 			throw new Error(`dispatch: ${placement.host.id} has its own checkout and cannot write this in-place task`);
+		if (req.plannedHost)
+			throw new Error(
+				`dispatch: ${placement.host.id} now needs its own checkout; add worktree: true and request a fresh plan`,
+			);
 		return placement.host.id;
 	}
 
