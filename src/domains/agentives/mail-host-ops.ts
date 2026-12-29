@@ -109,7 +109,7 @@ export interface MailOpsCore {
 	writer(): Promise<AgentLedger>;
 	resolveLaunches(): Promise<void>;
 	move(task: HeldTask, next: MailTaskState, note?: string): Promise<{ sent: Promise<MailSendResult> } | null>;
-	holdDone?(task: HeldTask, note?: string): boolean;
+	holdDone(task: HeldTask, note?: string): boolean;
 	openGates(): Promise<void>;
 	forwardSettledDeps(to: SessionAddress, dependsOn: readonly string[], via?: HostPin): void;
 	recordAccepted(envelopeId: string): Promise<void>;
@@ -1201,25 +1201,37 @@ export function createMailOps(core: MailOpsCore): MailOpsResult {
 				};
 			}
 			const task = matches[0] as HeldTask;
-			if (TASK_TERMINAL_STATES.has(task.state)) {
-				return { state: task.state, receipt: null, reason: `task ${task.taskId} is already ${task.state}` };
-			}
-			if (task.state === "waiting") {
-				return {
-					state: task.state,
-					receipt: null,
-					reason: `task ${task.taskId} is waiting on dependencies (${task.def.dependsOn.join(", ")}) and has not started yet`,
-				};
-			}
-			if (input.state === "done" && core.holdDone?.(task, input.note)) {
-				return { state: "done", receipt: null, reason: null, held: true as const };
-			}
 			const moved = await core.serial(async () => {
+				// Check under the same lock as the transition: another report, deadline or turn end can win the race.
+				if (core.isClosed() || TASK_TERMINAL_STATES.has(task.state)) {
+					return {
+						state: task.state,
+						receipt: null,
+						reason: core.isClosed() ? "mail host is closed" : `task ${task.taskId} is already ${task.state}`,
+					};
+				}
+				if (task.state === "waiting") {
+					return {
+						state: task.state,
+						receipt: null,
+						reason: `task ${task.taskId} is waiting on dependencies (${task.def.dependsOn.join(", ")}) and has not started yet`,
+					};
+				}
+				if (input.state === "done") {
+					if (!core.holdDone(task, input.note)) {
+						return {
+							state: task.state,
+							receipt: null,
+							reason: `task ${task.taskId} needs a turn to settle its evidence and review`,
+						};
+					}
+					return { state: input.state, receipt: null, reason: null, held: true as const };
+				}
 				const sent = await core.move(task, input.state, input.note);
 				if (TASK_TERMINAL_STATES.has(input.state)) await core.openGates();
-				return sent;
+				return { state: input.state, receipt: sent?.sent ?? null, reason: null };
 			});
-			return { state: input.state, receipt: moved === null ? null : await moved.sent, reason: null };
+			return { ...moved, receipt: await moved.receipt };
 		},
 		tasks() {
 			const claimed = core.peekClaimedLaunches();

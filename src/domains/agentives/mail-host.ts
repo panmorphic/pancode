@@ -18,6 +18,7 @@ import { randomUUID } from "node:crypto";
 import type { RouteEntryValue } from "../../core/route-layers.js";
 import type { TeamRouteTable, TeamRouting } from "../../core/session-routing.js";
 import { runInOwnTurn } from "../../core/timers.js";
+import { COMPLETION_FACT_NOTES, factsRaiseDoubt, type TurnEnd } from "../../core/turn-end.js";
 import { UNTRUSTED_CONTENT_BANNER } from "../../core/untrusted-content.js";
 import {
 	type LiveSessionView,
@@ -157,8 +158,8 @@ export interface MailHost extends AgentCommsOps {
 	claimed(task: string): void;
 	/** Record a launch this session staged, so the child that claims it is recognised as created here. */
 	noteLaunch(line: Extract<MailRecord, { kind: "launch" }>): Promise<void>;
-	/** The turn or run that carried a task ended and the model never reported it. */
-	settled(task: string, outcome: "done" | "failed", note: string): void;
+	/** Only the settled turn that carried the task can authorize a successful receipt. */
+	settled(task: string, end: TurnEnd | null, failure: string | null, heldNote?: string): void;
 	/** The mail waiting for this session's turn boundary, taken from the seam: each is handed over once, here. */
 	inbox(): MailDelivery[];
 	/** The session that claimed a launch this session staged, once recorded here; null after `timeoutMs`. */
@@ -190,7 +191,7 @@ interface MailHostOptions {
 	deliver(delivery: MailDelivery): void;
 	interruptTask?(task: string, notice: string): Promise<string>;
 	turnAuthoredCheckLine?(): string | null;
-	holdTaskDone?(task: string, note?: string): void;
+	holdTaskDone?(task: string, note?: string): boolean;
 	takeWaiting?(): MailDelivery[];
 	/** The ids of the mail the conversation's record holds, which is the mail its model read. */
 	readMail?(): ReadonlySet<string>;
@@ -1077,6 +1078,27 @@ interface HeldTaskManagerDeps {
 	turnAuthoredCheckLine?: () => string | null;
 }
 
+function taskSettlement(key: string, end: TurnEnd | null, failure: string | null, heldNote?: string) {
+	if (!end?.mailTasks?.includes(key)) {
+		return { outcome: "failed" as const, note: failure ?? "missing settled task evidence" };
+	}
+	const { facts, status, verdict } = end.assessment;
+	const review = end.review?.status;
+	const done =
+		failure === null &&
+		end.terminal.kind === "completed" &&
+		status === "settled" &&
+		(verdict === "done" || (verdict === "unknown" && end.claim.kind === "none")) &&
+		(end.claim.kind === "none" || end.claim.state === "done") &&
+		!factsRaiseDoubt(facts) &&
+		(review === undefined || review === "passed");
+	const notes = [`turn_end=${end.id}`, ...facts.map((fact) => COMPLETION_FACT_NOTES[fact])];
+	if (failure) notes.push(failure);
+	if (review) notes.push(`checks were self-written; review ${review}`);
+	if (done && heldNote) notes.push(heldNote);
+	return { outcome: done ? ("done" as const) : ("failed" as const), note: notes.join("\n") };
+}
+
 function createHeldTaskManager(deps: HeldTaskManagerDeps) {
 	const { state, timers, isClosed, serial, record, flushWriter, deliver, getPost, interruptTask } = deps;
 
@@ -1579,11 +1601,7 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		writer,
 		resolveLaunches,
 		move,
-		holdDone(task, note) {
-			if (!options.holdTaskDone) return false;
-			options.holdTaskDone(taskKey(task.assigner, task.taskId), note);
-			return true;
-		},
+		holdDone: (task, note) => options.holdTaskDone?.(taskKey(task.assigner, task.taskId), note) ?? false,
 		openGates,
 		forwardSettledDeps,
 		recordAccepted,
@@ -1633,10 +1651,12 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 			}).catch(() => undefined);
 		},
 		inbox: () => options.takeWaiting?.() ?? [],
-		settled(task, outcome, note) {
+		settled(task, end, failure, heldNote) {
 			void serial(async () => {
 				const held = state.held.get(task);
-				if (held === undefined || (held.state !== "claimed" && held.state !== "ready")) return;
+				if (held?.state !== "claimed" && held?.state !== "ready" && !(held?.state === "blocked" && heldNote !== undefined))
+					return;
+				const { outcome, note } = taskSettlement(task, end, failure, heldNote);
 				await move(held, outcome, note);
 				await openGates();
 			}).catch(() => undefined);

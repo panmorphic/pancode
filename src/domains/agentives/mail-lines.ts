@@ -520,7 +520,7 @@ export function applyMailLine(state: MailState, line: Pick<MailLine, "at" | "rec
 		}
 		case "task": {
 			const held = state.held.get(taskKey(rec.assigner, rec.taskId));
-			if (held === undefined) return;
+			if (held === undefined || TASK_TERMINAL_STATES.has(held.state)) return;
 			held.state = rec.state;
 			held.updatedAt = at;
 			if (rec.note !== undefined) held.note = rec.note;

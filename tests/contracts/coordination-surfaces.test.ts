@@ -4,6 +4,8 @@ import { deepStrictEqual, doesNotMatch, match, strictEqual } from "node:assert/s
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { pricedUsd, sumPricing } from "../../src/core/telemetry/pricing.js";
 import { ToolNames } from "../../src/core/tool-names.js";
+import type { TurnEnd } from "../../src/core/turn-end.js";
+import { heldLedger, type MailHost, openMailHost, prepareSessionLaunch } from "../../src/domains/agentives/index.js";
 import type { DispatchRequest } from "../../src/domains/dispatch/contract.js";
 import { fleetEndDocument } from "../../src/domains/dispatch/fleet-end-document.js";
 import { writeFleetResult, writeFleetRootRecord } from "../../src/domains/dispatch/fleet-root-record.js";
@@ -17,6 +19,106 @@ import type { ToolResult } from "../../src/tools/tool-spec.js";
 import { makeDispatchBundle, observedReadEvents } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+describe("mailed task settlement", () => {
+	let scratch: IsolatedPancodeEnv;
+	let lead: MailHost;
+	let child: MailHost;
+	let delivered: string[];
+	beforeEach(async () => {
+		scratch = await isolatePancodeEnv("pancode-mail-");
+		delivered = [];
+		lead = await openMailHost({ sessionId: "lead", deliver: () => undefined });
+		const launch = await prepareSessionLaunch(lead.sessionId);
+		process.env.PANCODE_MAIL_LAUNCH = launch.token;
+		child = await openMailHost({
+			sessionId: "child",
+			fresh: true,
+			holdTaskDone: () => true,
+			deliver: (mail) => {
+				if (mail.task) delivered.push(mail.task);
+			},
+		});
+	});
+	afterEach(async () => {
+		await child.close();
+		await lead.close();
+		scratch.restore();
+	});
+
+	async function assign(taskId: string, dependsOn: string[] = []) {
+		const result = await lead.assign({
+			to: "session:child",
+			taskId,
+			title: taskId,
+			note: "work",
+			dependsOn,
+			notifyOn: [],
+		});
+		strictEqual(result.status, "accepted");
+		return `session:lead\n${taskId}`;
+	}
+
+	function evidence(task: string, status: NonNullable<TurnEnd["review"]>["status"]): TurnEnd {
+		return {
+			id: "te_mail",
+			mailTasks: [task],
+			terminal: { kind: "completed" },
+			reply: { kind: "ref", turnId: "reply" },
+			effects: { kind: "none" },
+			assessment: { status: "settled", facts: [], verdict: "unknown" },
+			claim: { kind: "none", reason: "watched" },
+			outstanding: { handles: [], approvals: [], questions: [] },
+			review: { id: "r1", status },
+			doubtReturned: true,
+		};
+	}
+
+	it("holds done until its own settled review, and releases only that task's dependents once", async () => {
+		const first = await assign("first");
+		const second = await assign("second");
+		const next = await assign("next", ["first"]);
+		await assign("later", ["second"]);
+		strictEqual((await child.report({ taskId: "first", state: "done" })).held, true);
+		deepStrictEqual(delivered, [first, second]);
+		child.settled(first, evidence(first, "passed"), null);
+		child.settled(first, evidence(first, "failed"), null);
+		child.settled(second, evidence(first, "passed"), null);
+		const retry = await child.report({ taskId: "first", state: "failed" });
+		match(retry.reason ?? "", /already done/);
+		deepStrictEqual(delivered, [first, second, next]);
+		deepStrictEqual(
+			child.tasks().held.map((task) => task.state),
+			["done", "failed", "ready", "failed"],
+		);
+	});
+
+	it("never treats a returned doubt, missing reader or provisional assessment as a pass", async () => {
+		for (const status of ["failed", "unavailable", "timed_out", "passed"] as const) {
+			const key = await assign(status);
+			const end = evidence(key, status);
+			child.settled(
+				key,
+				status === "passed" ? { ...end, assessment: { ...end.assessment, status: "provisional" } } : end,
+				null,
+			);
+			const retry = await child.report({ taskId: status, state: "done" });
+			match(retry.reason ?? "", /already failed/);
+		}
+	});
+
+	it("serializes racing reports before either can overwrite the terminal fact", async () => {
+		await assign("race");
+		const [failure, late] = await Promise.all([
+			child.report({ taskId: "race", state: "failed" }),
+			child.report({ taskId: "race", state: "claimed" }),
+		]);
+		strictEqual(failure.reason, null);
+		match(late.reason ?? "", /already failed/);
+		const lines = heldLedger("child")?.mail.flatMap(({ rec }) => (rec.kind === "task" ? [rec.state] : []));
+		deepStrictEqual(lines, ["ready", "failed"]);
+	});
+});
 
 describe("monitor and steer tools", () => {
 	/**
