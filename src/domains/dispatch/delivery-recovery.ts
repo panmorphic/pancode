@@ -29,6 +29,7 @@ import { readPancodeVersion } from "../../core/package-root.js";
 import { type RunOwnerTelemetryContext, workerAgent } from "../../core/telemetry/context.js";
 import { readWorkerTelemetryRecord } from "../../core/telemetry/forwarder.js";
 import { spendSumsOf, unobservedRunUsageFacts } from "../../core/telemetry/pricing.js";
+import { isRecord } from "../../core/type-guards.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import {
 	type AttachHandshakeRequest,
@@ -88,6 +89,7 @@ import {
 	updateHomeDeliveryRecord,
 	verifyDeliveryClaim,
 } from "./delivery-state.js";
+import { createWorkerOutputCapture } from "./event-pump.js";
 import { type ExecutionRole, isExecutionRole } from "./execution-role.js";
 import { sealRowFromSettledRun } from "./orphan-recovery.js";
 import type { ResolvedTerminalReason } from "./outcome.js";
@@ -260,25 +262,6 @@ function inferExecutionRole(seedRole: string | null): ExecutionRole {
 	return "builder";
 }
 
-function extractFoldedAssistantText(reconstructed: ReconstructedStage): string | null {
-	let accumulatedDelta = "";
-	let latestResultText: string | null = null;
-	for (const rec of reconstructed.bulkRecords) {
-		const parsed = parseBulkFrame(rec.plaintext.toString("utf8").trim());
-		if (!parsed.ok || typeof parsed.value !== "object" || parsed.value === null) continue;
-		const frame = parsed.value as Record<string, unknown>;
-		if (frame.type === "text_delta" && typeof frame.delta === "string") {
-			accumulatedDelta += frame.delta;
-		} else if (frame.type === "text" && typeof frame.text === "string") {
-			latestResultText = frame.text;
-		} else if (frame.type === "result" && typeof frame.text === "string") {
-			latestResultText = frame.text;
-		}
-	}
-	if (latestResultText !== null) return latestResultText;
-	return accumulatedDelta.length > 0 ? accumulatedDelta : null;
-}
-
 /**
  * Pure observation replay of unjournaled worker telemetry frames from verified
  * staged `bulk/*.rec` records into the run journal, deduplicating strictly against
@@ -291,6 +274,7 @@ async function replayUnjournaledTelemetry(
 ): Promise<{
 	runContext: RunOwnerTelemetryContext;
 	runJournal: Awaited<ReturnType<typeof openRunTelemetry>>;
+	output: RunResultDraft["output"];
 }> {
 	const telemetryDir = telemetryRunDirectory(rt.stateDir, rt.runId);
 	const existingRecords = readRunJournalRecords(rt.stateDir, rt.runId);
@@ -320,11 +304,19 @@ async function replayUnjournaledTelemetry(
 				};
 
 	const runJournal = await openRunTelemetry(runContext, telemetryDir);
+	const output = createWorkerOutputCapture();
 	for (const rec of reconstructed.bulkRecords) {
 		const trimmed = rec.plaintext.toString("utf8").trim();
 		if (trimmed.length === 0) continue;
 		const parsed = parseBulkFrame(trimmed);
 		if (!parsed.ok) continue;
+		// Use the live worker's bounded answer fold. Tool-use preambles are not council answers.
+		const frame = parsed.value;
+		if (isRecord(frame) && (frame.type === "result" || frame.type === "text") && typeof frame.text === "string")
+			output.observe({ type: "message_end", message: { role: "assistant", content: frame.text } });
+		else if (isRecord(frame) && frame.type === "text_delta")
+			output.observe({ type: "message_update", assistantMessageEvent: frame });
+		else output.observe(frame);
 		const telemetryRec = readWorkerTelemetryRecord(parsed.value, runContext);
 		if (telemetryRec === null) continue;
 		if (seenRecordIds.has(telemetryRec.id)) continue;
@@ -339,7 +331,7 @@ async function replayUnjournaledTelemetry(
 	}
 	await runJournal.flush();
 	rt.deps.fault?.("journal.checkpoint", { runId: rt.runId });
-	return { runContext, runJournal };
+	return { runContext, runJournal, output: output.snapshot() };
 }
 
 function buildRecoveredSettlement(input: {
@@ -349,12 +341,11 @@ function buildRecoveredSettlement(input: {
 	rootDigest: string;
 	workManifest: WorkManifest | null;
 	workSidecar: HomeWorkReturnSidecar | null;
-	reconstructed: ReconstructedStage;
+	output: RunResultDraft["output"];
 	workApplyPhase: "none" | "applied" | "held";
 	workApplyReason?: string;
 }): RunSettlement {
-	const { rt, delivery, meta, rootDigest, workManifest, workSidecar, reconstructed, workApplyPhase, workApplyReason } =
-		input;
+	const { rt, delivery, meta, rootDigest, workManifest, workSidecar, output, workApplyPhase, workApplyReason } = input;
 	const existingRow = rt.ledger.get(rt.runId);
 	const nowMs = Math.max(0, Math.floor(rt.deps.clock?.wallNowMs() ?? Date.now()));
 	const endedAt = new Date(nowMs).toISOString();
@@ -395,7 +386,6 @@ function buildRecoveredSettlement(input: {
 				: "recovered SSH delivery verified and received";
 	}
 
-	const foldedText = extractFoldedAssistantText(reconstructed);
 	const draft: RunResultDraft = {
 		cwd: existingRow?.cwd ?? rt.seed.cwd,
 		runId: rt.runId,
@@ -416,16 +406,7 @@ function buildRecoveredSettlement(input: {
 		...(outcome !== "succeeded" ? { failureMessage: outcomeDetail } : {}),
 		spend,
 		spendSums,
-		...(foldedText !== null
-			? {
-					output: {
-						state: "final" as const,
-						text: foldedText,
-						bytes: Buffer.byteLength(foldedText, "utf8"),
-						truncated: false,
-					},
-				}
-			: {}),
+		...(output !== undefined ? { output } : {}),
 		...(usage !== undefined ? { callIds: [...usage.callIds] } : {}),
 		compiledPromptHash: null,
 		staticCompositionHash: null,
@@ -687,7 +668,7 @@ async function completeFromFinalMeta(
 	if (existingCheck !== null) return existingCheck;
 
 	// Replay any unjournaled worker telemetry frames idempotently before computing usage or settling.
-	const { runJournal } = await replayUnjournaledTelemetry(rt, verified.reconstructed);
+	const { runJournal, output } = await replayUnjournaledTelemetry(rt, verified.reconstructed);
 
 	// Import & reconcile work artifacts locally when work delivery + return sidecar exist.
 	let workApplyPhase: "none" | "applied" | "held" = "none";
@@ -755,7 +736,7 @@ async function completeFromFinalMeta(
 		rootDigest: verified.rootDigest,
 		workManifest: verified.workManifest,
 		workSidecar,
-		reconstructed: verified.reconstructed,
+		output,
 		workApplyPhase,
 		...(workApplyReason !== undefined ? { workApplyReason } : {}),
 	});

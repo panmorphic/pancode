@@ -227,7 +227,8 @@ describe("fleet lifecycle boundary", () => {
 			createInterface({input:process.stdin}).once("line",async line=>{
 				const spec=JSON.parse(line);
 				const spool=openWorkerDetachSpool({...spec.detach,attempt:0,pid:process.pid,specDigest:workerSpecDigest(spec),stateDir,scheduleSweeper:false});
-				spool.appendBulk(JSON.stringify({type:"result",text:"the original answer"}));
+				spool.appendBulk(JSON.stringify({type:"message_end",message:{role:"assistant",stopReason:"toolUse",content:"checking"}}));
+				spool.appendBulk(JSON.stringify({type:"message_end",message:{role:"assistant",stopReason:"stop",content:[{type:"text",text:"the original answer"}]}}));
 				await spool.finish(0);
 				process.exit(255);
 			});
