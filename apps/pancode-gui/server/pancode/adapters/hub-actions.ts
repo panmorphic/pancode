@@ -84,7 +84,8 @@ export function hubActionsAdapter(ttlMs = TTL_MS) {
 				})),
 				refresh: {
 					status: "not-applicable" as const,
-					reason: "The web server holds no agent session; an open conversation keeps its plugins and extensions until it reloads.",
+					reason:
+						"The web server holds no agent session; an open conversation keeps its plugins and extensions until it reloads.",
 				},
 			};
 		},
