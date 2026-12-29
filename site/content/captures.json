@@ -604,5 +604,227 @@
 			"capturedAt": "2026-12-29",
 			"source": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, recorded by site/capture/run.mjs (scenario cli-data-analytics) in a fresh profile: home /home/researcher, host lab, 120x30 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. Settings: integrations: { hub: { index: \"\" } }. No model. The sandbox has its own network namespace with only a loopback interface. Still at the \"cli-data-analytics-setup\" marker, rows 1-21, rendered by the site's player at 2x."
 		}
+	},
+	"city": {
+		"city-routes": {
+			"version": "0.9.19",
+			"capturedAt": "2026-12-29",
+			"source": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario city-routes) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 840x500 at 2x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. No model. routes.",
+			"files": [
+				"routes.webp"
+			]
+		},
+		"city-routes-t": {
+			"version": "0.9.19",
+			"capturedAt": "2026-12-29",
+			"source": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario city-routes) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 470x530 at 2x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. No model. routes-t.",
+			"files": [
+				"routes-t.webp"
+			]
+		},
+		"city-context": {
+			"version": "0.9.19",
+			"capturedAt": "2026-12-29",
+			"source": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario city-context) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 840x500 at 2x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. No model. Resumed the finished cast-first-task session from the same build. context. context-t crop 1054x440+524+196.",
+			"files": [
+				"context.webp",
+				"context-t.webp"
+			]
+		},
+		"city-steer": {
+			"version": "0.9.19",
+			"capturedAt": "2026-12-29",
+			"source": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario city-steer) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 840x500 at 2x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }; safety: { sandboxUnconfinedLocalWorkers: true }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). steer filmed at 20 fps; still from the last frame.",
+			"files": [
+				"steer.webp",
+				"steer.mp4",
+				"steer.webm"
+			]
+		},
+		"city-steer-t": {
+			"version": "0.9.19",
+			"capturedAt": "2026-12-29",
+			"source": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario city-steer) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 470x530 at 2x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }; safety: { sandboxUnconfinedLocalWorkers: true }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). steer-t filmed at 20 fps; still from the last frame.",
+			"files": [
+				"steer-t.webp",
+				"steer-t.mp4",
+				"steer-t.webm"
+			]
+		},
+		"city-memory": {
+			"version": "0.9.19",
+			"capturedAt": "2026-12-29",
+			"source": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario city-memory) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 840x500 at 2x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). memory.",
+			"files": [
+				"memory.webp"
+			]
+		},
+		"city-memory-t": {
+			"version": "0.9.19",
+			"capturedAt": "2026-12-29",
+			"source": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario city-memory) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 470x530 at 2x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). memory-t.",
+			"files": [
+				"memory-t.webp"
+			]
+		},
+		"city-unchecked": {
+			"version": "0.9.19",
+			"capturedAt": "2026-12-29",
+			"source": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario city-unchecked) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 840x500 at 2x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). unchecked. unchecked-t crop 1627x680+0+276.",
+			"files": [
+				"unchecked.webp",
+				"unchecked-t.webp"
+			]
+		},
+		"city-resume": {
+			"version": "0.9.19",
+			"capturedAt": "2026-12-29",
+			"source": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario city-resume) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 840x500 at 2x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). resume.",
+			"files": [
+				"resume.webp"
+			]
+		},
+		"city-resume-t": {
+			"version": "0.9.19",
+			"capturedAt": "2026-12-29",
+			"source": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario city-resume) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 470x530 at 2x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). resume-t.",
+			"files": [
+				"resume-t.webp"
+			]
+		},
+		"city-ask": {
+			"version": "0.9.19",
+			"capturedAt": "2026-12-29",
+			"source": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario city-ask) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 840x500 at 2x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). ask filmed at 20 fps; still from the last frame.",
+			"files": [
+				"ask.webp",
+				"ask.mp4",
+				"ask.webm"
+			]
+		},
+		"city-ask-t": {
+			"version": "0.9.19",
+			"capturedAt": "2026-12-29",
+			"source": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario city-ask) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 470x530 at 2x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). ask-t filmed at 20 fps; still from the last frame.",
+			"files": [
+				"ask-t.webp",
+				"ask-t.mp4",
+				"ask-t.webm"
+			]
+		},
+		"city-sandbox": {
+			"version": "0.9.19",
+			"capturedAt": "2026-12-29",
+			"source": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario city-sandbox) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 840x500 at 2x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). sandbox. sandbox-t crop 1627x680+0+276.",
+			"files": [
+				"sandbox.webp",
+				"sandbox-t.webp"
+			]
+		},
+		"city-limits": {
+			"version": "0.9.19",
+			"capturedAt": "2026-12-29",
+			"source": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario city-limits) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 840x500 at 2x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). limits.",
+			"files": [
+				"limits.webp"
+			]
+		},
+		"city-limits-t": {
+			"version": "0.9.19",
+			"capturedAt": "2026-12-29",
+			"source": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario city-limits) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 470x530 at 2x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). limits-t.",
+			"files": [
+				"limits-t.webp"
+			]
+		},
+		"city-switch": {
+			"version": "0.9.19",
+			"capturedAt": "2026-12-29",
+			"source": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario city-switch) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 840x500 at 2x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. Chat: Qwen 4 35B A3B for the explanation, then Muse-Glimmer 1.5 30B for the fix via /model (local AI). switch filmed at 20 fps; still from the last frame.",
+			"files": [
+				"switch.webp",
+				"switch.mp4",
+				"switch.webm"
+			]
+		},
+		"city-checks": {
+			"version": "0.9.19",
+			"capturedAt": "2026-12-29",
+			"source": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario city-checks) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 840x500 at 2x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. Chat: Qwen 4 35B A3B for the explanation, then Muse-Glimmer 1.5 30B for the fix via /model (local AI). checks filmed at 20 fps, played at 1.7x; still from the last frame.",
+			"files": [
+				"checks.webp",
+				"checks.mp4",
+				"checks.webm"
+			]
+		},
+		"city-switch-t": {
+			"version": "0.9.19",
+			"capturedAt": "2026-12-29",
+			"source": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario city-switch) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 470x530 at 2x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. Chat: Qwen 4 35B A3B for the explanation, then Muse-Glimmer 1.5 30B for the fix via /model (local AI). switch-t filmed at 20 fps; still from the last frame.",
+			"files": [
+				"switch-t.webp",
+				"switch-t.mp4",
+				"switch-t.webm"
+			]
+		},
+		"city-checks-t": {
+			"version": "0.9.19",
+			"capturedAt": "2026-12-29",
+			"source": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario city-checks) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 470x530 at 2x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. Chat: Qwen 4 35B A3B for the explanation, then Muse-Glimmer 1.5 30B for the fix via /model (local AI). checks-t filmed at 20 fps, played at 1.8x; still from the last frame.",
+			"files": [
+				"checks-t.webp",
+				"checks-t.mp4",
+				"checks-t.webm"
+			]
+		},
+		"city-verify": {
+			"version": "0.9.19",
+			"capturedAt": "2026-12-29",
+			"source": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-verify) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-verify\" step. Crop 1660x693+372+474.",
+			"files": [
+				"verify.webp"
+			]
+		},
+		"city-arena": {
+			"version": "0.9.19",
+			"capturedAt": "2026-12-29",
+			"source": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario city-arena) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 840x580 at 2x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }; safety: { sandboxUnconfinedLocalWorkers: true }. Chat: Arena with Qwen 4 35B A3B and Muse-Glimmer 1.5 30B on local AI. arena filmed at 20 fps, played at 1.04x; still from the last frame.",
+			"files": [
+				"arena.webp",
+				"arena.mp4",
+				"arena.webm"
+			]
+		},
+		"city-arena-t": {
+			"version": "0.9.19",
+			"capturedAt": "2026-12-29",
+			"source": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario city-arena) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 470x530 at 2x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }; safety: { sandboxUnconfinedLocalWorkers: true }. Chat: Arena with Qwen 4 35B A3B and Muse-Glimmer 1.5 30B on local AI. arena-t filmed at 20 fps, played at 4.0x; still from the last frame.",
+			"files": [
+				"arena-t.webp",
+				"arena-t.mp4",
+				"arena-t.webm"
+			]
+		},
+		"city-climb": {
+			"version": "0.9.19",
+			"capturedAt": "2026-12-29",
+			"source": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario city-climb) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 840x500 at 2x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }; safety: { sandboxUnconfinedLocalWorkers: true }. Chat: Qwen 4 35B A3B for chat and Muse-Glimmer 1.5 30B on the local coder route. climb filmed at 20 fps, played at 2.1x; still from the last frame. climbed-t crop 1172x490+502+240.",
+			"files": [
+				"climb.webp",
+				"climb.mp4",
+				"climb.webm",
+				"climbed-t.webp"
+			]
+		},
+		"city-climb-t": {
+			"version": "0.9.19",
+			"capturedAt": "2026-12-29",
+			"source": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario city-climb) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 470x530 at 2x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }; safety: { sandboxUnconfinedLocalWorkers: true }. Chat: Qwen 4 35B A3B for chat and Muse-Glimmer 1.5 30B on the local coder route. climb-t filmed at 20 fps, played at 2.2x; still from the last frame.",
+			"files": [
+				"climb-t.webp",
+				"climb-t.mp4",
+				"climb-t.webm"
+			]
+		}
 	}
 }
