@@ -131,6 +131,8 @@ export interface WorkerProcessCleanup extends ProcessGroupCleanupStatus {
 export interface SpawnedWorkerResult {
 	exitCode: number | null;
 	signal: NodeJS.Signals | null;
+	/** A recoverable delivery still owns settlement; do not seal an unrelated local failure. */
+	pendingDelivery?: string;
 	stderrTail?: string;
 	malformedStdoutLines?: number;
 	/** Display-only frames the bounded queue dropped under backpressure. */

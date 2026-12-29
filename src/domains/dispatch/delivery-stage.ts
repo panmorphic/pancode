@@ -179,6 +179,9 @@ export async function recoverStageLog(claim: DeliveryClaimHandle): Promise<"read
 	return "ready";
 }
 
+/** A failed append may be replayed; an authentication or identity conflict must not be retried as I/O. */
+export class DeliveryStageWriteError extends Error {}
+
 /** One writer per claimed delivery. Replays of inbox and work start at 1 even on a suffix attach. */
 export function createDeliveryStager(input: DeliveryStageInput, prior?: ReconstructedStage) {
 	const { claim, keys, fault } = input;
@@ -194,9 +197,13 @@ export function createDeliveryStager(input: DeliveryStageInput, prior?: Reconstr
 	};
 	const append = groupDeliveryWrites<Buffer>(async (batch) => {
 		if (!(await verifyDeliveryBatchClaim(claim))) throw new Error("home delivery claim is no longer held");
-		fault?.("stage.publish.write", { path, count: batch.length });
-		offset = await appendDeliveryBatch(path, offset, batch, () => fault?.("stage.publish.fsync", { path }));
-		fault?.("stage.publish.durable", { path, count: batch.length });
+		try {
+			fault?.("stage.publish.write", { path, count: batch.length });
+			offset = await appendDeliveryBatch(path, offset, batch, () => fault?.("stage.publish.fsync", { path }));
+			fault?.("stage.publish.durable", { path, count: batch.length });
+		} catch (error) {
+			throw new DeliveryStageWriteError(error instanceof Error ? error.message : String(error), { cause: error });
+		}
 	});
 	let durable = Promise.resolve();
 	return async (frame: DeliveryRecordWireFrame): Promise<StageDeliveryRecordResult> => {

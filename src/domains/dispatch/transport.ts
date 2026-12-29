@@ -61,7 +61,14 @@ import {
 	recordDeliveryControlRequest,
 } from "./delivery-controls.js";
 import { deliverSignedHomeReceipt } from "./delivery-receipt.js";
-import { createDeliveryStager, reconstructContiguousCursors, stageAndVerifyFinalMeta } from "./delivery-stage.js";
+import {
+	createDeliveryStager,
+	DeliveryStageWriteError,
+	type ReconstructedStage,
+	reconstructContiguousCursors,
+	recoverStageLog,
+	stageAndVerifyFinalMeta,
+} from "./delivery-stage.js";
 import {
 	acquireDeliveryClaim,
 	type DeliveryClaimHandle,
@@ -783,6 +790,7 @@ interface DetachableRuntimeState {
 	observedFinalMeta: FinalSpoolMeta | null;
 	verifiedSnapshot: VerifiedDeliverySnapshot | null;
 	stageConflictReason: string | null;
+	stageWriteFailure: string | null;
 	bulkSeq: number;
 	controlSeq: number;
 	inboxSeq: number;
@@ -814,8 +822,9 @@ function closeDeliveryRecord(
 function createDeliveryRecordStager(
 	ctx: ActiveDeliveryContext,
 	state: DetachableRuntimeState,
+	prior?: ReconstructedStage,
 ): NonNullable<WorkerProcessOptions["onDeliveryRecord"]> {
-	const stage = createDeliveryStager({ claim: ctx.claim, keys: ctx.keys, ...ctx.deliveryOpts });
+	const stage = createDeliveryStager({ claim: ctx.claim, keys: ctx.keys, ...ctx.deliveryOpts }, prior);
 	return async (frame, consume) => {
 		try {
 			const staged = await stage(frame);
@@ -824,16 +833,18 @@ function createDeliveryRecordStager(
 				closeDeliveryRecord(state, "conflict", "conflict");
 				throw new Error(staged.reason);
 			}
-			if (frame.lane === "bulk" && staged.seq === state.bulkSeq + 1) state.bulkSeq = staged.seq;
-			else if (frame.lane === "stderr" && staged.seq === state.controlSeq + 1) state.controlSeq = staged.seq;
-			else if (frame.lane === "inbox" && staged.seq === state.inboxSeq + 1) state.inboxSeq = staged.seq;
-			else if (frame.lane === "work" && staged.seq === state.workSeq + 1) state.workSeq = staged.seq;
-
-			if (staged.status === "staged") consume(staged.plaintext.toString("utf8"));
+			// After a failed sync the repaired log can be ahead of the live consumer.
+			// Replay that suffix once, even when its bytes survived on disk.
+			const cursor = frame.lane === "stderr" ? "controlSeq" : (`${frame.lane}Seq` as const);
+			if (staged.seq === state[cursor] + 1) {
+				state[cursor] = staged.seq;
+				consume(staged.plaintext.toString("utf8"));
+			}
 		} catch (error) {
 			const reason = maskDeliveryDiagnostics(error instanceof Error ? error.message : String(error), ctx.secretsToMask);
-			// A failed sync can leave visible bytes. Only a fresh owner may repair and advertise that prefix.
-			if (state.stageConflictReason === null) {
+			if (error instanceof DeliveryStageWriteError) {
+				state.stageWriteFailure ??= reason;
+			} else if (state.stageConflictReason === null) {
 				state.stageConflictReason = reason;
 				closeDeliveryRecord(state, "incomplete", "stage_failed");
 			}
@@ -857,7 +868,14 @@ async function verifyAndPersistFinalMeta(
 		meta,
 		...(ctx.deliveryOpts?.io !== undefined ? { io: ctx.deliveryOpts.io } : {}),
 		...(ctx.deliveryOpts?.fault !== undefined ? { fault: ctx.deliveryOpts.fault } : {}),
+	}).catch((error: unknown) => {
+		state.stageWriteFailure = maskDeliveryDiagnostics(
+			error instanceof Error ? error.message : String(error),
+			ctx.secretsToMask,
+		);
+		return null;
 	});
+	if (!result) return { verified: false, conflict: false };
 	if (!result.ok) {
 		if (result.conflict) {
 			state.stageConflictReason = result.reason;
@@ -1095,7 +1113,6 @@ async function runDetachableReconnectLoop(input: {
 	initialResult: SpawnedWorkerResult;
 	baseSpawnOpts: WorkerProcessOptions;
 	onChannelFailure: WorkerProcessOptions["onChannelFailure"];
-	stageIncomingRecord: NonNullable<WorkerProcessOptions["onDeliveryRecord"]>;
 	handoffEvents: (iter: AsyncIterable<unknown> | null) => void;
 	nowFn: () => number;
 	monotonicNow: () => number;
@@ -1112,7 +1129,6 @@ async function runDetachableReconnectLoop(input: {
 		initialResult,
 		baseSpawnOpts,
 		onChannelFailure,
-		stageIncomingRecord,
 		handoffEvents,
 		nowFn,
 		monotonicNow,
@@ -1144,6 +1160,7 @@ async function runDetachableReconnectLoop(input: {
 
 	let budgetDeadline: number | null = null;
 	let delayMs = reconnectInitialDelayMs;
+	let unresolved = state.stageWriteFailure;
 
 	for (let attemptIdx = 0; reconnecting() && state.stageConflictReason === null; attemptIdx += 1) {
 		if (attemptIdx > 0) {
@@ -1161,6 +1178,19 @@ async function runDetachableReconnectLoop(input: {
 			if (!reconnecting()) break;
 		}
 
+		if (state.stageWriteFailure !== null) {
+			unresolved = state.stageWriteFailure;
+			budgetDeadline ??= monotonicNow() + reconnectBudgetMs;
+			try {
+				if ((await recoverStageLog(ctx.claim)) === "lost") break;
+			} catch (error) {
+				lastAttachErr = maskDeliveryDiagnostics(String(error), ctx.secretsToMask);
+				delayMs = Math.min(reconnectMaxDelayMs, delayMs * 2);
+				continue;
+			}
+			state.stageWriteFailure = null;
+			state.observedFinalMeta = null;
+		}
 		const before = await reconstructContiguousCursors(ctx.stateDir, ctx.runId, ctx.deliveryId, ctx.keys);
 		if (!reconnecting()) break;
 		if (before.corrupt !== null) {
@@ -1168,11 +1198,6 @@ async function runDetachableReconnectLoop(input: {
 			closeDeliveryRecord(state, "conflict", "conflict");
 			break;
 		}
-
-		state.bulkSeq = before.bulkSeq;
-		state.controlSeq = before.controlSeq;
-		state.inboxSeq = before.inboxSeq;
-		state.workSeq = before.workSeq;
 
 		const attachWorker = spawnWorkerProcess(
 			sshBinary,
@@ -1187,12 +1212,12 @@ async function runDetachableReconnectLoop(input: {
 						runId: ctx.runId,
 						deliveryId: ctx.deliveryId,
 						token: ctx.token,
-						fromSeq: before.bulkSeq,
-						fromControlSeq: before.controlSeq,
+						fromSeq: state.bulkSeq,
+						fromControlSeq: state.controlSeq,
 					},
 					attestation: pinnedAttestation,
 				},
-				onDeliveryRecord: stageIncomingRecord,
+				onDeliveryRecord: createDeliveryRecordStager(ctx, state, before),
 				onDetachFinalMeta: (meta) => {
 					state.observedFinalMeta = meta;
 				},
@@ -1229,7 +1254,7 @@ async function runDetachableReconnectLoop(input: {
 		}
 
 		// Read before the stop check: a result that arrived in full stands, whatever was asked since.
-		if (state.observedFinalMeta !== null && state.stageConflictReason === null) {
+		if (state.observedFinalMeta !== null && state.stageConflictReason === null && state.stageWriteFailure === null) {
 			const check = await verifyAndPersistFinalMeta(ctx, state, state.observedFinalMeta);
 			if (check.verified && state.verifiedSnapshot !== null) {
 				const { evidenceIncomplete: _ei, channelFailure: _cf, ...kept } = reattached;
@@ -1249,6 +1274,10 @@ async function runDetachableReconnectLoop(input: {
 			}
 		}
 		if (!reconnecting()) break;
+		if (state.stageWriteFailure !== null) {
+			delayMs = Math.min(reconnectMaxDelayMs, delayMs * 2);
+			continue;
+		}
 
 		failedAttach = reattached;
 		if (reattached.exitCode === ATTACH_EXIT_STALE) {
@@ -1325,6 +1354,7 @@ async function runDetachableReconnectLoop(input: {
 		}));
 	}
 
+	if (!confirmedResult) state.stageWriteFailure ??= unresolved;
 	return { confirmedResult, lastAttachErr, failedAttach, terminalPhaseReason };
 }
 
@@ -1383,6 +1413,7 @@ function spawnDetachableSshWorker(
 		observedFinalMeta: null,
 		verifiedSnapshot: null,
 		stageConflictReason: null,
+		stageWriteFailure: null,
 		bulkSeq: 0,
 		controlSeq: 0,
 		inboxSeq: 0,
@@ -1407,7 +1438,6 @@ function spawnDetachableSshWorker(
 	};
 
 	let sendFrame: (value: unknown) => boolean = () => false;
-	const stageIncomingRecord = createDeliveryRecordStager(ctx, state);
 	const wrappedControls = wrapDetachControlCallbacks({
 		state,
 		spawnOpts,
@@ -1438,7 +1468,7 @@ function spawnDetachableSshWorker(
 	const worker = spawnWorkerProcess(sshBinary, launchArgs, ctx.sshSpec, {
 		...baseSpawnOpts,
 		admitClock: nowFn,
-		onDeliveryRecord: stageIncomingRecord,
+		onDeliveryRecord: createDeliveryRecordStager(ctx, state),
 		onDetachFinalMeta: (meta) => {
 			state.observedFinalMeta = meta;
 		},
@@ -1500,7 +1530,7 @@ function spawnDetachableSshWorker(
 			};
 		}
 
-		if (state.observedFinalMeta !== null && state.stageConflictReason === null) {
+		if (state.observedFinalMeta !== null && state.stageConflictReason === null && state.stageWriteFailure === null) {
 			const liveCheck = await verifyAndPersistFinalMeta(ctx, state, state.observedFinalMeta);
 			if (liveCheck.verified && state.verifiedSnapshot !== null) {
 				const { evidenceIncomplete: _ei, ...kept } = result;
@@ -1526,7 +1556,6 @@ function spawnDetachableSshWorker(
 			initialResult: result,
 			baseSpawnOpts,
 			onChannelFailure,
-			stageIncomingRecord,
 			handoffEvents,
 			nowFn,
 			monotonicNow,
@@ -1548,6 +1577,11 @@ function spawnDetachableSshWorker(
 			await reapRemoteOrphan(host, { runId: ctx.runId, hostId: host.id, pid, processGroupId }, sshBinary);
 		}
 
+		if (state.stageWriteFailure !== null && state.stageConflictReason === null) {
+			closeDeliveryRecord(state, "incomplete", "stage_failed");
+			const pendingDelivery = `SSH delivery ${ctx.runId} pending recovery after a local write failed: ${state.stageWriteFailure}`;
+			return { ...result, ...remoteEnd, exitCode: 1, pendingDelivery, evidenceIncomplete: pendingDelivery };
+		}
 		state.releaseClaimOnce();
 
 		const detail =

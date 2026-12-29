@@ -784,6 +784,80 @@ describe("worker channel facts", () => {
 		};
 	};
 
+	it("replays a finished worker once under the original claim after a live stage sync fails", {
+		skip: process.platform === "win32",
+	}, async (t) => {
+		const env = await isolatePancodeEnv();
+		t.after(() => env.restore());
+		const runId = "stage-write-error";
+		const spec = {
+			...bulkFixtureSpec,
+			telemetryContext: { sessionId: null, runId, agent: { role: "worker" as const, id: runId } },
+		};
+		const shim = join(env.dir, "worker.mts");
+		const sshBinary = join(env.dir, "ssh");
+		const starts = join(env.dir, "starts");
+		writeFileSync(
+			sshBinary,
+			`#!/bin/sh\nexec ${shellQuote(process.execPath)} --import ${shellQuote(TSX_LOADER_PATH)} ${shellQuote(shim)} "$@"\n`,
+			{ mode: 0o700 },
+		);
+		writeFileSync(
+			shim,
+			`
+			import {appendFileSync} from "node:fs";
+			import {createInterface} from "node:readline";
+			import {openWorkerDetachSpool,runWorkerAttach} from ${JSON.stringify(DETACH_SPOOL_MOD)};
+			import {workerSpecDigest,WORKER_DETACH_EXITED_MARKER} from "${new URL("../../src/lib/worker-wire/protocol.ts", import.meta.url).href}";
+			const stateDir=${JSON.stringify(join(env.dir, "remote"))};
+			const attach=process.argv.at(-1).endsWith("--attach");
+			appendFileSync(${JSON.stringify(starts)},attach?"attach\\n":"launch\\n");
+			if(attach) process.exit(await runWorkerAttach(stateDir));
+			const rl=createInterface({input:process.stdin});
+			const lines=rl[Symbol.asyncIterator]();
+			const spec=JSON.parse((await lines.next()).value);
+			const specDigest=workerSpecDigest(spec);
+			const attestation={...${JSON.stringify(baseSshAttestation(spec, 515151))},specDigest};
+			process.stderr.write(${JSON.stringify(CONTROL_FRAME_PREFIX)}+JSON.stringify({kind:"announce",attestation})+"\\n");
+			await lines.next();
+			const spool=openWorkerDetachSpool({...spec.detach,attempt:0,pid:process.pid,specDigest,stateDir,scheduleSweeper:false});
+			const records=["one","two"].map(text=>spool.appendBulk(JSON.stringify({type:"message_end",message:{role:"assistant",content:text}})));
+			const meta=await spool.finish(0);
+			process.stdout.write(records.join(""));
+			process.stderr.write(WORKER_DETACH_EXITED_MARKER+JSON.stringify(meta)+"\\n");
+			rl.close();
+			process.stdin.destroy();
+		`,
+		);
+		let failed = false;
+		const worker = createSshWorkerTransport(
+			{ id: "ws", host: "ws.invalid" },
+			{
+				sshBinary,
+				reconnectBudgetMs: 5_000,
+				deliveryOptions: {
+					fault(point) {
+						if (point !== "stage.publish.fsync" || failed) return;
+						failed = true;
+						throw Object.assign(new Error("local sync failed"), { code: "EIO" });
+					},
+				},
+			},
+		).spawn(spec);
+		t.after(() => worker.delivery?.releaseClaim());
+		const result = await worker.promise;
+		strictEqual(result.exitCode, 0, result.stderrTail);
+		ok(failed);
+		ok(worker.delivery?.getVerifiedMeta());
+		const seen: unknown[] = [];
+		for await (const event of worker.events) seen.push(event);
+		deepStrictEqual(
+			seen,
+			["one", "two"].map((content) => ({ type: "message_end", message: { role: "assistant", content } })),
+		);
+		strictEqual(readFileSync(starts, "utf8"), "launch\nattach\n");
+	});
+
 	// A reattached SSH process can exit before Node delivers the last bytes from its pipes.
 	function exitedChannel() {
 		const stdout = new PassThrough();

@@ -1270,11 +1270,7 @@ async function recoverOneDelivery(input: {
 			}
 		}
 
-		// Tier 3: `run.settled` already landed in journal without complete verified seal.
-		const fromSettlement = await recoverFromExistingSettlement(rt, delivery);
-		if (fromSettlement !== null) return fromSettlement;
-
-		// Tier 4: `stage/meta.json` already exists on disk -> verify coverage & finish locally.
+		// Repair any interrupted append under the claim before judging a settlement against the stage.
 		try {
 			if ((await recoverStageLog(claim)) === "lost") {
 				safeUpdateDelivery(rt, (current) => ({ ...current, phase: "incomplete", reasonCode: "legacy_stage_lost" }));
@@ -1290,6 +1286,11 @@ async function recoverOneDelivery(input: {
 			safeUpdateDelivery(rt, (current) => ({ ...current, phase: "incomplete", reasonCode: "stage_unavailable" }));
 			return { runId: rt.runId, deliveryId: delivery.deliveryId, status: "incomplete", reason };
 		}
+		// Tier 3: `run.settled` already landed in journal without complete verified seal.
+		const fromSettlement = await recoverFromExistingSettlement(rt, delivery);
+		if (fromSettlement !== null) return fromSettlement;
+
+		// Tier 4: `stage/meta.json` already exists on disk -> verify coverage & finish locally.
 		const paths = homeDeliveryPaths(stateDir, input.runId);
 		if (existsSync(paths.finalMetaPath)) {
 			let rawMeta: Record<string, unknown> | null = null;
