@@ -391,10 +391,13 @@ export function rebindDispatchReservationMember(input: {
 		// A consumed sibling already counts through its lease. Other waves reuse this wave's slots.
 		const held =
 			changedEndpoint || changedHost
-				? heldReservationUsage([
-						...records.filter((entry) => entry.status === "active" && compareReservationOrder(entry, record) < 0),
-						{ ...record, members: record.members.filter((entry) => entry !== member && entry.wave === member.wave) },
-					])
+				? heldReservationUsage({
+						leases: state.leases,
+						reservations: [
+							...records.filter((entry) => entry.status === "active" && compareReservationOrder(entry, record) < 0),
+							{ ...record, members: record.members.filter((entry) => entry !== member && entry.wave === member.wave) },
+						],
+					})
 				: null;
 		if (changedEndpoint && input.endpointKey !== undefined) {
 			const endpointKey = input.endpointKey;

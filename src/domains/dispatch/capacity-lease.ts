@@ -758,36 +758,57 @@ export function compareReservationOrder(left: OrderKey, right: OrderKey): number
 	);
 }
 
-/** Waves reuse slots. Planning and admission charge the widest wave on each counted dimension. */
+interface WaveUsage {
+	waves: Map<number, number>;
+	leased: number;
+}
+
+/** A live member fills one slot of the widest outstanding wave, not one more slot beside it. */
 export function reservationPeak(
-	tasks: ReadonlyArray<{ wave: number; hostId: string; endpointKey?: string }>,
+	tasks: ReadonlyArray<{ memberId: string; wave: number; hostId: string; endpointKey?: string }>,
 	ownerHost?: string,
+	leasedByMember?: ReadonlyMap<string, CapacityLease>,
 ) {
-	const global = new Map<number, number>();
-	const hosts = new Map<string, Map<number, number>>();
-	const endpoints = new Map<string, Map<number, number>>();
-	const add = (counts: Map<string, Map<number, number>>, key: string, wave: number): void => {
-		let waves = counts.get(key);
-		if (!waves) {
-			waves = new Map();
-			counts.set(key, waves);
+	const global: WaveUsage = { waves: new Map(), leased: 0 };
+	const hosts = new Map<string, WaveUsage>();
+	const endpoints = new Map<string, WaveUsage>();
+	const usageFor = (counts: Map<string, WaveUsage>, key: string): WaveUsage => {
+		let usage = counts.get(key);
+		if (!usage) {
+			usage = { waves: new Map(), leased: 0 };
+			counts.set(key, usage);
 		}
-		waves.set(wave, (waves.get(wave) ?? 0) + 1);
+		return usage;
 	};
-	const countGlobal = ownerHost === undefined || countsInGlobalCap(ownerHost);
-	for (const { wave, hostId, endpointKey } of tasks) {
-		if (countGlobal) global.set(wave, (global.get(wave) ?? 0) + 1);
-		if (ownerHost === undefined || countsOnThisHost(ownerHost, hostId)) add(hosts, hostId, wave);
-		if (endpointKey !== undefined && (ownerHost === undefined || countsOnThisEndpoint(ownerHost, hostId, endpointKey)))
-			add(endpoints, endpointKey, wave);
+	const add = (usage: WaveUsage, wave: number, leased: boolean): void => {
+		usage.waves.set(wave, (usage.waves.get(wave) ?? 0) + 1);
+		if (leased) usage.leased++;
+	};
+	for (const task of tasks) {
+		// During reroute a member can already name the next target while its lease still occupies the old one.
+		const lease = leasedByMember?.get(task.memberId);
+		const { hostId, endpointKey } = lease ?? task;
+		const host = lease?.host ?? ownerHost;
+		if (host === undefined || countsInGlobalCap(host)) add(global, task.wave, lease !== undefined);
+		if (host === undefined || countsOnThisHost(host, hostId))
+			add(usageFor(hosts, hostId), task.wave, lease !== undefined);
+		if (endpointKey !== undefined && (host === undefined || countsOnThisEndpoint(host, hostId, endpointKey)))
+			add(usageFor(endpoints, endpointKey), task.wave, lease !== undefined);
 	}
-	const peaks = (counts: Map<string, Map<number, number>>) =>
-		Object.fromEntries(Array.from(counts, ([key, waves]) => [key, Math.max(...waves.values())]));
-	return { globalSlots: Math.max(0, ...global.values()), hostSlots: peaks(hosts), endpointSlots: peaks(endpoints) };
+	const remaining = ({ waves, leased }: WaveUsage) => Math.max(leased, ...waves.values()) - leased;
+	const peaks = (counts: Map<string, WaveUsage>) => {
+		const slots: Record<string, number> = {};
+		for (const [key, usage] of counts) {
+			const count = remaining(usage);
+			if (count > 0) slots[key] = count;
+		}
+		return slots;
+	};
+	return { globalSlots: remaining(global), hostSlots: peaks(hosts), endpointSlots: peaks(endpoints) };
 }
 
 export function heldReservationUsage(
-	values: ReadonlyArray<DispatchReservationRecord>,
+	{ reservations, leases }: Pick<CapacityStateFile, "reservations" | "leases">,
 	transferring?: { ownerId: string; memberId: string },
 ): {
 	global: number;
@@ -806,7 +827,19 @@ export function heldReservationUsage(
 	const foreignOwnersByHostId = new Map<string, Set<string>>();
 	const foreignEndpointHosts = new Map<string, Set<string>>();
 	let ownHeld = false;
-	const activeRecords = values.filter((entry) => entry.status === "active");
+	const activeRecords = reservations.filter((entry) => entry.status === "active");
+	const leasedByPlan = new Map<string, Map<string, CapacityLease>>();
+	for (const lease of leases) {
+		const { reservationOwnerId, reservationMemberId } = lease;
+		if (reservationOwnerId === null || reservationMemberId === null || reservationOwnerId === transferring?.ownerId)
+			continue;
+		let members = leasedByPlan.get(reservationOwnerId);
+		if (!members) {
+			members = new Map();
+			leasedByPlan.set(reservationOwnerId, members);
+		}
+		members.set(reservationMemberId, lease);
+	}
 	const seenActiveOwners = new Set<string>();
 	// Plans take capacity in the total order of their reservation keys (DESIGN 4.5, fleet M8): a member of one plan
 	// waits only behind plans strictly ahead of it, so two plans admitted at the same millisecond never deadlock.
@@ -829,9 +862,12 @@ export function heldReservationUsage(
 			continue;
 		}
 		if (transferringRecord !== undefined && compareReservationOrder(transferringRecord, record) < 0) continue;
+		if (!record.members.some((member) => member.status === "held")) continue;
+		const leased = leasedByPlan.get(record.ownerId);
 		const peak = reservationPeak(
-			record.members.filter((member) => member.status === "held"),
+			record.members.filter((member) => member.status === "held" || leased?.has(member.memberId)),
 			host,
+			leased,
 		);
 		global += peak.globalSlots;
 		for (const [id, slots] of Object.entries(peak.hostSlots)) {
@@ -882,7 +918,7 @@ export function endpointCapacityHolders(endpointKey: string): EndpointCapacityHo
 		reclaim(file, Date.now());
 		return {
 			leases: file.leases.filter((lease) => leaseOnEndpoint(lease, endpointKey)).length,
-			reservations: heldReservationUsage(file.reservations).endpoints[endpointKey] ?? 0,
+			reservations: heldReservationUsage(file).endpoints[endpointKey] ?? 0,
 			foregroundStreams: foregroundStreamUsage()[endpointKey] ?? 0,
 		};
 	});
@@ -932,7 +968,7 @@ function assertCapacity(
 	limits: CapacityLimits,
 	transferring?: { ownerId: string; memberId: string },
 ): void {
-	const held = heldReservationUsage(file.reservations, transferring);
+	const held = heldReservationUsage(file, transferring);
 	const globalLeases = file.leases.filter((lease) => countsInGlobalCap(lease.host));
 	const globalUsed = globalLeases.length + held.global;
 	// The denial names the compliant next move, not just the gate. A model told
@@ -1204,7 +1240,7 @@ export function observeCapacityUse(nowMs: number): {
 		: { version: 2, draining: null, leases: [], reservations: [] };
 	reclaim(file, nowMs);
 	const leased = leaseUsage(file.leases);
-	const held = heldReservationUsage(file.reservations);
+	const held = heldReservationUsage(file);
 	const sum = (left: Readonly<Record<string, number>>, right: Readonly<Record<string, number>>) => {
 		const total = { ...left };
 		for (const [key, count] of Object.entries(right)) total[key] = (total[key] ?? 0) + count;
@@ -1265,7 +1301,7 @@ export function readEndpointAdvisoryUsage(options: { nowMs?: number; timeoutMs?:
 		() => {
 			const file = readCapacityUsageUnsafe();
 			reclaim(file, options.nowMs ?? Date.now());
-			const held = heldReservationUsage(file.reservations);
+			const held = heldReservationUsage(file);
 			const usage: Record<string, number> = { ...foregroundStreamUsage() };
 			for (const [key, count] of Object.entries(held.endpoints)) usage[key] = (usage[key] ?? 0) + count;
 			let ownedEndpointKey: string | null = null;

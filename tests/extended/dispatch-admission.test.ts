@@ -43,6 +43,9 @@ import {
 	capacityStateLockPath,
 	claimLeaseCacheLane,
 	claimMainCacheLane,
+	endpointCapacityHolders,
+	endpointCapacityUsage,
+	observeCapacityUse,
 	readCapacityStateUnsafe,
 	releaseMainCacheLanes,
 	withAdmissionLockSync,
@@ -2881,6 +2884,56 @@ describe("dispatch admission boundary", () => {
 			}
 		});
 	}
+	it("lets another plan rebind and start beside a running member whose successor reuses its slot", async () => {
+		const target = { hostId: "local", endpointKey: "shared", costUpperBoundUsd: 0 };
+		const capacity = {
+			global: { active: 0, limit: 2 },
+			hosts: { local: { active: 0, limit: 2 } },
+			endpoints: { shared: { active: 0, limit: 2 } },
+		};
+		const first = createDispatchReservation({
+			topology: "sequential",
+			tasks: ["a", "successor"].map((memberId, wave) => ({ memberId, wave, ...target })),
+			capacity,
+		});
+		const controller = createCapacityAdmissionController({
+			limits: () => ({ global: 2, hosts: { local: 2 }, endpoints: { shared: 2 } }),
+		});
+		try {
+			await controller.admit({ ...target, assignmentId: "a", reservation: { ownerId: first.ownerId, memberId: "a" } });
+			deepStrictEqual(endpointCapacityHolders("shared"), { leases: 1, reservations: 0, foregroundStreams: 0 });
+			strictEqual(endpointCapacityUsage().shared, 1);
+			const use = observeCapacityUse(Date.now());
+			deepStrictEqual([use.global, use.hosts.local, use.endpoints.shared], [1, 1, 1]);
+			const { ownerId } = createDispatchReservation({
+				topology: "parallel",
+				tasks: [{ memberId: "b", wave: 0, hostId: "blade", costUpperBoundUsd: 0 }],
+				capacity,
+				nowMs: Date.parse(first.createdAt) + 1,
+			});
+			try {
+				const reservation = { ownerId, memberId: "b" };
+				await rebindDispatchReservationMember({ ...reservation, ...target, capacity });
+				await controller.admit({ ...target, assignmentId: "b", reservation, deadlineAt: Date.now() + 1_000 });
+				strictEqual(capacityLeaseUsage().global, 2);
+				// A different host or endpoint needs its own hold, even though the global slot is reused.
+				const successor = { ownerId: first.ownerId, memberId: "successor", capacity };
+				await rebindDispatchReservationMember({ ...successor, ...target, hostId: "blade", endpointKey: "remote" });
+				const moved = observeCapacityUse(Date.now());
+				deepStrictEqual([moved.global, moved.hosts.blade, moved.endpoints.remote], [2, 1, 1]);
+				controller.releaseAssignment("a");
+				deepStrictEqual(endpointCapacityHolders("remote"), { leases: 0, reservations: 1, foregroundStreams: 0 });
+				strictEqual(observeCapacityUse(Date.now()).global, 2);
+			} finally {
+				controller.releaseAssignment("b");
+				releaseDispatchReservation(ownerId);
+			}
+		} finally {
+			controller.releaseAssignment("a");
+			await controller.stop();
+			releaseDispatchReservation(first.ownerId);
+		}
+	});
 	it("counts a running sibling once on rebind and keeps the other held slot protected", async () => {
 		const target = { hostId: "blade", endpointKey: "shared", costUpperBoundUsd: 0 };
 		const capacity = {
