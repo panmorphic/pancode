@@ -4,7 +4,7 @@ Date: Sun, 20 Dec 2026 08:00:00 -0600
 Subject: [PATCH] panterm: connect Rio application, context manager, main, router and watcher
 
 diff --git a/frontends/rioterm/src/application.rs b/frontends/rioterm/src/application.rs
-index 46cf4f1..2ae1e7f 100644
+index 46cf4f1..25ce710 100644
 --- a/frontends/rioterm/src/application.rs
 +++ b/frontends/rioterm/src/application.rs
 @@ -1,8 +1,8 @@
@@ -934,7 +934,7 @@ index 46cf4f1..2ae1e7f 100644
 +                route
 +                    .window
 +                    .screen
-+                    .panterm_close_tab(&mut self.router.clipboard);
++                    .panterm_close_split_or_tab(&mut self.router.clipboard);
 +            }
 +            MenuAction::SplitRight => {
 +                route.window.screen.panterm_split_right();
