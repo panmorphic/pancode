@@ -227,14 +227,14 @@ export function resultNotSavedFleetDocument(record: FleetRootRecord): Record<str
 /** The root's owner record while its owner may still be driving it: not sealed, not failed-save, and not provably gone. */
 export function liveFleetRoot(rootId: string): FleetRootRecord | null {
 	const record = readFleetRootRecord(rootId);
-	return record !== null && fleetRootState(record, readFleetResult(rootId) !== null) === "running" ? record : null;
+	return record !== null && fleetRootState(record) === "running" ? record : null;
 }
 
 /** A root with a persisted result is sealed; a failed result write is result_not_saved; a running record with a gone owner is orphaned. */
-export function fleetRootState(record: FleetRootRecord, hasResult: boolean): FleetRootState {
-	if (hasResult) return "sealed";
+export function fleetRootState(record: FleetRootRecord, hasResult?: boolean): FleetRootState {
+	// The owner writes sealed only after the result. A crash between the two leaves a running record with a result.
+	if (record.state === "sealed" || (hasResult ?? readFleetResult(record.rootId) !== null)) return "sealed";
 	if (record.state === "result_not_saved") return "result_not_saved";
-	if (record.state === "sealed") return "sealed";
 	return ownerState(record.owner) === "gone" ? "orphaned" : "running";
 }
 

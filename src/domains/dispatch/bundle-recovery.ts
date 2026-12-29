@@ -11,7 +11,7 @@ import type { DispatchBundleOptions } from "./bundle-types.js";
 import { discoverRecoverableDeliveryRunIds, recoverPendingDeliveries } from "./delivery-recovery.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { gateDecisionsDirectory } from "./gate-decisions.js";
-import { endRecoveredAttempts, sealOrphanedFleetRoots } from "./ledger-recovery.js";
+import { recoverAgentLedgers } from "./ledger-recovery.js";
 import { findLocalOrphans, reapLocalOrphan, recoverAbandonedRuns } from "./orphan-recovery.js";
 import { sweepDispatchReservationsAtStartup } from "./reservation-store.js";
 import { sealTerminalRunJournal } from "./run-telemetry.js";
@@ -133,12 +133,7 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 			// Failures here are reported without blocking `runLedger.persist()` below.
 			const repaired = new Set(recovery.unsealed.map(({ runId }) => runId));
 			await trackDurableWrite(
-				endRecoveredAttempts(
-					runLedger,
-					(row) => !reservedRunIds.has(row.id) && (row.owner !== undefined || repaired.has(row.id)),
-					stateDir,
-				)
-					.then(() => sealOrphanedFleetRoots(runLedger, stateDir))
+				recoverAgentLedgers(runLedger, stateDir, { reservedRunIds, repaired })
 					.then((sealed) => {
 						if (sealed > 0 && process.env.PANCODE_INTERACTIVE !== "1")
 							process.stderr.write(`[dispatch] fleet recovery: sealed=${sealed} orphaned root(s)\n`);
