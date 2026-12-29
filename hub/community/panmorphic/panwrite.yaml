@@ -2,32 +2,16 @@ rows:
   - kind: plugin
     publisher: panmorphic
     name: panwrite
-    version: 1.5.1
+    version: 1.5.2
     description: >-
       Write grant proposals, papers, pitch decks, business plans, posters and talks together with their author.
     source:
       repo: https://github.com/panmorphic/panwrite
-      commit: ab35d205f2586452c37c74346b80764476805298
-      subdir: pancode/plugin
-    sha256: 23dbab8532ad24d9c31fd82268128252ce00463d10514f93c639b1d0cd06dcab
+      commit: c65f75a05899bc5ec6b0cc1819a49941295309fb
+      subdir: plugin
+    sha256: 0b53c27b38bcf220069305ccb7664dc5aeb4c04234412537e67c05bb0f802c7c
     license: LicenseRef-Panmorphic-1.0
     tier: verified
-    category: papers-and-writing
-    lineage:
-      kind: native
-  - kind: extension
-    publisher: panmorphic
-    name: panwrite
-    version: 1.5.1
-    description: The PanWrite writing desk for PanCode; paper state, gates and the write guard run in code.
-    source:
-      repo: https://github.com/panmorphic/panwrite
-      commit: ab35d205f2586452c37c74346b80764476805298
-      subdir: pancode/extension
-    sha256: cb37273eb9277f2637f85556dcd3ef33393ff482d7346c2a54e7e082cbf4f452
-    license: LicenseRef-Panmorphic-1.0
-    tier: verified
-    plugin: panwrite
     category: papers-and-writing
     lineage:
       kind: native

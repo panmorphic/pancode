@@ -285,7 +285,7 @@ Winners land on reviewable branches (`pancode/arena/<id>/<round>` and `pancode/c
 
 ## PanHub
 
-PanHub's bundled catalog lists **49 packages** (**35 skills**, **12 plugins**, and **2 extensions**) across **6 domains**, none active until installed: **42 bundled packages** install offline, and **7 verified Panmorphic packages** (`plugin:keepindex`, `plugin:pancite`, `plugin:panclip`, `plugin:pantldr`, `plugin:panwrite`, `extension:panwrite`, `plugin:zulipchat`) fetch from GitHub on install. Index refreshes carry dual **Ed25519 + ML-DSA-65** signatures, and packages pin full-tree SHA-256 checksums.
+PanHub's bundled catalog lists **48 packages** (**35 skills**, **12 plugins**, and **1 extension**) across **6 domains**, none active until installed: **42 bundled packages** install offline, and **6 verified Panmorphic packages** (`plugin:keepindex`, `plugin:pancite`, `plugin:panclip`, `plugin:pantldr`, `plugin:panwrite`, `plugin:zulipchat`) fetch from GitHub on install. Index refreshes carry dual **Ed25519 + ML-DSA-65** signatures, and packages pin full-tree SHA-256 checksums.
 
 Each install shows one review card covering package contents and only the applicable optional permission lines (`program`, `servers`, `network`, `model`, `credentials`). Bundled Node MCP servers need no extra approval, and text-only skills request no optional capabilities. Unapproved lines stay off until granted later with `pancode hub allow <ref> <lines>`.
 
@@ -295,7 +295,7 @@ Each install shows one review card covering package contents and only the applic
 | **Planning, teamwork and learning** | 12 (12 skills) | `plan-interview`, `sprint-plan`, `design-council`, `context-handoff`, `architecture`, `tech-spec`, `socratic-tutor`, and `team-lead`. |
 | **Science and data** | 4 (4 plugins) | `plugin:data-analytics`, `plugin:hpc` (modules, Spack, MPI-IO, Darshan MCP server), `plugin:science-data` (catalogs, HDF5/NetCDF/Parquet, PanStore), `plugin:life-science`. |
 | **Documents and knowledge** | 4 (2 skills, 2 plugins) | `plugin:keepindex`, `plugin:pantldr`, `skill:deep-research`, and `skill:report-writing`. |
-| **Papers, citations and writing** | 5 (1 skill, 3 plugins, 1 extension) | `plugin:literature`, `plugin:pancite` (bibliography and retraction verification), `plugin:panwrite`, `extension:panwrite`, and `skill:arxiv-literature`. |
+| **Papers, citations and writing** | 4 (1 skill, 3 plugins) | `plugin:literature`, `plugin:pancite` (bibliography and retraction verification), `plugin:panwrite`, and `skill:arxiv-literature`. |
 | **Communications** | 2 (1 skill, 1 plugin) | `plugin:zulipchat` and `skill:panvoice`. |
 
 ```bash
