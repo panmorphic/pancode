@@ -5,6 +5,8 @@ import type { JobControlAction, JobOwner, JobPredicate, JobRecord } from "../cor
 import { jobPollFailure } from "../core/job-types.js";
 import { plainOutcomeLabel } from "../domains/dispatch/failure-headline.js";
 import { jobExecutionTimeoutMs, jobHasUnresolvedCleanup, jobIsComplete } from "../domains/scheduling/job-model.js";
+import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
+import { redactSecretString } from "../lib/secrets/redaction.js";
 import type { JobOperations } from "../tools/job-types.js";
 import type { ToolResult } from "../tools/tool-spec.js";
 import type { NoticeLevel } from "./notice-source.js";
@@ -462,35 +464,35 @@ function predicateText(predicate: JobPredicate): string {
 		: `${path} ${OPERATOR_SYMBOLS[predicate.op]} ${JSON.stringify(predicate.value)}`;
 }
 
+function commandName([program = "", ...rest]: readonly string[]): string {
+	return [program.split("/").pop() ?? program, ...rest].join(" ");
+}
+
 /** A job's further conditions, one line each, so status shows everything the host waits on. */
 function alsoLines(job: JobRecord): string[] {
 	const runner = job.spec.runner;
 	if (runner.kind !== "command" || runner.also === undefined) return [];
-	return runner.also.map((condition) => {
-		const [program = "", ...rest] = condition.argv;
-		return `and command ${preview([program.split("/").pop() ?? program, ...rest].join(" "), 72)} until ${predicateText(condition.until)}`;
-	});
+	return runner.also.map(
+		({ argv, until }) => `and command ${preview(commandName(argv), 72)} until ${predicateText(until)}`,
+	);
 }
 
 function runnerText(job: JobRecord): string {
-	const runner = job.spec.runner;
-	if (runner.kind === "main") return `main turn "${preview(runner.prompt, TASK_PREVIEW_CHARS)}"`;
-	if (runner.kind === "mcp_event") return `MCP event ${preview(`${runner.server} ${runner.event}`, 72)}`;
-	const [program = "", ...rest] = runner.argv;
-	const name = program.split("/").pop() ?? program;
-	return `command ${preview([name, ...rest].join(" "), 72)}`;
+	const { kind } = job.spec.runner;
+	if (kind === "main") return `main turn ${loopLabel(job, TASK_PREVIEW_CHARS)}`;
+	return `${kind === "mcp_event" ? "MCP event" : "command"} ${preview(loopName(job), 72)}`;
 }
 
-/**
- * How a result notice names a loop: by its task, which the operator wrote and can
- * recognize. The job id belongs on the control lines that need one to type.
- */
+/** Name the schedule, not the occurrence or the payload it sends to the model. */
+export function loopName(job: JobRecord): string {
+	const run = job.spec.runner;
+	const task =
+		run.kind === "main" ? run.prompt : run.kind === "command" ? commandName(run.argv) : `${run.server} ${run.event}`;
+	return redactSecretString(sanitizeCallTargetText(task)) || "Loop";
+}
+
 export function loopLabel(job: JobRecord, chars = NOTICE_LABEL_CHARS): string {
-	const runner = job.spec.runner;
-	if (runner.kind === "main") return `"${preview(runner.prompt, chars)}"`;
-	if (runner.kind === "mcp_event") return `"${preview(`${runner.server} ${runner.event}`, chars)}"`;
-	const [program = "", ...rest] = runner.argv;
-	return `"${preview([program.split("/").pop() ?? program, ...rest].join(" "), chars)}"`;
+	return `"${preview(loopName(job), chars)}"`;
 }
 
 function runsText(job: JobRecord): string {

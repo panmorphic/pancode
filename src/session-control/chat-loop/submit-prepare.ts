@@ -306,7 +306,7 @@ export async function prepareSubmittedTurn(
 	if (deps.promptSubmit && options.requestContinuation !== true) {
 		const origin = state.currentTurnOrigin ?? { origin: "operator" as const };
 		const verdict = await deps.promptSubmit({
-			typed: options.display?.text ?? text,
+			typed: options.machineTurn && options.origin?.startsWith("job ") ? text : (options.display?.text ?? text),
 			text,
 			// Only a continuation's hooks hear what the turn it continues last called.
 			origin:

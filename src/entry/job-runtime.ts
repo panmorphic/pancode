@@ -24,6 +24,7 @@ import type {
 } from "../domains/scheduling/job-types.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import type { ChatLoop } from "../session-control/chat-loop.js";
+import { loopName } from "../session-control/loop-command.js";
 import { attestJobCommand, jobCommandEffect } from "../tools/job-command.js";
 import type { HostEffectCall } from "../tools/registry/contract.js";
 
@@ -263,6 +264,7 @@ export function createJobRuntime(deps: JobRuntimeDeps): JobRunnerPorts {
 		const recovery = await deps.resumeInterruptedPlans?.(context, constraints);
 		if (context.signal.aborted) return { outcome: "deferred", summary: "Cancelled while resuming interrupted plans." };
 		const text = prompt + (recovery ?? "");
+		const displayLine = loopName(context.job) + (phase === "delivery" && !continuing ? " matched" : "");
 		const common = {
 			jobId: context.job.id,
 			executionId: context.executionId,
@@ -286,9 +288,9 @@ export function createJobRuntime(deps: JobRuntimeDeps): JobRunnerPorts {
 					kind: "job",
 					label: `job ${context.job.id} (${phase})`,
 					result: text,
-					displayLine: phase === "delivery" ? `job ${context.job.id} matched` : prompt,
+					displayLine,
 				})
-			: await chat.submitMachineTurn({ ...common, text });
+			: await chat.submitMachineTurn({ ...common, text, display: { text: displayLine, note: common.origin } });
 		if (result.status === "refused")
 			return { outcome: "deferred", summary: result.reason ?? "Fresh turn admission deferred." };
 		return {
@@ -409,7 +411,6 @@ export function createJobRuntime(deps: JobRuntimeDeps): JobRunnerPorts {
 			}
 			const matched = context.job.spec.runner.kind === "mcp_event" ? "event arrived" : "condition matched";
 			const runs = `${context.job.starts} run${context.job.starts === 1 ? "" : "s"}`;
-			const text = `job ${context.job.id}: ${matched}${evidence ? `\n${evidence.summary}` : ""}`;
 			const safeText = `job ${context.job.id}: ${matched} after ${runs}; /loop status ${context.job.id} for details`;
 			if (deps.deliverNotice === undefined) {
 				return {
@@ -423,7 +424,7 @@ export function createJobRuntime(deps: JobRuntimeDeps): JobRunnerPorts {
 					{
 						kind: "match",
 						level: "info",
-						text,
+						text: `${loopName(context.job)} matched`,
 						safeText,
 						key: `job:delivery:${context.job.delivery?.id ?? context.executionId}`,
 						owner: context.job.owner,
