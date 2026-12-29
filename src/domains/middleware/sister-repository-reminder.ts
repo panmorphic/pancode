@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { isAbsolute, resolve } from "node:path";
 import { repositoryIdentity } from "../../core/project-root.js";
 import { ToolNames } from "../../core/tool-names.js";

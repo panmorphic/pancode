@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 import { findBuiltinRuntimeBootMetadata } from "../../core/runtimes/boot-manifest.js";
 import type { SettingsRuntimeFacts } from "../../core/settings-controls.js";

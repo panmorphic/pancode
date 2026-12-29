@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The project rules a delegated harness (Claude Code, Codex, Pi, OpenCode)
  * receives. Such a harness reads its own instruction files from the

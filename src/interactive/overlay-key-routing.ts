@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { PancodeKeybinding } from "../domains/config/keybindings.js";
 import { decodePrintableKey, isKeyRelease, isKeyRepeat, type KeyId, matchesKey } from "../engine/tui.js";
 import type { DispatchTakeoverScroll } from "./dispatch-feed-stream.js";

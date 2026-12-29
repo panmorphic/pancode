@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The untrusted compile of a sister repository's handbook, run on its worker
  * thread: the rules the tree verifies, under their own headings, and the

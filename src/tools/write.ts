@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { open, stat } from "node:fs/promises";
 import { Type } from "typebox";
 import { PublishError, publishFileAtomically, withFileMutationQueue } from "../core/file-mutation-queue.js";

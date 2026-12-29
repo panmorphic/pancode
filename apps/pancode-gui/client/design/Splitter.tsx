@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { readPref, writePref } from "../interaction/prefs.js";
 import { clampWidth, storedWidthValue } from "./splitter-model.js";

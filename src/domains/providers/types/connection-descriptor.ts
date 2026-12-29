@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { DataDeclaration } from "../../../core/data-class.js";
 import type { FundingBinding } from "../../../core/funding-config.js";
 import type { CapabilityFlags } from "./capability-flags.js";

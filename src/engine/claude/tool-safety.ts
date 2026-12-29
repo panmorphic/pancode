@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import nodePath from "node:path";
 import { performance } from "node:perf_hooks";
 import type { PendingSkillToolPolicy } from "../../core/skill-activation.js";

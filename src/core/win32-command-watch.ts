@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { type ChildProcess, spawn } from "node:child_process";
 import { bashShellPath } from "./bash-shell.js";
 import { WIN32_COMMAND_ID } from "./win32-taskkill.js";

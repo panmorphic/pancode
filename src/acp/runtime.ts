@@ -1,4 +1,4 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** The most jobs one list or one client's view carries. */
 export const ACP_MAX_JOBS = 32;

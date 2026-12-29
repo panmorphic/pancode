@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * What the current thread holds: its title, which the header shows, and its folders, links, settings and other sessions
  * behind one card, `openCard`. The thread is read off the render path on bus events.

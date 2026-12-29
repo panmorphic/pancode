@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Continuing an earlier ACP delegation in its peer's own session (Antigravity ACP Phase 3.2). Pure: reads the
  * earlier run's ledger row and says how the next run opens its peer session, or why it may not.

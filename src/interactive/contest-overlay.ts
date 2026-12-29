@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The screen of a bare `/arena` or `/climb`: this repository's contests, the chosen one's rounds and coders, a coder's
  * answer and diff, and the operator's vote. It draws what `show` and `list` say (`src/cli/contest.ts`) and acts through

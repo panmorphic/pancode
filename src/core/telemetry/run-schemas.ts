@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Run records: usage, feed, settlement, result objects, routing, gates and run lifecycle (#434). */
 
 import type { Static } from "typebox";

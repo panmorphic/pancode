@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * OAuth 2.1 for remote MCP servers (MCP 2026-07-28 basic/authorization and
  * its discovery, client-registration and security pages): protected resource

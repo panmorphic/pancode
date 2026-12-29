@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The session cost ceiling banner's decisions, with no React, CSS or API client (#424).
 
 import { USAGE_NOT_MEASURED } from "../../../../src/core/views/usage-words.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { canonicalEndpointUrl } from "./endpoint-key.js";
 
 /** Runtime families whose model residency PanCode can actively mutate. */

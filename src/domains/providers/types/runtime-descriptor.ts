@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { CatalogRow } from "../../../core/catalog-row.js";
 import type { RuntimeApiFamily, RuntimeAuth, RuntimeKind } from "../../../core/runtime-vocabulary.js";
 import type { ThinkingLevel } from "../../../core/views/thinking-levels.js";

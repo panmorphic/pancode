@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { type GitProbeResult, probeGit, probeGitAsync } from "./git-probe.js";
 import { detectProjectTypeAsync, detectProjectTypeHint, type ProjectType } from "./project-type.js";
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { readPackagedChangelog, type WhatsNewSection, whatsNewSections } from "../core/changelog.js";
 import { readPancodeVersion } from "../core/package-root.js";
 import { routedAgents } from "../domains/agents/spec.js";

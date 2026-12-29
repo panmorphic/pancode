@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // What the command palette offers, decided here so the shell only supplies the handlers.
 //
 // The list is built from destinations this app actually routes to and from actions that are already

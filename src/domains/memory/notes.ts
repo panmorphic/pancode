@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Notes, the layer between a session's ledger and a lesson (DESIGN 4.4). A note is a claim with at least one evidence
  * ref, or an agent-authored note with none. It reaches a model through `memory_recall`, and a fix claim also through

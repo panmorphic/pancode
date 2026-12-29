@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The id of the build this process loaded. The bundler replaces this whole
  * module with a fresh literal on every build (scripts/build/tsup.config.ts `buildIdPlugin`),

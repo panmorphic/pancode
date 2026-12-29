@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 import type * as AcpCommandsModule from "../../acp/commands.js";
 import type { AcpHostReport } from "../../acp/commands.js";

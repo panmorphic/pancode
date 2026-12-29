@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import chalk from "chalk";
 import { loadDomains } from "../core/domain-loader.js";
 import { formatCount } from "../core/format-time.js";

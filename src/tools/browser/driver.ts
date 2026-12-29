@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The browser tool's session driver: a separate Node process, started once per session inside the main-session
  * sandbox, that holds one Playwright browser context and its pages across calls. The host writes one request per

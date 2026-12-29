@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { isToolLimitName, toolLimitListMatches } from "../../../core/tool-limit-flags.js";
 import { ToolNames } from "../../../core/tool-names.js";
 import { STEP_POLICY_ROUTES, type StepPolicyRoute } from "../../../core/turn-constraints.js";

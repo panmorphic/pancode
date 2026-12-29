@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The council's synthesis run: the verdict a council round reaches is filed as its own judge run in the
  * ledger, settled with a receipt and published on the bus so the Fleet Runs board and /share can read it.

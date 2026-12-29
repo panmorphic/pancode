@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Collectives, beside Fleet Runs (agentives spec 8, V2): the session's collectives as a list, and the selected one's
  * detail in place under it. The operator reads as the session's coordinator, through the session-control view

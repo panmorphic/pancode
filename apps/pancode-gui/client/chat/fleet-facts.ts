@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The fleet taxonomy. `SessionSnapshot.fleet` is an append-only list of facts, and rendering it as
 // one row per fact with a JSON payload underneath is what the strip does today: five rows for one
 // dispatched run, none of them saying what the run is doing.

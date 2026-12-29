@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 export { budgetRemainingText, describeBudgetBlock, readBudgetBlock, SESSION_COST_CEILING_SETTING } from "./budget.js";
 export { createJobController } from "./job-controller.js";
 export {

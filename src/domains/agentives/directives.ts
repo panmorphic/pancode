@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Directives on record (spec 5.3, D3). A steer to a seated member is recorded as a `directive` before its frame is
  * written: target, the steer's sequence, its byte count and content hash, never its text. The worker's

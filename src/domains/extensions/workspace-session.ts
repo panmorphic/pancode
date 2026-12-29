@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { readFileSync } from "node:fs";
 import { sessionWorkspaceFile } from "../../core/extension-session-files.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";

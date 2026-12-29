@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { blindRuns } from "../../domains/agentives/index.js";
 import type { DispatchOwnership } from "../../domains/dispatch/ownership.js";
 import { dispatchOwnership, sessionAncestorIds } from "../../domains/dispatch/ownership.js";

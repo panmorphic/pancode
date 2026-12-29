@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Worker OS sandbox vocabulary. A worker's child processes (bash, run_script, verification checks) run under an OS
  * sandbox modeled on Codex CLI's workspace-write mode: the filesystem is readable, writes land only in the writable

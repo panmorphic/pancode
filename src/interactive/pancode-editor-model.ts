@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The composer's model: what the session tells the editor (`EditorChrome`), the mode that follows from it, the empty
  * prompt and permission keys each mode shows, and the shell and overlay rule words the rails fit. The editor in

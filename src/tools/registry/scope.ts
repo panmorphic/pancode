@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { ToolName } from "../../core/tool-names.js";
 import type { MiddlewareEffect, MiddlewareHookInput, ToolCallLanding } from "../../domains/middleware/types.js";
 import type { ClassifierCall } from "../../domains/safety/action-classifier.js";

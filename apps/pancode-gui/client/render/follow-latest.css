@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: LicenseRef-Panmorphic-1.0 */
-/* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
+/* SPDX-FileCopyrightText: 2026 Panmorphic */
 /* A region the reader has scrolled away from gives up a strip at its foot, and the jump control
    sits in that strip, so it never covers a line of the transcript. The region keeps its scroll
    offset as it shortens, so the text the reader is on does not move. */

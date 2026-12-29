@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * An engine over any connection whose runtime implements `decide()`, such as
  * a `systemone` server (`laya-serve`, `clm-serve`, or a hosted `/v1/systemone`

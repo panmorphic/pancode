@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 /** One release's user-facing `### What's new` Markdown body from `/api/whats-new` (#54). */
 export interface WhatsNewSection {

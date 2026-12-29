@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 import { formatCount, formatElapsed, wallClockLocal } from "../core/format-time.js";
 /** The receipt row under a finished turn: outcome, duration, spend, cache and worker facts. */

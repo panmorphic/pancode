@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { BuiltinThemeId, ContrastMode } from "./appearance-settings.js";
 import { adaptPalette, type ProjectedColor } from "./theme-contrast.js";
 import { hexRgb, rgbXterm } from "./theme-sgr.js";

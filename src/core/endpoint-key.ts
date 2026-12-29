@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Canonical identity of an OpenAI-compatible inference endpoint: normalized
  * HTTP scheme, lower-cased host, normalized port, and normalized base path with

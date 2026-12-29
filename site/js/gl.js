@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // What every scene starts with. The page is shown first, because making a context can hold it up for longer than all its text takes.
 export async function context(canvas, options) {
 	await new Promise((ok) => requestAnimationFrame(() => setTimeout(ok)));

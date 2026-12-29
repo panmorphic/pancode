@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Stops PanCode's whole process group, as a terminal-generated Ctrl+Z would, and
  * resolves once the shell continues it. Raw mode keeps the terminal from

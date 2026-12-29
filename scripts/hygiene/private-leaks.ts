@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Keeps private development material out of tracked files (#66): scratch and worktree paths, the running
  * user's own home directory, personal local-model aliases and personal contact addresses. Host names and

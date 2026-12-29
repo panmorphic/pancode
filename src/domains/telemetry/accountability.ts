@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Accountability read model. A pure fold over runs' journaled assessments (#434) that yields a rolling
  * first-pass-success rate and a failure-cause tag histogram. It recomputes nothing: each run's assessment was judged

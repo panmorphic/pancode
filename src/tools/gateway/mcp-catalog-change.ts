@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { McpServerCatalog, McpToolListing } from "../../domains/mcp/index.js";
 import type { ToolResult } from "../tool-spec.js";
 import type { ServerState } from "./mcp-capability-types.js";

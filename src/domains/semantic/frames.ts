@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { extname } from "node:path";
 import { runCommandVector } from "../../core/safe-exec.js";
 import type { SampledMediaPiece } from "./ingestion.js";

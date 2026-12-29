@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Author-declared ignorable manifest keys. The manifest is the consent
  * envelope the operator approves, so a host never drops a field on its own

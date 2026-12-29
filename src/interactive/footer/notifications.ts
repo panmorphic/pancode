@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * NotificationCenter: a dedicated harness→user surface anchored in the footer
  * region. Harness messages (PANCODE.md hints, keybinding notices, connect/probe

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** One `connections[]` entry: capabilities, auth, pricing, the LM Studio and LiteLLM blocks, and the funding pools and bindings it draws on. */
 
 import type { PancodeSettings } from "./config.js";

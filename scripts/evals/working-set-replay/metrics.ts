@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { covers, type PathIndex, type PathObservation } from "../../../src/domains/context/working-set/path-index.js";
 import { EVICTION_REASONS, type EvictionReason } from "../../../src/domains/session/entries.js";
 import type { ReferenceGraph, ReferencePoint } from "./reference-graph.js";

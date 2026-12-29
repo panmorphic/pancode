@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * `pancode arena` and `pancode climb`: they read their words with the grammar of `/arena` and `/climb`. Apart from
  * `contest.ts`, because a session loads that file and must not reach the host this one boots.

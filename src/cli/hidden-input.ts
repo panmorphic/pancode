@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 /** A readable stream backed by a TTY whose raw mode can suppress local echo. */
 export type HiddenInputStream = NodeJS.ReadableStream & {

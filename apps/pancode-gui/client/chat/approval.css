@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: LicenseRef-Panmorphic-1.0 */
-/* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
+/* SPDX-FileCopyrightText: 2026 Panmorphic */
 /* The approval card and the fleet strip. Every value comes from client/design/tokens.css; a raw
    hex here is a bug, because a raw hex cannot follow the theme. Status meaning never rides on
    colour alone either: each row carries a StatusMark, and the add/delete sides of a proposed edit

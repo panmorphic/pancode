@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * "Use <model> for": the one card a model pick ends on. It ticks the jobs the model is for, says where the choice
  * lands, and writes all of them on Enter. `/routes` opens it with the job it came from ticked, `/model` with Main chat.

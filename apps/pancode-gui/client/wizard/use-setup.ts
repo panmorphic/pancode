@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // One run of the configure child, from the browser's side: start it, read each step, send an answer,
 // go back, cancel. The child and its prompts are the server's (server/services/setup.ts); this hook
 // only drives them and never keeps a credential. A text answer to a masked prompt is cleared by the

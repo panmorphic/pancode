@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Model-keyed prompt fragments. A vendor-published behavior note for one model
  * family rides in the session prompt as a fragment, chosen from the wire model

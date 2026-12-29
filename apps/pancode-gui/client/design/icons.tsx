@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /*
  * One icon family, drawn here and nowhere else. Every glyph sits on a 24 unit grid inside a 2 unit
  * margin, with round caps and joins and a 2 unit radius on a container corner, so no icon looks a

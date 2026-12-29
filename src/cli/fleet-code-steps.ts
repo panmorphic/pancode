@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * `pancode fleet code-steps <rootId> [--json]`: every code step one fleet
  * root settled, oldest first, read from the `code_step.settled` records in the

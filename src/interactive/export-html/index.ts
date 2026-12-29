@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { clockLocal } from "../../core/format-time.js";
 import { escapeHtml } from "./ansi-to-html.js";
 import { htmlTemplate } from "./template.js";

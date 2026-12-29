@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Context records: reductions, folds, recalls, compaction, snapshots and prompt captures (#434). */
 
 import type { Static } from "typebox";

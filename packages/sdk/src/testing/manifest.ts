@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { ManifestKeyPolicy, parseIgnorable } from "../pack/ignorable.js";

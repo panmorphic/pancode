@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { PlaybookCommandRegistry } from "../agents/playbook-commands.js";
 import { resolvePlaybookCommandArgs } from "../agents/playbook-commands.js";
 /**

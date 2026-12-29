@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * One goal's navigation row from what the caller already holds: the thread header, the members its access boundary
  * lets it see, and live signals. Pure: no store, subprocess, network or filesystem read, so a render may call it.

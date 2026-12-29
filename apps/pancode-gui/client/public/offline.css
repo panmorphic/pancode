@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: LicenseRef-Panmorphic-1.0 */
-/* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
+/* SPDX-FileCopyrightText: 2026 Panmorphic */
 /* The offline page loads without the Vite bundle or the token layer, so it restates the brand paper, ink,
    muted ink, accent, secondary, on-accent and focus exactly as client/design/brand.css generates them, for the
    light theme, the explicit dark theme and the system dark theme. scripts/sync-brand.mjs writes and checks them. */

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { resolveGuardrail } from "../core/guardrails.js";
 import { truncateUtf8 } from "../core/truncate-utf8.js";
 import { denialLines } from "../domains/safety/denial.js";

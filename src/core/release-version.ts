@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { PACKAGE_NAME } from "./package-root.js";
 
 /** Strict SemVer at the registry boundary; metadata never becomes a shell argument. */

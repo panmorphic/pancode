@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Zero-dependency appearance constants, types, and pure validators shared by
  * settings schema/validation, window settings, theme modules, and PanTerm

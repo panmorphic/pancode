@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { sandboxAvailability } from "../../../core/sandbox/availability.js";
 import { mainShellContained } from "../../../core/sandbox/main-session.js";
 import { workerSandboxConfinesWrites } from "../../../core/sandbox/worker-process.js";

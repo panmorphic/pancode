@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { isIPv6, SocketAddress } from "node:net";
 import { hostname, networkInterfaces, tmpdir } from "node:os";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Durable home-side delivery state, encrypted secret sidecars, and exclusive
  * process-owner recovery claims for Single-Host SSH Recovery v1 (#41).

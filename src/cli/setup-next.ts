@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * `pancode setup --next` (hidden): the next step for this home in plain text, for the installers' closing
  * message. It reads the setup status and what PanCode would offer on first launch (environment variable names, a

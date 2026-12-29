@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // What Tab and the arrow keys do in the Open workspace path box, kept free of React and of the request
 // that produced the completion, so a stale answer can be recognized and ignored.
 

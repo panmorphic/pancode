@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { Type } from "typebox";
 import { ToolNames } from "../../core/tool-names.js";
 import { HUB_COMPONENT_KINDS } from "../../core/views/hub-words.js";

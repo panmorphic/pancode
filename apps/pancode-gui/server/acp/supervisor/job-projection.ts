@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { randomUUID } from "node:crypto";
 import type { Static, TSchema } from "typebox";
 import { ACP_MAX_JOBS } from "../../../contracts/runtime.js";

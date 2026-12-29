@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { Static } from "typebox";
 import type { SystemReport } from "../../contracts/system.js";
 import type { ConnectionState } from "../api/events.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** What the two views that draw one run in a PanTerm lane tab share: `fleet view` and the worker view. */
 import { isPantermControlAvailable, listPantermWindow, PANTERM_PANE_ENV, PANTERM_TAB_ENV } from "./control.js";
 

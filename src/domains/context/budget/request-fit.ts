@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Hard request admission; pressure thresholds remain a separate preference. */
 export function requestFits(input: number | null, output: number | null, window: number | null): boolean {
 	return (

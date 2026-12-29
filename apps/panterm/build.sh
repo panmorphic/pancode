@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-# SPDX-FileCopyrightText: 2026 Anthony Kougkas
+# SPDX-FileCopyrightText: 2026 Panmorphic
 # Build PanTerm from pinned upstream Rio sources and the apps/panterm patch queue.
 #
 # All clones, toolchains, caches, and intermediate build artifacts stay inside

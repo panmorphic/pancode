@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Recurring jobs at the transcript's live edge, beside the running workers. One row per job, never one per
 // run: the engine's own counts, next due time and last outcome, and the controls its command admits. The
 // fold and the wording live in ./job-model.ts.

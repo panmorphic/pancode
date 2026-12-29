@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 export * from "./backend/index.js";
 export { hashStoreFile } from "./hash.js";
 export { ensureStoreRootId, readStoreRootId, STORE_ROOT_FILE } from "./identity.js";

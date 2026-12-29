@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The tool-call taxonomy: which card a timeline item gets, what its one-line
  * headline says, and which facts the card states. Pure by design. The app has

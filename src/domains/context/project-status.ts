@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Demand-only current evidence. Never folded into the project snapshot or assistant summaries. */
 
 import { existsSync, readFileSync, statSync } from "node:fs";

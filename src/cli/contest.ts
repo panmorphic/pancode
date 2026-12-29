@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * What a contest says on every surface, and playing and answering one. `/arena` and `/climb` use it in a session, their
  * screen (`src/interactive/contest-overlay.ts`) included, and `contest-command.ts` in a shell.

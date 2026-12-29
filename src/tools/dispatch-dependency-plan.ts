@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * A batch whose tasks carry `id` or `depends_on` is a dependency plan: one approval-gated fleet plan whose steps
  * start once every step they depend on has succeeded, each with its predecessors' handoffs. The Scout continuation

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Host-owned persistent terminal session lifetime backed by native Linux `herdr`, behind `pancode --persist` and
  * `pancode session start|reattach`. The state directory and the CLI seam keep the name `remote-tab`.

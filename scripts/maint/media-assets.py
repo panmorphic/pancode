@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-# SPDX-FileCopyrightText: 2026 Anthony Kougkas
+# SPDX-FileCopyrightText: 2026 Panmorphic
 """Synchronize and verify tracked PanCode media assets."""
 
 import argparse

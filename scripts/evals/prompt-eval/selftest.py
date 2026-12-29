@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-# SPDX-FileCopyrightText: 2026 Anthony Kougkas
+# SPDX-FileCopyrightText: 2026 Panmorphic
 """The scorer tests: every task has a recorded passing and a recorded failing run under tests/fixtures/prompt-eval/<id>/,
 and its scorer must classify both. Exit 1 on any mismatch or missing recording.
 

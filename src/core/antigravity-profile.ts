@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Where an Antigravity (`agy acp`) launch keeps its login, and whether that login is this OS account's own. Path and
  * stat only, so the launch, dispatch admission, the connection probe and doctor all read the same answer without

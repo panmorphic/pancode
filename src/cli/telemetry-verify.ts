@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { readFile } from "node:fs/promises";
 import { telemetryImportedStateDir } from "../core/telemetry/paths.js";
 import { pancodeStateDir } from "../core/xdg.js";

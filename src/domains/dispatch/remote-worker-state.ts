@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Where a detachable worker on another host stands, as this process knows it. `transport.ts` owns the one instance and
  * acts on its moves; every reader asks the state.

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // pretest gate: tests that drive the compiled binary must drive the commit
 // under test. A missing dist/ is built; a dist/ built from another commit is
 // refused, because a silent rebuild here would hide which bytes a run tested.

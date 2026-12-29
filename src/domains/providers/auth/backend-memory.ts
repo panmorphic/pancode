@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { AuthOperationOptions } from "../../../engine/types.js";
 import type { AuthStorageBackend, LockResult } from "./storage.js";
 

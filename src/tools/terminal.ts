@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { runRecordEnded, runRecordLifecycle } from "../core/views/run-lifecycle.js";
 import { runSurfaceState, type SurfaceState } from "../core/views/surface-state.js";
 import { readRunFeed } from "../domains/dispatch/run-feed.js";

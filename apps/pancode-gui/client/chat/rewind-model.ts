@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The words and rules of the "Restore workspace files" dialog, kept apart from React so they can be tested.
 import type { SnapshotList, SnapshotPlan, SnapshotRow } from "../../contracts/rewind.js";
 import type { SessionSnapshot } from "../../contracts/sessions.js";

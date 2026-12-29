@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { toolLimitMatches } from "../../core/tool-limit-flags.js";
 import type { ToolName } from "../../core/tool-names.js";
 import { gatewayCapabilityKind, surfaceSpecPlacement } from "../../core/tool-surface.js";

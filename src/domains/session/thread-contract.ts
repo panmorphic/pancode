@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Goal threads: the shared contract between the store (`thread-store.ts`) and the projection and evidence readers
  * (`thread-projection.ts`, `thread-evidence.ts`).

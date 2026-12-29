@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Load every command spec module and collect its top-level spec and its declared leaves.
  * Root `--help --all` and `help --json` both read this tree so neither loads any command implementation.

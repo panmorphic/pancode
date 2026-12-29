@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { DispatchContract, WorkerGrantView } from "../domains/dispatch/contract.js";
 import { WRITE_ROOTS_GRANT_TOOL } from "../domains/dispatch/write-root-requests.js";
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The GUI's reading of a `gateway` call. The coordinator reaches most
  * capabilities through `gateway(op="call", capability, args)`, and several at

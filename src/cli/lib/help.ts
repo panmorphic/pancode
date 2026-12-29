@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Light command metadata (spec stubs) and the help request test (CLI
  * convention C1). A spec under `src/cli/specs/` holds what root help and

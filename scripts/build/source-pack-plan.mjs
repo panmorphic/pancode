@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Which files under src/ and each workspace package's packages/<name>/src/ ship
  * loose and which ship inside dist/assets/source.pack. Paths are package-root

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The operator-mail frame: how a run of queued operator messages reaches the model as one user message, and how
  * each delivered member is labelled in the transcript and on replay. Browser-safe: no imports.

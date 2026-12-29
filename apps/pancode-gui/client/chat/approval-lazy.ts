@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The approval card and its model load beside the task screen rather than inside it: most tasks open with nothing
 // waiting. The banner mounts with the screen, so its code is fetched on the first render, long before a request.
 import { lazy } from "react";

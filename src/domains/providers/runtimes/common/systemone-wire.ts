@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The typed wire at `/v1/systemone` (`systemone` servers such as `laya-serve`,
  * `clm-serve`, or hosted `/v1/systemone` endpoints) and Inception's `/v1/decisions`.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Check the public API reference tariff (models/economy-rates.json) and print witness quotes.
  * Run with `pnpm economy:check`; `--as-of YYYY-MM-DD` audits row coverage on another day (default: today, UTC).

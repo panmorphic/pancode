@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { DomainBundle, DomainModule } from "../../core/domain-loader.js";
 import type { HookBudgetTracker } from "./budget.js";
 import type { MiddlewareContract, MiddlewareRegistrar } from "./contract.js";

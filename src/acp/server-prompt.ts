@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** The ACP server's session/prompt method: admits a client turn, runs it through the chat loop, and settles its end. */
 
 import { setImmediate } from "node:timers/promises";

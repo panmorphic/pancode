@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { spawn } from "node:child_process";
 import { accessSync, appendFileSync, constants, existsSync, lstatSync, readFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";

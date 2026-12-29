@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Serialized status-mark pump for a PanCode window pane or tab (#67), shared by the interactive
  * program-status reporter and the `fleet view --panterm-lane` follower. Keeps one control request

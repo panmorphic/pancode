@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 /** Default post-abort grace before cutting an async stream whose transport ignores AbortSignal. */
 export const ABORT_CUT_GRACE_MS = 1_500;

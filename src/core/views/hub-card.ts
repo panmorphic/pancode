@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * One install/allow card shared by the terminal `/hub` overlay, `pancode hub` CLI,
  * and the web page. Pure and browser-safe (no Node imports), so every surface

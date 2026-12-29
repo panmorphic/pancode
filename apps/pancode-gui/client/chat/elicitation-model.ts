@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { elicitationValueError } from "../../../../src/core/views/elicitation-values.js";
 import type { ElicitationField, ElicitationValue } from "../../contracts/elicitation.js";
 

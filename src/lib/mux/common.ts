@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Shared validation, bounded CLI execution, minimal environment preservation,
  * and private one-shot Node `--env-file` staging for terminal multiplexer adapters

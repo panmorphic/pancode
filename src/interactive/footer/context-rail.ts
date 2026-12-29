@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Context occupancy and thinking as the footer and its opened form read them. */
 
 import type { LiveBudgetView } from "../../domains/context/budget/live-view.js";

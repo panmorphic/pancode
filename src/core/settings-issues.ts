@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Settings issues: the collector the validators fill, its scalar checks and repairs, and the text an operator reads. */
 
 import { join } from "node:path";

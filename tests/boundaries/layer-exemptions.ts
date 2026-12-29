@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * rule25's shrink-only lists (tests/boundaries/check-boundaries.ts): the value imports each part of the layer rule
  * found when it landed, counted per key. A count may only fall: lower an entry when its imports go, remove it at zero,

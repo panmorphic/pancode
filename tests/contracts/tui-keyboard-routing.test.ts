@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import assert from "node:assert/strict";
 import { afterEach, it } from "node:test";
 import { DEFAULT_SETTINGS, nextOutputStyle } from "../../src/core/defaults.js";

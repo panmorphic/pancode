@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { isSameOrDescendant, isStrictDescendant } from "../path-containment.js";
 import { EGRESS_SETUP_SANDBOX_PATH, egressSetupArgv } from "./egress/setup.js";
 import type { SandboxCommand, SandboxInvocation, SandboxInvocationSpec, SandboxMaskedPath } from "./types.js";

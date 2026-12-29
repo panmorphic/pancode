@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: LicenseRef-Panmorphic-1.0 */
-/* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
+/* SPDX-FileCopyrightText: 2026 Panmorphic */
 /* Usage: the conversation's totals as one row of figures, spend per model, then each provider's
    windows as slim bars. A bar keeps meter semantics through role="meter", so its fill is announced
    as a value without the native meter's chrome. */

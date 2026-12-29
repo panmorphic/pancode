@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Closed vocabularies a report is built from. Every value here can reach a public issue, so each list is fixed in
  * source and nothing a caller writes is added to it.

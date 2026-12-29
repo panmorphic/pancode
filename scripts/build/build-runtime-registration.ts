@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Generates src/domains/extensions/runtime-registration.mjs from packages/sdk/src/testing/registration.ts, the one
  * source of the extension registration rules. The runtime child is plain JavaScript loaded from src/ with no compiler,
@@ -41,7 +41,7 @@ export function generateRuntimeRegistration(): string {
 	return formatted(
 		[
 			"// SPDX-License-Identifier: Apache-2.0",
-			"// SPDX-FileCopyrightText: 2026 Anthony Kougkas",
+			"// SPDX-FileCopyrightText: 2026 Panmorphic",
 			`// Generated from ${sourceRelative} by scripts/build/build-runtime-registration.ts,`,
 			"// which pnpm run build runs. Do not edit; change the source and rebuild.",
 			code,

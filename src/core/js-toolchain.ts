@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Which package manager runs a project's scripts, and whether a failed run ever started one. `verify`, host
  * verification and the base replay read both here, so a missing toolchain is never one's failed check (#102).

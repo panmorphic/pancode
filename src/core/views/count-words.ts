@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * A count with its noun, singular for one: `1 call`, `2 calls`, `1,204 matches`. Every shared view says a count this
  * way, so no surface reads `1 runs`. Browser-safe: no imports.

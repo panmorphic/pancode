@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { boundedExternalDiagnostic } from "../../../../core/external-diagnostic.js";
 import { runCommandVector } from "../../../../core/safe-exec.js";
 import type { ProbeContext, ProbeResult } from "../../types/runtime-descriptor.js";

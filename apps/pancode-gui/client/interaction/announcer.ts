@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The three out-of-band channels for facts an operator must not miss: a screen-reader announcement,
 // a marker in the tab title, and an optional desktop notification. The store lives outside React
 // because the events transport that raises most of these is not a component.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The edit diff's grammar, one source for its producer (src/tools/edit-diff.ts), the terminal renderer and the GUI
  * diff card. Pure and browser-safe: the GUI client imports this module directly, so it imports nothing.

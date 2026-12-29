@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Prompt input for ACP `session/prompt`: the client ceiling, prompt text,
  * embedded resources and image blocks, each validated and bounded before the

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { workerData } from "node:worker_threads";
 import { restrictNetwork } from "../network-policy.js";
 import { readContest, withoutBlindRuns } from "../pancode/adapters/contests.js";

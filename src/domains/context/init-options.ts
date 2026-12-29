@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 import type { BootstrapDepth } from "./bootstrap-evidence.js";
 import type { RunBootstrapInput } from "./bootstrap-types.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // One resolution label per pinned tool. The split is deliberate: a platform that was never
 // supported, a copy found on PATH, the vendored pin, and nothing at all are four different facts,
 // and only the last one is a problem an operator can act on. Pure, so the words are testable.

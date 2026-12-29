@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * ANSI-aware, display-width text wrapping, truncation and measurement for surfaces that run before or without the
  * terminal UI: the shutdown notice in src/core/termination.ts, headless telemetry projections and the interactive

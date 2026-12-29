@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Owner-fenced local control bridge between the standalone `pancode worker --mail` helper process
  * and each running session's in-process mail host on the same machine, plus the shared challenge-response

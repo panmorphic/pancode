@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Explicit trust for project-declared MCP servers. A repository can ship
  * `.pancode/mcp.yaml`, and cloning a repository must not launch anything,

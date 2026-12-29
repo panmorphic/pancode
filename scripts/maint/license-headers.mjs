@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * SPDX license headers on PanCode's own source files.
  *
@@ -9,7 +9,7 @@
  * or a CSS @charset:
  *
  *   // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
- *   // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+ *   // SPDX-FileCopyrightText: 2026 Panmorphic
  *
  * Python and shell use `#`, CSS a pair of one-line block comments. A file
  * adapted from MIT-licensed upstream code keeps its upstream notice and
@@ -36,7 +36,7 @@ import { parseArgs } from "node:util";
 const root = fileURLToPath(new URL("../..", import.meta.url));
 
 const LICENSE_ID = "LicenseRef-Panmorphic-1.0";
-const COPYRIGHT_TEXT = "2026 Anthony Kougkas";
+const COPYRIGHT_TEXT = "2026 Panmorphic";
 const EXTENSIONS = /\.(?:ts|tsx|mts|cts|js|mjs|cjs|py|sh|css)$/u;
 
 /** Files adapted from MIT-licensed code, each with the upstream notice it must keep. */

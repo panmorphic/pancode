@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 globalThis.fetch = async () => {
 	throw new Error("Uninjected network access is forbidden in the web test suite.");
 };

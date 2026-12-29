@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * One home for PanCode state isolation in tests. Every test that touches PanCode state
  * needs a throwaway `PANCODE_HOME` with the four per-root `PANCODE_*_DIR` vars pointing

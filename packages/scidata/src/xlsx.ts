@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * One sheet of an Excel workbook (.xlsx), read the way the CSV reader reads a delimited file: a header when the
  * first row looks like names, a few sample rows, and per column a type and its blank count. Shared strings, inline

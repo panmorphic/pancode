@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Internal request option carried through adapter spreads without reaching provider payloads. */
 export const RESPONSE_DEADLINE = Symbol("pancode.response-deadline");
 

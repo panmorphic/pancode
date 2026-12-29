@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The one diagnostic shape every CLI command prints (CLI convention C3):
  * `pancode <path>: <message>` on stderr, plus `see: pancode <path> --help`

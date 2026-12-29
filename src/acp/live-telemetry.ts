@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 import type { AcpCompactUsageMeta } from "./types.js";
 import { ACP_PLAN_META_KEY, ACP_WORKSPACE_META_KEY } from "./types.js";

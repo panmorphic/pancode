@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * View vocabulary of operator runtime API v2. A view is bounded data: the host
  * draws it, owns wrapping, focus and keys, and maps tones to theme roles. An

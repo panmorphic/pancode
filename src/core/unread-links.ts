@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Links of a project that lead to another computer, on Windows. PanCode reads CLAUDE.md, `.pancode` and the like by itself,
  * from many places, and Windows sends the user's name to the computer a link leads to at the first question about it. So

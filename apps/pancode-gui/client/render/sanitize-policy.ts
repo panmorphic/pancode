@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Mermaid's embedded stylesheet stays: it is scoped to the diagram id and the
  * page CSP keeps every url() it could name on this origin. Everything that

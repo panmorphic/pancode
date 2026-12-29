@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Rule-driven hard-block interceptor. Rules are loaded from
  * `damage-control-rules.yaml` by rule-pack-loader and compiled once at load;

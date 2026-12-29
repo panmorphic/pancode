@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * llama.cpp with separate KV slots splits `--ctx-size` evenly across
  * `--parallel` slots unless `--kv-unified`. A router started with `--ctx-size 786432

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Cross-process fleet state (fleet design principle 8, M11): a second PanCode process on the same state directory sees
  * this process's live workers and can answer their held asks, and this process sees and answers the other's.

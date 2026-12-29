@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { isUtf8 } from "node:buffer";
 import { createReadStream } from "node:fs";
 import type { FileHandle } from "node:fs/promises";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Up and Down (and j and k) between the rows of a list whose rows are links and buttons. Pure, so
 // node:test covers it; `row-keys.ts` reads the DOM and calls it.
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import path from "node:path";
 import { checkGitFields } from "../../core/git-inspect.js";
 import { withoutLeadingCdTo } from "../../core/leading-cd.js";

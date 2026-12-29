@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The terminal's `/report` host: it composes the draft, opens the review, and runs the send the operator pressed.
  * Loaded on first use, with the report domain behind it, so a session that never reports pays nothing at boot.

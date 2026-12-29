@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Where PanCode helps a project, from telemetry it already keeps on this machine. Each session gets one research task
  * category and an autonomy level from 1 to 5, both decided by fixed rules over content-free signals: which tools ran,

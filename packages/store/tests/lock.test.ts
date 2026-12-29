@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Inputs are constructed: hand-written owner files for this host and another host ("other-node").
 import { ok, rejects, strictEqual } from "node:assert/strict";
 import { spawnSync } from "node:child_process";

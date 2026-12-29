@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { relative, resolve, sep } from "node:path";
 import { WRAPPER_NAMES } from "../../core/command-token.js";
 import { expandHome } from "../../core/expand-home.js";

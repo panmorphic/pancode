@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { ModelAdmissionFacts } from "../core/model-admission.js";
 import type { ProviderQuotaKind } from "../core/quota-exhaustion.js";
 import type { ResponseModelIdObservation } from "../core/response-model-id.js";

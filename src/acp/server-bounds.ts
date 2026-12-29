@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Byte bounds and safe-string helpers shared by every ACP server module.
  * Each one caps or refuses client and stored text before it crosses the wire.

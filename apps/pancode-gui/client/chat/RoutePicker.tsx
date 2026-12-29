@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The next request’s route, with explicit conversation and saved scopes.
 
 import { lazy, Suspense, useEffect, useRef, useState } from "react";

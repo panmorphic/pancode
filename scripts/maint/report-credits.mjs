@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // R-22: opt-in reporter credit. Read-only against GitHub (`gh issue list`), or a saved fixture with --fixture.
 //
 //   node scripts/maint/report-credits.mjs --since v0.9.0 --until v0.9.1 [--fixture issues.json]

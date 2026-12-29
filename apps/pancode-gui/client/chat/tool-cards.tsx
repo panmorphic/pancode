@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Tool rows. Every decision lives in `tool-presentation.ts`, `tool-cards-model.ts`
  * and `diff-model.ts`; this file is the markup and nothing else.

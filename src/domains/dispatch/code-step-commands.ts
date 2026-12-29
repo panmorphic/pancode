@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The commands one code step executed, argv and cwd in run order, kept beside the step's output log under the
  * root's code-steps directory. The root journal's `code_step.settled` is content-free and carries each command's exit

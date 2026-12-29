@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Bounded KDL reader and single-pane layout writer for Zellij 0.40+
  * (`action dump-layout` and `action new-tab --layout`), plus opaque 128-bit

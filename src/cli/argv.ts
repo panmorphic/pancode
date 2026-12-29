@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Dependency-light CLI argument parsing and terminal formatting. This module
  * imports nothing from the domain graph (only `chalk` and a leaf of core), so `cli/index.ts` can

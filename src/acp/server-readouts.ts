@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** The ACP server's opt-in readout feeds: queue changes, the session readouts, admission and tool-body notices. */
 
 import { commandsStillRun } from "../core/bash-exec.js";

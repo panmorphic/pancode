@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Proxy variables for PanCode's own HTTP requests. Node's global `fetch` ignores `https_proxy` and friends unless the
  * process starts with `NODE_USE_ENV_PROXY`, so on a cluster or company network that only reaches the internet through a

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { accessSync, constants, statSync } from "node:fs";
 import path from "node:path";
 import { ToolNames } from "../core/tool-names.js";

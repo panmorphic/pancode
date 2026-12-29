@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { pageHex } from "../../core/page-palette.js";
 import type { SemanticRole, ThemeBackground } from "../theme/tokens.js";
 import { roleHex } from "../theme/tokens.js";

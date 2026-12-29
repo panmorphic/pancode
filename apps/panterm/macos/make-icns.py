@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-# SPDX-FileCopyrightText: 2026 Anthony Kougkas
+# SPDX-FileCopyrightText: 2026 Panmorphic
 """Generate and verify PanTerm's macOS .icns bundle icon from apps/panterm/brand/panterm-512.png.
 
 Pure Python standard library implementation (zero third-party dependencies):

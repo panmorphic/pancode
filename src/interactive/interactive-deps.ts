@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 import type { AskUserHandler } from "../core/ask-user.js";
 /** What the interactive application is given: the InteractiveDeps contract startInteractive fills, and the submit expansion it names. */

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The filter row and the empty view shared by the task and session inventories.
 import type { ReactNode } from "react";
 import { PancodeEmptyMark } from "../shell/PancodeMark.js";

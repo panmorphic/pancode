@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { stateRootRemoved } from "../../core/xdg.js";
 import { SESSION_FILE_MODE, sessionPaths } from "../../engine/session.js";

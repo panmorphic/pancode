@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The one way a script starts pnpm. Agent and CI shells often carry corepack and no `pnpm`
  * shim, and a script that spawned bare `pnpm` then failed with ENOENT partway through a gate.

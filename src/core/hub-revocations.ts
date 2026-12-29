@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The pack digests the hub has revoked: the union of `revoked` in the bundled
  * `hub/index.yaml` and in the last verified remote index, kept in

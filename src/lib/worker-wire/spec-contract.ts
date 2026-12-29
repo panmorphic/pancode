@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { isAbsolute, relative, resolve } from "node:path";
 import { type CatalogRow, parseCatalogRow } from "../../core/catalog-row.js";
 import { THINKING_LEVELS } from "../../core/defaults.js";

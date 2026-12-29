@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // `pnpm run check:lane`: one pre-READY command for a lane branch. Runs the
 // gates a landing fails on most, in order, for the diff against the lane's
 // base: environment guards, typecheck and lint (which holds the hub pins),

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The closed set of CLI error slugs (CLI convention C17). A `--json` failure
  * document carries one in `error.code`, and `schema help` publishes the list,

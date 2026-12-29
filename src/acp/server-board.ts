@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** The ACP server's board methods: the session board, jobs, fleet preview and run, decisions, and memory proposals. */
 
 import { ToolNames } from "../core/tool-names.js";

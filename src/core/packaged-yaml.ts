@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * YAML the package ships, parsed once at build time (Astra r8-3). Every CLI process and every single-use worker
  * used to run the YAML parser over the same package-owned bytes: prompt fragment frontmatter, the damage-control

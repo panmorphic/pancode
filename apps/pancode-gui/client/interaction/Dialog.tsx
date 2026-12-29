@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The modal dialog and its slide-in drawer sibling. Both claim a keyboard layer, trap Tab, close on
 // the declared Escape binding and restore focus to whatever opened them. A dialog opened on top of
 // another (Report over Help) owns Escape and Tab alone until it closes.

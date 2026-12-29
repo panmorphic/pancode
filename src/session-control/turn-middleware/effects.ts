@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 import { COMPLETION_FACT_NOTES } from "../../core/turn-end.js";
 import type { CompletionFact, MiddlewareEffect, MiddlewareReminderSeverity } from "../../domains/middleware/index.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The words an inspector panel is made of. Every panel opens with an eyebrow that says whose data
 // this is and what the panel may do to it, and closes with a sentence naming what stays on this
 // machine. Both live here, as data, so the gate can hold the vocabulary to its own rules and so a

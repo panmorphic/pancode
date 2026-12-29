@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { DEFAULT_SETTINGS, type MemoryDeliveryMode, type MemoryLessonsMode } from "../../core/defaults.js";
 import { unboundTelemetrySession } from "../../core/telemetry/producer.js";
 import type { FoldPlannerView } from "../context/index.js";

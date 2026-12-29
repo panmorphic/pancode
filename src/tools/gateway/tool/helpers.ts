@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { missingBashOrGit } from "../../../core/bash-shell.js";
 import type { CatalogRanker } from "../../../core/precomputed-rank.js";
 import { toolLimitListMatches, toolLimitMatches } from "../../../core/tool-limit-flags.js";

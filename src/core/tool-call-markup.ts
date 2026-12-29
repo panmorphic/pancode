@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Dead tool-call markup a model can emit as plain text: the chat template's call syntax arrives as prose or reasoning
  * because the runtime did not parse it into a structured call, so nothing runs. Measured on a local model connection,

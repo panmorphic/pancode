@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Quota adapter for the `openai-codex` runtime, the ChatGPT account PanCode
  * itself spends when it runs a native Codex turn.

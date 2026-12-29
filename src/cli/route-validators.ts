@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { parseRouteTable } from "../core/routes.js";
 import { readStrictLayeredSettings } from "../core/settings-layers.js";
 import { filterKnownAgentRouteTable } from "../core/settings-validate-sections.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /*
  * Holds the characters src/ prints against the fonts the PanCode window embeds (apps/panterm/upstream.lock).
  * A window build checks this too, but most releases ship a window built before their src/.

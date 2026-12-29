@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { Type } from "typebox";
 import { delegatedCallFactOf, recordDelegatedCallFact } from "../../core/call-fact.js";
 import { normalizeGatewayArguments } from "../../core/gateway-envelope.js";

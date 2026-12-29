@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // What the session board says, before any of it is drawn. The operator's tasks carry the actions
 // the `tasks` command family accepts for their state; the plan and the decisions are PanCode's
 // report and carry none. Pure, so the wording and the permitted actions are testable without a DOM.

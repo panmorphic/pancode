@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Helpers that turn queued entries into deliveries: contiguous operator runs become one framed batch, a peer
  * entry stays its own unframed message. The queue closure owns all state; the tombstone shelf owns its own list.

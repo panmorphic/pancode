@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { useDeferredValue, useId, useMemo, useRef, useState } from "react";
 import type { Turn } from "../../contracts/sessions.js";
 import { formatTime } from "../api/clock.js";

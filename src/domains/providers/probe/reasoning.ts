@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Explicit, generating reasoning qualification and doctor-style paired
  * `max_tokens: 1` probes for OpenAI-compatible endpoints.

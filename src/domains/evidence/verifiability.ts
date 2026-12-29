@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Verifiability: whether a machine check can settle a step, or whether it is a
  * judgment call. A step a deterministic check settles (tests, compile, lint,

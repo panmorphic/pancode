@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The read model's fold over the Phase 3 decision facts (#434): approvals, tool and safety decisions, completion
  * evaluations. Run lifecycle and route decisions are entries on the run timeline (`runTimeline` in

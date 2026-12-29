@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Self-reporting to an operator's herdr pane via herdr's agent protocol
  * (`pane.report_agent`, `pane.report_agent_session`, `pane.release_agent`), so

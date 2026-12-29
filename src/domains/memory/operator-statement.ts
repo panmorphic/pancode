@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Memory the operator states in their own words: "remember that ...", "don't
  * forget ...", "from now on ...", a leading `# `, or `/remember`. The words are

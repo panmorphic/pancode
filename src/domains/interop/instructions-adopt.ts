@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * An instruction file another agent loads into every session
  * (~/.claude/CLAUDE.md, ~/.codex/AGENTS.md) adopted into the operator's user

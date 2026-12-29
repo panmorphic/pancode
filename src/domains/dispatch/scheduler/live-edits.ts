@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Safe-point R3 live graph-edit controller for `executePlan` (spec 5.2).
  * Serializes concurrent edits, validates whole-edit invariants (stale base rev, live sandbox widening, cancel racing

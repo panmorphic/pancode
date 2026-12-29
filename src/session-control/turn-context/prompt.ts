@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 import { firstChangedSection } from "../../core/cache-telemetry.js";
 import { activePath } from "../../domains/session/tree/active-path.js";

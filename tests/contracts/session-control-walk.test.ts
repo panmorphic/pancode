@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Maintainer-approved exhaustive breadth-first model check for Sessions 3
  * Slice 1 host session control (one test file, zero mocks of the logic under test).

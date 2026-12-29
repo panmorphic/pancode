@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Type-only boot contract kept outside the heavyweight orchestrator graph. */
 
 import type { AcpHandshake } from "../acp/server-options.js";

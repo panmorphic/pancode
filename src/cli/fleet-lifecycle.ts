@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import {
 	SAFE_EXEC_DEFAULT_KILL_GRACE_MS,
 	SAFE_EXEC_GROUP_TEARDOWN_BOUND_MS,

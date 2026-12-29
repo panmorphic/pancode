@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * `/rewind`: the workspace snapshots of this session, newest first, and the
  * confirmation that restores one. `/tree` rewinds the conversation; this

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The one cache-break band every surface counts by (#423, #434). Healthy appends lose 91 to 849 tokens at a provider's
  * 128-token cache boundaries, so a call broke the cache only when it prefilled again more than 1,024 tokens and more

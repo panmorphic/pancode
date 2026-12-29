@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 export type { ClaimSealBinding } from "./binding.js";
 export { claimSealReader } from "./binding.js";
 export { claimCheckLabel, claimFromVerifyResult } from "./capture.js";

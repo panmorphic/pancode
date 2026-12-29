@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Shared goal helpers for the thread header and `/resume` picker: projects goal entries with live
  * signals and on-demand evidence, picks the member a goal opens, notices cross-workspace resumes,

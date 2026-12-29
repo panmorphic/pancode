@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { getKeybindings, getSelectPageIndex, matchesKey } from "../../engine/tui.js";
 import type { HintEntry } from "../overlay-frame.js";
 import { GLYPH } from "../theme/index.js";

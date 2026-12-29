@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Goal thread headers and session membership. A header lives at `pancodeStateDir()/threads/<id>.json`; a session's
  * `meta.json` `threadId` is the only membership pointer, so recovery enumerates members, never headers. Every

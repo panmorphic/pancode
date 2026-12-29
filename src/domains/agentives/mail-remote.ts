@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Cross-host addressing, restricted routed reachability, verified peer leases, and owner-side
  * control request handling (`list`, `open`, `watch`) for registered fleet hosts.

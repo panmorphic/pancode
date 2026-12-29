@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** The transcript slice of the presentation tier table. Detailed is still bounded. */
 import type { OutputStyle } from "../core/defaults.js";
 import { presentationTier, type TierPolicy, tierPolicy } from "../core/presentation-tier.js";

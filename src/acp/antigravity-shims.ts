@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { antigravityLoginCommand } from "../core/antigravity-profile.js";
 import type { DelegationToolGovernance } from "../core/defaults.js";
 import { isRecord } from "../core/type-guards.js";

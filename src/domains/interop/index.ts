@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 export { INTEROP_AGENT_KINDS, interopAgentKind } from "../../core/interop-agents.js";
 export type { InteropAdoptionPlan } from "./adopt.js";

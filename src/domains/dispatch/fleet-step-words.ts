@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 /** A settled plan's step counts, from one source: the plan card's view in the TUI, the run outcome in the CLI. */
 export interface FleetStepCounts {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { assertOwnerBoundAntigravity, isAntigravityAcp } from "../../../core/antigravity-profile.js";
 import type { DelegationAgentConfig } from "../../../core/defaults.js";
 import { ANTIGRAVITY_RUNTIME_ID, delegationAgentFor, stockAntigravityAgent } from "../../../core/delegation-agents.js";

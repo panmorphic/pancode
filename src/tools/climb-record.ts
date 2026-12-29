@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * What a climb tells the coders of a round about the rounds before it: each attempt with what it changed, its measured
  * gain and what became of it, and the operator's hint. It is read from the climb's ledger and the commits that names, so

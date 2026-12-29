@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The verified remote hub index. `refreshRemoteIndex` fetches the four files
  * the hub-index workflow publishes to `gh-pages` under `/hub-index/`, verifies

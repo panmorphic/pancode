@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { formatElapsed } from "../core/format-time.js";
 import { GLYPH, SURFACE_GLYPH } from "../core/glyphs.js";
 import { runRecordEnded, runRecordLifecycle, runRecordWord } from "../core/views/run-lifecycle.js";

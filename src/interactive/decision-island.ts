@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The card: the one shape every Panos-to-human decision takes over the input box. A verdict row with its risk tag at the
  * right; the evidence, one window that scrolls; one row of keys with the answer Enter presses lit in the card's risk

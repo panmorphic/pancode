@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The terminal's usage words that read the session's telemetry view: sent and never-sent calls, judged outcomes and
  * the economics receipt. The coverage phrasing they build on lives in core/views/usage-words.ts, shared with the GUI.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Who is speaking in a transcript advisory. An advisory is text addressed to
  * the operator, so it renders as a titled callout; a notice with no source is an

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * A line Git reads as a trailer: a token of letters, digits and hyphens,
  * optional blanks, then a colon. Git does not require a blank after the colon,

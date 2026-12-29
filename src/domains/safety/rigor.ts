@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Rigor is a single attribute, orthogonal to the autonomy permission levels.
  * Operator permission (`default` / `yolo`) says what an

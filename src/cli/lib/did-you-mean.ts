@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The near-miss suggestion an unknown subcommand or flag ends with: the one
  * known name at edit distance 2 or less, appended as `; did you mean 'run'?`.

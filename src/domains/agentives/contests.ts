@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * G1 coordinator helpers for contests (competitors / slot audience), councils (peers / round audience), and gated
  * reviews (serialized / gate verdict). Each opens an `AgentLedger` collective, records host facts, enforces D7 judge

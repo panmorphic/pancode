@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { ChatSubmitOptions } from "../chat-loop.js";
 import type { QueueContinuation } from "../turn-queues.js";
 import { DEFAULT_STEERING_MODE, type SteeringMode } from "../turn-queues.js";

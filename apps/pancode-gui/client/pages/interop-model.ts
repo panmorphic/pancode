@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // External coding agents, in the operator's words. The wiring states are different facts and the
 // page must not collapse them: wired as a delegation peer, offered and waiting for an answer,
 // settled by a standing answer, or not a peer this PanCode can speak to at all. Pure, so every

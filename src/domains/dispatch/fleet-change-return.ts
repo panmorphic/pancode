@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { PANCODE_COMMIT_EMAIL, PANCODE_COMMIT_NAME } from "../../core/commit-attribution.js";
 import { landCommitAttribution } from "../../core/git-commit-attribution.js";
 import { sha256Hex } from "../../core/hash.js";

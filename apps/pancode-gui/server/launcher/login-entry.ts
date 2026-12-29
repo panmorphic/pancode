@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Shared reconciler for `interface.openAtLogin` (XDG autostart, macOS LaunchAgent, Windows/WSL `Startup\PanCode.lnk`)
  * and `interface.windowStartState` (`start-maximized` marker in the window's config directory). PanCode modifies or

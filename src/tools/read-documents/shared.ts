@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { SandboxLaunchRecord } from "../../core/sandbox/launch-record.js";
 
 /** read's window arguments plus the document-only ones. */

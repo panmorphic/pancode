@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The mark as fifteen pieces of glass on threads: one in the middle and seven mirrored pairs. Seen from the eye they close into
 // the exact mark. No library. createScene(canvas, labels) draws whatever poses it is given; docs-home.js decides the poses, and the build draws the same pieces
 // flat for a browser without WebGL. By day the glass colours the light that passes through it; at night it gives the light.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { memo } from "react";
 import type { Client } from "../api/client.js";
 import { readoutAnnouncement, readoutChips } from "./readouts-model.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 /** The worker card body: progress, answer, trust and evidence lines for one selected run. */
 import type { OutputStyle } from "../core/defaults.js";

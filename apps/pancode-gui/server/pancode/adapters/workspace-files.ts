@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { enumerateWorkspaceFilesAsync } from "../../../../../src/core/workspace-files.js";
 import type { FileCompletion } from "../../../contracts/sessions.js";
 import { buildFileIndex, type FileIndex, matchWorkspaceFiles } from "../../services/file-match.js";

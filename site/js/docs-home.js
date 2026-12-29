@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // What the reader has done, and where every piece hangs for each place on the page. The scene itself is docs-scene.js.
 import { clamp, createScene, mix, PIECES, smooth, TALL, WIDE } from "./docs-scene.js";
 

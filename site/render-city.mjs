@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The pictures of the city's stops, drawn by the page itself: node site/render-city.mjs [--only hero,ask] [--url <preview>].
 // They stand in for the scene without WebGL or motion, and the opening's also until the scene can be drawn. Until that one is
 // here, a flat drawing of the same frame does: it is a few kilobytes of css/city.css, so the page never opens on an empty sky.

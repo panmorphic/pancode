@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Copilot's own refusals (policy, quota, rate limit, authorization) are surfaced as they are: PanCode never
  * retries one on the same seat, another account or another connection. The copilot-sdk adapter writes this

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The per-session draft registry and its browser storage keys. It sits apart from `composer-model.ts` so the task
 // list can discard a deleted task's draft without pulling the composer's policy (and the slash table it reads) into
 // the first-paint bundle.

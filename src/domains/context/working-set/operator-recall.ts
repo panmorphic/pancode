@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { CONTEXT_OPERATION_CUSTOM_TYPE, createContextOperation } from "../../../core/context-operation.js";
 
 /**

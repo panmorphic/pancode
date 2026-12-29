@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { randomUUID } from "node:crypto";
 import { jobExecutionTimeoutMs, jobHasUnresolvedCleanup, jobIsComplete, sameJobOwner } from "../job-model.js";
 import type { JobExecutionContext, JobRunResult } from "../job-types.js";

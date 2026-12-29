@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Distillation (DESIGN 4.6, decision D1): the one paid step over the durable store. Notes nobody decided on pile up
  * when no gate can approve them (no claim, or a quote only) and no operator reviews them one by one; several of them

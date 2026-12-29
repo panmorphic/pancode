@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 /** The argument a call that sets `unsandboxed: true` states its reason in; the operator reads it on the approval card. */
 export const UNSANDBOXED_REASON_ARG = "unsandboxed_reason";

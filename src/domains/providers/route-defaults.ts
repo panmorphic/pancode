@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Computed default routes for every connection mix (local AI, subscriptions, API keys, diffusion, decision APIs).
  * `defaultRoutes(inventory, main)` is pure and deterministic: it never touches disk, network or model loading.

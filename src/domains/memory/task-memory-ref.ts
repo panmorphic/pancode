@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Display form of a task-memory note. The model-facing reminder and the ledger
  * keep the `Memory:` prefix and the `[tm-p-1]` trajectory refs that let a later

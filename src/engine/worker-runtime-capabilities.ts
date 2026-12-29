@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { RuntimeKind } from "../core/runtime-vocabulary.js";
 import { ToolNames } from "../core/tool-names.js";
 import type { BodyOf } from "../lib/worker-wire/agentives.js";

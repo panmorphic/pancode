@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { useQuery } from "@tanstack/react-query";
 import { memo, useId, useMemo, useState } from "react";
 import { routes } from "../../contracts/runtime-routes.js";

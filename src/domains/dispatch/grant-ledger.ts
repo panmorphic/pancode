@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Broker outcomes on the agent ledger (agentives D4). The grant broker and its bound private channel stay the authority
  * for every request; a run seated in a collective also has each outcome recorded on that collective, for the member it

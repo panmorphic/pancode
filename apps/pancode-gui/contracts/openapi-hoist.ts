@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Hoists the schema shapes an OpenAPI document repeats into `components.schemas`, so each shape is written once and
  * referenced everywhere else (#434). The read-model DTOs repeat the quantity, fact and fact-sum shapes dozens of

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Where a run this process owns stands between its spawn and its seal, and what stopped it. The dispatch bundle holds
  * one per active run; the watchdog, the snapshot, the budget stop and settlement ask it.

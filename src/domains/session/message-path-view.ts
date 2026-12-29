@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * What became of each operator message, folded from the session timeline's `message` rows for `/views`. The journal
  * holds lengths and points, never text, so a path is identified by when it was sent and how long it was.

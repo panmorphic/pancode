@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Read-only local OS counters. No subprocesses, server probes, or renderer I/O. */
 import { readdir, readFile } from "node:fs/promises";
 import { cpus, freemem, platform, release, totalmem } from "node:os";

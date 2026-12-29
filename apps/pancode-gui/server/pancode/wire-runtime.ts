@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Browser-safe ACP values, without pulling the wire validators into the shell.
 export { ACP_MAX_JOBS } from "../../../../src/acp/runtime.js";
 

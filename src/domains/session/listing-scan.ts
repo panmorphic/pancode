@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Reads a session's transcript into what its listing row shows. The listing cache is stamped with a hash of this module
  * and of what it calls (listing-code.ts), so what decides a row belongs here. Keep core/defaults.ts out of its imports:

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { isRecord } from "./type-guards.js";
 
 /** Per-million rates, the shape of a catalog model's `cost` (Pi `ModelCost`). */

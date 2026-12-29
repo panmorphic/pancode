@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { attributeCommitMessage } from "../../../core/commit-attribution.js";
 import { gitCommitAuthorSetting, resolvePancodeCommitAuthorship } from "../../../core/git-commit-attribution.js";
 import { hostVerificationSandbox } from "../../../core/sandbox/host-verification-sandbox.js";

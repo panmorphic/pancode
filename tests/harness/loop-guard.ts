@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { MiddlewareHookInput } from "../../src/domains/middleware/types.js";
 import { createLoopState, hashToolCall, observe } from "../../src/domains/safety/loop-detector.js";
 import { type CreateLoopGuardRegistrationOptions, createLoopGuardRegistration } from "../../src/engine/loop-guard.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Owner-fenced sidecar I/O for a session's currently active tool call (`mailbox/<sessionId>/active-tool.json`).
  *

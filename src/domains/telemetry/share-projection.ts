@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 import { BUILTIN_RUNTIME_BOOT_MANIFEST } from "../../core/runtimes/boot-manifest.js";
 import { SETTINGS_FIELD_NAMES } from "../../core/settings-schema.js";

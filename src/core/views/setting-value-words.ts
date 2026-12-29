@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Shared plain-English wording for setting values across the terminal, CLI and GUI client (#51).
  * Pure and browser-safe: value-imports only within `src/core/views/` and imports no Node builtins.

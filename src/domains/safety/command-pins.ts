@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import path from "node:path";
 import type { ShellPipeline, ShellScript, ShellSimpleCommand, ShellWord, ShellWordPart } from "./shell-syntax.js";
 import { commandHasPart, parseShellScript, staticWordValue } from "./shell-syntax.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Carries PanCode tools that have no Claude preset alias (code_nav, context,
  * artifact, verify, ledger) to a claude-sdk worker as an in-process SDK MCP

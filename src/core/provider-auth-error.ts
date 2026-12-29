@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** #427 AC4: an observed HTTP status outranks numbers or auth words in provider prose. */
 export function isProviderAuthRejection(message: string | null | undefined, status?: unknown): boolean {
 	if (status !== undefined && status !== null) return status === 401 || status === "401";

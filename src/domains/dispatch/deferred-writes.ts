@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Run-state writes that land off the emitter, in the call journal's shape: the caller builds its bytes and returns at
  * once, and one `setImmediate` writes every queued path with async file I/O, one write in flight per path.

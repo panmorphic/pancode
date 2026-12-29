@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Recovers the operator's interactive-shell PATH when PanCode is started directly by a PanTerm window launcher
  * (desktop entry, macOS app, or WSL `--exec`), where the inherited PATH is minimal and `~/.bashrc` returns early for

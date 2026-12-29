@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The live half of the keyboard: which Alt side is held, whether the target takes text, the operator's
 // projected overrides. The document dispatcher and the composer's own listener both match through
 // `matchesShortcut`, so one chord can never mean one thing to one listener and another to the other.

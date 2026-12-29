@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /// <reference path="./prism-components.d.ts" />
 /**
  * Lazy syntax highlighting. Prism's core and each grammar arrive as separate

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The envelope and permit stage of a dispatch: the settings snapshot it resolves against, the write mode, the
  * worker's permit and judge state, placement sandbox facts, and the sealed envelope with its static head.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { SessionConfig, SetConfigOption } from "../../contracts/session-config.js";
 import type { AcpSafeSettings as SafeSettings } from "../../contracts/wire.js";
 

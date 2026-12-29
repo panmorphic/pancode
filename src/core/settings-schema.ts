@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The one settings schema (#39). Each setting is stated once here: its shape, default, check, choices, effect
  * timing, placement and surface flags. `DEFAULT_SETTINGS`, the validator walk, the control catalog, the field-name

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { InfiniteQueryObserver, QueryClient } from "@tanstack/react-query";

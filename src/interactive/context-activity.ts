@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { ContextOperationOutcome } from "../core/context-operation.js";
 import { formatCount } from "../core/format-time.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";

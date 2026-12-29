@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { BOARD_VIEW_LIMITS, BOARD_VIEW_SCHEMA, type BoardViewDocument } from "./board-view.js";
 
 /** One view the board can show, so the dock, `/views` and the GUI read every view the same way. */

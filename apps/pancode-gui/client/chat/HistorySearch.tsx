@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Ctrl+R over the composer: find an earlier message by what it said, the way a shell's reverse
  * search finds a command. It sits on the slash palette's sheet and owns its own field, so the

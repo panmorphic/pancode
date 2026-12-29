@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 import type { TurnAnswerEntry } from "../../core/answer-segments.js";
 import type { CompletionDeclaration } from "../../core/completion.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { Static } from "typebox";
 import type { TelemetryCalls, TelemetryCost, TelemetryWhyStopped } from "../../contracts/telemetry.js";
 import type { StatusTone } from "../design/status.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Reusable in-memory SessionContract stub and DEFAULT_SETTINGS + createChatLoop
  * fixture shared across chat-loop contract tests (turn-and-session, yolo-sandbox,

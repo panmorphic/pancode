@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Offline routing view fallback: resolved roles, active route set, and explanation lines from layered settings. No
  * runtime is attached, so the default layer and the usability test come from the route plan over the saved probe

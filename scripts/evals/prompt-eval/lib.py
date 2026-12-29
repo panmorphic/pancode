@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-# SPDX-FileCopyrightText: 2026 Anthony Kougkas
+# SPDX-FileCopyrightText: 2026 Panmorphic
 """Shared plumbing: isolated homes, fixture workspaces, the headless and ACP drivers, and run normalization.
 
 A normalized part (one prompt in one session) is what every scorer reads, and what recorded/ stores:

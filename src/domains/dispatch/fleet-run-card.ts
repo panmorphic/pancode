@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * A playbook run's approval card as plain data: the one projection of a compiled preview that every approval surface
  * reads. The TUI's fleet approval overlay, the dispatch permission card a model-started playbook parks on, ACP's

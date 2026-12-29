@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * First light, the top of PanCode's screen: the name stands on a line of light, emerald to the left and azure to the
  * right, with the mark's amber heart between Pan and Code. The welcome fills every row above the input box. When the

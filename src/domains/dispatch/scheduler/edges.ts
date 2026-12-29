@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { type ExecutionHandoff, projectExecutionHandoffs } from "../execution-handoff.js";
 import type { ExecutionPlanStep } from "../execution-plan.js";
 import type { ExecutionStepResult } from "../execution-scheduler.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { anyWrapper, commandTokenIndex } from "../../core/command-token.js";
 import type { ShellToken } from "../../core/shell-scan.js";
 import { scanShellLike, shellCommandArguments, splitSegments } from "../../core/shell-scan.js";

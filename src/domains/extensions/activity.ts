@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { capabilityEnvelope, envelopeDigest } from "@pancode/sdk/pack";
 import type { HubIdentity } from "../../core/hub-identity.js";
 import type { InstalledExtension } from "./types.js";

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Builds and checks the native egress setup helper in assets/egress-setup/,
 // which binds a proxied bubblewrap launch's loopback listeners and hands them
 // to the host (src/core/sandbox/egress/helper.ts).

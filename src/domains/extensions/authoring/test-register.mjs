@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { registerHooks } from "node:module";
 
 // Only this import is redirected. The absolute preload belongs to the CLI's install, never the package's dependencies or PATH.

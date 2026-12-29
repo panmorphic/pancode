@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { extensionToolName, RUNTIME_V2_LIMITS } from "@pancode/sdk/pack";
 import type { TSchema } from "typebox";
 import { Value } from "typebox/value";

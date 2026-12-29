@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Startup recovery of runs whose host died (Symphony P10: restart resumes from durable artifacts, not in-memory
  * state). A run's record is its journal's run.settled: a row that still claims a live run whose worker is gone is

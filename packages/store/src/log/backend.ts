@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The store backend both multi-host kinds share: every change is one transition of the fenced log the medium
  * keeps. A tag's blobs are a manifest page, a blob's records a history page, the project's tags a table page;

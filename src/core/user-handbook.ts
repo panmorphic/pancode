@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The operator's user handbook: `<config>/PANCODE.md`, standing
  * instructions PanCode loads ahead of every project handbook. The context

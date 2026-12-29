@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * A headless run has no notice renderer, so runtime notices (model swaps,
  * double residency, VRAM stress) and session notices go to stderr. Silent model

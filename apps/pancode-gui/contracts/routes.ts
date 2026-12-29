@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Every route the server serves, in the order the OpenAPI document lists them. Each group is defined beside the
  * routes of its concern; the table spreads them in sequence so the document's path order does not move.

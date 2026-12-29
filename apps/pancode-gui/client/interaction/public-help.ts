@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import catalog from "../../../../site/public-docs.json" with { type: "json" };
 
 /** Never turn an arbitrary local path into a public URL. */

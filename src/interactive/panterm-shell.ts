@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Quick interactive user shell pane in local PanTerm (`Alt+~`): toggles a 50/50 split beside
  * Panos's own tiled pane (to the right when wider than tall, or below otherwise), parking it when

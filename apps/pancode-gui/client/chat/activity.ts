@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The activity group is what keeps a forty-tool turn readable. It derives a one-line label and a
 // tone from item statuses alone, decides whether the group opens itself, and names the currently
 // running tool on the collapsed summary line so a silent run still tells the operator what is

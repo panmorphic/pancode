@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Re-export the PanCode terminal-engine primitives the interactive layer consumes. Adding a
  * new terminal-engine symbol to PanCode happens here first, then the consuming file in

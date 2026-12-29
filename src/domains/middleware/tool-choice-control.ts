@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { gatewayCallCapability } from "../../core/gateway-envelope.js";
 import { ToolNames } from "../../core/tool-names.js";
 import type { AgentMessage, ToolRoundRecord } from "../../engine/types.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Recurring job rows: what one canonical `AcpJob` says, in words, and which controls it admits. No React and no
 // clock of its own; the caller passes `now`. Every number shown is the engine's own, never derived here.
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { ReportDraft } from "./draft.js";
 import { titleCore } from "./draft.js";
 import { renderObservation } from "./observe.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Which LM Studio instances PanCode loaded, and which models a PanCode process is
  * streaming on, shared by the orchestrator, its workers and separate runs.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // What a sealed run record says was checked, one independent fact per row, read from the read model's record
 // evidence (#434 §11.3), which states the sealed facts only under a seal that verifies. A state this build does
 // not know reads as "not recorded", never as a pass. No row summarizes another, because verification, typed checks,

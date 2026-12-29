@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The loopback listener a browser sign-in returns to, and the page it shows:
  * shared by the provider subscription flows and remote MCP server sign-in.

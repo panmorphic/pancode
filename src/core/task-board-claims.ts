@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 /** Prefix of a completed task-board goal description that carries the agent's completion claim. */
 export const TASK_BOARD_COMPLETION_CLAIM_PREFIX = "Completion claim: ";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 /** Durable per-session read families invalidated when a context operation completes. */
 export const CONTEXT_OPERATION_REFRESH_KEYS = [

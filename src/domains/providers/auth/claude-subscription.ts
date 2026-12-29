@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { hasExternalClaudeAuth } from "../../../core/claude-environment.js";
 import type { DelegationAgentConfig } from "../../../core/defaults.js";
 import type { AuthOperationOptions } from "../../../engine/types.js";

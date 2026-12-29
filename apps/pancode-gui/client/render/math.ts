@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 let loading: Promise<typeof import("katex")> | null = null;
 
 /** The typesetter is fetched only when a math token is mounted. */

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** The ACP server's branch methods: the session tree, workspace snapshots, turn switching, and forks. */
 
 import type { TurnConstraints } from "../core/turn-constraints.js";

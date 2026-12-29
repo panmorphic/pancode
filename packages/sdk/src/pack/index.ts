@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Validators and limits for an extension package and the values its runtime returns. */
 export * from "./command-schema.js";
 export * from "./ignorable.js";

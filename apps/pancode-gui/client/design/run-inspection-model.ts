@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 export function inspectionTabIndex(key: string, current: number, length: number): number {
 	if (length < 1) return -1;
 	if (key === "Home") return 0;

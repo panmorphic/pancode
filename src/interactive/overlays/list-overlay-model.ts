@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The rows a list overlay draws: the item, cell and tab shapes callers build, the rows-mode detail builders, and
  * the grouping a search result is drawn in. The view in `list-overlay.ts` owns the keyboard, the layout and the frame.

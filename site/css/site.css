@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: LicenseRef-Panmorphic-1.0 */
-/* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
+/* SPDX-FileCopyrightText: 2026 Panmorphic */
 /* The shared language: ground, type, rules, links, buttons, header, search, footer. Blocks inside a page are in
    components.css; a page's own layout is in a file of its own, in the layer `page`. */
 @layer base, blocks, page;

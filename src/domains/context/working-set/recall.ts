@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Exact persisted tool-result recall and bounded discovery on the active path.
  * Bodies return at the tail through the caller's observation envelope; the raw
  * ledger, summary cut, and existing eviction markers remain unchanged.

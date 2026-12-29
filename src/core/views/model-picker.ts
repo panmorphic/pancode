@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The model picker's rows as every surface sees them (terminal picker, ACP `_pancode/models/list`, the web app), their
  * one fixed order and the filter over them (#61). Pure and browser-safe: imports no Node builtin, so the GUI client

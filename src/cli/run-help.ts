@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { parseRunCliArgs } from "./args.js";
 import { handleRunStdoutErrors } from "./output-guard.js";
 import { answerRunLookup } from "./run-keyed.js";

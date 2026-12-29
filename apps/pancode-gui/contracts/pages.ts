@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Every address the client router owns. The server answers each one with index.html so a reload or a
 // pasted link lands on the page; anything else is an asset or a 404. One list, because two lists
 // drifted: /settings/effective was routed in the client and refused by the server.

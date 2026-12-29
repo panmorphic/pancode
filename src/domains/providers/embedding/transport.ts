@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { probeJson } from "../probe/http.js";
 import type { ConnectionDescriptor } from "../types/connection-descriptor.js";
 import type { EmbedResult } from "../types/inference.js";

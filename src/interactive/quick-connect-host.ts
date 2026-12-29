@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { PassThrough, Writable } from "node:stream";
 import type { ConfigureWizardHost } from "../cli/configure-host.js";
 import { ConfigureNavigation, ConfigurePrompts } from "../cli/configure-prompts.js";

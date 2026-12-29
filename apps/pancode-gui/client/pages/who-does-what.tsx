@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** The jobs PanCode gives to a model, and the pick that gives one model to several of them in one save. */
 
 import type { UseMutationResult } from "@tanstack/react-query";

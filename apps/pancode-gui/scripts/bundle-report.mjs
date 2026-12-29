@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Reports what a built client costs before first paint and on the first open of a task, and fails when a budget
 // is exceeded. Sizes are bytes in the JSON; budgets are KB of 1,000 bytes, as Vite's own build summary prints
 // them, and gzip is `gzipSync` at its default level 6.

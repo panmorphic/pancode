@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { ChatRequest, ChatResponse } from "ollama";
 
 /** Preserve structured Ollama errors, including context overflows inside a 200 stream. */

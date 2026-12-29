@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { type CallFact, isCallFact } from "../../core/call-fact.js";
 import { effectiveToolCall, expandChainMessages } from "../../core/tool-surface.js";
 import { asRecord } from "../../core/type-guards.js";

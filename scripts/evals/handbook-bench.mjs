@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Handbook benchmark: measures a handbook by what it does for the agents that read it.
 //
 //   score   static scorer: recall of a reference handbook's rules, invalid citations, duplicate pairs,

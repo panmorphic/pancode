@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { Context, MiddlewareHandler } from "hono";
 import { machinePrefix } from "../../contracts/pages.js";
 import { routes } from "../../contracts/routes.js";

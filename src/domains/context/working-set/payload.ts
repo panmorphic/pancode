@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Readers for the two message payload shapes the working set acts on:
  * `tool_result` (whose body is replaced by a marker) and `assistant` (whose

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: LicenseRef-Panmorphic-1.0 */
-/* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
+/* SPDX-FileCopyrightText: 2026 Panmorphic */
 /* Blocks any page may use: commands, code, tables, notes, tabs, steps, pictures, the picture viewer, prose. */
 @layer blocks {
 	/* A command to run, on one dark slab with Copy at its end. */

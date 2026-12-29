@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The list that opens over the composer for a typed `@` (this workspace's files and folders, and the
  * running agents a message can steer) and for the next word of a `/command` line. It shares the

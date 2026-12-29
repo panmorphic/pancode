@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: LicenseRef-Panmorphic-1.0 */
-/* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
+/* SPDX-FileCopyrightText: 2026 Panmorphic */
 /* The readouts sit at the start of the readings band as separate wrapping chips, keeping essential
    autonomy and pause words visible alongside context, quota and spend. */
 .wb-readouts {

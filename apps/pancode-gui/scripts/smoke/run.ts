@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { Browser, BrowserContext, Locator, Page } from "playwright-core";
 import type { harness } from "../../tests/harness/app.js";
 import type { fixtureLaunch } from "../fixture-launch.js";

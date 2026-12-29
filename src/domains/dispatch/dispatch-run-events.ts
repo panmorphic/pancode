@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import { truncateUtf8 } from "../../core/truncate-utf8.js";
 import { errorText, isRecord } from "../../core/type-guards.js";

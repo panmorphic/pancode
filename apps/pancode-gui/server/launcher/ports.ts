@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The background app keeps one address forever so a browser's installed app and remembered token keep
  * working across restarts. 4343 is that address. When another program owns it the app listens on 7373

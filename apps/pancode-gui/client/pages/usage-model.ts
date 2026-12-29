@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The usage report's own order, in the operator's words. `facts[].values` is `Record<string,
 // unknown>` on the wire because the CLI's schema is experimental, so every key is read defensively
 // here and anything this module does not know about is handed back for <Facts> rather than dropped.

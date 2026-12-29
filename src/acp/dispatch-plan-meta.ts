@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { renderUsdLimit } from "../core/telemetry/render.js";
 import { dispatchPlanHeadline } from "../core/views/approval-words.js";
 import type { AcpDispatchPlanMeta } from "./types-tools.js";

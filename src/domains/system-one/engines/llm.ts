@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * An engine over any chat connection that can hold a reply to a schema: every question
  * of a call in one request (`llm-batch.ts`), named by what the server reported on

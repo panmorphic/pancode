@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * V8 compile cache for the dynamically imported command graphs: about 227 ms of compile per cold interactive boot,
  * about 70 ms cached. Enabling is optional and never fails a command. Operator controls win: NODE_DISABLE_COMPILE_CACHE

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Delivers path-scoped `.pancode/rules/**` rules mid-turn when a successful
  * `read`, `edit` or `write` touches a matching file inside the workspace root.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { basenameToken, commandTokenIndex } from "../../core/command-token.js";
 import { heredocReader } from "../../core/heredoc-reader.js";
 import type { ShellToken } from "../../core/shell-scan.js";

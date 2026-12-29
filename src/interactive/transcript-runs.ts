@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Per-entry row regions of the transcript. A run is a stretch of settled entries whose rows were joined once into one
  * array, with the row each entry starts at, so a frame hands the run on by identity instead of walking its entries,

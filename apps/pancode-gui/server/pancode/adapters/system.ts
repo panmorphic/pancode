@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { homedir } from "node:os";
 import { readLayeredSettings } from "../../../../../src/core/settings-layers.js";
 import { resolvePancodeDirs } from "../../../../../src/core/xdg.js";

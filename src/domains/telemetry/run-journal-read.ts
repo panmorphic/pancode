@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The light per-run telemetry reader: one run's journal as the read model's `JournalSource`, for a caller that folds
  * run rows without the telemetry domain module. It reads what `loadRunCallsTelemetrySource`

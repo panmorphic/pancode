@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { CostReportV1 } from "../../contracts/wire.js";
 import { matchesText } from "../design/text-match.js";
 import { quantityParts } from "../telemetry/quantity-model.js";

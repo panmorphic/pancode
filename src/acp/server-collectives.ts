@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Scoped ACP methods for read-only collectives views (spec 8, 13 V3):
  * `_pancode/collectives/snapshot`, `_pancode/collectives/deltas`, `_pancode/collectives/follow`,

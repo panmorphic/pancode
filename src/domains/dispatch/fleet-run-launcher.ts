@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * One session's fleet runs, whoever starts them: the terminal's `/fleet run`, an ACP session's, or the main agent's
  * `dispatch(playbook=...)`. A launch passes the session's checkout guard, records a durable fleet root (so `fleet

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Live readouts for an opted-in ACP client: the yolo posture and window, the live rate, the armed skills and the
  * provider retry, as one closed frame per session on `_pancode/session/readouts`. Every text is the terminal's own,

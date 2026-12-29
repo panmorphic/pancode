@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The two reads every surface gets (spec 8): `snapshot(reader)` and paged `deltas(reader, from)`. Both are built from the
  * reader's visible entries only; no path returns a raw entry. A view entry carries neither the chain link nor the

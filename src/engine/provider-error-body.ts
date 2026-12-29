@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * pi-ai formats an HTTP error from the parsed JSON body and keeps only its first
  * 4000 characters. PanCode's fetch wrapper sees the same response first, so the

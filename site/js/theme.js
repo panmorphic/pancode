@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Runs before first paint; explicit choices take priority over the sanctioned default.
 (() => {
 	const defaultTheme = document.querySelector('meta[name="pancode-default-theme"]')?.content ?? "dark";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Whether a remote SSH job still needs its host, worked out from its stored delivery state each time it is shown (#41).
  * It speaks for one job, never for the whole host, and never advises shutting the host down.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { expandHome } from "../../../core/expand-home.js";

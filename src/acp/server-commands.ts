@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** The ACP server's slash-command catalog, its announcements, and the extension/hub reload and command methods. */
 
 import { ACP_MAX_TYPED_COMMANDS, type AcpCommandCatalog } from "./commands.js";

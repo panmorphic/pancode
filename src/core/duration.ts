@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Duration values for CLI flags (CLI convention C11): `<n>[ms|s|m|h]`. A bare
  * number keeps the unit that flag used before the convention, which each

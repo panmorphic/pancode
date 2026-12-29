@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { mcpLiveStatuses } from "../../cli/mcp.js";
 import { formatBootTrace } from "../../core/boot-trace.js";
 import { armRestartHandoff } from "../../core/restart-handoff.js";

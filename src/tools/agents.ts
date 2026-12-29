@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { UNTRUSTED_CONTENT_BANNER } from "../core/untrusted-content.js";
 import { runRecordEnded } from "../core/views/run-lifecycle.js";
 import {

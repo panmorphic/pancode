@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The tool rows' small output decisions; the rest of a row's presentation lives in tool-presentation.ts.
 import type { AnsiSpan } from "../render/ansi.js";
 import type { ToolPresentation } from "./tool-presentation.js";

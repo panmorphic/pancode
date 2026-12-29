@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * What a server does with gpt-oss Harmony frames, and the vLLM flags that make
  * it do all of it (#435). A leaf shared by the engine's recovery layer, the

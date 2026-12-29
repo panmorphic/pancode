@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * One `ask`, from object to verdict: the routes tried in order, and the lifecycle
  * around each. Before a route: formation, redaction, the flow check. Around it: its

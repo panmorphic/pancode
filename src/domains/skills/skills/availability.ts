@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { closeSync, type Dirent, openSync, readdirSync, readSync } from "node:fs";
 import path from "node:path";
 import { relativePathEscapes } from "../../../core/path-containment.js";

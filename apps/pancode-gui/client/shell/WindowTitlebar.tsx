@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { PancodeLogo, PancodeWordmark } from "./PancodeMark.js";
 
 /** The installed PWA owns the title area; Windows keeps its real caption controls and resize edges. */

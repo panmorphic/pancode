@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Safe settings and connections: the `_pancode/settings` read and patch shapes,
  * the connection list and probe result, and the model-to-connection setting paths.

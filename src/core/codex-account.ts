@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { sha256Hex } from "./hash.js";
 
 /** The ChatGPT account claim of a Codex access token, or null for non-JWT / malformed tokens. */

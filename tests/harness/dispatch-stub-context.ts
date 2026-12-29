@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Minimal DomainContext stub for dispatch-bundle contract tests: one healthy
  * openai-compat target, the production builtin agent recipes, a permissive safety

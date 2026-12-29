@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { extensionToolName } from "@pancode/sdk/pack";
 import type { DynamicToolName } from "../../core/tool-names.js";
 import { listExtensionEntries } from "../plugins/index.js";

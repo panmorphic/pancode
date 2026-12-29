@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 const TOKEN_CHARS = 4;
 
 /** The chars/4 token estimate PanCode uses wherever no tokenizer counted the text (`EstimateMethod` "chars/4"). */

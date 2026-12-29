@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 try {
 	const saved = localStorage.getItem("pancode-gui-theme") ?? "dark";
 	if (saved === "light" || saved === "dark") document.documentElement.dataset.theme = saved;

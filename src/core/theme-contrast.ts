@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { ContrastMode } from "./appearance-settings.js";
 import { oklchLightnessRamp, type Rgb } from "./theme-oklch.js";
 import { resolveRole, type SemanticRole, STRUCTURAL_ROLES, TEXT_ROLES } from "./theme-roles.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 import { formatRouteTarget } from "../../core/routes.js";
 import { requirePricedRefusal } from "../../core/run-overrides.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** How long a fresh permission card ignores Enter, so a key already in flight cannot allow it unread. */
 export const PERMISSION_SETTLE_MS = 400;
 

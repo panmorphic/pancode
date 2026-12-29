@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** A portable plugin id: the directory name a plugin installs under, so it never names the state file. */
 export function isPluginId(value: string): boolean {
 	return (

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // What moves on the Research pages besides the mark: a cover comes alive under the pointer, and the topics filter the articles.
 const root = document.documentElement,
 	calm = matchMedia("(prefers-reduced-motion: reduce)"),

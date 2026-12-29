@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { truncateToWidth, visibleWidth } from "../../engine/tui.js";
 import { GLYPH, pancodeTheme } from "../theme/index.js";
 

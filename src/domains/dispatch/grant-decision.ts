@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Worker-ask decisions: the safety judge's answer under fleet.permissions.mode=judge and the main agent's
  * answer to an ask (grant, forward to the operator, or refuse). Lifted from createDispatchBundle; the

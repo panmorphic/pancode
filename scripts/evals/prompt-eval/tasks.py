@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-# SPDX-FileCopyrightText: 2026 Anthony Kougkas
+# SPDX-FileCopyrightText: 2026 Panmorphic
 """The sixteen harness-use tasks. Each task: fixture builder, surface, prompt(s), flags, and a scorer.
 
 A scorer takes the normalized record ({"parts": [...]}) and returns (verdict, note); verdict is True (pass),

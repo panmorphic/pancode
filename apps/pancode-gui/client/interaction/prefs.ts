@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Per-browser preferences in localStorage. Storage can be missing or refuse access (a private window, a
 // blocked site); a preference then reads as unset and a choice holds for this tab only.
 

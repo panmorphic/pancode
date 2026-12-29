@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * How much of each turn the transcript shows. The values and their names are the terminal's
  * `interface.outputDetail` tiers, so one word means the same thing on both surfaces. In every tier an

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { PROMPT_TEXT_MAX_CHARACTERS } from "../chat/prompt-limit.js";
 
 /** The first request belongs to one tab, independently of the page that currently shows it. */

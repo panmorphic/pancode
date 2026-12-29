@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Agent-to-agent mail between PanCode sessions: the envelope every cross-session message, task and receipt travels
  * in. The taskboard (`.pancode/user-tasks.json`) stays the operator's channel to one session; nothing here reads or

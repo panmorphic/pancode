@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Canonical tool names. Loaded before the first frame; the policy row of each builtin is in builtin-tools.ts. */
 
 export const ToolNames = {

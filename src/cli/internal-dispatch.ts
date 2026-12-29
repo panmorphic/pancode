@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Wall-clock deadline for internal generator dispatches (the wiki documenter
  * and the bootstrap scout). These runs are unattended and headless: the worker

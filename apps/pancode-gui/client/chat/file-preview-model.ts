@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { FilePreview } from "../../contracts/sessions.js";
 
 /** The most lines a preview lays out at once; a longer file shows the stretch around the named line. */

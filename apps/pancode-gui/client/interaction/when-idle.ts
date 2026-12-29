@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 /** Runs `run` once the browser is idle, or after `fallbackMs` where it cannot say. Returns the cancel. */
 export function whenIdle(run: () => void, fallbackMs: number): () => void {

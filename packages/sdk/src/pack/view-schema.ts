@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { ExtensionIsland } from "../extension/public-api-v2.js";
 import type { View, ViewTableCell } from "../extension/view.js";
 import { extensionPlainText } from "./runtime-schema.js";

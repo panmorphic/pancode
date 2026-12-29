@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -342,7 +342,7 @@ const requireBannerPlugin: Plugin = {
 };
 
 /** Prepended to every file under dist/sdk/: the extension API is Apache-2.0, like its source in packages/sdk/ (NOTICE). */
-const SDK_LICENSE_HEADER = "// SPDX-License-Identifier: Apache-2.0\n// SPDX-FileCopyrightText: 2026 Anthony Kougkas\n";
+const SDK_LICENSE_HEADER = "// SPDX-License-Identifier: Apache-2.0\n// SPDX-FileCopyrightText: 2026 Panmorphic\n";
 
 /** Puts the Apache-2.0 header on each emitted dist/sdk/ module that does not carry it yet. */
 function headSdkModules(): void {

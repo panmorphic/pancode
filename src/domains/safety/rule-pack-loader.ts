@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Loader for the package-owned damage-control-rules.yaml (schema v2), whose
  * single `base` pack holds the always-on rules. Each rule compiles once here.

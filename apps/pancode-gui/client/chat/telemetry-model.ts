@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { MemoryGuardian, SessionPlan } from "../../contracts/session-telemetry.js";
 import type { StatusTone } from "../design/status.js";
 import type { PlanRow } from "./board-model.js";

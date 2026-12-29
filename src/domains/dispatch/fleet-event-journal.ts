@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The live, durable record of one fleet run, for anything outside PanCode that
  * follows a fleet while it runs: a provenance store, a dashboard, a sealer.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { SessionContract, SessionEntryInput } from "./contract.js";
 
 /** Initial `thinkingLevelChange` entry written into a fresh session's ledger. */

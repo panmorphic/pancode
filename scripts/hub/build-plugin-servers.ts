@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Builds the MCP server a first-party plugin carries as source. A plugin
  * under `hub/packs/plugins/<name>/` with `src/main.ts` gets two generated

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { ExtensionHookEvent, ExtensionToolResult, Interview } from "@pancode/sdk/extension";
 import type { ExtensionHookOutcome } from "./operator-runtime-v2.js";
 import { createPinnedContextStore, type PinnedContextPersistence, type PinnedContextStore } from "./pinned-context.js";

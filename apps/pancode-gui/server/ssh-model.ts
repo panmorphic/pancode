@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Decisions for reaching a registered fleet host's own GUI over SSH, kept free of processes and
 // sockets so node:test can exercise every branch. The argv shapes follow the worker transport in
 // src/domains/dispatch/transport.ts, which is not a seam this app may import.

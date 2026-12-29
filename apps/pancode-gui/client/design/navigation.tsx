@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router";
 import { announce, composeTitle, useLiveState } from "../interaction/announcer.js";

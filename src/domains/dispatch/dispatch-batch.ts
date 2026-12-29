@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Batch dispatch: admits each request of a batch through the bundle's dispatch, shares one verification
  * barrier and prompt-prefix stagger across them, and merges their event streams into one batch stream.

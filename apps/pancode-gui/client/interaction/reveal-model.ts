@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Where a horizontally scrolling bar scrolls so its current item is in view. Pure, so node:test covers it;
 // `use-reveal-current.ts` reads the DOM and calls it.
 

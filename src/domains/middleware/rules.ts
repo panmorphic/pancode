@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { INJECTION_SCREEN_RULE } from "./injection-screen.js";
 import type { MiddlewareRuleDefinition } from "./runtime.js";
 import { STALLED_TURN_RULE_DEFINITION } from "./stalled-turn.js";

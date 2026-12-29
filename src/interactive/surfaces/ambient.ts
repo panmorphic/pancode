@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { ExtensionOutputV2, ExtensionPanelV2, View } from "@pancode/sdk/extension";
 import type { AskUserHandler } from "../../core/ask-user.js";
 import type { OperatorExtensions } from "../../domains/extensions/operator-extensions.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 import { HEADLESS_PERMISSION_DENIED_MARKER } from "../../core/headless-permission.js";
 import type { EgressOrigin, EgressPresetPlugins } from "../../core/sandbox/egress/policy.js";

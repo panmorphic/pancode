@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The scoped shortcut dispatcher. A layer stack replaces the hand-threaded `modalIsOpen` boolean,
 // so a dialog silences every global binding for as long as it is open and the innermost layer wins.
 

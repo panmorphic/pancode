@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Browser-safe ACP declarations share the wire contract without evaluating the process transport.
 
 export * from "../../../../src/acp/types.js";

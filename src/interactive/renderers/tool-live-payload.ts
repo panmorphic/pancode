@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 /** The live write and edit payload a running mutation streams, and a running command's live output. */
 import { ToolNames } from "../../core/tool-names.js";

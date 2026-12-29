@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { prefixScore } from "./prefix-score.js";
 
 /** What the palette ranks: a row's visible words, its hidden keywords, and whether it can run now. */

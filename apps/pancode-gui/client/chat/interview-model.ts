@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { InterviewQuestion, InterviewSubmission } from "../../contracts/interviews.js";
 
 export type InterviewDraft = { selected: number[]; text: string };

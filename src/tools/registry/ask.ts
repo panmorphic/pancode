@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 import { type ToolName, ToolNames } from "../../core/tool-names.js";
 import { TERMINAL_SURFACE_RULE_ID } from "../../core/views/approval-words.js";

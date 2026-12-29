@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * A fleet recipient's briefing built to a byte cap. A council seat or judge receives typed parts:
  * `framing` (what the seat is for), `task` (the original briefing) and `evidence` (one seat's answer or failure). When

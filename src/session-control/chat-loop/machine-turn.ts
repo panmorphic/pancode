@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { realpathSync } from "node:fs";
 import { enterAutonomousCommitScope } from "../../core/git-commit-attribution.js";
 import { JobClockExpired } from "../../core/job-types.js";

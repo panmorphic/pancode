@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import * as Diff from "diff";
 import { truncateUtf8 } from "../core/truncate-utf8.js";

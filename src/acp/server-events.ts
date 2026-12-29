@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** The ACP server's runtime-event and job forwarding: the bus subscriptions that turn engine events into session updates. */
 
 import { readContextOperation } from "../core/context-operation.js";

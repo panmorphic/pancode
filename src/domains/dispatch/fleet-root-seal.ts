@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * A fleet root's seal and outcome, read once for every surface that names a root: `fleet list`, `fleet verify`,
  * `evidence list`, `evidence inspect` and the TUI's plan history.

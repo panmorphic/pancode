@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Run finish helpers shared by native and ACP dispatch: the published lineage, the terminal bus event,
  * the finish-contract verdict and its audit, and the task worktree receipt (unapplied snapshot, applied

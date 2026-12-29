@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Shared route row view model and snapshot builder for TUI `/routes`, CLI `pancode routes`, ACP, and GUI. */
 
 import { type DataClassFact, type DataDeclaration, dataClassOf } from "./data-class.js";

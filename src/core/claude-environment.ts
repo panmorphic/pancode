@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Claude's selected account/profile must survive the generic tool environment filter. */
 const CLAUDE_AUTH_ENV = [
 	"CLAUDE_CONFIG_DIR",

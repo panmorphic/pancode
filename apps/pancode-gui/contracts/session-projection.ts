@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { ACP_MAX_JOBS } from "./runtime.js";
 import type { SessionDelta, SessionSnapshot, TimelineItem } from "./sessions.js";
 import type { AcpJob } from "./wire.js";

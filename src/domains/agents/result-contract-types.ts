@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { HoareAssurance, HoareObligation, ObservedProof } from "../../core/hoare.js";
 import type { INTERNAL_HELPER_RESULT_KINDS } from "../../lib/worker-wire/protocol.js";
 import type { AgentAutomationAuthority } from "./spec.js";

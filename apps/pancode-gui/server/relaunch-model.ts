@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // What a launch does when the background app is already running, kept free of processes and sockets so
 // node:test can exercise every branch. A window left on screen by a server that restarted only says it
 // lost the connection, so the app, not the window title, decides whether a window is there to reuse.

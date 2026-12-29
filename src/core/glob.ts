@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 // Glob matching primitives shared by the fallback walkers, code_nav, and project rules.
 // The pattern dialect (*, **, ?, [abc]) is unchanged.

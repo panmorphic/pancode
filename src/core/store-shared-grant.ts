@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * A store grant sent to a worker on another host. The dispatcher names the
  * project by its `store.projectId` key, each root by the id in its `root.json`

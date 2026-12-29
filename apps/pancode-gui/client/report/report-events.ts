@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // How any part of the app asks the shell to open the report dialog: the palette's `report` action, the help
 // dialog and a failed turn's "Report this". The shell owns the one dialog and the active project.
 

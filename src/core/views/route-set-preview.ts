@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Route set picker facts and the words shared with slash completion (#97). */
 
 import type { RouteResolution, RouteTable, RouteTarget } from "../routes.js";

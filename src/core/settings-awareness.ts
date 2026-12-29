@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { PancodeSettings } from "./config.js";
 import type { ModelTier } from "./model-tier.js";
 import { type RouteUnusable, routeOf, targetWithDefaultModel } from "./route-layers.js";

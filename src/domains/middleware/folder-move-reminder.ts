@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { pendingFolderMove } from "../../core/folder-move.js";
 import type { MiddlewareHookRegistration } from "./runtime.js";
 import type { MiddlewareEffect } from "./types.js";

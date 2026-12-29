@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Screenshots and read images inside a settled tool card. A terminal that speaks the Kitty or iTerm2 graphics
  * protocol draws each image inline under the result; when the terminal cannot draw an image (or the protocol cannot

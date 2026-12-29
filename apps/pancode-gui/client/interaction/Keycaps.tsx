@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // One way to print a shortcut, everywhere one is printed: the palette, Help and Settings. Each key
 // is a keycap; a chord's keys sit together, while a sequence (`Esc, Esc`) or a choice (`Up / Down`)
 // keeps its separator as text. The whole chord is the accessible name, read once.

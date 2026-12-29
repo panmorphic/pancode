@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { providerCheckpointFromMessage } from "../core/provider-checkpoint-handle.js";
 import type { TelemetryContext } from "../core/telemetry/context.js";
 import type { ContextFoldPayload } from "../core/telemetry/live-events.js";

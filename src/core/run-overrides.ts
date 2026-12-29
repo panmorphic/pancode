@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Run-scoped option overrides: one-run settings a CLI invocation carries into
  * deep engine code (context-window override, KV-cache mode, sampling params).

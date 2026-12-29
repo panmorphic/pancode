@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The request metadata MCP 2026-07-28 Streamable HTTP mirrors from a JSON-RPC
  * body into HTTP headers (basic/transports/streamable-http, Request Metadata):

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The s3 backend: one bucket of an S3-compatible object store, the project's store a fenced change log under
  * `<prefix>projects/<projectKey>/`, so the same project key names the same store from every host. Slot `n` of

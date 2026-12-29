@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import path from "node:path";
 import { relativePathEscapes } from "../core/path-containment.js";
 import { isExtensionCommandToken, type PromptRef, promptRefs } from "../domains/extensions/operator-commands.js";

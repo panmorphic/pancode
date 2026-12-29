@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * What an MCP server says about its resources, resource templates and prompts,
  * read into PanCode's shapes (MCP 2026-07-28 server/resources, server/prompts,

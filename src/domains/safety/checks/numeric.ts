@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Pure tolerance math for `kind: numeric-compare` verifier checks. A check's
  * command prints a JSON object of `string -> number | number[]`; the catalog

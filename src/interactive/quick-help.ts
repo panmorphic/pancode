@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { tierPolicy, tierRevision } from "../core/presentation-tier.js";
 import { asciiOnly } from "../core/terminal-preferences.js";
 import { PANCODE_APP_KEYBINDING_IDS, type PancodeKeybinding } from "../domains/config/keybindings.js";

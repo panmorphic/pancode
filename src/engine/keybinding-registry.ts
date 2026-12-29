@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * pi-tui's keybinding registry without the root barrel. Every boot validates the operator's keybindings, headless
  * runs included, and that needs only pi-tui's keybindings and keys modules; going through ./tui.js would evaluate

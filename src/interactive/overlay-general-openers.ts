@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { join } from "node:path";
 import { openFileInEditor, resolveEditorCli } from "../core/editor-opener.js";
 import { errorText } from "../core/type-guards.js";

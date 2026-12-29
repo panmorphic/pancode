@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Which addressed messages a recipient is handed as peer data (spec 5.3, D2). Pure selection over entries the
  * recipient may already read: the caller passes the recipient's view (`visibleEntries` or a `deltas` page), and this

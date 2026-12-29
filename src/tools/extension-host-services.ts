@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The consent-gated services an api 2 runtime reaches over its IPC: embeddings from the configured profile, a
  * completion from the model the operator assigned, and the store limited to the approved tags. One instance

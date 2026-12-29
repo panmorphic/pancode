@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * A finished run's trust as every projection reads it (#434): the run DTO's seal verdict, the assessment its producer
  * sealed into the run scope, and the review gates decided about the run after it sealed. The sealed assessment stays

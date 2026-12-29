@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { useSyncExternalStore } from "react";
 import { readPref, writePref } from "../interaction/prefs.js";
 import { DEFAULT_OUTPUT_DETAIL, type OutputDetail, parseOutputDetail } from "./output-detail-model.js";

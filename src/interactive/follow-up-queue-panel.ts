@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { tierPolicy, tierRevision } from "../core/presentation-tier.js";
 import { formatQueueAge } from "../core/views/steering-format.js";
 import type { Component } from "../engine/tui.js";

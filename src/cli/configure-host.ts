@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { PassThrough, Writable } from "node:stream";
 import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 import type { SendChatTest } from "./chat-test.js";

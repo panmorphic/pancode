@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Image perception on a separately configured OpenAI-compatible connection. */
 
 import { simpleRequestStructure } from "../core/cache-telemetry.js";

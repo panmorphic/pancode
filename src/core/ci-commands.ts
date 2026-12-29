@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The commands a repository's CI runs, read from its pipeline files without a
  * YAML parser. The context bootstrap lists each workflow's steps as evidence of

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Runtime notices over ACP (M-32). The residency, degraded-inference, memory
  * route and quota producers publish `runtime.notice_raised` on the bus, and

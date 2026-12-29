@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Unattended resolution of attended waits (#407, #419, #421). An operator who
  * starts a long job and walks away used to come back to a session parked on an

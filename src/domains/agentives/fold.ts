@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The one fold over agent ledger entries (spec 2.4). It folds whatever entries it is given, so a reader's state is the
  * fold of that reader's visible entries and never more. Run liveness is not folded here; `reduceRunLifecycle` stays the

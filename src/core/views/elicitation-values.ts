@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The fields of an MCP form elicitation and the check of a value against one. The runtime checks an answer with it
  * before anything reaches the server, and the GUI checks the same answer as it is typed. Browser-safe: no imports.

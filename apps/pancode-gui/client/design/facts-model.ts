@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Turns a wire record into labelled facts. The records that reach an inspector are often
 // `Record<string, unknown>` on the contract, so the rules here are about the value and the key's
 // own words, never about a particular schema. Pure, so the wording is testable without a browser.

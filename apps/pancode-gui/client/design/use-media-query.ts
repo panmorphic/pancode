@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { useEffect, useState } from "react";
 
 /** Whether a media query matches, following its changes. `fallback` stands where there is no `matchMedia`. */

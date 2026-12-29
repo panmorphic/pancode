@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // `pnpm run check`: the fast pre-commit loop. Runs `pnpm run typecheck` (tsrs)
 // and `biome check .` at once, prints each one's output as a block when it
 // finishes, and fails if either fails. Biome shows errors only here; `pnpm run

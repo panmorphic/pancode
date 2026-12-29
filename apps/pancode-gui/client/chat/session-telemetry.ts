@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Pushed context and totals share the session snapshot; settled accounting still supplies model and quota details.
 
 import { queryOptions, skipToken, useQuery, useQueryClient } from "@tanstack/react-query";

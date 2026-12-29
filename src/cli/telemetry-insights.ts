@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { join, resolve } from "node:path";
 import { cwdHash } from "../core/cwd-hash.js";
 import { listStateDirectorySync, readStateFileSync } from "../core/state-boundary.js";

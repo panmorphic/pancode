@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { sumRunSpend } from "../core/telemetry/pricing.js";
 import { renderPricingSum } from "../core/telemetry/render.js";
 import { yieldToInput } from "../core/timers.js";

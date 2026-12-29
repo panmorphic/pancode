@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Authenticated two-call Scout continuation protocol and the dependency plan runner it shares with model-authored DAGs. */
 
 import type { ScoutResult } from "../domains/agents/result-contract-types.js";

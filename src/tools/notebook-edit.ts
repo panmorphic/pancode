@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { applyEditsToNormalizedContent, type Edit, normalizeToLF } from "../lib/diff-engine/edit-apply.js";

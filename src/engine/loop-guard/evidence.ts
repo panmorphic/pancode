@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { builtinActionPolicy } from "../../core/builtin-tools.js";
 import { gitCallIdentity } from "../../core/git-inspect.js";
 import { shellCommandOnlyReads } from "../../core/read-only-calls.js";

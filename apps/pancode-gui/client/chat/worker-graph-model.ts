@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { FleetItem } from "../../contracts/fleet-events.js";
 import type { SessionWorkerRun } from "../../contracts/session-overview.js";
 import { formatTime } from "../api/clock.js";

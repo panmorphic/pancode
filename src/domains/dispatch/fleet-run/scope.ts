@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 /** The fleet run reads builder-report authorship through this one import of the agents module. */
 export { mutationReportPaths, resultContractAuthorship } from "../../agents/result-contract-builder-report.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The role class table (DESIGN 4.4): the one ceiling every tool list is held to. A recipe's load-time policy, the
  * worker permit's ceiling, the capability-mismatch check and the envelope's role layer all read this table, so a

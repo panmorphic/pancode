@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The slash palette's grammar words and match ladder, said once for the terminal composer and the GUI composer: how a
  * command's arguments read after its name, which rows a typed `/query` finds and in what order, and which prompt

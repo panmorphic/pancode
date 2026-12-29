@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { Value } from "typebox/value";
 import { pancodeStateDir } from "../../../../../src/core/xdg.js";
 import type { RunEvidence } from "../../../../../src/domains/evidence/index.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { Type } from "typebox";
 import { Empty, Id } from "./common.js";
 import { EndpointKey, HostAttachment, HostAttachments, HostCandidates, HostId, HostMutation, Hosts } from "./hosts.js";

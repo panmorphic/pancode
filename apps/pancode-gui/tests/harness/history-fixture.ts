@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { cwdHash } from "../../../../src/engine/session.js";

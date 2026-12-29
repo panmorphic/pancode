@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The attach transport: a Unix domain socket beside the session's live record,
  * `live/<id>.attach.sock`, and nothing else. There is no TCP listener; a person

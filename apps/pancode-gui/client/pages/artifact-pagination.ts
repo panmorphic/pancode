@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { MAX_SERVED_ARTIFACT_IDS } from "../../contracts/runtime.js";
 
 // The server admits a page's ids when it serves them, but the browser drops its

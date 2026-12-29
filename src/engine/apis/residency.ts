@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * One capacity-aware model-residency reconciler, shared by every local runtime
  * that manages loaded models. Both the interactive chat loop and the headless

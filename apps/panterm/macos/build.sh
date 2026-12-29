@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-# SPDX-FileCopyrightText: 2026 Anthony Kougkas
+# SPDX-FileCopyrightText: 2026 Panmorphic
 # Build PanTerm.app archives for macOS on a macOS host (GitHub Actions macOS runner)
 # from the exact upstream pin, Rust release manifest, embedded fonts, and patch queue
 # declared in apps/panterm/upstream.lock and apps/panterm/patches/.

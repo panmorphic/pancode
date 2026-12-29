@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Regenerate hub/packs/skills/registry.yaml: the local pinned manifest of marketplace
  * skill content hashes (install-metadata-stripped, so installed copies stamped with

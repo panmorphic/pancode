@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0 AND MIT
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 import type { SettingsAreaId } from "../core/settings-areas.js";
 import { ATTACH_CEILING } from "../domains/attach/protocol.js";

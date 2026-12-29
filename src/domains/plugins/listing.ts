@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Single installed-package listing for plugins, skills, and extensions over `plugins/state.json`. */
 import { existsSync, readdirSync, realpathSync } from "node:fs";
 import path from "node:path";

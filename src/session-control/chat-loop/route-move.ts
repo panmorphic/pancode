@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 import type { ChatLoop, RouteMoveFit } from "../chat-loop.js";
 import type { TurnRuntime } from "../turn-runtime/types.js";

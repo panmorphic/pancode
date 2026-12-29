@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The host PanCode draws into: PanTerm (PanCode's own terminal), an operator's herdr pane, or neither. One owner for
  * those signals, so keys, pictures and links agree about where PanCode runs.

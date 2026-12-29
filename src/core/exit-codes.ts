@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Process exit codes shared by every CLI command (CLI convention C7, headless
  * contract table 6.5). `fleet events` keeps its own documented codes and is the

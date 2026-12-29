@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { type OperatorExtensions, operatorReloadSummary } from "../domains/extensions/operator-extensions.js";
 import { stripTerminalSequences, wrapTextWithAnsi } from "../engine/tui.js";
 import type { ReloadClassesController, ReloadReport, ReloadTarget } from "../session-control/reload-report.js";

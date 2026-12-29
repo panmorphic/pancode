@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { DISCONNECTED_TITLE } from "../../contracts/runtime.js";
 
 /** Windows shell identity shared by the Start Menu entry and the hosted Chromium window. */

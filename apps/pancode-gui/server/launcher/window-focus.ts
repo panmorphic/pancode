@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { APP_TITLE } from "../../contracts/meta.js";
 
 /** Window tools that can bring a window forward from a launcher process on a Linux desktop. */

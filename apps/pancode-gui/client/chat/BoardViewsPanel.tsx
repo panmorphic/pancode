@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import type { BoardSection, BoardViewDocument } from "../../../../src/core/views/board-view.js";

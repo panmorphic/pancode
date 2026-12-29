@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 import { relative } from "node:path";
 import { mutationReportFailures, resultContractAuthorship } from "../agents/result-contract-builder-report.js";

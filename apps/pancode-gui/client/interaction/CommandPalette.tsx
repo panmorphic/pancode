@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The command palette's body. It is data-free: the shell composes the command list from navigation,
 // the open session and the app actions, and hands it in. Focus never leaves the input; the arrow keys
 // move `aria-activedescendant` only. The dialog around it is eager (`LazyDialogs.tsx`), so the keys

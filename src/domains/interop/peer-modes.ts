@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { INTEROP_AGENT_KINDS } from "../../core/interop-agents.js";
 import type { InteropAgentKind, InteropAgentRecord } from "./types.js";
 

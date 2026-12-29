@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 export { createBoardFactsRegistration } from "./collector.js";
 export { factsDirectory } from "./fact-files.js";
 export { notebookOutputImage } from "./scan.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 import type { SandboxAvailability } from "../core/sandbox/types.js";
 import type { SuccessfulMemoryContextCommit } from "../domains/memory/commit-state.js";

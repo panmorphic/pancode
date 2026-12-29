@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Decisions for the machine switcher and the Open action on Hosts, kept free of React so
 // node:test can exercise every branch. A view of a registered host's own GUI lives under
 // `/m/<id>/`; switching is a document navigation, so nothing cached for one machine survives

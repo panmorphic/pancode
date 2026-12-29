@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * MCP elicitation on the terminal: a server's form or link is put to the
  * operator on the ask_user card, as a harness interview the model cannot

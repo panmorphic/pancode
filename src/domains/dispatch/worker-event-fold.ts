@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Folds a dispatched worker's event stream into its run record: the token meter, model-call and tool-decision
  * folds, finish-contract entries, run effects and verify calls. Live dispatch and SSH replay use the same

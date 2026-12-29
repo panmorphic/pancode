@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The evidence packet a gate decides from (fleet design 4.8, slice M10). The host builds it and passes it to a reviewer
  * or a compete judge inline: each subject's handback, its measured diff up to a byte budget, and its host check results

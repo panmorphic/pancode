@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The shared backend: one folder several hosts mount, holding one fenced change log for every project stored in
  * it, so adopting a project from one key to another is a single transition. Slot `n` of the log is a proposal at

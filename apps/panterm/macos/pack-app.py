@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-# SPDX-FileCopyrightText: 2026 Anthony Kougkas
+# SPDX-FileCopyrightText: 2026 Panmorphic
 """Pack a signed PanTerm.app bundle into a deterministic USTAR .tar.gz archive.
 
 Normalizes member ordering, mtime (SOURCE_DATE_EPOCH or fixed default), uid/gid

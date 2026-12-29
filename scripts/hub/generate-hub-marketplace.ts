@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Regenerate `.claude-plugin/marketplace.json`: the standard Claude Code
  * repository marketplace that makes the canonical `hub/` packs

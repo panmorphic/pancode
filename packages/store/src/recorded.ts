@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The recorded put and remove: the one sequence every host uses to change a blob. Each holds the blob's lock
  * across the change and its record, so no other writer's change lands between them. A backend that keeps a

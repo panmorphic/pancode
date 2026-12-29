@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Fixed palette for the arcade easter egg, after its reference art: dark navy
  * ground, slate walls, teal bugs and player trail, orange gate bars. It is

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 /** The metric rail: a row's words on the left and its measured facts flush to the right edge. */
 import { truncateToWidth, visibleWidth } from "../../engine/tui.js";

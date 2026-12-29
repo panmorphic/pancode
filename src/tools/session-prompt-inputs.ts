@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * What the system prompt is compiled from: the route, its attached tools, the registry's capabilities and the settings.
  * The live session and `pancode run --dry-run` both read it here, so the plan shows the prompt the run sends (#115).

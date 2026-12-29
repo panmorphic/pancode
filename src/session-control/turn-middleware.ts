@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Middleware turn hooks for the chat loop: turn_start / turn_end /
  * on_compaction dispatch, the pending-reminder buffer that flushes into the

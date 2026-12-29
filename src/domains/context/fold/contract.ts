@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { ModelTier } from "../../../core/model-tier.js";
 
 /** ContextFold vocabulary (CF-1): the cursor, checkpoint and route facts a fold reads. */

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { renderUsdLimit } from "../pancode/http-shims.js";
 
 /** Limits and bounds, as opposed to spend: ceilings, caps, budgets and route cost bounds (#434). */

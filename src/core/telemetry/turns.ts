@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Journal work long enough to hold the input thread is written once as a generator that yields between its parts. A
  * caller that needs the answer now runs it whole; every other caller runs it in turns, so keys and frames pass between.

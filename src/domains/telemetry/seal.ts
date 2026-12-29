@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { createHash, type Hash } from "node:crypto";
 import { lstatSync, readdirSync } from "node:fs";
 import { lstat, readdir, rm } from "node:fs/promises";

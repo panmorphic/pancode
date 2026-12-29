@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Whether one commit's metric really beats another's. The two are measured in turn, once each per trial, so a trial is
  * a pair taken under the same machine load and the grade is over the gain of each pair, never over two pooled sets.

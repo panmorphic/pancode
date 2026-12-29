@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Runtime-agnostic resident-model shapes shared by the VRAM-aware reconciler
  * (residency.ts) and the per-runtime adapters. The reconciler decides load and

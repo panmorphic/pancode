@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { Static, TEnum, TLiteral, TUnion } from "typebox";
 import { Type } from "typebox";
 import { CALL_STOP_REASONS, RUN_OUTCOME_CODES, RUN_OUTCOMES } from "./run-vocabulary.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import DOMPurify from "dompurify";
 import { useEffect, useRef } from "react";
 import type { MathToken } from "./markdown-model.js";

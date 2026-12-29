@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { type Static, type TLiteral, Type } from "typebox";
 import { SETTINGS_ORIGINS } from "../../../src/core/views/settings-origins.js";
 import { TrustSurface } from "./review.js";

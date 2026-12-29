@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * BT-017. A worker ran `verify(check="test")`, it failed, the worker fixed the
  * code and ran the same check again, and it passed. The sealed receipt folded

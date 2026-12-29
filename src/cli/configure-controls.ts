@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { readSettings, updateSavedSettingsDocument } from "../core/config.js";
 import { DEFAULT_SETTINGS } from "../core/defaults.js";
 import { getAtPath } from "../core/session-routing.js";

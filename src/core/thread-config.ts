@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * A goal thread's own Panos configuration: the thread record carries it (`src/domains/session/thread-store.ts`) and
  * the settings stack layers it above the project's local file (`settings-layers.ts`). The shapes are the settings'

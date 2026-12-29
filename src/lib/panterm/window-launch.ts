@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Launch-time owner for `interface.launchTarget` and shared reconcile runner for window settings. */
 
 import { existsSync } from "node:fs";

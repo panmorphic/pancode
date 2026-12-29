@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { Type } from "typebox";
 import { RUN_SCRIPT_INTERPRETERS, type RunScriptInterpreter } from "../core/run-records.js";
 import { shellQuote } from "../core/shell-quote.js";

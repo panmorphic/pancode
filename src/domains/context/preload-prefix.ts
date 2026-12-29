@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Physical source lines: a final newline terminates a line, not an extra line. */
 export function sourceLineCount(source: string): number {
 	return source.length === 0 ? 0 : source.split("\n").length - (source.endsWith("\n") ? 1 : 0);

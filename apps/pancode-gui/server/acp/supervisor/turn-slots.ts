@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { SessionDelta, SessionSnapshot, Turn } from "../../../contracts/sessions.js";
 import { AppProblem } from "../../services/problem.js";
 import type { Entry } from "../child-entry.js";

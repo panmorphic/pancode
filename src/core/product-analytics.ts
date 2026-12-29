@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 // The standalone collector runs this same file with Node's type stripping.
 export const PRODUCT_RECEIPT_VERSION = 1;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { Value } from "typebox/value";
 import { ModelSelectionRefusal } from "../../contracts/common.js";
 import { type AcpAdmissionReason, AcpRuntimeComponent } from "../pancode/wire-shims.js";

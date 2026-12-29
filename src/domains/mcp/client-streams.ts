@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Event streams: the long-lived requests of one client. A `subscriptions/listen`
  * stream carries list changes; MCP Events adds `events/list`, `events/poll`

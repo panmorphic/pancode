@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { Hono } from "hono";
 import { routes } from "../../contracts/routes.js";
 import { type ArtifactWindow, MAX_SERVED_ARTIFACT_IDS, RUN_KINDS } from "../services/artifact-window.js";

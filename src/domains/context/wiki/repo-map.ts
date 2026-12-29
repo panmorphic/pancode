@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { isBuiltin } from "node:module";
 import type { Codewiki, CodewikiFile, CodewikiSymbol } from "../codewiki/schema.js";
 

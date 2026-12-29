@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The documents of the fenced change log the s3 and shared backends keep. Slot `n` of the log holds a proposal
  * (create-once, written by one claimant) and a decision (create-once, written by whoever finishes it first). A

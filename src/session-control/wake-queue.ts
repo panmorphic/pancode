@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Shared wake queue and message for background work, peer mail, and scheduled jobs. */
 import { randomUUID } from "node:crypto";
 import type { ChatLoop } from "./chat-loop.js";

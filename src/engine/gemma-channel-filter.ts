@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { AssistantMessage, AssistantMessageEvent, TextContent, ThinkingContent } from "@earendil-works/pi-ai";
 import { inferLocalModelFamily } from "../domains/providers/model-family.js";
 import type { RelayStage } from "./stream-relay.js";

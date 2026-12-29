@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** `/routes`: who does what. Jobs, groups and their names come from `src/core/route-jobs.ts`. */
 
 import type { PancodeSettings } from "../../core/config.js";

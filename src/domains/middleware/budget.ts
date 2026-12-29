@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Phase-aware soft budgets for middleware hook evaluation, plus the rolling
  * warmup/steady-state tracker that decides when an overrun is worth surfacing.

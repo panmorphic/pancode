@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Antigravity sideband reader (ACP Phase 2.4). agy 1.5.x records some upstream failures only in its own
  * per-conversation SQLite store and ends the ACP prompt as if nothing went wrong, so after a prompt completes the

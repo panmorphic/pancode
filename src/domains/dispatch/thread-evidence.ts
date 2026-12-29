@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Read-only evidence for one goal's explicit links, on demand and off the render path. Nothing here discovers or
  * creates a link, writes a ref, fetches, or writes to a forge. Missing Git, gh, auth, network, refs or records answer

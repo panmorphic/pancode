@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** What /rewind reads of a session beside its own snapshots, for the terminal and for an ACP client alike. */
 
 import type { JobRecord } from "../core/job-types.js";

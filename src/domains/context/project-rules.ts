@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Path-scoped project rules under `.pancode/rules/**\/*.md`. A rule is a markdown
  * file with optional YAML frontmatter:

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-# SPDX-FileCopyrightText: 2026 Anthony Kougkas
+# SPDX-FileCopyrightText: 2026 Panmorphic
 """What one tab, one split pane and one hidden surface cost the PanCode window (Linux and Windows).
 
 Starts a scratch window with its own config and runtime directory, opens idle shell (or custom

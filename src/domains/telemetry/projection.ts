@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { Value } from "typebox/value";
 import { writeDiagnostic } from "../../core/diagnostics.js";
 import { normalizeTokenUsage } from "../../core/token-split.js";

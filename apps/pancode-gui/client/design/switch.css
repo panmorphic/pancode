@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: LicenseRef-Panmorphic-1.0 */
-/* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
+/* SPDX-FileCopyrightText: 2026 Panmorphic */
 /* A two-state control: a 32x18 track with a 14px thumb, and the state in words beside it. Every colour is
    a token. The global button rules (a 34px bordered control with its own hover ground) are restated
    here so that neither the size nor the hover repaints the track. */

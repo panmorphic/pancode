@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Shared newline-delimited JSON-RPC transport for Herdr's local control socket
  * (Unix domain socket on POSIX, `\\.\pipe\<socketPath>` named pipe on Windows).

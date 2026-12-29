@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The images a settled tool result can show a person, read from the shape every surface stores: the result's
  * `content` blocks (what the model saw on an image route), `details.displayImages` (the bounded display copies the

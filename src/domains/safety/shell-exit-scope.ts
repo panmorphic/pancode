@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 import { heredocBodies, heredocIsData, withoutBodies } from "../../core/shell-scan.js";
 import { shellStatusMasked } from "./check-command-shape.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { Editor, type Input, renderFakeCursor, type TUI, truncateToWidth } from "../../../engine/tui.js";
 import { fitRow } from "../../overlay-frame.js";
 import { editorTheme, GLYPH, pancodeTheme } from "../../theme/index.js";

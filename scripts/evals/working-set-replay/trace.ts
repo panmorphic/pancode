@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { isTurnStart } from "../../../src/domains/context/working-set/horizon.js";
 import type { SessionEntry } from "../../../src/domains/session/entries.js";
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Streaming a chat turn to the client as ACP `session/update` frames: the
  * per-session and per-prompt state, tool call presentation and wire ids,

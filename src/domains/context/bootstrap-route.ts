@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { type RouteSettingsView, routeOf, targetWithDefaultModel } from "../../core/route-layers.js";
 import { agentRole, explainRoute } from "../../core/routes.js";
 import type { ThinkingLevel } from "../../core/views/thinking-levels.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The `cd <dir> &&` or `cd <dir>;` a model puts in front of a command it means
  * to run where the shell already starts (XR-9). Exit 0 from `cd <dir> && x` or

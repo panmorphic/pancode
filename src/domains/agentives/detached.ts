@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Detached batches on the ledger (D2): marking a collective detached, the first collector, and telling the owning
  * session that another one collected it. Each write takes the host writer for one flush and releases it again.

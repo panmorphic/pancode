@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The browser tool's host-driver protocol: one NDJSON object per line on the driver's stdin and stdout. Types only;
  * the driver process imports nothing else from PanCode.

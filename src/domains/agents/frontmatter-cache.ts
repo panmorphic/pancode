@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Parsed SKILL.md frontmatter, cached across processes. YAML parsing was the
  * bulk of a skill catalog load (about 22 ms of a 47-61 ms first load for 34

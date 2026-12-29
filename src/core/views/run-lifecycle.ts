@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * One run's lifecycle, folded the same way by every surface that shows it: the terminal's worker cards, the share
  * ledger, the telemetry projection, the ACP wire and both GUI folds. Each reader keeps its own detail fields and takes

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The card primitive: one geometry for every block the TUI draws about a
  * piece of work (a tool call, an approval, a question, a diff, a notice).

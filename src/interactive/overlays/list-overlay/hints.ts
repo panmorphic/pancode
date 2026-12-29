@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { type EscapeLayers, escapeHintEntry } from "../../escape-layers.js";
 import { FILTER_HINT, fitHintEntryList, type HintEntry, type OverlayEscVerb } from "../../overlay-frame.js";
 import { chipRows, GLYPH, keyCap, pancodeTheme } from "../../theme/index.js";

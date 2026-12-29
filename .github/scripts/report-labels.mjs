@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Labels a new issue from the facts it states: the `pancode-report` block
 // written by /report, or the bug form's dropdowns. GitHub drops labels a
 // reporter without triage rights asks for, so the repository applies them.

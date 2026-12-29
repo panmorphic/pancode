@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { isDeepStrictEqual } from "node:util";
 import { asDirectoryPathBoundary, resolvePathBoundary, writeRootsCover } from "../core/path-boundary.js";
 import { canonicalizePath, createPathWalkMemo, type PathWalkMemo } from "../core/path-canonical.js";

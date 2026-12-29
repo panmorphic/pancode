@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Stage 0 safe leaf: imports nothing.
 
 /** Escape regular expression metacharacters so `value` matches literally in `new RegExp(...)`. */

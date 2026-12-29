@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The top of PanCode's screen: the welcome until the first message, after it one row with the message you are reading the
  * answer to and where you are. `theme/first-light.ts` draws both. This module decides which one stands, puts the words in

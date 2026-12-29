@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Binds the terminal host port (`terminal-host.ts`) to this process: native PanTerm control v2,
  * or an attended terminal multiplexer (herdr, tmux, Zellij) adapted to the polling `PantermClient`

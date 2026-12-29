@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The countdown behind an attended wait that may resolve itself (#421). One
  * countdown runs per waiting card or interview round: it ticks once a second, or

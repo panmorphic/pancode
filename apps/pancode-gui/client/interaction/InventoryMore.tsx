@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { type RefObject, useEffect, useRef } from "react";
 import { INVENTORY_PAGE_SIZE } from "./use-inventory-window.js";
 import "./inventory-more.css";

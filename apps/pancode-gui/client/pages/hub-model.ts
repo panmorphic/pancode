@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The hub's components, in the operator's words: what an agent may spend and where it
 // stops, and whether the model can ever reach a skill. The agent's `configuration` is an open record
 // on the wire, so every key is read defensively. Pure, so the order and the sentences are testable

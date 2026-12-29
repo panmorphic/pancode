@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { buildContextLedger } from "../../src/domains/session/context-ledger.js";
 import type { FooterDashboardRenderState } from "../../src/interactive/footer/dashboard.js";
 import { footerTelemetry } from "../../src/interactive/footer/spend.js";

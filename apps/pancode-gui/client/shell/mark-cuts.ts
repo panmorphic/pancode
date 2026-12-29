@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 /** The four facets of the stone, in the order every cut draws them. */
 const MARK_PARTS = ["left", "top", "right", "point"] as const;

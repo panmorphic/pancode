@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The operator's `interface.linkedFolders`, read from the user settings file alone. The side rail's FOLDERS view and
  * the Windows Start-menu jump list both call this; it parses one YAML file and loads no project layer.

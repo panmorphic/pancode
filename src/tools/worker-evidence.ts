@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { join, sep } from "node:path";
 import { parseCompletionDeclaration } from "../core/completion.js";
 import { mentionsWorkerToolCallCap } from "../core/guardrails.js";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** What the attach domain offers outside itself: the port `page_operator` pages the operator through. */
 
 import type { AttachPageReceipt, AttachPageRequest } from "./host.js";

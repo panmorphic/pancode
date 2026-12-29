@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: LicenseRef-Panmorphic-1.0 */
-/* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
+/* SPDX-FileCopyrightText: 2026 Panmorphic */
 /* The conversation composer's controls, the per-message action row and the outcome footer. The box
    itself, its field, its row and Send are in composer-box.css, which the new-task screen shares.
    Every colour is a token from client/design/tokens.css; nothing here names a raw value, and no

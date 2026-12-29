@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Cryptographic primitives, canonical encoding, closed wire codecs, and
  * diagnostic redaction for Single-Host SSH Recovery v1 (#41).

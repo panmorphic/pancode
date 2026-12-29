@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Holds cover HTTP response lifetimes, including SSE; busy covers work after disconnect. */
 export class IdleExit {
 	private holds = 0;

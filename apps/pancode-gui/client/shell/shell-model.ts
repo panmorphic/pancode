@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Decisions for the workbench shell, kept free of React so node:test can exercise every branch.
 //
 // The shell has two modes. Work mode shows tasks (conversations) grouped by project. Settings mode

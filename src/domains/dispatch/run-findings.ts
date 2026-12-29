@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * A run's result quality and verification facts, derived from its in-memory draft at settlement. The run's findings
  * are its assessment's, journaled as evidence.assessed (src/domains/evidence/assessment.ts, #434).

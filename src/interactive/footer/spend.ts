@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { Quantity } from "../../core/telemetry/dto-quantities.js";
 import { factRef } from "../../core/telemetry/dto-refs.js";
 import { COST_NOT_MEASURED, renderCompactCount } from "../../core/telemetry/render.js";

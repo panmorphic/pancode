@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * One-shot startup notice handed by a desktop launcher (Linux desktop entry, Windows Start Menu / Jump List)
  * when a launch falls back. For example, a recent project folder no longer exists and PanCode opens in the

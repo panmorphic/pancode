@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Line numbers a bash `grep -n` / `rg -n` printed, keyed by absolute path, in
  * the shape the grep tool reports as `observedLines`. Citation grounding reads

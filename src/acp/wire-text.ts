@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Small UTF-8 and control-character helpers shared by the ACP initialize handshake and wire bounds. */
 
 export function utf8Bytes(value: string): number {

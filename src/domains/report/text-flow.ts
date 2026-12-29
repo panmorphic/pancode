@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * `/report` where there is no review overlay to press send in (ACP, and the GUI that reads its catalog): the
  * preview is one command's text and sending is a second, deliberate command. Nothing here sends during a preview.

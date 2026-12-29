@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Cache only the public recovery page. Conversations, API responses, tokens and mutations never enter this cache.
 const cacheName = "pancode-recovery-v12";
 const recoveryAssets = ["/offline.html", "/offline.css", "/offline.js", "/icon-192.png"];

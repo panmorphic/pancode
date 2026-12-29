@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The scope stage of dispatch admission: the orchestrator and worker scopes, write boundaries, shared-store grants,
  * external-read shape, and the requested action classes a run is admitted with.

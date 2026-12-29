@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Refuses commits and pushes that carry a path .gitignore excludes. The ignore
 // file alone cannot: `git add -f` stages an ignored path, and agents used it to
 // commit private plans that later went public (purged in 0.5.9). check-hygiene's

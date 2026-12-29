@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-# SPDX-FileCopyrightText: 2026 Anthony Kougkas
+# SPDX-FileCopyrightText: 2026 Panmorphic
 """Derive PanCode's non-ASCII glyph repertoire from source and verify embedded font coverage.
 
 Scans every TypeScript string literal (single, double, and template literal text segments;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Reading an ACP peer's session config options for model and thinking-level selection. ACP v1 announces both as
  * `select` options (categories `model` and `thought_level`); Antigravity (`agy acp`) also names a model with its

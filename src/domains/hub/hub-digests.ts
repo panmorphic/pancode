@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The two review digests an index row carries besides its tree digest: the
  * extension's capability envelope and the pack's MCP declarations. `hub:pin`

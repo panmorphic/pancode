@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Reads a picked, pasted or dropped image into what a request sends. Kept apart from the model so the
 // rules stay testable under node:test; this half needs a browser to decode and draw.
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The command palette's ranking. Text is compared case-insensitively in a fixed locale, so the order
 // does not move with the viewer's language.
 

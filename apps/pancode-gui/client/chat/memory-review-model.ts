@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The board's "Waiting for review" list, decided without React. A pending lesson is shown with every
  * fact the CLI's review shows, so approving it here is the same decision as `memory approve`.

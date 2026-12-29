@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The footer's drawing: PanCode's mark pulled wide over three rows. Work fills from the left, context from the right,
  * and the amber point between them is the operator: lit on their turn, dim while PanCode works, open for a decision.

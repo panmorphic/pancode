@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { updateSettings } from "../core/config.js";
 import { plainHttpWarning } from "../core/plaintext-transport-warning.js";
 import { qrMatrix } from "../core/qr.js";

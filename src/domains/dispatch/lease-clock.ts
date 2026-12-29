@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Lease clocks (DESIGN 4.5, fleet M12): the one rule every dispatch lease and lease-like record follows, for capacity
  * leases, main cache lanes, the capacity drain, reservations and the checkout's writer set.

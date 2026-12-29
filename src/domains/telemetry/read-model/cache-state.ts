@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { cacheBreakLoss } from "../../../core/telemetry/cache-break.js";
 import type { Fact, FactSum } from "../../../core/telemetry/fact.js";
 import { type Attempt, byStart, edit, invoked, routeOf, unknownSum, unobserved } from "./primitives.js";

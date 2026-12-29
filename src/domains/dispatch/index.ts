@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 export { createWorktreeBootRecovery } from "./boot-recovery.js";
 export { endpointCapacityHolders, endpointCapacityUsage } from "./capacity-lease.js";
 export type { CapacityRefusal, DispatchContract, DispatchRequest } from "./contract.js";

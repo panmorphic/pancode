@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Claude on the Copilot route can deliver the prose it wrote before a tool call only as a narration block whose
  * readable text is Anthropic's short summary of that prose; the prose itself never arrives. The reply text the route

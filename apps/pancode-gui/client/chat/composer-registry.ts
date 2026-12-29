@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The composer on screen for a session, reached from outside it: the retry and starter buttons fill it, the
  * Ctrl+K palette runs a command in it, and the Task actions menu opens its dialogs. Each composer registers its

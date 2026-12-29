@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The theme preference, shared by the one component that applies it (the shell) and the control
 // that changes it (General settings). It used to live inside the masthead's toggle, which meant the
 // theme applied only while that toggle was mounted.

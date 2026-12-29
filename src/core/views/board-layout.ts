@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The board's layout model: a view document at a width becomes rows of role-tagged spans. The board pane and `/views`
  * paint the roles with their own theme; neither decides layout. Cell measurement comes from the caller, so this

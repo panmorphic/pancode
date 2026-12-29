@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Project folders PanCode has worked in, newest first, from GUI recents and the session ledger.
  * Desktop launchers list them as recent folders; a new window's first tab opens the newest non-home/system one when

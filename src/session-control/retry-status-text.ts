@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * A provider retry as its text, shared by the terminal's retry row and the ACP readouts. The surface passes how a
  * model id is named and, when it shows one, how a provider error reads; the engine text never carries the error.

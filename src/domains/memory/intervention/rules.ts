@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 
 import { operatorRequestsCommandRepeat } from "../../../core/operator-repeat.js";
 import { redactForMemoryRoute } from "../../../lib/secrets/memory-route.js";

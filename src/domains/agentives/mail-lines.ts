@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * A session's half of its cross-session mail, as lines in its own agent ledger (`t: "mail"`). They ride the
  * ledger's chain, epochs and single writer, and never its collectives: no collective view, board, worker page or

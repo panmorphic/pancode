@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Tool and permission facts: the dispatch plan meta, the worker-ask
  * withdrawal, and the decision, worker-ask and plan facts a permission ask carries.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Local terminal `/voice phone` panel consuming PanVoice's versioned control JSON (`v: 1`).
  * Runs `panvoice` only when the operator opens `/voice phone` or confirms an explicit action;

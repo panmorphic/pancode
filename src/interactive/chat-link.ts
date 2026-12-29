@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { canOpenBrowser, isSshSession, openableUrl, openBrowser } from "../core/open-browser.js";
 import { copiedPart, extractAnsiCode, leadingCopyMark, stripTerminalSequences, visibleWidth } from "../engine/tui.js";
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * `pancode fleet status [--json] [--all]` answered before src/cli/fleet.ts and its domain graph load, the way
  * fleet-help.ts answers the group help. A status with no ledger rows reads the run ledger's file, the settings (for

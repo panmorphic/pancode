@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { type Static, Type } from "typebox";
 import { Id, PageCursor } from "./common.js";
 import { TelemetryRunEvidence, TelemetryRunRecord, TelemetryRunRow } from "./telemetry.js";

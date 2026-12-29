@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * `pancode run --dry-run` (SPEC 6.4, CLI-L4): what the main run would do, resolved from its flags and settings
  * and printed without a session, a model call or a `--verify` command. Loaded only when the flag is given.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // Runs the boundary check off the main thread, so check-hygiene overlaps it with its other checks.
 import { parentPort, workerData } from "node:worker_threads";
 import { runBoundaryCheck } from "./check-boundaries.js";

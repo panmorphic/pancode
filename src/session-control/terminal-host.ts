@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The terminal host port: what the `terminal` tool asks of the terminal a session draws into. Only an attended TUI
  * drawing straight into PanTerm reaches PanTerm, through the binding (`terminal-binding.ts`) it loads on its first op.

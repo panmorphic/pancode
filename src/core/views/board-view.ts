@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The board view document, `pancode.board.view/v1`: the one shape every board view arrives in. The board pane,
  * `/views` and the GUI render this document and nothing else, so it carries no terminal or React import.

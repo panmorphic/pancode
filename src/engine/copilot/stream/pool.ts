@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * The process's Copilot conversations: the live registry and its eviction, spare sessions opened ahead, the
  * persisted records a later process resumes, the plan that matches a call to a conversation, and the exit and

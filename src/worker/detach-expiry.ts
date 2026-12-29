@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Suspend-inclusive boot-clock adapter, 8-hour retention lease evaluator,
  * tokenless expiry sweeper, and detached sweeper coordinator for remote SSH

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { markHostAuthored } from "../core/message-accounting.js";
 import { ToolNames } from "../core/tool-names.js";
 import { type AgentMessage, zeroUsage } from "../engine/types.js";

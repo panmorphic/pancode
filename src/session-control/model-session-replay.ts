@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import { providerFallbackDigests } from "../core/provider-checkpoint-handle.js";
 import type { FoldCursor } from "../domains/context/index.js";
 import { foldWorkingSet } from "../domains/context/working-set/fold.js";

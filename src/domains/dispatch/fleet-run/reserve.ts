@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 import type { DispatchPlanTaskResolution, DispatchRequest } from "../contract.js";
 import { type ExecutionPlan, type ExecutionPlanAgentStep, executionPlanWaves } from "../execution-plan.js";
 import { withRunRole } from "../execution-role.js";

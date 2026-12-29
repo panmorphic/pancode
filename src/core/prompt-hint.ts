@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /** Collapse descriptor-authored prompt guidance to one byte-stable line. */
 export function normalizePromptHint(text: string | undefined): string | undefined {
 	if (!text) return undefined;

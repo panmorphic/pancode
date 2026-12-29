@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Inception Mercury — diffusion LLMs (dLLMs). Mercury denoises whole blocks of
  * tokens in parallel rather than emitting them left to right, which is why it

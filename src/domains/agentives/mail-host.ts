@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * One session's mail host: it listens on the session's mailbox, admits what arrives by the session's ownership
  * graph, records its half of every envelope in the session's own agent ledger, keeps the tasks it holds (start gate,
