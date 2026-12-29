@@ -2309,10 +2309,10 @@ index 0000000..d937728
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/mod.rs b/frontends/rioterm/src/renderer/island/panterm/mod.rs
 new file mode 100644
-index 0000000..a0e78b2
+index 0000000..c96e59f
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/mod.rs
-@@ -0,0 +1,3016 @@
+@@ -0,0 +1,3114 @@
 +// Copyright (c) 2023-present, Raphael Amorim.
 +//
 +// This source code is licensed under the MIT license found in the
@@ -2334,6 +2334,10 @@ index 0000000..a0e78b2
 +use crate::context::{panterm::TabId, StripSlot};
 +use crate::panterm_tab::{TabStatus, TabStyle, SWATCHES};
 +use crate::panterm_workspace::Binding;
++use rio_backend::sugarloaf::{
++    atlas_image_key, components::core::image::Handle, route_image_key, GraphicDataEntry,
++    GraphicOverlay,
++};
 +use badge::*;
 +pub use geometry::*;
 +pub(crate) use menu::*;
@@ -3067,7 +3071,45 @@ index 0000000..a0e78b2
 +    }
 +}
 +
++const TILE: usize = 256;
++
++fn paper_tile(palette: Palette) -> &'static Handle {
++    use std::sync::OnceLock;
++    static DARK: OnceLock<Handle> = OnceLock::new();
++    static LIGHT: OnceLock<Handle> = OnceLock::new();
++    let cache = if palette.light { &LIGHT } else { &DARK };
++    cache.get_or_init(|| {
++        let base = color_u8(palette.paper);
++        let mut pixels = Vec::with_capacity(TILE * TILE * 4);
++        let mut seed = 7u32;
++        let mut noise = || {
++            seed ^= seed << 13;
++            seed ^= seed >> 17;
++            seed ^= seed << 5;
++            let [a, b, c, _] = seed.to_le_bytes();
++            (a as f32 + b as f32 + c as f32 - 382.5) / 128.0
++        };
++        // Unit-variance grain with a little correlation between adjacent pixels.
++        let mut above = [0.0; TILE];
++        for _ in 0..TILE {
++            let mut left = 0.0;
++            for up in &mut above {
++                let n = noise();
++                let v = ((2.0 * n + left + *up) * (2.6 / 6.0_f32.sqrt())).round();
++                for &channel in &base[..3] {
++                    pixels.push((channel as f32 + v) as u8);
++                }
++                pixels.push(255);
++                left = n;
++                *up = n;
++            }
++        }
++        Handle::from_pixels(TILE as u32, TILE as u32, pixels)
++    })
++}
++
 +pub struct Strip {
++    paper_image: Option<(u64, bool)>,
 +    rio: RioIsland,
 +    pub(crate) window_chrome: WindowChrome,
 +    pub(crate) window_hover: Option<WindowButton>,
@@ -3120,6 +3162,7 @@ index 0000000..a0e78b2
 +        max_tab_width: f32,
 +    ) -> Self {
 +        Self {
++            paper_image: None,
 +            sidebar: Sidebar::default(),
 +            window_chrome: WindowChrome::Native,
 +            window_hover: None,
@@ -4040,6 +4083,58 @@ index 0000000..a0e78b2
 +        }
 +    }
 +
++    // The grid image pass precedes all chrome quads and text. Anchor it to
++    // a visible tiled pane, never a floating pane with its own scissor.
++    fn frame_paper(
++        &mut self,
++        sl: &mut Sugarloaf,
++        tabs: &ContextManager<EventProxy>,
++        dimensions: (f32, f32, f32),
++        sidebar: f32,
++        palette: Palette,
++    ) {
++        let (w, h, scale) = dimensions;
++        let grid = tabs.current_grid();
++        let pane = grid.zoomed.and_then(|node| grid.get(node))
++            .map_or_else(|| grid.primary_pane(), |item| item.context());
++        // Atlas IDs start at one, and kitty IDs occupy a separate range.
++        let id = route_image_key(pane.route_id, atlas_image_key(0));
++        let key = (id, palette.light);
++        if self.paper_image != Some(key) {
++            if let Some((prev, _)) = self.paper_image.replace(key) {
++                sl.remove_image(prev);
++            }
++        }
++        sl.image_data.entry(id).or_insert_with(|| GraphicDataEntry {
++            handle: paper_tile(palette).clone(),
++            width: TILE as f32,
++            height: TILE as f32,
++            transmit_time: Instant::now(),
++        });
++        let tiles = sl.image_overlays.entry(usize::MAX).or_default();
++        tiles.clear();
++        let mut fill = |top: usize, right: usize, bottom: usize| {
++            for y in (top..bottom).step_by(TILE) {
++                for x in (0..right).step_by(TILE) {
++                    let width = (right - x).min(TILE) as f32;
++                    let height = (bottom - y).min(TILE) as f32;
++                    tiles.push(GraphicOverlay {
++                        image_id: id,
++                        x: x as f32,
++                        y: y as f32,
++                        width,
++                        height,
++                        z_index: 0,
++                        source_rect: [0.0, 0.0, width / TILE as f32, height / TILE as f32],
++                    });
++                }
++            }
++        };
++        let bar = (ISLAND_HEIGHT * scale).round() as usize;
++        fill(0, w as usize, bar);
++        fill(bar, (sidebar * scale).round() as usize, h as usize);
++    }
++
 +    /// Render the top strip and sidebar in a single geometry pass per mode.
 +    #[inline]
 +    pub fn render(
@@ -4060,8 +4155,16 @@ index 0000000..a0e78b2
 +
 +        self.single_title = None;
 +
-+        let effective_expanded = self.sidebar.width(logical_w) > 0.0
-+            && crate::sidebar_state::allows_sidebar(logical_w);
++        let sidebar_width = self.sidebar.width(logical_w);
++        let effective_expanded = sidebar_width > 0.0;
++        let show_bar = effective_expanded || !self.hide_if_single || num_tabs != 1
++            || cfg!(target_os = "macos")
++            || self.window_chrome != WindowChrome::Native;
++        if show_bar {
++            self.frame_paper(sugarloaf, context_manager, dimensions, sidebar_width, palette);
++        } else {
++            sugarloaf.clear_image_overlays_for(usize::MAX);
++        }
 +        if self.header_hover_suppressed() {
 +            self.clear_header_hover();
 +        }
@@ -4079,7 +4182,6 @@ index 0000000..a0e78b2
 +                context_manager,
 +                true,
 +            );
-+            sugarloaf.rect(None, 0.0, 0.0, logical_w, ISLAND_HEIGHT, palette.paper, 0.0, 0);
 +            sugarloaf.rect(
 +                None,
 +                0.0,
@@ -4220,11 +4322,7 @@ index 0000000..a0e78b2
 +        );
 +
 +        let hide_title = self.hide_if_single && num_tabs == 1;
-+        let show_bar = !hide_title
-+            || cfg!(target_os = "macos")
-+            || self.window_chrome != WindowChrome::Native;
 +        if show_bar {
-+            sugarloaf.rect(None, 0.0, 0.0, logical_w, ISLAND_HEIGHT, palette.paper, 0.0, 0);
 +            sugarloaf.rect(
 +                None,
 +                0.0,
@@ -5813,10 +5911,10 @@ index 0000000..44507ac
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/sidebar.rs b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
 new file mode 100644
-index 0000000..ad04354
+index 0000000..2c55789
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
-@@ -0,0 +1,5295 @@
+@@ -0,0 +1,5284 @@
 +//! Window-local sidebar layout. Keep one set of logical row rectangles for
 +//! painting, scrolling, pointer hit tests and drop feedback.
 +use super::badge::{
@@ -8267,17 +8365,6 @@ index 0000000..ad04354
 +        let drop_site = self.sidebar.drop_site(width, height);
 +        let sticky_occluded =
 +            picker_open || menu_occlusion.is_some_and(|m| m.contains(&cy));
-+
-+        sl.rect(
-+            None,
-+            0.0,
-+            ISLAND_HEIGHT,
-+            width,
-+            height - ISLAND_HEIGHT,
-+            palette.paper,
-+            0.0,
-+            3,
-+        );
 +
 +        if self.sidebar.editing() {
 +            let field_w = (width - 16.0).max(0.0);
