@@ -14,7 +14,15 @@ export function createDrainMachine(rt: DispatchRuntime) {
 	let draining = false;
 	const drainController = new AbortController();
 	const dispatching = new Set<Promise<unknown>>();
+	const detachedPlans = new Set<Promise<unknown>>();
 	let drainPromise: Promise<void> | null = null;
+
+	function trackDetachedPlan(done: Promise<unknown>): AbortSignal {
+		detachedPlans.add(done);
+		const release = () => detachedPlans.delete(done);
+		done.then(release, release);
+		return drainController.signal;
+	}
 
 	function dispatch(
 		req: DispatchRequest,
@@ -86,6 +94,9 @@ export function createDrainMachine(rt: DispatchRuntime) {
 			while (rt.control.memberWork.size > 0) {
 				await Promise.allSettled([...rt.control.memberWork.values()].flatMap((work) => [...work]));
 			}
+			// Collection can return the last worker answer while the coordinator is still sealing its root.
+			// Keep this separate from flushWrites: detached registration flushes while the plan is still running.
+			while (detachedPlans.size > 0) await Promise.allSettled(detachedPlans);
 			await rt.runs.flushDurableWrites();
 			// Non-fatal so stop() still releases leases, flushes and closes the
 			// journal bridge; the rows stay dirty for any later persist (#428).
@@ -115,6 +126,7 @@ export function createDrainMachine(rt: DispatchRuntime) {
 	return {
 		dispatch,
 		drain,
+		trackDetachedPlan,
 		get draining() {
 			return draining;
 		},

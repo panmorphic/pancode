@@ -314,6 +314,7 @@ export function startToolPlan(
 	const turn = createStartupAbortScope(detached && !prior ? undefined : input.signal);
 	const signal = turn.signal ? AbortSignal.any([turn.signal, stop.signal]) : stop.signal;
 	const guard = createDispatchAbortGuard(dispatch, () => live.keys(), input.timeoutMs, signal);
+	let decisionSignal = guard.signal;
 	const envelope = envelopeLimitsFor(input.envelope, Date.now());
 	if (envelope?.deadlineAt && deadlineAt) envelope.deadlineAt = deadlineAt;
 	const sharedVerification = batch && writers === undefined && requests.some((req) => req.resolvedVerification?.length);
@@ -381,7 +382,7 @@ export function startToolPlan(
 					input.onUpdate?.({ kind: "ok", output: `[dispatch] ${reason}` });
 				},
 				awaitPendingDecisions: (handle) =>
-					background ? awaitCollectiveDecisions(handle, guard.signal) : Promise.resolve(),
+					background ? awaitCollectiveDecisions(handle, decisionSignal) : Promise.resolve(),
 				beforeLaunch(group) {
 					initial ??= group.map((step) => step.id);
 					checked = undefined;
@@ -573,7 +574,13 @@ export function startToolPlan(
 		for (const group of prefixGroups?.values() ?? []) group.release();
 		return fleet?.close(getTerminationCoordinator().getExitCode() === 129 && !stop.signal.aborted);
 	});
+	const trackDetachedPlan = () => {
+		const draining = dispatch.collectives?.trackDetachedPlan(done);
+		// Shutdown ends an operator wait without turning a completed plan into a cancellation.
+		if (draining) decisionSignal = AbortSignal.any([guard.signal, draining]);
+	};
 	if (startup) {
+		trackDetachedPlan();
 		done.then(
 			() =>
 				prior && mode === "compete"
@@ -604,6 +611,7 @@ export function startToolPlan(
 			void dispatch.detached?.markCollected(id, ownerSessionId).catch(() => null);
 		},
 		background() {
+			if (!background) trackDetachedPlan();
 			background = true;
 			turn.detach();
 			done.catch((error) => reportDispatchDiagnostic("backgrounded collective scheduler", error));

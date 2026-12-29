@@ -76,6 +76,8 @@ export interface LiveCollectiveHandle {
 }
 
 export interface LiveCollectiveRegistry {
+	/** Keep shutdown behind the scheduler's final seal. The returned signal wakes parked graph decisions at drain. */
+	trackDetachedPlan(done: Promise<unknown>): AbortSignal;
 	register(handle: LiveCollectiveHandle): void;
 	unregister(collectiveId: string, ledgerId: string): void;
 	/** Look up an open collective by collective id (`c1`), `ledger:collective`, `ledger/collective`, or unique ledger id. */
@@ -153,10 +155,13 @@ function keyOf(ledgerId: string, collectiveId: string): string {
 	return `${ledgerId}:${collectiveId}`;
 }
 
-export function createLiveCollectiveRegistry(): LiveCollectiveRegistry {
+export function createLiveCollectiveRegistry(
+	trackDetachedPlan: LiveCollectiveRegistry["trackDetachedPlan"],
+): LiveCollectiveRegistry {
 	const handles = new Map<string, LiveCollectiveHandle>();
 	const runToKey = new Map<string, string>();
 	return {
+		trackDetachedPlan,
 		register(handle) {
 			handles.set(keyOf(handle.ledgerId, handle.collectiveId), handle);
 		},

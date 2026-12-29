@@ -95,6 +95,7 @@ import { buildExtensionRuntimeHooks, evaluateWorkerHookRequest } from "../../src
 import type { LedgerPageSource } from "../../src/lib/worker-wire/protocol.js";
 import { parseWorkerHookRequest } from "../../src/lib/worker-wire/protocol.js";
 import { attemptToolRounds } from "../../src/session-control/turn-runtime/stream.js";
+import { createDispatchAbortGuard } from "../../src/tools/dispatch-call.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { forkedContext, isolateDispatchState, makeDispatchBundle, restoreDispatchState } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
@@ -1333,6 +1334,48 @@ describe("prefix stagger", () => {
 		deepStrictEqual(await held, { role: "follower", leaderRunId: "lead", heldMs: PREFIX_HOLD_CAP_MS });
 		strictEqual(lead.group.isReleased(), true);
 		strictEqual(claimSharedPrefix(groups, "shared", "late"), null);
+	});
+
+	test("a batch timeout seals a held prefix follower with the same bound as its leader", async (t) => {
+		await isolateDispatchState();
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		settings.fleet.retry.maxRetries = 0;
+		let starts = 0;
+		const bundle = makeDispatchBundle(dispatchStubContext({ settings }), {
+			spawnWorker: () => {
+				starts++;
+				return fakeWorker().worker;
+			},
+		});
+		await bundle.extension.start();
+		try {
+			const request = {
+				agentId: "scout",
+				executionRole: "explorer" as const,
+				task: "Inspect the fixture.",
+				requestOrigin: "internal" as const,
+				...forkedContext(),
+			};
+			const turn = new AbortController();
+			const batch = await bundle.contract.dispatchBatch([request, request], { signal: turn.signal });
+			strictEqual(starts, 1);
+			t.mock.timers.enable({ apis: ["setTimeout"] });
+			const guard = createDispatchAbortGuard(bundle.contract, () => batch.assignmentIds, 1800, undefined);
+			guard.signal.addEventListener("abort", () => turn.abort(guard.signal.reason), { once: true });
+			t.mock.timers.tick(1800);
+			guard.dispose();
+			t.mock.timers.reset();
+			const results = await batch.finalPromise;
+			strictEqual(starts, 1);
+			deepStrictEqual(
+				results.map((run) => run.outcome),
+				["timed_out", "timed_out"],
+			);
+			for (const run of results) match(run.outcomeDetail ?? "", /timed out after 1800ms/);
+		} finally {
+			await bundle.extension.stop?.();
+			restoreDispatchState();
+		}
 	});
 
 	test("a held follower's run row names a live process, then its worker's pid once it starts", async () => {

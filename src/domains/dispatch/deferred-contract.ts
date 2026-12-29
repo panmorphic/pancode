@@ -70,6 +70,7 @@ export function createDeferredDispatchContract(
 		derivedGrants: (req) => now("derivedGrants").derivedGrants(req),
 		planAgentSelection: (input) => now("planAgentSelection").planAgentSelection(input),
 		collectives: {
+			trackDetachedPlan: (done) => now("collectives.trackDetachedPlan").collectives.trackDetachedPlan(done),
 			register: (handle) => now("collectives.register").collectives.register(handle),
 			unregister: (collectiveId, ledgerId) => now("collectives.unregister").collectives.unregister(collectiveId, ledgerId),
 			get: (id) => now("collectives.get").collectives.get(id),

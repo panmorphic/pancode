@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, doesNotMatch, match, rejects, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, doesNotMatch, match, ok, rejects, strictEqual } from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { pricedUsd, sumPricing } from "../../src/core/telemetry/pricing.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import type { TurnEnd } from "../../src/core/turn-end.js";
+import { pancodeStateDir } from "../../src/core/xdg.js";
 import {
 	heldLedger,
 	type MailHost,
@@ -20,7 +22,11 @@ import { createDispatchRunEventRegistry } from "../../src/domains/dispatch/dispa
 import { fleetEndDocument } from "../../src/domains/dispatch/fleet-end-document.js";
 import { writeFleetResult, writeFleetRootRecord } from "../../src/domains/dispatch/fleet-root-record.js";
 import { BATCH_RESULT_BYTES } from "../../src/domains/dispatch/handback.js";
+import { fleetRootTelemetryContext } from "../../src/domains/dispatch/run-telemetry.js";
+import { listFleetRuns } from "../../src/domains/dispatch/state.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispatch/worker-spawn.js";
+import { ownedCallJournal } from "../../src/domains/telemetry/call-journal.js";
+import { readSealedScopeRecords } from "../../src/domains/telemetry/run-record.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { createRelayPump } from "../../src/lib/mailbox/relay.js";
 import {
@@ -483,12 +489,26 @@ describe("monitor and steer tools", () => {
 		});
 		afterEach(() => scratch.restore());
 
-		it("returns each detached worker answer once in one collect without a status round", async () => {
+		it("returns each detached worker answer once in one collect and drains the root seal on stop", async (t) => {
 			const context = dispatchStubContext();
 			let started = 0;
+			let rootId: string | undefined;
 			const bundle = makeDispatchBundle(context, {
 				getSessionId: () => SESSION_ID,
 				spawnWorker: () => {
+					if (!rootId) {
+						rootId = listFleetRuns()[0]?.id;
+						const root = fleetRootTelemetryContext(rootId);
+						ok(root);
+						const writer = ownedCallJournal(root);
+						ok(writer);
+						const seal = writer.sealAndClose.bind(writer);
+						// Hold the coordinator behind its already collectable workers, as on a busy disk.
+						t.mock.method(writer, "sealAndClose", async () => {
+							await sleep(200);
+							return seal();
+						});
+					}
 					const worker = controlledWorker(
 						JSON.stringify({
 							findings: [{ claim: `finding-${++started}`, path: "package.json", line: 1 }],
@@ -530,6 +550,8 @@ describe("monitor and steer tools", () => {
 			} finally {
 				await bundle.extension.stop?.();
 			}
+			ok(rootId);
+			ok(readSealedScopeRecords(pancodeStateDir(), { kind: "run", id: rootId }), "stop returned before the root seal");
 		});
 
 		it("distinguishes failed retries, cancellations, kept partial work and missing rows", async () => {
