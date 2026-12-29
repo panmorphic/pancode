@@ -46,7 +46,7 @@ import { stripTrailingValidationProse } from "../agents/result-contract-builder-
 import type { ResultContract } from "../agents/result-contract-types.js";
 import { packageScriptId } from "../safety/finish-entries.js";
 import { typedValidationSummary } from "../safety/finish-validation-evidence.js";
-import { checkWritesTree, prepareVerifyArguments } from "../safety/index.js";
+import { checkWritesTree, verifyArgumentScope } from "../safety/index.js";
 import { checkIdentity, detectValidationCommand, observedValidationCommand } from "../safety/protected-artifacts.js";
 import type { RunEffectsRecorder } from "../safety/run-effects.js";
 
@@ -125,11 +125,11 @@ function observedNames(call: CurrentCheck, gates: ValidationGroundingInput["task
 	const [first, resolved] = call.keys;
 	if (!first) return [];
 	const verify = call.tool === ToolNames.Verify;
-	const extra = verify && prepareVerifyArguments(call.args ?? {}).args;
-	if (Array.isArray(extra) && extra.length) return resolved ? [resolved] : [];
-	const names = [...call.keys];
+	const scope = verify && verifyArgumentScope(call.args);
+	if (scope) return scope.argv === null ? [] : [scope.name, ...(resolved ? [resolved] : [])];
+	const names = call.plainCommand ? [call.plainCommand, ...call.keys] : [...call.keys];
 	const ids = verify ? [first] : call.declared.map((check) => check.id);
-	const script = packageScriptId(first);
+	const script = packageScriptId(call.plainCommand ?? first);
 	if (script) ids.push(script);
 	for (const id of ids) {
 		names.push(id, `verify ${id}`);
