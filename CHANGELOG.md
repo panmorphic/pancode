@@ -80,6 +80,11 @@
 - The footer says how many tasks wait for you in the inbox.
 - The opened footer shows how fast the model writes. A `≈` means the number is an estimate.
 - The verb of each action in the chat has the colour of what it does: blue for reading, green for editing, amber for running, violet for giving work to agents, teal for knowledge and silver for the web. One mark at the left edge shows how it ended.
+- The dark theme stands on true black.
+- In Compact view one line above the answer says how much the model thought.
+- Mail from another agent shows its sender and the whole message.
+- Each batch and each command that finishes in the background has a line of its own, with its ID and how it ended.
+- The names of tabs in the PanCode window end on a full word, and a tab's status no longer blinks when a turn starts.
 - YOLO stands in the middle of the footer with a red outline. When no sandbox contains it, the footer says so first, to the right of it.
 - A file shows while the model writes it, also with a model that thinks although its profile says it never does.
 - Results of workers, mail and background commands that arrive together wake Panos once.
