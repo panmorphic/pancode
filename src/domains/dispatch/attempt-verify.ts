@@ -266,7 +266,15 @@ export async function confirmWorkerChecks(
 		const prior = tests.get(key);
 		if (prior) return prior;
 		if (rt.core.safety.evaluate({ tool: ToolNames.Bash, args: { command } }).kind !== "allow") return null;
-		const test: WorkerTestRun = { ...invocation, command, reds: [], requests: [], filesToProve: [] };
+		let argv = invocation.argv;
+		if (invocation.files?.length === 1) {
+			// TAP frames test stdout as comments, unlike spec. The host fixes this reporter after validating
+			// the worker's flag-free selection, and admits the exact invocation used on both trees.
+			argv = [...argv.slice(0, -1), "--test-reporter=tap", ...invocation.files];
+			if (rt.core.safety.evaluate({ tool: ToolNames.Bash, args: { command: argv.join(" ") } }).kind !== "allow")
+				return null;
+		}
+		const test: WorkerTestRun = { ...invocation, argv, command, reds: [], requests: [], filesToProve: [] };
 		tests.set(key, test);
 		return test;
 	};
