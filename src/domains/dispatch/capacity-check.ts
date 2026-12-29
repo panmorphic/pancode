@@ -284,7 +284,7 @@ function allowanceAnswer(reading: QuotaReading | undefined, nowMs: number, model
 		};
 	if (unlimited && reading.access !== "denied")
 		return { ...fits("the provider reports no limit for this account"), ...facts };
-	const refusedWindow = windows.some((window) => window.access === "denied") || (reading.access === "denied" && binds);
+	const refusedWindow = denial !== null || windows.some((window) => window.access === "denied");
 	if (reading.access === "allowed" || (fullest !== null && fullest.pct < 100 && !refusedWindow))
 		return {
 			...fits(
