@@ -314,6 +314,11 @@ function redirectFd(segment: ReadonlyArray<ShellToken>, index: number, operator:
 			: "1";
 }
 
+/** A check's input includes every descriptor it opens for reading, not just fd 0. */
+export function hasCheckInputRedirect(segment: readonly ShellToken[]): boolean {
+	return segment.some((token) => token.operator && token.value.startsWith("<"));
+}
+
 /** True when `segment` redirects fd 0 (`<`, `<<`, `<<<`, `<&`), ignoring nonzero fds like `3<f`. */
 export function hasStandardInputRedirect(segment: ReadonlyArray<ShellToken>): boolean {
 	return segment.some(

@@ -22,9 +22,10 @@ import {
 	stepOnlyReads,
 } from "./destructive-operations.js";
 import { withoutDataHeredocBodies } from "./heredoc-scan.js";
-import { INNER_SHELL_MAX_DEPTH } from "./shell-segments.js";
+import { hasCheckInputRedirect, INNER_SHELL_MAX_DEPTH } from "./shell-segments.js";
 import type { PackageManager } from "./validation-check-match.js";
 import {
+	checkQueryOnly,
 	groundingMatch,
 	outputFlagWidth,
 	packageScriptRun,
@@ -307,7 +308,9 @@ export function detectAllValidationCommands(
 ): string[] {
 	const matched: string[] = [];
 	const matchAt = (executable: string, args: ReadonlyArray<string>) =>
-		validationMatch(executable, args) ?? (scope === "grounding" ? groundingMatch(executable, args) : null);
+		checkQueryOnly(executable, args)
+			? null
+			: (validationMatch(executable, args) ?? (scope === "grounding" ? groundingMatch(executable, args) : null));
 	for (const tokens of splitSegments(readCommand(command).bodyless)) {
 		const segment = shellCommandArguments(tokens);
 		// A built-in prefix or a declared wrapper (`scripts/test-slot.sh pnpm test`) is read through to the check it runs;
@@ -386,7 +389,9 @@ const NPM_COMMAND_ALIASES: ReadonlyMap<string, string> = new Map([
 export function checkIdentity(name: string): string {
 	const steps = readCommand(name).checkSteps;
 	const [step] = steps;
-	if (steps.length !== 1 || step === undefined || !step.literal || step.grouped) return textCheckIdentity(name);
+	// argv drops redirections. A check reading another file on stdin cannot answer this one.
+	if (steps.length !== 1 || step === undefined || !step.literal || step.grouped || hasCheckInputRedirect(step.tokens))
+		return textCheckIdentity(name);
 	const [executable = "", first, ...rest] = step.argv.slice(step.command ?? 0);
 	const args = first === undefined ? [] : [(executable === "npm" && NPM_COMMAND_ALIASES.get(first)) || first, ...rest];
 	const run =
