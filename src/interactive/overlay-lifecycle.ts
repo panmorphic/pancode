@@ -173,7 +173,7 @@ export interface OverlayLifecycleController {
 	openDecisionsOverlayState(): void;
 	openOpenPointsOverlayState(mount: () => OverlayHandle): void;
 	openMemoryOverlayState(): void;
-	openRewindOverlayState(): void;
+	openRewindOverlayState(snapshot?: number): void;
 	openBoardOverlayState(requestedView?: string): import("../session-control/slash-command-types.js").BoardSlashOutcome;
 	openViewOverlayState(initialFilter?: string): void;
 	/** `/btw <question>`: one side-question round rendered in its own overlay. */
@@ -209,7 +209,7 @@ export interface OverlayLifecycleController {
 	/** After a boot resume, offer Continue / Fork here when the session's directory is gone (C199). */
 	probeBootResumeCwdState(): void;
 	openTreeOverlayState(): void;
-	openMessagePickerOverlayState(name?: string): void;
+	openMessagePickerOverlayState(name?: string, promptId?: string): void;
 	openHelpOverlayState(query?: string): void;
 	openTourOverlayState(): boolean;
 	openWhatsNewOverlayState(options?: {

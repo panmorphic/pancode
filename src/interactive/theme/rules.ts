@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Panmorphic
-import { truncateToWidth, visibleWidth } from "../../engine/tui.js";
+import { copyMark, leadingCopyMark, truncateToWidth, visibleWidth } from "../../engine/tui.js";
 import { GLYPH } from "./glyphs.js";
 import type { PancodeTheme, PancodeToken } from "./tokens.js";
 import { onRaisedTheme, paintRaisedSurfaceSpan } from "./yolo-surface.js";
@@ -107,6 +107,8 @@ export interface FrameOptions {
 	 * space on each side. The dispatch cards pass a run's elapsed time here.
 	 */
 	rightMeta?: string;
+	rounded?: boolean;
+	border?: PancodeToken;
 }
 
 /**
@@ -130,7 +132,8 @@ export function frame(
 ): string[] {
 	const safeWidth = Math.max(4, width);
 	const contentWidth = Math.max(0, safeWidth - 4);
-	const frameFg = (text: string): string => theme.fg("border", text);
+	const frameFg = (text: string): string => theme.fg(opts.border ?? "border", text);
+	const topRight = opts.rounded ? GLYPH.roundTopRight : GLYPH.topRight;
 
 	const hasTitle = title.length > 0;
 	// A title that already carries escape sequences is a pre-styled composite;
@@ -149,23 +152,26 @@ export function frame(
 	const rightVisible = hasMeta ? metaWidth + 4 : 1;
 	const fillWidth = Math.max(0, safeWidth - leftVisible - rightVisible);
 
-	const opening = frameFg(`${GLYPH.topLeft}${GLYPH.rule}`);
+	const opening = frameFg(`${opts.rounded ? GLYPH.roundTopLeft : GLYPH.topLeft}${GLYPH.rule}`);
 	const leftStr = hasTitle ? `${opening} ${styledTitle} ` : opening;
 	const rightStr = hasMeta
-		? ` ${theme.fg("annotation", meta)} ${frameFg(`${GLYPH.rule}${GLYPH.topRight}`)}`
-		: frameFg(GLYPH.topRight);
+		? ` ${meta.includes("\u001b") ? meta : theme.fg("annotation", meta)} ${frameFg(`${GLYPH.rule}${topRight}`)}`
+		: frameFg(topRight);
 	const composedTop = `${leftStr}${frameFg(GLYPH.rule.repeat(fillWidth))}${rightStr}`;
 	// A title or meta wider than the island is clipped before the corner, so the
 	// top border keeps the exact width every body row has.
 	const top =
 		leftVisible + rightVisible > safeWidth
-			? `${truncateToWidth(composedTop, safeWidth - 1, GLYPH.ellipsis, false)}${frameFg(GLYPH.topRight)}`
+			? `${truncateToWidth(composedTop, safeWidth - 1, GLYPH.ellipsis, false)}${frameFg(topRight)}`
 			: composedTop;
 
-	const body = lines.map(
-		(line) => `${frameFg(GLYPH.rail)} ${padAnsi(theme.base("body", line), contentWidth)} ${frameFg(GLYPH.rail)}`,
-	);
-	const bottom = `${frameFg(GLYPH.bottomLeft)}${frameFg(GLYPH.rule.repeat(safeWidth - 2))}${frameFg(GLYPH.bottomRight)}`;
+	const body = lines.map((line) => {
+		const mark = leadingCopyMark(line);
+		const prefix = mark ? copyMark(mark.kind, mark.cells + 2) : "";
+		const text = mark ? line.slice(mark.length) : line;
+		return `${prefix}${frameFg(GLYPH.rail)} ${padAnsi(theme.base("body", text), contentWidth)} ${frameFg(GLYPH.rail)}`;
+	});
+	const bottom = `${frameFg(opts.rounded ? GLYPH.roundBottomLeft : GLYPH.bottomLeft)}${frameFg(GLYPH.rule.repeat(safeWidth - 2))}${frameFg(opts.rounded ? GLYPH.roundBottomRight : GLYPH.bottomRight)}`;
 	return [top, ...body, bottom];
 }
 

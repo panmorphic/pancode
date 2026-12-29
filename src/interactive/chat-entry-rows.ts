@@ -9,7 +9,8 @@ import { AssistantProseProjection } from "../core/assistant-prose.js";
  */
 import { clockLocal } from "../core/format-time.js";
 import { UNICODE_GLYPH } from "../core/glyphs.js";
-import { MAIL_HOST_ORIGIN, selfSentHeading, WORKER_RESULT_ORIGIN } from "../core/turn-origin.js";
+import { screenReaderMode } from "../core/terminal-preferences.js";
+import { MAIL_HOST_ORIGIN, WORKER_RESULT_ORIGIN } from "../core/turn-origin.js";
 import { countNoun } from "../core/views/count-words.js";
 import {
 	COPY_END_MARK,
@@ -39,6 +40,7 @@ import {
 	USER_BAR,
 } from "./chat-ink.js";
 import { continuationMark, isBlankRow, renderTextSegmentLines, renderTextSegmentParts } from "./chat-markdown.js";
+import { promptFacts, userRowSpeaker } from "./chat-panel/prompts.js";
 import {
 	REASON_RAIL,
 	renderThinkingRail,
@@ -89,7 +91,7 @@ import { RAIL_NORMAL } from "./renderers/tool-call-model.js";
 import { hasToolBody, isTaskFold, renderFoldedGroup, type ToolFoldFamily } from "./renderers/tool-fold.js";
 import type { WorkerEntryRenderOptions } from "./renderers/worker-entry.js";
 import { renderWorkerEntryLines } from "./renderers/worker-entry.js";
-import { GLYPH, type PancodeTheme, pancodeTheme, SGR_BOLD, SGR_BOLD_OFF } from "./theme/index.js";
+import { frame, GLYPH, type PancodeTheme, pancodeTheme, SGR_BOLD, SGR_BOLD_OFF } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
 import type { TranscriptDetailPolicy } from "./transcript-detail.js";
 
@@ -556,9 +558,41 @@ export function renderQueuedUserCompactRow(options: QueuedUserRenderOptions): st
 	return marks && gutterWidth > 0 ? `${copyMark("row", gutterWidth)}${line}` : line;
 }
 
-/** Whose words a user-role row carries: a worker's result is not the person's, though they sent it. */
-export function userRowSpeaker(origin: string | undefined): "You" | "PanCode" {
-	return origin === WORKER_RESULT_ORIGIN || selfSentHeading(origin) !== undefined ? "PanCode" : "You";
+function renderPromptFrame(
+	text: string,
+	width: number,
+	marks: boolean,
+	facts: NonNullable<ReturnType<typeof promptFacts>>,
+): string[] {
+	const theme = pancodeTheme();
+	const sep = dimText(` ${GLYPH.sep} `);
+	const you = theme.style("guidance", "You", { bold: true });
+	const numbered = `${you}${dimText(` #${facts.number}`)}`;
+	const timed = `${numbered}${sep}${dimText(facts.time)}`;
+	const links = facts.actions.map((action) =>
+		theme.fg("link", action === "copy" && facts.copied ? `copied ${GLYPH.ok}` : action),
+	);
+	const words = dimText(countNoun(facts.words, "word"));
+	let title = timed;
+	let rightMeta = [words, ...links].join(sep);
+	// Eight cells for corners, short rules and spaces. Leave a rule between the two labels.
+	const fits = (gap = 1) => visibleWidth(title) + visibleWidth(rightMeta) + (rightMeta ? 8 : 5) + gap <= width;
+	if (!fits(3)) rightMeta = links.join(sep);
+	if (!fits()) rightMeta = links[0] ?? "";
+	if (!fits()) title = numbered;
+	if (!fits()) title = you;
+	if (!fits(0)) rightMeta = "";
+	const end = marks ? COPY_END_MARK : "";
+	const room = width - 4;
+	const body = renderUserPromptBodyLines(text, "", 0, room, true, marks, room);
+	const rows = frame(theme, title, marks ? body.map((line) => line + end) : body, width, {
+		rounded: true,
+		border: "citation",
+		rightMeta,
+	});
+	rows[0] = OSC133_PROMPT_START + end + rows[0];
+	rows[rows.length - 1] = end + rows[rows.length - 1];
+	return rows;
 }
 
 export function renderLoopRow(text: string, chatWidth: number, marks = false): string[] {
@@ -915,6 +949,20 @@ export function renderEntryLines(
 		return stamped(entry.renderBlock(width, detail, unboundedToolBodies, terminalRows), entry.at);
 	}
 	if (entry.role === "user") {
+		const facts = !unboundedToolBodies && !screenReaderMode() && promptFacts(entry, copyMarks);
+		if (facts) {
+			const frameWidth = Math.min(fullWidth, readingWidth(fullWidth, copyMarks) + 2);
+			const rows =
+				frameWidth >= 6
+					? renderPromptFrame(entry.text, frameWidth, copyMarks, facts)
+					: renderUserPromptBodyLines(entry.text, "", 0, fullWidth, true, copyMarks, fullWidth);
+			if (frameWidth < 6) rows[0] = OSC133_PROMPT_START + rows[0];
+			if (entry.origin)
+				rows.push(
+					...wrapTextWithAnsi(`  ${pancodeTheme().fg("annotation", sanitizeCallTargetText(entry.origin))}`, frameWidth),
+				);
+			return rows;
+		}
 		const status = entry.status?.() ?? "committed";
 		return stamped(renderUserLines(entry.text, width, status, entry.origin, copyMarks), entry.at);
 	}

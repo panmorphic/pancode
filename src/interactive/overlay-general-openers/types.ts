@@ -181,7 +181,7 @@ export interface OverlayGeneralOpeners {
 	openDecisions(): void;
 	openMemory(): void;
 	/** `/rewind`: this session's workspace snapshots, a preview, then a confirmed restore. */
-	openRewind(): void;
+	openRewind(snapshot?: number): void;
 	openBoard(requestedView?: string): BoardSlashOutcome;
 	openView(initialFilter?: string): void;
 	toggleDispatchBoard(): void;

@@ -15,6 +15,7 @@ import { createChatCache } from "./chat-panel/cache.js";
 import { createChatEvents } from "./chat-panel/events.js";
 import { createChatFrame } from "./chat-panel/frame.js";
 import { collectInspectionArtifacts } from "./chat-panel/inspection.js";
+import { createChatPrompts, type PromptAction, type PromptActions } from "./chat-panel/prompts.js";
 import { createChatQueueTail } from "./chat-panel/queue-tail.js";
 import { createChatReceipts } from "./chat-panel/receipts.js";
 import { createChatRunSettle } from "./chat-panel/run-settle.js";
@@ -92,6 +93,8 @@ export interface ChatPanel extends Component {
 	 * admission is visibly not the durable turn it will become.
 	 */
 	appendUser(text: string, status?: () => UserTurnStatus, origin?: string): void;
+	promptAction(row: number, action: PromptAction): void;
+	replayPrompt?(before: number, turnId?: string, synthetic?: boolean): void;
 	/**
 	 * Stage an unacknowledged local prompt in the transient queue tail until the loop queues, admits or refuses it.
 	 * Returns an idempotent dismissal callback invalidated on panel reset.
@@ -153,6 +156,7 @@ export interface ChatPanel extends Component {
 }
 
 export interface ChatPanelOptions {
+	promptActions?: PromptActions;
 	getTerminalRows?: () => number;
 	/** When the operator asked the running turn to stop, on the panel's clock; null while no stop is pending. */
 	getStopRequestedAt?: () => number | null;
@@ -333,6 +337,9 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 	const stamp = (): number => scope.replayStampMs ?? now();
 	const currentDetail = (): TranscriptDetailPolicy => transcriptDetail(options.getOutputStyle?.());
 	const scope: ChatPanelScope = {
+		get prompts() {
+			return prompts;
+		},
 		options,
 		transcript,
 		entryRenderCache,
@@ -394,6 +401,7 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 		},
 	};
 	const cache = createChatCache(scope);
+	const prompts = createChatPrompts(scope);
 	const { markDirty, invalidateEntryCache, clearRenderCaches } = cache;
 	const workers = createChatWorkers(scope);
 	const { markSettledDispatch, findSpawningCall, workerInsertionIndex } = workers;
@@ -410,6 +418,8 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 	const { applyEvent } = events;
 
 	return {
+		promptAction: frame.promptAction,
+		replayPrompt: prompts.replayPrompt,
 		forgetPromptRecall,
 		stagePendingUser: queueTail.stagePendingUser,
 		appendUser(text: string, status?: () => UserTurnStatus, origin?: string): void {
@@ -433,6 +443,7 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 				...(origin !== undefined ? { origin } : {}),
 			};
 			appendRow(entry);
+			prompts.add(entry);
 			// A pending user row can settle within one 100 ms tick without mutating the transcript array;
 			// watching it alongside live replay blocks forces the next frame to redraw its settled status.
 			if (status !== undefined && status() === "pending") {
@@ -531,6 +542,7 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 			return collectInspectionArtifacts(scope);
 		},
 		reset(): void {
+			prompts.reset();
 			transcript.length = 0;
 			cache.movedFrom(0);
 			scope.lastSettledReceipt = null;
