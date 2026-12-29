@@ -28,7 +28,6 @@ import {
 	workerSandboxWritesNothing,
 } from "../core/sandbox/worker-process.js";
 import { isHarnessExtensionToolName, type ToolName, ToolNames } from "../core/tool-names.js";
-import { runtimeAttachesGateway } from "../core/tool-surface.js";
 import type { MiddlewareHookRegistration, MiddlewareSnapshot } from "../domains/middleware/index.js";
 import { createMiddlewareHostFromSnapshot } from "../domains/middleware/snapshot.js";
 import { classify as classifyAction } from "../domains/safety/action-classifier.js";
@@ -52,7 +51,8 @@ import {
 import { isSubset, READONLY_SCOPE, WORKSPACE_SCOPE } from "../domains/safety/scope.js";
 import { probeWorkspace } from "../domains/session/workspace/index.js";
 import { DEFAULT_AUTONOMY_LEVEL } from "../lib/autonomy/autonomy.js";
-import type { AgentLedgerPort } from "../lib/worker-wire/protocol.js";
+import type { AgentLedgerPort, WorkerStaticHeadInput } from "../lib/worker-wire/protocol.js";
+import type { WorkerSpec } from "../lib/worker-wire/spec-contract.js";
 import { envelopeSurfaceNames, wireParameterSchema } from "../tools/agent-tools.js";
 import { assertRegisteredBuiltinTools, registerCoreTools } from "../tools/core-bootstrap.js";
 import type { McpCapabilitySource } from "../tools/gateway/index.js";
@@ -292,7 +292,7 @@ export function createWorkerToolRegistry(
 		...(flow !== undefined ? { flow } : {}),
 		...(absorbAwaitedEffects !== undefined ? { absorbAwaitedEffects } : {}),
 	});
-	// The ledger tool registers unconditionally. attestedToolNames reports the
+	// The ledger tool registers unconditionally. attestWorkerTools reports the
 	// names a bare registry produces, so a conditional registration would drift
 	// the signature and fail admission; only the injected port varies, and a run
 	// without one answers that it has no coordination ledger. The explicit flag
@@ -354,51 +354,6 @@ function deferredWorkerSafety(): SafetyContract {
 	};
 }
 
-/**
- * Native worker registries receive no DispatchContract, so no worker runtime
- * mediates nested PanCode dispatch. A constant, not a lookup: there is nothing to
- * vary by runtime, and a parameter would imply otherwise.
- */
-interface AttestedToolIdentityInput {
-	allowedTools: ReadonlyArray<ToolName>;
-	helperResult?: true;
-	/** False when the resolved runtime mediates no tool calls at all. */
-	toolsSupported: boolean;
-	agentId?: string;
-	task?: string;
-	/**
-	 * The resolved runtime. Its tool loop decides whether `gateway` rides on
-	 * the surface, the same rule dispatch admission applies. Absent means a
-	 * native runtime, which attaches it.
-	 */
-	runtime?: { readonly kind: string; readonly id: string };
-}
-
-/**
- * The tool names a worker signs and announces before model execution, in the order the projection produced them. The
- * orchestrator compares the signature against the surface the plan approved, so a worker whose registry resolved a
- * different tool set is refused rather than run.
- */
-export function attestedToolNames(input: AttestedToolIdentityInput): string[] {
-	if (!input.toolsSupported || input.allowedTools.length === 0) {
-		return input.helperResult === true && input.toolsSupported ? [INTERNAL_HELPER_RESULT_TOOL] : [];
-	}
-	// The envelope's names this build serves, as resolveAgentTools attaches them: no second narrowing (fleet M7).
-	const names = envelopeSurfaceNames(bareWorkerToolRegistry(input.allowedTools), input.allowedTools);
-	// The registry projection attaches `gateway` for any gateway-placed
-	// capability it admits. An external agent loop is never offered it, and
-	// dispatch admission leaves it off that surface, so the worker must too or
-	// every such run is refused for tool surface drift (#449).
-	const attachesGateway =
-		input.runtime === undefined ||
-		runtimeAttachesGateway(input.runtime) ||
-		input.allowedTools.includes(ToolNames.Gateway);
-	return [
-		...(attachesGateway ? names : names.filter((name) => name !== ToolNames.Gateway)),
-		...(input.helperResult === true && input.toolsSupported ? [INTERNAL_HELPER_RESULT_TOOL] : []),
-	];
-}
-
 let bareRegistry: ToolRegistry | undefined;
 
 /**
@@ -417,12 +372,47 @@ export function bareWorkerToolRegistry(names: ReadonlyArray<string> = []): ToolR
  * worker announces this beside it and the orchestrator computes it for the names it approved. A name a bare registry
  * does not hold, such as the helper result tool or an MCP capability, hashes as null.
  */
-export function attestedToolSchemaSignature(names: ReadonlyArray<string>): string {
+function attestedToolSchemaSignature(names: ReadonlyArray<string>, registry: ToolRegistry | undefined): string {
 	if (names.length === 0) return sha256Hex("pancode.toolSchemas:[]");
-	const registry = bareWorkerToolRegistry(names);
 	const entries = [...new Set(names)].sort().map((name) => {
-		const spec = registry.get(name as ToolName);
+		const spec = registry?.get(name as ToolName);
 		return { name, parameters: spec ? wireParameterSchema(spec.modelParameters ?? spec.parameters) : null };
 	});
 	return sha256Hex(`pancode.toolSchemas:${canonicalJson(entries)}`);
+}
+
+/**
+ * The host expects the whole admitted surface. The worker independently projects the names its build serves:
+ * envelopeSurfaceNames only intersects, so it never adds a gateway the external loop did not admit (#449).
+ * Read extension registrations once per check so the signed names and their schemas describe the same build.
+ */
+export function attestWorkerTools(
+	allowed: ReadonlyArray<ToolName>,
+	projection?: { toolsSupported: boolean; helperResult?: true },
+) {
+	const registry = allowed.length > 0 ? bareWorkerToolRegistry(allowed) : undefined;
+	const admitted = { names: allowed, schemas: attestedToolSchemaSignature(allowed, registry) };
+	if (projection === undefined) return { admitted, served: admitted };
+	const names: string[] = projection.toolsSupported && registry ? envelopeSurfaceNames(registry, allowed) : [];
+	if (projection.toolsSupported && projection.helperResult) names.push(INTERNAL_HELPER_RESULT_TOOL);
+	const served =
+		names.length === allowed.length && names.every((name, index) => name === allowed[index])
+			? admitted
+			: { names, schemas: attestedToolSchemaSignature(names, registry) };
+	return { admitted, served };
+}
+
+/** The host seals this head; each side recomputes it with its own tool declarations. */
+export function workerRequestHead(
+	spec: Pick<WorkerSpec, "runtimeId" | "connection" | "wireModelId" | "thinkingLevel" | "systemPrompt">,
+	tools: WorkerStaticHeadInput["tools"],
+): WorkerStaticHeadInput {
+	return {
+		api: spec.runtimeId,
+		provider: spec.connection.id,
+		model: spec.wireModelId,
+		thinking: spec.thinkingLevel ?? null,
+		systemPrompt: spec.systemPrompt,
+		tools,
+	};
 }

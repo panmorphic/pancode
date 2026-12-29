@@ -26,7 +26,7 @@ import type { SharedStoreGrant } from "../../core/store-shared-grant.js";
 import { workerAgent } from "../../core/telemetry/context.js";
 import type { ToolName } from "../../core/tool-names.js";
 import { toolSurfaceSources, workerTurnConstraints } from "../../core/turn-constraints.js";
-import { attestedToolSchemaSignature } from "../../engine/worker-tools.js";
+import { attestWorkerTools, workerRequestHead } from "../../engine/worker-tools.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import { parseWorkerContextSeed } from "../../lib/worker-wire/context-seed.js";
 import {
@@ -38,6 +38,7 @@ import { type WorkerExtensionHook, workerStaticHead } from "../../lib/worker-wir
 import {
 	DEFAULT_ESCALATION_FALLBACK,
 	DEFAULT_ESCALATION_TIMEOUT_MS,
+	envelopeToolNames,
 	serializeWorkerRuntimeDescriptor,
 	WORKER_PROTECTED_ARTIFACT_STATE_VERSION,
 	WORKER_REFUSAL_LIMIT,
@@ -46,7 +47,6 @@ import {
 	type WorkerGrantBinding,
 	type WorkerPromptMessage,
 	type WorkerScopedRule,
-	workerSpecToolNames,
 } from "../../lib/worker-wire/spec-contract.js";
 import type { AgentRecipe } from "../agents/recipe.js";
 import { INTERNAL_HELPER_RESULT_KINDS } from "../agents/result-contract.js";
@@ -713,17 +713,8 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 	if (input.envelope.permitDigest !== input.permit.digest) {
 		throw new Error("dispatch: the worker envelope wraps another permit than the one the spec carries");
 	}
-	if (
-		input.envelope.staticHead !==
-		workerStaticHead({
-			api: spec.runtimeId,
-			provider: spec.connection.id,
-			model: spec.wireModelId,
-			thinking: spec.thinkingLevel ?? null,
-			systemPrompt: spec.systemPrompt,
-			tools: { names: workerSpecToolNames(spec), schemas: attestedToolSchemaSignature(workerSpecToolNames(spec)) },
-		})
-	) {
+	const { admitted } = attestWorkerTools(envelopeToolNames(spec.envelope));
+	if (input.envelope.staticHead !== workerStaticHead(workerRequestHead(spec, admitted))) {
 		throw new Error("dispatch: the worker envelope's static head does not describe the spec it is sealed into");
 	}
 	if (input.req.storeTags !== undefined && input.req.storeTags.length > 0 && !readOnly) {

@@ -1398,9 +1398,9 @@ function validateWorkerFlowPolicy(value: unknown): void {
 	}
 }
 
-/** The capability names a spec's envelope admits, sorted: what the worker registers and attests. */
-export function workerSpecToolNames(spec: Pick<WorkerSpec, "envelope">): ToolName[] {
-	return [...spec.envelope.tools.direct, ...spec.envelope.tools.gateway].sort() as ToolName[];
+/** The sorted capability names an envelope admits: what the worker registers, attests and is told. */
+export function envelopeToolNames(envelope: Pick<WorkerEnvelope, "tools">): ToolName[] {
+	return [...envelope.tools.direct, ...envelope.tools.gateway].sort() as ToolName[];
 }
 
 /**

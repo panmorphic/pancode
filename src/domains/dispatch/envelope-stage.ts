@@ -20,8 +20,9 @@ import { isHarnessExtensionToolName, isMcpToolName, type ToolName, ToolNames } f
 import { runtimeAttachesGateway } from "../../core/tool-surface.js";
 import { turnDelegatesTool, turnDeniesTool } from "../../core/turn-constraints.js";
 import { isClaudeSdkTool } from "../../engine/claude/tool-safety.js";
-import { attestedToolSchemaSignature } from "../../engine/worker-tools.js";
+import { attestWorkerTools, workerRequestHead } from "../../engine/worker-tools.js";
 import { type AutonomyLevel, admissionAutonomy, effectiveYoloConfinement } from "../../lib/autonomy/autonomy.js";
+import { envelopeToolNames } from "../../lib/worker-wire/spec-contract.js";
 import type { AgentRecipe } from "../agents/recipe.js";
 import { INTERNAL_HELPER_RESULT_KINDS } from "../agents/result-contract.js";
 import { isHoareResultContract } from "../agents/result-contract-types.js";
@@ -42,7 +43,6 @@ import type { DispatchRequest } from "./contract.js";
 import {
 	type EnvelopeInput,
 	envelopeApproval,
-	envelopeToolNames,
 	resolveWorkerEnvelope,
 	resolveWriteMode,
 	type WithheldCapability,
@@ -541,13 +541,8 @@ export function envelopeStaticHeadInput(
 	systemPrompt: string,
 	envelope: WorkerEnvelope,
 ) {
-	const names = envelopeToolNames(envelope);
-	return {
-		api: connection.runtime.id,
-		provider: connection.connection.id,
-		model: connection.wireModelId,
-		thinking: connection.thinkingLevel ?? null,
-		systemPrompt,
-		tools: { names, schemas: attestedToolSchemaSignature(names) },
-	};
+	return workerRequestHead(
+		{ ...connection, runtimeId: connection.runtime.id, systemPrompt },
+		attestWorkerTools(envelopeToolNames(envelope)).admitted,
+	);
 }
