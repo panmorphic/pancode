@@ -2228,10 +2228,10 @@ index 0000000000000000000000000000000000000000..ae2e837e453986f68e2aeccafe279da1
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/commands.rs b/frontends/rioterm/src/screen/panterm/commands.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..463eb259fe603caeccb33d70af5894e7095aa992
+index 0000000000000000000000000000000000000000..eebeaa77eaaf7f7b856992b9231de21c0d053c45
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/commands.rs
-@@ -0,0 +1,195 @@
+@@ -0,0 +1,199 @@
 +use super::*;
 +use crate::renderer::island::{Choice, Chooser, SidebarAction, SidebarDamage};
 +use rio_window::event::ElementState;
@@ -2393,6 +2393,10 @@ index 0000000000000000000000000000000000000000..463eb259fe603caeccb33d70af5894e7
 +        }
 +        strip.sidebar.set_damage(SidebarDamage::Overlay);
 +        let action = match choice {
++            Choice::Thread(name) => {
++                strip.sidebar.create_thread(None, &name);
++                None
++            }
 +            Choice::Island => Some(SidebarAction::NewIsland),
 +            Choice::Local(path) => Some(SidebarAction::NewTab(format!("path:{path}"))),
 +            _ => None,

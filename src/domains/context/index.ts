@@ -71,6 +71,7 @@ export {
 } from "./project-rules.js";
 export { runContextRefresh } from "./refresh.js";
 export { type CompiledScopedRules, compileScopedRules, formatScopedRulePointer } from "./scoped-rule-reminder.js";
+export { sourceWorkerUrl } from "./source-worker-url.js";
 export {
 	type BootstrapParserOutcome,
 	readPancodeState,

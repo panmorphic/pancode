@@ -185,8 +185,20 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		pantermWorkspaceStarted = true;
 		const lists = new AbortController();
 		termination.onDrain(() => lists.abort());
-		void import("../../domains/dispatch/panterm-tab-lists.js")
-			.then(({ startTabLists }) => startTabLists(lists.signal, deliverHostWarning))
+		void Promise.all([
+			import("../../domains/dispatch/panterm-tab-lists.js"),
+			import("../../domains/session/panterm-threads.js"),
+		])
+			.then(([{ startTabLists }, { threadLists }]) => {
+				const threads = threadLists(
+					{
+						current: () => session?.current() ?? null,
+						create: createRoutedSession,
+					},
+					deliverHostWarning,
+				);
+				return startTabLists(lists.signal, deliverHostWarning, threads);
+			})
 			.catch(() => deliverHostWarning("Window folder lists are unavailable."));
 		const getCurrentTarget = () => {
 			const current = session?.current();

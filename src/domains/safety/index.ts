@@ -72,6 +72,7 @@ export {
 	mergeFlowRestrictions,
 	resolveModelDestination,
 } from "./information-flow.js";
+export { standaloneGitRead } from "./internal-git-policy.js";
 export { type CompiledPathPolicy, evaluatePathPolicy } from "./path-policy.js";
 export { resolveVerifyJudgment } from "./policy/decisions.js";
 export { isSecretBearingPath } from "./read-fetch-taint.js";

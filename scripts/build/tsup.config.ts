@@ -377,6 +377,8 @@ const entries = {
 	"data/scientific-worker": "packages/scidata/src/worker/index.ts",
 	"browser/driver": "src/tools/browser/driver.ts",
 	"interactive/worker-view/entry": "src/interactive/worker-view/entry.ts",
+	"interactive/file-view": "src/interactive/file-view.ts",
+	"dispatch/file-rows": "src/domains/dispatch/panterm-file-rows.ts",
 };
 
 export default defineConfig({

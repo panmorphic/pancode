@@ -3,7 +3,7 @@
 /**
  * Goal threads: the shared contract between the store (`thread-store.ts`) and the projection and evidence readers
  * (`thread-projection.ts`, `thread-evidence.ts`).
- * A thread is an operator goal that owns 1..n sessions. Session `meta.json` `threadId` is the sole membership
+ * A thread is an operator goal that can be named before its first session. Session `meta.json` `threadId` is the sole membership
  * pointer; absent means the implicit singleton `t_<ownSessionId>`.
  */
 import type { ThreadConfig } from "../../core/thread-config.js";
