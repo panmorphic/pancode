@@ -99,25 +99,28 @@ const COUNT =
 
 /** The one agent the operator told Panos to send ("send four testers"); null when the message sends none or names several. */
 function sentAgent(text: string, specs: ReadonlyArray<AgentSpec>): AgentSpec | null {
-	const sent = new Set<AgentSpec>();
+	const named = new Set<AgentSpec>();
+	let sends = false;
 	for (const spec of specs) {
 		if (spec.audience === "internal" || !/^[\w-]+$/u.test(spec.id)) continue;
-		const named = new RegExp(
+		const mention = new RegExp(
 			`(?<![\\w./\\\\-])${COUNT}\\s+(?:[\\w-]+\\s+){0,2}?${spec.id}(?:s|n|en)?(?![\\w/\\\\-]|\\.\\w)`,
 			"giu",
 		);
-		for (const match of text.matchAll(named)) {
+		for (const match of text.matchAll(mention)) {
 			const clause =
 				text
 					.slice(0, match.index)
 					.split(/[,;:\n]|[.!?]\s/u)
 					.at(-1) ?? "";
-			if (!SENDS.test(clause) || NEGATION.test(clause)) return null;
-			sent.add(spec);
+			if (NEGATION.test(clause)) return null;
+			// "Send four testers, one tester per host" names its agent twice and sends it once.
+			sends ||= SENDS.test(clause);
+			named.add(spec);
 		}
 	}
-	const [only] = sent;
-	return sent.size === 1 && only !== undefined ? only : null;
+	const [only] = named;
+	return sends && named.size === 1 && only !== undefined ? only : null;
 }
 
 /**

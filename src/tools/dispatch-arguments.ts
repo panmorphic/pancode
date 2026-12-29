@@ -228,7 +228,7 @@ function declaresNoWrites(args: Record<string, unknown>): boolean {
 
 /** A clause that asks for a command: "run exactly this shell command", "In the root, execute `hostname`". */
 const RUNS_COMMAND =
-	/(?:^|[.;:!?,\n]\s*|\b(?:then|please)\s+)(?:run|execute)\b[^.;\n`]{0,60}(?:\bcommands?\b|`[^`\n]+`)/iu;
+	/(?:^|[.;:!?,\n]|\band(?=\s+then\b)|\bplease\b)\s*(?:then\s+)?(?:run|execute)\b[^.;\n`]{0,60}(?:\bcommands?\b|`[^`\n]+`)/iu;
 
 /**
  * A command to run and nothing to change. Its job writes nothing, or the task or an empty typed scope says so; a command

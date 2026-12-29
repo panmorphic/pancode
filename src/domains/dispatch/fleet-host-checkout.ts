@@ -307,12 +307,13 @@ export async function executeFleetHostSync(plan: FleetHostSyncPlan): Promise<voi
 		REMOTE_CHECKOUT_GUARD,
 		REMOTE_CHECKOUT_STATUS,
 		`[ -z "$status" ] || { echo dirty=yes; exit 3; }`,
-		`${g} -c core.hooksPath=/dev/null fetch --quiet "$b" ${branch}`,
-		// The plan proved both commits contained in `to`, so -B only ever moves the branch forward; Git refuses it for a
-		// branch another worktree holds.
+		// Fetching into the other branch creates it or moves it forward only, and Git refuses that for a branch another
+		// worktree holds, which `checkout -B` does not before Git 2.44.
+		`${g} -c core.hooksPath=/dev/null fetch --quiet "$b" ${switches ? shellQuote(`refs/heads/${plan.branch}:refs/heads/${plan.branch}`) : branch}`,
+		// The status above leaves out ignored files, and Git overwrites those by default where the new commit tracks one.
 		switches
-			? `${g} -c core.hooksPath=/dev/null checkout --quiet -B ${branch} ${shellQuote(plan.to)}`
-			: `${g} -c core.hooksPath=/dev/null merge --ff-only --quiet ${shellQuote(plan.to)}`,
+			? `${g} -c core.hooksPath=/dev/null checkout --quiet --no-overwrite-ignore ${branch} --`
+			: `${g} -c core.hooksPath=/dev/null merge --ff-only --quiet --no-overwrite-ignore ${shellQuote(plan.to)}`,
 		`echo "head=$(${g} rev-parse HEAD)"`,
 	].join("; ");
 	const result = await runCommandVector("ssh", buildSshArgs(plan.host, script), {
@@ -328,7 +329,7 @@ export async function executeFleetHostSync(plan: FleetHostSyncPlan): Promise<voi
 		throw new Error(`could not verify a clean, safe checkout on ${plan.host.id}; setup left it as it is`);
 	if (result.exitCode !== 0)
 		throw new Error(
-			`could not move the checkout on ${plan.host.id} to ${plan.branch}: ${result.stderr.trim().split("\n").at(-1) ?? ""}`,
+			`could not move the checkout on ${plan.host.id} to ${plan.branch}: ${result.stderr.trim().replace(/\s*\n\s*/gu, " ")}`,
 		);
 	const head = result.stdout
 		.split("\n")

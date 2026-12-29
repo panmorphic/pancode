@@ -69,10 +69,13 @@ export function workerRouteComponents(settings: RuntimeSettings): RuntimeCompone
 	return [...new Set(runtimes.flatMap((connection) => runtimeComponentForRuntime(connection.runtime) ?? []))];
 }
 
-/** Claude Code keeps its login in a file on Linux; elsewhere only its keychain knows, so the answer stays unknown. */
+/**
+ * Claude Code keeps its login in a file on Linux: a subscription, a Console key or a Console profile. Elsewhere only its
+ * keychain knows, so the answer stays unknown. A worker reads no user settings, so an `apiKeyHelper` there is no login.
+ */
 const CLAUDE_LOGIN = [
 	`d="\${CLAUDE_CONFIG_DIR:-$HOME/.claude}"`,
-	`if [ -s "$d/.credentials.json" ] || grep -qs apiKeyHelper "$d/settings.json" || [ -n "$CLAUDE_CODE_OAUTH_TOKEN$ANTHROPIC_API_KEY$ANTHROPIC_AUTH_TOKEN$ANTHROPIC_BASE_URL$ANTHROPIC_PROFILE$CLAUDE_CODE_USE_BEDROCK$CLAUDE_CODE_USE_VERTEX$CLAUDE_CODE_USE_FOUNDRY" ]; then echo claude-sdk.login=true; elif [ "$(uname)" = Linux ]; then echo claude-sdk.login=false; fi`,
+	`if grep -qs '"claudeAiOauth"' "$d/.credentials.json" || grep -qsE '"primaryApiKey": *"[^"]' "\${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" || [ -n "$(ls -A "\${ANTHROPIC_CONFIG_DIR:-$HOME/.config/anthropic}/configs" 2>/dev/null)$CLAUDE_CODE_OAUTH_TOKEN$ANTHROPIC_API_KEY$ANTHROPIC_AUTH_TOKEN$ANTHROPIC_BASE_URL$ANTHROPIC_PROFILE$CLAUDE_CODE_USE_BEDROCK$CLAUDE_CODE_USE_VERTEX$CLAUDE_CODE_USE_FOUNDRY" ]; then echo claude-sdk.login=true; elif [ "$(uname)" = Linux ]; then echo claude-sdk.login=false; fi`,
 ];
 
 /**
