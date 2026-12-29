@@ -22,7 +22,7 @@ import type { DispatchFailoverMode } from "../domains/dispatch/validation.js";
 import { checkoutRootLookup } from "../domains/dispatch/worktree/task-worktree.js";
 import { judgedFileSha256, readJudgedFile } from "../domains/safety/checks/judge.js";
 import { declaredCheckRoot, runnableChecksAtRoot } from "../domains/safety/checks/resolve.js";
-import { normalizeOperatorTargets } from "./dispatch-admission/operator-targets.js";
+import { fillOperatorAgent, normalizeOperatorTargets } from "./dispatch-admission/operator-targets.js";
 import { type NormalizedArgumentScope, prepareNormalizedArguments } from "./dispatch-admission/prepare.js";
 import {
 	type DispatchRejectedTask,
@@ -561,6 +561,9 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 			}
 			notices.push(...targets.notices);
 		}
+		// Every call of the turn: the message may send its agents in several batches.
+		if (operator && !hasStandaloneOperation(args))
+			notices.push(...fillOperatorAgent(operator.message.text, args, deps.getAgentSpecs()));
 		const input = deepFreeze(structuredClone(args));
 		const prepared = prepareNormalizedArguments(scope, args);
 		const snapshot = state.trustedExecutionSnapshots.get(prepared);

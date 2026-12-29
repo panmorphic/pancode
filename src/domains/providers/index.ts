@@ -8,6 +8,7 @@ export type {
 } from "./auth/index.js";
 export {
 	applyConnectionCredentialPlan,
+	claudeLaunchUsesHostLogin,
 	connectionRequiresAuth,
 	planConnectionCredentialRemoval,
 	resolveAuthConnection,

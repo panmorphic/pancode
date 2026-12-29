@@ -24,7 +24,7 @@ export async function runDoctorFleetChecks(
 	const { fleetPreflightVerdict, fleetHostSandboxSummary } = await import("../../dispatch/fleet-preflight.js");
 	const { testFleetHosts } = await import("../../dispatch/fleet-hosts.js");
 	const root = resolve(projectRoot);
-	const { records, recorded, previous, current } = await testFleetHosts(
+	const { records, routesNotRun, recorded, previous, current } = await testFleetHosts(
 		hosts.map((host) => host.id),
 		root,
 		{ record: options.fix === true ? "best-effort" : false },
@@ -50,12 +50,13 @@ export async function runDoctorFleetChecks(
 			!sandboxUsable && mode !== "off" && (mode === "required" || host?.allowUnsandboxed !== true);
 		const refusedWorkers = record.sandbox?.available ? "native workers needing network isolation" : "native workers";
 		const sandbox = `${fleetHostSandboxSummary(record.sandbox)}${unsandboxedRefused ? `, ${refusedWorkers} refused (allowUnsandboxed admits them unless safety.sandbox is required)` : ""}`;
+		const notRun = routesNotRun(record);
 		return {
 			ok: true,
-			level: record.ok && !unsandboxedRefused ? ("ok" as const) : ("warn" as const),
+			level: record.ok && notRun === null && !unsandboxedRefused ? ("ok" as const) : ("warn" as const),
 			name: `fleet host ${record.hostId}`,
 			detail: record.ok
-				? `checks passed; ${eligible ? "eligible from recorded preflight" : `not admitted, run fleet hosts test ${record.hostId} --record`}${recorded ? " (recorded)" : ""}: ${record.host}, pancode ${record.remoteVersion}, project=${record.project?.kind ?? "not verified"}, ${sandbox}; ${connections}${record.note ? `; note: ${record.note}` : ""}`
+				? `${notRun === null ? "checks passed" : `needs attention: ${notRun}`}; ${eligible ? "eligible from recorded preflight" : `not admitted, run fleet hosts test ${record.hostId} --record`}${recorded ? " (recorded)" : ""}: ${record.host}, pancode ${record.remoteVersion}, project=${record.project?.kind ?? "not verified"}, ${sandbox}; ${connections}${record.note ? `; note: ${record.note}` : ""}`
 				: `needs attention: ${record.detail ?? "preflight failed"}${record.sandbox !== null && (!record.sandbox.available || record.sandbox.backend === null) ? `; ${sandbox}` : ""}`,
 			...(repaired ? { repaired: true } : {}),
 		};

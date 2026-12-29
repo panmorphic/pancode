@@ -476,6 +476,7 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		const connection = resolveDispatchConnection(req, recipe, settings, providers, {
 			measured: { hostId: placement.host.id, samplesFor: snapshot.samplesFor },
 			live: rt.route.liveContextFor(req, settings, placement.host.id, effectiveReads, waveView),
+			host: placement.host.id,
 		});
 		assertWorkerRuntime(admitted, connection.runtime);
 		// Preview resolves the envelope the run will: one function, so the card shows what the run gets (M7).

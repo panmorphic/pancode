@@ -625,6 +625,7 @@ export function createRouteSelection(rt: DispatchRuntime) {
 			{
 				measured: { hostId, samplesFor: reads.snapshot.samplesFor },
 				live: liveContextFor(req, settings, hostId, reads, waveView),
+				host: hostId,
 			},
 		);
 		if (routeResolution.status !== "routed" || routeResolution.targets.length === 0) return null;

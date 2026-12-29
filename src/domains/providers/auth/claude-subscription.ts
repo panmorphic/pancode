@@ -14,6 +14,8 @@ interface ClaudeLaunchCredential {
 	profile: string;
 }
 
+const DEFAULT_CLAUDE_PROFILE = "anthropic-max";
+
 /** Custom ACP launch commands never receive a subscription merely because their id matches. */
 export function isBuiltinClaudeAcp(agent: DelegationAgentConfig): boolean {
 	return (
@@ -22,6 +24,18 @@ export function isBuiltinClaudeAcp(agent: DelegationAgentConfig): boolean {
 		agent.args.length === 2 &&
 		agent.args[0] === "-y" &&
 		/^@agentclientprotocol\/claude-agent-acp@\d+\.\d+\.\d+$/u.test(agent.args[1] ?? "")
+	);
+}
+
+/** Whether a launch depends on the login of the machine it runs on, as `resolveClaudeLaunchCredential` would find without refreshing. */
+export function claudeLaunchUsesHostLogin(
+	auth?: ConnectionAuth,
+	environment: NodeJS.ProcessEnv = process.env,
+): boolean {
+	if (auth?.oauthProfile?.trim() || auth?.apiKeyRef?.trim() || auth?.apiKeyEnvVar) return false;
+	return (
+		hasExternalClaudeAuth(environment) ||
+		new AuthStorage(new FileAuthStorageBackend()).get(DEFAULT_CLAUDE_PROFILE) === undefined
 	);
 }
 
@@ -38,7 +52,7 @@ export async function resolveClaudeLaunchCredential(
 		return { apiKey, profile: `env:${auth.apiKeyEnvVar}` };
 	}
 	if (!explicit && hasExternalClaudeAuth(environment)) return null;
-	const profile = explicit || "anthropic-max";
+	const profile = explicit || DEFAULT_CLAUDE_PROFILE;
 	const storage = new AuthStorage(new FileAuthStorageBackend());
 	const credential = storage.get(profile);
 	if (storage.damageReason())

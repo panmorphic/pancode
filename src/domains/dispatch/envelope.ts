@@ -187,6 +187,8 @@ export interface EnvelopeInput {
 	/** True when the run coordinates on a ledger board. */
 	ledger: boolean;
 	write: { mode: EnvelopeWriteMode; roots: ReadonlyArray<string> };
+	/** A run that writes nothing keeps its recipe's shell when the sandbox refuses every write of it. */
+	readOnlyShell?: boolean;
 	runtime: {
 		/** False when the route takes no tools at all. */
 		toolsSupported: boolean;
@@ -240,6 +242,9 @@ const SHELL_TOOLS: ReadonlySet<string> = new Set([ToolNames.Bash, ToolNames.RunS
 const UNCONFINED_REMEDY =
 	"enable safety.sandbox (auto or required) with a usable bubblewrap backend, run in a git checkout so the run gets its own worktree, or omit write roots";
 
+const READ_ONLY_SHELL_REMEDY =
+	"no sandbox where this worker runs can refuse a command's writes; enable safety.sandbox with bubblewrap there, or set worktree: true";
+
 /** Resolve the envelope. Every caller, preview and run alike, goes through this one function. */
 export function resolveWorkerEnvelope(input: EnvelopeInput): WorkerEnvelope {
 	const withheld: WithheldCapability[] = [];
@@ -266,8 +271,12 @@ export function resolveWorkerEnvelope(input: EnvelopeInput): WorkerEnvelope {
 		if (tool === ToolNames.Ledger && !input.ledger) continue;
 		// A held tool is the host's addition, so a ceiling that excludes it drops it; the recipe's own tools are refused.
 		if (unasked(tool) && !input.delegates(tool)) continue;
-		if (roleExcludes(input.role, input.capabilityClass, tool, toolAction(tool, input.mcp)) !== null) {
-			take(tool, "role", roleRemedy(input.role, input.capabilityClass));
+		const readOnlyShell = tool === ToolNames.Bash && input.readOnlyShell === true;
+		if (
+			!(readOnlyShell && input.host.confinesWrites) &&
+			roleExcludes(input.role, input.capabilityClass, tool, toolAction(tool, input.mcp)) !== null
+		) {
+			take(tool, "role", readOnlyShell ? READ_ONLY_SHELL_REMEDY : roleRemedy(input.role, input.capabilityClass));
 			continue;
 		}
 		if (input.denied.has(tool)) {

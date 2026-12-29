@@ -46,6 +46,7 @@ import {
 import { runtimeNotRegistered } from "../providers/runtime-not-registered.js";
 import type { DispatchRequest } from "./contract.js";
 import type { RouteSampleKey } from "./durable-quality-sources.js";
+import { placedRouteRefusal } from "./fleet-host-runtimes.js";
 import { orderTargets } from "./route-order.js";
 import type { RouteObservation } from "./route-policy.js";
 
@@ -98,6 +99,11 @@ export function isLiveSelectionEligibleRequest(
 		!(typeof req.route === "string" || (Array.isArray(req.route) && req.route.length === 1)) &&
 		!(req.route === undefined && req.model !== undefined)
 	);
+}
+
+/** Preflight and live SSH verification are both scoped to the checkout, not a temporary step directory. */
+export function dispatchProjectRoot(req: Pick<DispatchRequest, "fleetWorktree" | "taskWorktree" | "cwd">): string {
+	return req.fleetWorktree?.root ?? req.taskWorktree?.root ?? req.cwd ?? process.cwd();
 }
 
 export interface ResolvedConnection {
@@ -400,6 +406,9 @@ export function resolveDispatchRoute(
 		| "hosts"
 		| "workerRuntime"
 		| "requiredCapabilities"
+		| "fleetWorktree"
+		| "taskWorktree"
+		| "cwd"
 	>,
 	wants: RoleWant,
 	settings: ReturnType<ConfigContract["get"]> | undefined,
@@ -408,6 +417,8 @@ export function resolveDispatchRoute(
 		ignoreSinglePin?: boolean;
 		measured?: MeasuredRouteContext;
 		live?: LiveRouteContext;
+		/** The host the worker is placed on; a target that host is known not to run counts as unusable. */
+		host?: string;
 		/** Verdicts a synchronous caller shares between requests that differ only in their agent. */
 		verdicts?: Map<string, TargetVerdict>;
 	} = {},
@@ -415,6 +426,7 @@ export function resolveDispatchRoute(
 	const role = agentRole(req.agentId, wants);
 	const layers = dispatchRouteLayers(req, settings, options);
 	const evaluated = new Map<string, TargetEvaluation>();
+	const refusedByHost = placedRouteRefusal(options.host, dispatchProjectRoot(req), settings);
 	const applyRequestModelOverrides = !options.ignoreSinglePin && req.route === undefined && req.connection === undefined;
 	const rawResolution = resolveRoute(role, {
 		layers,
@@ -427,6 +439,8 @@ export function resolveDispatchRoute(
 				evaluateNativeTarget(target, req, providers, { applyRequestModelOverrides, namedForCall });
 			options.verdicts?.set(shared, result);
 			if (!result.ok) return result.reason;
+			const hostRefusal = refusedByHost(result.value.connection);
+			if (hostRefusal !== null) return hostRefusal;
 			evaluated.set(key, result.value);
 			return null;
 		},
@@ -469,7 +483,7 @@ export function resolveDispatchConnection(
 	recipe: AgentRecipe,
 	settings: ReturnType<ConfigContract["get"]> | undefined,
 	providers: ProvidersContract,
-	options: { measured?: MeasuredRouteContext; live?: LiveRouteContext } = {},
+	options: { measured?: MeasuredRouteContext; live?: LiveRouteContext; host?: string } = {},
 ): ResolvedConnection {
 	const { resolution, evaluated } = resolveDispatchRoute(req, recipe.latencyClass, settings, providers, options);
 	const [first] = resolution.targets;

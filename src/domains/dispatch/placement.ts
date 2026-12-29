@@ -9,11 +9,13 @@
 import type { PancodeSettings } from "../../core/config.js";
 import type { FleetHostSettings } from "../../core/defaults.js";
 import { agentRole, type RoleWant, type RouteResolution, resolveRoute } from "../../core/routes.js";
+import type { ConnectionDescriptor } from "../providers/index.js";
 import type { FleetRegistry } from "../scheduling/cluster.js";
 import type { DispatchHostPlacement } from "./bundle-types.js";
-import { dispatchRouteLayers } from "./connection-resolution.js";
+import { dispatchProjectRoot, dispatchRouteLayers } from "./connection-resolution.js";
 import type { DispatchRequest } from "./contract.js";
 import { HostUnavailableError } from "./fleet-host-failure.js";
+import { hostRouteRefusal } from "./fleet-host-runtimes.js";
 import type { FleetHostSandbox } from "./fleet-preflight.js";
 import { fleetHostSandbox, fleetPreflightVerdict, readFleetPreflightRecords } from "./fleet-preflight.js";
 import type { WorkerTransport } from "./transport.js";
@@ -33,6 +35,8 @@ interface FleetPlacementDeps {
 	preflightVerdict?: typeof fleetPreflightVerdict;
 	/** The placed host's recorded sandbox; defaults to the durable doctor store. */
 	hostSandbox?: typeof fleetHostSandbox;
+	/** The connections the request's route can take, before any host rules one out. */
+	routeConnections?: (req: DispatchRequest) => ReadonlyArray<ConnectionDescriptor>;
 }
 
 /** Side-effect-free placement used to build an immutable approval plan. */
@@ -96,11 +100,6 @@ export function resolveDispatchHosts(
 	return { hosts: [], placedBy: null };
 }
 
-/** Preflight and live SSH verification are both scoped to the checkout, not a temporary step directory. */
-export function dispatchProjectRoot(req: DispatchRequest): string {
-	return req.fleetWorktree?.root ?? req.taskWorktree?.root ?? req.cwd ?? process.cwd();
-}
-
 /**
  * Resolve which host (local or a preflighted online SSH entry) a request maps to, walking the candidate host list and
  * skipping every host in `excludedHostIds` so host failover moves to the next declared host rather than local-only.
@@ -150,6 +149,12 @@ function selectFleetHost(
 			const preflight = (deps.preflightVerdict ?? fleetPreflightVerdict)(host, projectRoot, records);
 			if (!preflight.ok) {
 				firstRefusal ??= admissionError(preflight.reason ?? `host '${host.id}' is not preflighted`);
+				continue;
+			}
+			const runtimes = records.find((entry) => entry.hostId === host.id && entry.projectRoot === projectRoot)?.runtimes;
+			const refusal = runtimes?.length ? hostRouteRefusal(host, runtimes, deps.routeConnections?.(req) ?? []) : null;
+			if (refusal !== null) {
+				firstRefusal ??= admissionError(refusal);
 				continue;
 			}
 			return {

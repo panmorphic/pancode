@@ -186,7 +186,7 @@ function hasReviewGateArg(args: Record<string, unknown>): boolean {
 }
 
 /** The typed arguments that say a run writes: declared write scope, or the builder seat of a review or compete. */
-function declaresWrites(args: Record<string, unknown>): boolean {
+export function declaresWrites(args: Record<string, unknown>): boolean {
 	if (hasReviewGateArg(args) || args.mode === "compete") return true;
 	const intent = args.intent;
 	if (!isRecord(intent)) return false;
@@ -226,12 +226,27 @@ function declaresNoWrites(args: Record<string, unknown>): boolean {
 	);
 }
 
+/** A clause that asks for a command: "run exactly this shell command", "In the root, execute `hostname`". */
+const RUNS_COMMAND =
+	/(?:^|[.;:!?,\n]|\band(?=\s+then\b)|\bplease\b)\s*(?:then\s+)?(?:run|execute)\b[^.;\n`]{0,60}(?:\bcommands?\b|`[^`\n]+`)/iu;
+
+/**
+ * A command to run and nothing to change. Its job writes nothing, or the task or an empty typed scope says so; a command
+ * that is part of a change ("run the build") keeps the change's own job.
+ */
+function runsCommandOnly(task: string, args: Record<string, unknown>): boolean {
+	if (declaresWrites(args) || !RUNS_COMMAND.test(task)) return false;
+	const { job } = classifyAgentTask(task);
+	return job === "inspect" || (dispatchJobWrites(job) && (forbidsFileWrites(task) || declaresNoWrites(args)));
+}
+
 /**
  * The recipe an omitted or `agent:"auto"` agent resolves to: the job table's
  * recipe for the task's job. There is no default recipe. Arguments that say
  * the run writes (see `declaresWrites`) turn a job that writes nothing into
  * `implement`; an empty typed write scope (see `declaresNoWrites`) turns a
- * writing job into `inspect` and keeps any other read job. Falls
+ * writing job into `inspect` and keeps any other read job, except that a command to
+ * run without changes needs the recipe with a shell. Falls
  * back whenever the job's recipe is not present in this install, so a trimmed
  * recipe set can never produce a dispatch against an agent id that does not
  * resolve.
@@ -243,13 +258,16 @@ function jobBaselineAgentId(
 	routeLayers?: ReadonlyArray<RouteLayer>,
 ): string {
 	const classified = classifyAgentTask(task).job;
+	// Only a builder's recipe holds a shell; the run itself stays read-only, so the sandbox refuses the command's writes.
 	const job = declaresWrites(args)
 		? dispatchJobWrites(classified)
 			? classified
 			: "implement"
-		: declaresNoWrites(args) && dispatchJobWrites(classified)
-			? "inspect"
-			: classified;
+		: runsCommandOnly(task, args)
+			? "implement"
+			: declaresNoWrites(args) && dispatchJobWrites(classified)
+				? "inspect"
+				: classified;
 	const mapped = resolveDispatchJobRecipe(job, routeLayers);
 	if (hasAgent === undefined) return mapped;
 	if (hasAgent(mapped)) return mapped;
@@ -695,15 +713,15 @@ function dispatchRequestFromArgs(
 		request.apply = "preserve";
 		repairs.push("the task forbids writes, so its worktree is not merged (apply: preserve)");
 	}
+	const unnamed = auto || requestedAgent === undefined;
+	const inspects =
+		!request.worktree && capabilityClass === "workspace-edit" && (noWrites || (unnamed && runsCommandOnly(task, args)));
 	// Council seats always run read-only; marking readOnly here ensures both admission preview
 	// (the plan card's scope line) and execution drop any write/artifact grant.
 	// Explicitly read-only verification runs likewise drop write scope before writer_set_conflict runs.
-	if (
-		(args.mode === "council" && !declaresWrites(args)) ||
-		explicitReadOnlyVerification ||
-		(noWrites && !request.worktree && capabilityClass === "workspace-edit")
-	) {
+	if ((args.mode === "council" && !declaresWrites(args)) || explicitReadOnlyVerification || inspects) {
 		request.readOnly = true;
+		if (inspects && args.mode !== "council") request.readOnlyShell = true;
 	}
 	const finalized = withRunRole(request, options.resolveFacts);
 	if (repairs.length) dispatchPathRepairs.set(finalized, repairs);

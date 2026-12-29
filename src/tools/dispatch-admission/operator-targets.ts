@@ -4,9 +4,12 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { parseRouteTarget } from "../../core/routes.js";
 import { isRecord } from "../../core/type-guards.js";
+import { dispatchJobRecipe } from "../../domains/agents/dispatch-jobs.js";
+import type { AgentSpec } from "../../domains/agents/spec.js";
 import { admissionDiagnostic } from "../../domains/dispatch/admission-diagnostic.js";
+import { asksForMutation, classifyAgentTask } from "../../domains/dispatch/agent-candidates.js";
 import type { CheckoutRootLookup } from "../../domains/dispatch/worktree/task-worktree.js";
-import { dispatchTaskArgs, parseJsonStringArg } from "../dispatch-arguments.js";
+import { declaresWrites, dispatchTaskArgs, parseJsonStringArg } from "../dispatch-arguments.js";
 import type { ToolInvokeOptions } from "../registry/contract.js";
 
 type Operator = NonNullable<ToolInvokeOptions["dispatchOperator"]>;
@@ -87,6 +90,68 @@ function matches(field: keyof Pins, actual: string, wanted: string): boolean {
 		a.model === b.model &&
 		(b.thinkingLevel === null || a.thinkingLevel === b.thinkingLevel)
 	);
+}
+
+const SENDS =
+	/\b(?:send|dispatch|use|start|launch|spawn|deploy|assign|ask|run|schick\w*|sende\w*|starte\w*|nimm|nutze\w*|verwende\w*|beauftrage\w*)\b/iu;
+const COUNT =
+	"(?:an?|one|two|three|four|five|six|seven|eight|nine|ten|\\d{1,2}|another|ein(?:e|en|em)?|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn)";
+
+/** The one agent the operator told Panos to send ("send four testers"); null when the message sends none or names several. */
+function sentAgent(text: string, specs: ReadonlyArray<AgentSpec>): AgentSpec | null {
+	const named = new Set<AgentSpec>();
+	let sends = false;
+	for (const spec of specs) {
+		if (spec.audience === "internal" || !/^[\w-]+$/u.test(spec.id)) continue;
+		const mention = new RegExp(
+			`(?<![\\w./\\\\-])${COUNT}\\s+(?:[\\w-]+\\s+){0,2}?${spec.id}(?:s|n|en)?(?![\\w/\\\\-]|\\.\\w)`,
+			"giu",
+		);
+		for (const match of text.matchAll(mention)) {
+			const clause =
+				text
+					.slice(0, match.index)
+					.split(/[,;:\n]|[.!?]\s/u)
+					.at(-1) ?? "";
+			if (NEGATION.test(clause)) return null;
+			// "Send four testers, one tester per host" names its agent twice and sends it once.
+			sends ||= SENDS.test(clause);
+			named.add(spec);
+		}
+	}
+	const [only] = named;
+	return sends && named.size === 1 && only !== undefined ? only : null;
+}
+
+/**
+ * The agent the operator named, for each task that names none. A change goes to it only when it can write and is no
+ * specialist for another job: "send a tester, then fix what fails" leaves the fix to the fix's own recipe.
+ */
+export function fillOperatorAgent(
+	text: string,
+	args: Record<string, unknown>,
+	specs: ReadonlyArray<AgentSpec>,
+): string[] {
+	const { tasks } = args;
+	if (!Array.isArray(tasks) || args.mode === "council") return [];
+	const items = tasks.map((_, index) => dispatchTaskArgs(args, index) ?? {});
+	if (items.every((item) => item.agent !== undefined)) return [];
+	const spec = sentAgent(text, specs);
+	if (spec === null || items.some((item) => item.agent !== undefined && item.agent !== spec.id)) return [];
+	const specialist = (["add-tests", "docs"] as const).some((job) => dispatchJobRecipe(job) === spec.id);
+	const notices: string[] = [];
+	args.tasks = tasks.map((task: unknown, index) => {
+		const item = items[index] ?? {};
+		if (item.agent !== undefined || typeof item.task !== "string") return task;
+		const suits =
+			!(declaresWrites(item) || asksForMutation(item.task)) ||
+			(spec.capabilityClass === "workspace-edit" &&
+				(!specialist || dispatchJobRecipe(classifyAgentTask(item.task).job) === spec.id));
+		if (!suits) return task;
+		notices.push(`[dispatch normalize] tasks[${index}] agent ${spec.id}: from the operator's message.`);
+		return { ...(isRecord(task) ? task : { task }), agent: spec.id };
+	});
+	return notices;
 }
 
 /** Change only the fresh argument container. A single ambiguous or contradictory

@@ -28,6 +28,7 @@ import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
 import { createRedactionTally, redactSecretsText } from "../../lib/secrets/redact.js";
 import { endpointIdentityHash } from "../../lib/worker-wire/protocol.js";
+import type { FleetHostRuntime } from "./fleet-host-runtimes.js";
 import type { FleetProjectVerification } from "./fleet-project-verification.js";
 import type { FactState, HostConnectionFact, HostResourceFact } from "./route-facts.js";
 import type { SshHostEndpoint } from "./transport.js";
@@ -113,10 +114,12 @@ export interface FleetPreflightRecord {
 	resources: HostResourceFact | null;
 	/** The host's OS sandbox; null when the host was not reached. */
 	sandbox: FleetHostSandbox | null;
+	/** The separate runtime components the configured connections need, as this host has them. */
+	runtimes: FleetHostRuntime[];
 }
 
 interface FleetPreflightStoreFile {
-	version: 6;
+	version: 7;
 	records: FleetPreflightRecord[];
 }
 
@@ -158,7 +161,7 @@ export function readFleetPreflightRecords(): FleetPreflightRecord[] {
 	try {
 		const parsed = JSON.parse(readFileSync(path, "utf8")) as FleetPreflightStoreFile;
 		// One current version; a store at any other version or shape is discarded and re-probed.
-		if (parsed?.version !== 6 || !Array.isArray(parsed.records)) return [];
+		if (parsed?.version !== 7 || !Array.isArray(parsed.records)) return [];
 		if (!parsed.records.every(hasValidConnectionFacts)) return [];
 		return parsed.records;
 	} catch {
@@ -217,7 +220,7 @@ export function assessFleetPreflight(
 		if (!recordResults) return { previous, current: previous };
 		const merged = new Map(previous.map((record) => [key(record), record]));
 		for (const [id, record] of refreshed) merged.set(id, record);
-		const file: FleetPreflightStoreFile = { version: 6, records: [...merged.values()] };
+		const file: FleetPreflightStoreFile = { version: 7, records: [...merged.values()] };
 		safeResourceWrite(storePath(), JSON.stringify(file, null, 2), { mode: 0o600 });
 		return { previous, current: file.records };
 	};
@@ -241,7 +244,7 @@ export function fleetConnectionHash(host: SshHostEndpoint): string {
 	);
 }
 
-interface FleetPreflightVerdict {
+export interface FleetPreflightVerdict {
 	ok: boolean;
 	/** The checkout this exact host/project record verified. Launch still verifies it live. */
 	project?: FleetProjectVerification;
@@ -375,7 +378,7 @@ const PREFLIGHT_MARKER = "pancode-preflight/1";
  * The CLI the worker invocation resolves to: the entry without its trailing `worker` subcommand. Null for a custom
  * entry, which has no CLI to ask.
  */
-function pancodeEntryCliBase(host: SshHostEndpoint): string | null {
+export function pancodeEntryCliBase(host: SshHostEndpoint): string | null {
 	const entry = host.pancodeEntry?.trim() || "pancode worker";
 	return entry.endsWith(" worker") ? entry.slice(0, -" worker".length) : null;
 }
@@ -641,6 +644,7 @@ export async function runFleetHostPreflight(
 		connections: [],
 		resources: null,
 		sandbox: null,
+		runtimes: [],
 	};
 	const health = buildPreflightScript(host, projectRoot);
 	// Only the connection probe may consume credential-bearing stdin. A missing Node leaves facts unknown,

@@ -32,6 +32,7 @@ import {
 	LOCAL_RUN_HOST,
 } from "./bundle-support.js";
 import type { ProbeClaim } from "./bundle-types.js";
+import { dispatchProjectRoot } from "./connection-resolution.js";
 import type { DispatchAdmissionObserver, DispatchPreparationOptions, DispatchRequest } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { type EffectiveSettings, judgeRoutedPermit, operatorAdmissionAutonomy } from "./envelope-stage.js";
@@ -39,7 +40,6 @@ import { dispatchResultContract } from "./execution-role.js";
 import type { FleetChangeReturn } from "./fleet-change-return.js";
 import { assertFleetProjectAuthority, verifyFleetProject } from "./fleet-project-verification.js";
 import type { BatchVerificationGate } from "./host-verification.js";
-import { dispatchProjectRoot } from "./placement.js";
 import { routeAroundCoolingConnection } from "./retry-route-plan.js";
 import { type RouteResolutionSummary, routeResolutionSummary } from "./route-decision.js";
 import { createRunCallUsage } from "./run-call-usage.js";
@@ -107,6 +107,7 @@ export function routeValidationProjection(
 		resultSummary,
 		rootsInPlace,
 		inspectionWorktree,
+		readOnlyShell,
 		taskWorktree,
 		taskWorktreeBase,
 		taskWorktreeLandBase,
@@ -187,6 +188,7 @@ export function routeValidationProjection(
 			...(resultSummary !== undefined ? { resultSummary: { ...resultSummary } } : {}),
 			...(rootsInPlace !== undefined ? { rootsInPlace } : {}),
 			...(inspectionWorktree !== undefined ? { inspectionWorktree } : {}),
+			...(readOnlyShell !== undefined ? { readOnlyShell } : {}),
 			...(taskWorktree !== undefined ? { taskWorktree } : {}),
 			...(taskWorktreeBase !== undefined ? { taskWorktreeBase } : {}),
 			...(taskWorktreeLandBase !== undefined ? { taskWorktreeLandBase } : {}),

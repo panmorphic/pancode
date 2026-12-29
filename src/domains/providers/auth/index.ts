@@ -8,7 +8,7 @@ export function openAuthStorage(path?: string): AuthStorage {
 }
 
 export { authStoragePath } from "./backend-file.js";
-export { isBuiltinClaudeAcp, resolveClaudeLaunchCredential } from "./claude-subscription.js";
+export { claudeLaunchUsesHostLogin, isBuiltinClaudeAcp, resolveClaudeLaunchCredential } from "./claude-subscription.js";
 export { applyConnectionCredentialPlan, planConnectionCredentialRemoval } from "./connection-credential.js";
 export type {
 	AuthConnection,

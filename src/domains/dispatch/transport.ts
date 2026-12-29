@@ -27,7 +27,7 @@ import { performance } from "node:perf_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
 import { AI_AGENT_NAME } from "../../core/agent-environment.js";
 import { type RunCommandVectorOptions, runCommandVector } from "../../core/safe-exec.js";
-import { shellQuote } from "../../core/shell-quote.js";
+import { shellJoin, shellQuote } from "../../core/shell-quote.js";
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import {
@@ -248,6 +248,23 @@ function remoteWorkerEntry(host: SshHostEndpoint): string {
 
 function buildRemoteWorkerCommand(host: SshHostEndpoint, cwd: string): string {
 	return `cd ${shellQuote(cwd)} && exec env ${remoteEnvAssignments(host)} ${remoteWorkerEntry(host)}`;
+}
+
+/** What a person types to run `argv` on this host, with the entry's own user, port and key. */
+export function sshCommandText(host: SshHostEndpoint, argv: ReadonlyArray<string>, tty = false): string {
+	const command = shellJoin(argv);
+	const target = `${host.user !== undefined ? `${host.user}@` : ""}${host.host}`;
+	return [
+		shellJoin([
+			"ssh",
+			...(tty ? ["-t"] : []),
+			...(host.port !== undefined ? ["-p", String(host.port)] : []),
+			...(host.identityFile !== undefined ? ["-i", host.identityFile] : []),
+			target,
+		]),
+		// This shell reads the line before the host's does, so a quoted word needs a second pair.
+		command.includes("'") ? shellQuote(command) : command,
+	].join(" ");
 }
 
 /** `tty` is for a tab a person looks at (`host-tab.ts`); every worker and control channel stays a byte pipe. */
