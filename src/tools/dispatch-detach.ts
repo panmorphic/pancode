@@ -273,10 +273,15 @@ export function startToolPlan(
 	const seats = new Map<string, PlanSeatInfo>();
 	const { sessionId: ownerSessionId, cwd } = dispatchOwnerOf(dispatch, sessionId);
 	const startedIds: Record<string, string> = {};
-	const needsBase = mode !== "review" && mode !== "council" && requests.length > 1 && requests.some((r) => r.worktree);
+	const batchWorktree =
+		mode !== "review" && mode !== "council" && requests.length > 1
+			? requests.find((request) => request.worktree)
+			: undefined;
 	const baseCommit = prior
 		? prior.record.dispatch.baseCommit
-		: (requests[0]?.candidateWorktree?.base ?? (needsBase ? gitHeadCommit(cwd) : undefined));
+		: (requests[0]?.candidateWorktree?.base ??
+			(batchWorktree ? gitHeadCommit(batchWorktree.taskWorktreeDestination ?? batchWorktree.cwd ?? cwd) : undefined));
+	const worktreeBases = batch ? new Map<string, string>() : undefined;
 	const { turnId, envelope: limits, select, deadlineAt, turnConstraints, hostRun, council, compete } = input;
 	const members = { requests: Object.fromEntries(byStep), started: startedIds };
 	const saved = { sessionId: ownerSessionId, maxWorkers: plan.maxWorkers, baseCommit, ...members };
@@ -467,6 +472,7 @@ export function startToolPlan(
 						signal: AbortSignal.any(signals),
 						...(background ? { detached: true } : {}),
 						...(batch ? { batched: true } : {}),
+						...(worktreeBases ? { worktreeBases } : {}),
 						...(prefixGroups ? { prefixGroups } : {}),
 						...(prior && turnConstraints ? { turnConstraints } : {}),
 						...(prior && hostRun ? { hostRun } : {}),

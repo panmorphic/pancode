@@ -57,11 +57,20 @@ async function localStatus(root: string) {
 	}
 }
 
-async function localCheckout(root: string) {
+async function localCheckout(root: string, batchBase?: string) {
 	const local = await localGit(root, ["rev-parse", "HEAD"]);
-	const head = local.exitCode === 0 ? local.stdout.trim() : null;
-	if (!head) return { head: null, identity: null, status: null };
-	const [roots, status] = await Promise.all([localGit(root, ["rev-list", "--max-parents=0", head]), localStatus(root)]);
+	const current = local.exitCode === 0 ? local.stdout.trim() : null;
+	if (!current) return { head: null, identity: null, status: null };
+	// A sibling may already have landed. The host must still match the admitted base exactly,
+	// and the live checkout must be clean, share the same history and still contain that base.
+	const head = batchBase ?? current;
+	if (!/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u.test(head)) throw new Error("invalid fleet project base commit");
+	const [roots, status, contained] = await Promise.all([
+		localGit(root, ["rev-list", "--max-parents=0", current]),
+		localStatus(root),
+		current === head ? null : localGit(root, ["merge-base", "--is-ancestor", head, current]),
+	]);
+	if (contained !== null && contained.exitCode !== 0) return { head, identity: null, status, moved: true };
 	const identity = roots.exitCode === 0 ? `${roots.stdout.trim().split("\n").sort().join(",")},` : null;
 	return { head, identity, status };
 }
@@ -73,6 +82,7 @@ export async function verifyFleetProject(
 	sharedProbe = false,
 	readOnly = false,
 	sshBinary = "ssh",
+	batchBase?: string,
 ): Promise<FleetProjectVerification> {
 	const token = randomUUID();
 	const marker = join(root, `${PROBE_MARKER_PREFIX}${token}`);
@@ -103,9 +113,9 @@ export async function verifyFleetProject(
 			`echo "dirty=$(printf '%s' "$status" | grep -c .)"`,
 		].join("; ");
 		// This call comes before the launch, so it also finds out how the host lets PanCode log in.
-		const [remote, { head, identity, status }] = await Promise.all([
+		const [remote, { head, identity, status, moved }] = await Promise.all([
 			runOwnSsh(host, sshBinary, command, { maxOutputBytes: 64_000 }),
-			localCheckout(root),
+			localCheckout(root, batchBase),
 		]);
 		// A login banner is not evidence, even if it contains a line like "shared=yes".
 		const output = remote.stdout.split("\n").map((line) => line.trim());
@@ -120,6 +130,8 @@ export async function verifyFleetProject(
 		}
 		if (lines.includes("refused=status"))
 			return { kind: "unverified", head, reason: `could not read Git status on host '${host.id}' at ${root}` };
+		if (moved)
+			return { kind: "unverified", head, reason: `local HEAD no longer contains the admitted batch base ${head}` };
 		if (remote.exitCode === 0 && markerWritten && lines.includes("shared=yes"))
 			return { kind: "shared", head, reason: null };
 		if (head && identity !== null && remote.exitCode === 0 && lines.includes("clean=yes")) {
