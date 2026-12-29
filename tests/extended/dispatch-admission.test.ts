@@ -1323,6 +1323,9 @@ describe("dispatch admission boundary", () => {
 			const base = { agentId: "debugger", executionRole: "explorer" as const, task: playbookTask, cwd: tmpdir() };
 			throws(() => preview(base), /cannot write to the workspace/u);
 			strictEqual(preview({ ...base, readOnly: true }).agentId, "debugger");
+			const constrained = { ...base, turnConstraints: { readOnly: true as const } };
+			strictEqual(preview(constrained).agentId, "debugger");
+			throws(() => preview({ ...constrained, worktree: true }), /read-only.*without worktree: true/u);
 			const scope = resolveDispatchPathScope({ ...base, readOnly: true });
 			strictEqual(scope.source, "inferred");
 			deepStrictEqual(scope.workingContextPaths, ["src/stats.js"]);

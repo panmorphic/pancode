@@ -5,7 +5,6 @@ import { relative, resolve as resolvePath } from "node:path";
 import { DEFAULT_SETTINGS } from "../../core/defaults.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { currentThreadLayer } from "../../core/settings-layers.js";
-import { snapshotTurnConstraints } from "../../core/turn-constraints.js";
 import { normalizeAgentSpec } from "../agents/spec.js";
 import { AdmissionCanceledError, asDispatchAdmissionError, DispatchAdmissionError } from "./admission-error.js";
 import { withStoreGrantBoundaries } from "./admission-scope.js";
@@ -53,7 +52,6 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 	 * cannot be resolved here is left as it is for admission to refuse with its own reason.
 	 */
 	function placedInOwnWorktree(req: DispatchRequest, checkoutRoot: CheckoutRootLookup): boolean {
-		if (req.worktree === true || req.taskWorktree !== undefined || req.gate !== undefined) return false;
 		try {
 			const recipe = agents.get(req.agentId);
 			if (!recipe) return false;
@@ -175,29 +173,19 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 						? [...(currentThreadLayer()?.roots ?? [])]
 						: [],
 			};
-		const constraints = snapshotTurnConstraints(preparation?.turnConstraints ?? req.turnConstraints);
-		if (constraints) {
-			req = {
-				...req,
-				turnConstraints: constraints,
-				...(constraints.skills === "disabled" ? { noSkills: true } : {}),
-				// A worker of a read-only run is read-only too, whatever its recipe.
-				...(constraints.readOnly === true ? { readOnly: true } : {}),
-			};
-			// A task worktree is a checkout and a .git/worktrees entry in the
-			// repository, and a host verification check runs a project command
-			// unconfined; neither leaves the user's files alone.
-			if (constraints.readOnly === true && req.worktree === true && req.taskWorktree === undefined)
-				throw new DispatchAdmissionError(
-					"dispatch: this run is read-only, so it cannot create a task worktree; dispatch without worktree: true",
-				);
-			if (constraints.readOnly === true && (req.resolvedVerification?.length ?? 0) > 0)
-				throw new DispatchAdmissionError(
-					"dispatch: this run is read-only, so it cannot run host verification checks; dispatch without intent.verification",
-				);
+		const constraints = preparation?.turnConstraints ?? req.turnConstraints;
+		let needsWorktree: boolean | undefined;
+		if (constraints !== undefined) {
 			// Validate before creating worktrees or acquiring writer/capacity leases.
 			try {
-				rt.preview.previewFixed(req, undefined, rt.route.routeReads(checkoutRoot));
+				const settings = getEffectiveSettings();
+				const preview = rt.preview.previewFixedStages(
+					{ ...req, turnConstraints: constraints },
+					settings,
+					rt.route.routeReads(checkoutRoot, settings),
+				);
+				req = preview.constrained;
+				needsWorktree = preview.needsWorktree;
 			} catch (error) {
 				throw asDispatchAdmissionError(error, preparation?.signal?.aborted === true);
 			}
@@ -215,14 +203,21 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 			};
 		// Every attempt takes its own run identity before the writer lease; retries
 		// join the original writer group through lineage.rootRunId (#434).
-		if (placedInOwnWorktree(req, checkoutRoot)) req = { ...req, worktree: true };
+		if (
+			req.worktree !== true &&
+			req.taskWorktree === undefined &&
+			req.gate === undefined &&
+			(needsWorktree ?? placedInOwnWorktree(req, checkoutRoot))
+		)
+			req = { ...req, worktree: true };
 		if (req.runIdHint === undefined && req.worktree !== true) req = { ...req, runIdHint: newRunId() };
 		// DESIGN 4.5: the run's wall clock starts when it gets its capacity slot, while queue waits (writer set and
 		// capacity admission) stay bounded from this call. Record any hard deadline the call already carries (explicit
 		// timeout_ms, retry root deadline, preparation deadline, routing deadline or the process's `--timeout`) so slot
 		// admission never extends it.
-		const wallRecipe = agents.get(req.agentId);
-		const recipeWallMs = wallRecipe === null ? undefined : normalizeAgentSpec(wallRecipe).budget?.timeoutMs;
+		const recipe = agents.get(req.agentId);
+		const spec = recipe === null ? null : normalizeAgentSpec(recipe);
+		const recipeWallMs = spec?.budget?.timeoutMs;
 		const calledAt = now();
 		const routingDeadlineAt =
 			req.routingIntent?.deadlineMs !== undefined && req.routingIntent.deadlineMs !== null
@@ -270,8 +265,7 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 		let handle: Awaited<ReturnType<typeof dispatchAttempt>>;
 		try {
 			admissionSignal?.throwIfAborted();
-			const writerRecipe = agents.get(req.agentId);
-			if (writerRecipe !== null && normalizeAgentSpec(writerRecipe).capabilityClass === "workspace-edit") {
+			if (spec?.capabilityClass === "workspace-edit") {
 				const checkout = req.taskWorktree?.root ?? checkoutRoot(req.cwd ?? process.cwd());
 				if (checkout !== null) {
 					const roots = canonicalWriteRoots(req);
@@ -292,7 +286,7 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 						// A read-only run writes nothing, so it carries no holder: the envelope's one definition of read-only.
 						...(requestedWriteNone({
 							readOnly: req.readOnly,
-							capabilityClass: agents.listSpecs().find((spec) => spec.id === req.agentId)?.capabilityClass ?? null,
+							capabilityClass: spec.capabilityClass,
 							hoareContract: false,
 						})
 							? {}

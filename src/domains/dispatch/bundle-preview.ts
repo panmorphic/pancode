@@ -60,7 +60,7 @@ import {
 	assertRuntimeCanHonorWorkerPermissionMode,
 	assertWriteRootsEnforceable,
 } from "./runtime-enforceability.js";
-import { assertTurnConstraintCompatibility } from "./tool-constraints.js";
+import { assertTurnConstraintCompatibility, constrainDispatchRequest } from "./tool-constraints.js";
 import { validateJobSpec } from "./validation.js";
 import { assertWorkerContextRequest, hasCallerPersonaOverride, withoutBoundSkill } from "./worker-dynamic-prompt.js";
 import { workerMcpRuntimeRefusal } from "./worker-mcp.js";
@@ -344,15 +344,19 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		reads?: RouteReads,
 		waveView?: LiveWaveView,
 	): {
+		/** The launch input with the parent ceiling, before any preview-only routing or projection. */
+		constrained: DispatchRequest;
+		needsWorktree: boolean;
 		resolution: DispatchPlanTaskResolution;
 		grants: DispatchDerivedGrants | null;
 		/** Null for an ACP delegation, whose budget admission prices nothing. */
 		pricing: EffectivePricing | null;
 	} {
+		const constrained = constrainDispatchRequest(req);
 		const effectiveReads = reads ?? rt.route.routeReads(undefined, settings);
 		const checkoutRoot = effectiveReads.checkoutRoot;
 		const snapshot = effectiveReads.snapshot;
-		req = withAcpDelegationRoute(req, settings, providers, agents.get(req.agentId)?.latencyClass, {
+		req = withAcpDelegationRoute(constrained, settings, providers, agents.get(req.agentId)?.latencyClass, {
 			hostId: req.host ?? "local",
 			samplesFor: snapshot.samplesFor,
 		});
@@ -409,7 +413,7 @@ export function createRoutePreview(rt: DispatchRuntime) {
 				...(req.routeFrom !== undefined ? { routeFrom: req.routeFrom } : {}),
 				...(req.routeSkipped !== undefined && req.routeSkipped.length > 0 ? { routeSkipped: [...req.routeSkipped] } : {}),
 			};
-			return { resolution, grants: null, pricing: null };
+			return { constrained, needsWorktree: false, resolution, grants: null, pricing: null };
 		}
 
 		const admitted = admitRecipe(req, settings);
@@ -493,6 +497,8 @@ export function createRoutePreview(rt: DispatchRuntime) {
 			...(stage.envelope.withheld.length > 0 ? { withheld: withheldLines(stage.envelope.withheld) } : {}),
 		};
 		return {
+			constrained,
+			needsWorktree: stage.envelope.write.mode === "worktree",
 			resolution,
 			grants: {
 				requestedActions: admission.requestedActions,
