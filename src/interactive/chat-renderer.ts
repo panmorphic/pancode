@@ -234,7 +234,7 @@ function renderBashExecutionEntry(
 		},
 		width,
 		undefined,
-		{ unbounded, diffStyle: "plain", detail },
+		{ unbounded, detail },
 	);
 }
 
@@ -757,7 +757,6 @@ function replayEntries(
 						toolName: call.name,
 						args: call.args,
 					});
-					chatPanel.markToolReplayed?.(call.id);
 					break;
 				}
 				if (entry.role === "tool_result") {

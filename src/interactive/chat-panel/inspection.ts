@@ -104,7 +104,7 @@ export function collectInspectionArtifacts(scope: ChatPanelScope): ViewArtifact[
 										cardAttached: undefined,
 									},
 									width,
-									{ unbounded: true, diffStyle: "plain" },
+									{ unbounded: true },
 								)
 							: renderToolSegmentLines(seg, width, scope.now(), true, detailed, options.getTerminalRows?.() ?? 40);
 					const segStatus = seg.finished ? settledStatus(finishedCall(seg)) : undefined;

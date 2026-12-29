@@ -30,7 +30,7 @@ export function renderToolSegmentLines(
 	stopRequestedAt: number | null = null,
 	nameRequester = true,
 ): string[] {
-	const options = { unbounded, diffStyle: seg.replayed ? ("plain" as const) : ("color" as const) };
+	const options = { unbounded };
 	if (seg.finished) {
 		const finished = finishedCall(seg, nameRequester);
 		return unbounded

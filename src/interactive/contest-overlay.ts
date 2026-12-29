@@ -370,7 +370,7 @@ class ContestBody implements Component, RowBudgetedBody {
 					: diff.flatMap(({ path, text }) => [
 							"",
 							theme.style("heading", path, { bold: true }),
-							...renderMutationDiffBlock(text, width, true, { maxRows: DIFF_MAX_ROWS }),
+							...renderMutationDiffBlock(text, width, { maxRows: DIFF_MAX_ROWS }),
 						])),
 			];
 		}, this.deps.requestRender);

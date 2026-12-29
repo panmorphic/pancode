@@ -110,8 +110,6 @@ export interface ChatPanel extends Component {
 	applyEvent(event: ChatLoopEvent): void;
 	/** The connection a replay's next messages ran on, from the ledger's own route changes. */
 	replayRoute?(connectionId: string | null): void;
-	/** Mark a just-rehydrated tool segment so its mutation diff remains plain. */
-	markToolReplayed?(toolCallId: string): void;
 	/**
 	 * Stamp what a replay appends with the time of the ledger entry it replays;
 	 * undefined returns to the live clock. `/views` states each act's age from it.
@@ -565,13 +563,6 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 			if (scope.openAssistants.size === 0) return;
 			scope.lastSettledReceipt = null;
 			runSettle.closeRunEntries(false, true);
-			markDirty();
-		},
-		markToolReplayed(toolCallId: string): void {
-			const owner = scope.toolOwners.get(toolCallId);
-			if (!owner || owner.segment.finished) return;
-			invalidateEntryCache(owner.entry);
-			owner.segment.replayed = true;
 			markDirty();
 		},
 		applyEvent,

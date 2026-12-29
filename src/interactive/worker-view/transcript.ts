@@ -234,7 +234,7 @@ function renderToolSegment(seg: WorkerToolSegment, width: number, terminal: bool
 	if (seg.diffDoc !== undefined) {
 		try {
 			lines.push(
-				...renderMutationDiffBlock(seg.diffDoc, safeWidth, true, {
+				...renderMutationDiffBlock(seg.diffDoc, safeWidth, {
 					style: "detailed",
 					maxRows: WORKER_DIFF_MAX_ROWS,
 				}),
