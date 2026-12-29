@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { type OwnerIdentity, type OwnerState, ownerIsThisProcess, ownerState } from "../../core/process-identity.js";
 import { yieldToEventLoop } from "../../core/timers.js";
-import { runRecordEnded } from "../../core/views/run-lifecycle.js";
+import { runRecordEnded, runStatusKnown } from "../../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { registeredLiveOwner } from "../../lib/heartbeat/live-owner.js";
 import {
@@ -12,14 +12,19 @@ import {
 	type CollectiveView,
 	closeCollective,
 	endSeat,
-	foldLedger,
 	hostLedger,
 	ledgerDir,
 	normalizeLedgerId,
 	readLedgerSource,
 	releaseHostLedger,
 } from "../agentives/index.js";
-import { readRunRecord, readVerifiedRun, telemetryJournalPath, telemetryRunDirectory } from "../telemetry/index.js";
+import {
+	readRunRecord,
+	readVerifiedRun,
+	telemetryBundlePath,
+	telemetryJournalPath,
+	telemetryRunDirectory,
+} from "../telemetry/index.js";
 import { SETTLEMENT_DIGEST } from "./attempt-ledger.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import {
@@ -30,6 +35,7 @@ import {
 	readFleetRootRecord,
 	writeFleetResult,
 } from "./fleet-root-record.js";
+import { terminalRowSettlement } from "./orphan-recovery.js";
 import { sealTerminalRunJournal } from "./run-telemetry.js";
 import type { RunRegistry } from "./state.js";
 
@@ -117,7 +123,7 @@ export async function recoverAgentLedgers(runs: RunRegistry, stateDir: string, s
 			if (existsSync(ledgerDir(ledgerId))) {
 				// A session may have been resumed since the first check. A second writer would fence its owner.
 				if (busy() || [...target.roots.values()].some((root) => !sameOrphan(root))) continue;
-				await recoverCollectives(ledgerId, target, runs, stateDir, "runId" in scope ? undefined : scope.tornHeaders);
+				await recoverCollectives(ledgerId, target, runs, stateDir, scope, busy);
 			}
 		} catch (error) {
 			// Publishing a result would permanently hide the unfinished ledger from the next start.
@@ -145,22 +151,42 @@ async function recoverCollectives(
 	target: LedgerRecovery,
 	runs: RunRegistry,
 	stateDir: string,
-	tornHeaders: ReadonlySet<string> | undefined,
+	scope: RecoveryScope,
+	busy: () => boolean,
 ): Promise<void> {
-	// The last attempt.end can be durable while collective.close is not. Only the close ends recovery.
-	const needsClose = (view: CollectiveView) => view.close === undefined && target.collectives.has(view.id);
-	// Ordinary history rarely needs a writer. A dead root needs the writer's integrity and torn-tail
-	// checks even when it died before joining its first run.
+	// The last attempt.end can be durable while collective.close is not. Screen ordinary history by those
+	// boundaries alone: only the writer folds open collectives. Dead roots still need its torn-tail checks.
 	if (target.roots.size === 0) {
-		const views = foldLedger(readLedgerSource(ledgerId).entries).collectives;
-		if (!views.some(needsClose)) return;
+		const open = new Set<string>();
+		for (const { body, collective } of readLedgerSource(ledgerId).entries) {
+			if (body.kind === "collective.open" && target.collectives.has(collective)) open.add(collective);
+			else if (body.kind === "collective.close") open.delete(collective);
+		}
+		if (open.size === 0) return;
 	}
 	const ledger = await hostLedger(ledgerId);
 	try {
 		if (ledger.state !== "open") throw new Error(ledger.damage ?? `ledger is ${ledger.state}`);
+		const views = ledger
+			.collectiveViews()
+			.filter(
+				(view) =>
+					view.close === undefined &&
+					(target.collectives.has(view.id) || (view.policy.root !== undefined && target.roots.has(view.policy.root))),
+			);
+		if ("reservedRunIds" in scope) {
+			const retries = retryMissingJournals(ledgerId, views, runs, stateDir, scope);
+			if (retries.length > 0) {
+				await Promise.all(retries);
+				if (ledger.state !== "open") throw new Error(ledger.damage ?? `ledger is ${ledger.state}`);
+			}
+		}
 		const deferred = new Set<string>();
-		for (const view of ledger.collectiveViews()) {
-			if (view.close !== undefined) continue;
+		for (const view of views) {
+			if (busy()) {
+				target.roots.clear();
+				return;
+			}
 			const rootId = view.policy.root;
 			const root = rootId === undefined ? undefined : target.roots.get(rootId);
 			if (root) {
@@ -171,14 +197,13 @@ async function recoverCollectives(
 					continue;
 				}
 			} else {
-				if (!needsClose(view)) continue;
 				const owner = rootId === undefined ? null : readFleetRootRecord(rootId);
 				if (owner !== null) {
 					const state = fleetRootState(owner);
 					if (state === "running" || state === "orphaned") continue;
 				}
 			}
-			if (endSettledAttempts(ledger, view, runs, stateDir, tornHeaders)) {
+			if (endSettledAttempts(ledger, view, runs, stateDir, "runId" in scope ? undefined : scope.tornHeaders)) {
 				if (root) deferred.add(root.rootId);
 				continue;
 			}
@@ -199,6 +224,43 @@ async function recoverCollectives(
 	} finally {
 		await releaseHostLedger(ledgerId);
 	}
+}
+
+/** A failed first write leaves a terminal row with no scope, exactly like pruned history. Only an open
+ * seat justifies recreating it. Check those seats in the ledger's existing fold, not once per runs.json row.
+ */
+function retryMissingJournals(
+	ledgerId: string,
+	views: readonly CollectiveView[],
+	runs: RunRegistry,
+	stateDir: string,
+	scope: Extract<RecoveryScope, { reservedRunIds: unknown }>,
+): Promise<unknown>[] {
+	const retries: Promise<unknown>[] = [];
+	for (const view of views) {
+		for (const { run, end } of view.attempts) {
+			if (!run || end || scope.repaired.has(run) || scope.reservedRunIds.has(run)) continue;
+			const row = runs.peek(run);
+			if (
+				!row ||
+				row.ledgerLocator?.ledger !== ledgerId ||
+				row.ledgerLocator.collective !== view.id ||
+				!runStatusKnown(row.status) ||
+				!runRecordEnded(row) ||
+				!row.owner ||
+				ownerState(row.owner) !== "gone"
+			)
+				continue;
+			const directory = telemetryRunDirectory(stateDir, run);
+			if (existsSync(telemetryBundlePath(directory)) || existsSync(telemetryJournalPath(directory))) continue;
+			retries.push(
+				sealTerminalRunJournal(directory, terminalRowSettlement(row, []), row).catch((error) =>
+					reportDispatchDiagnostic(`seal the journal of run ${run}`, error),
+				),
+			);
+		}
+	}
+	return retries;
 }
 
 /**

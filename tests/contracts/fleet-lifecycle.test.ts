@@ -110,6 +110,34 @@ async function restartDispatch(): Promise<void> {
 }
 
 describe("fleet lifecycle boundary", () => {
+	it("checks one ledger once for a session of pruned rows without reopening its closed collective", async (t) => {
+		await isolatePancodeEnvForTest(t);
+		const { runs, row, ledger, collective, context } = await orphanedWorkerSeat();
+		const sessionId = context.sessionId;
+		// Keep the real writer observable after closing the historical collective.
+		const other = await openPeerCollective({
+			ledger: sessionId,
+			origin: "unrelated",
+			tasks: [{ title: "other", brief: "other" }],
+		});
+		try {
+			await closeCollective(sessionId, collective);
+			const ids = [row.id];
+			for (let index = 0; index < 31; index++) ids.push(runs.create({ ...row, id: newRunId() }).id);
+			ok(row.owner);
+			for (const id of ids)
+				runs.update(id, { owner: row.owner, status: "completed", outcome: "succeeded", endedAt: row.startedAt });
+			await runs.persist();
+			const reads = t.mock.getter(ledger, "source");
+			await restartDispatch();
+			strictEqual(reads.mock.callCount(), 1);
+			strictEqual(ledger.collective(other.collective)?.close, undefined);
+			for (const id of ids) strictEqual(existsSync(telemetryRunDirectory(pancodeStateDir(), id)), false);
+		} finally {
+			await closeCollective(sessionId, other.collective);
+		}
+	});
+
 	it("seals a header-only orphan as its coordinator without inventing a worker settlement", async (t) => {
 		await isolatePancodeEnvForTest(t);
 		const stateDir = pancodeStateDir();
