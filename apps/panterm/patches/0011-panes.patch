@@ -1787,7 +1787,7 @@ index 0000000000000000000000000000000000000000..19ad3205b39b156bdcd803b2b1a9486e
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/chrome.rs b/frontends/rioterm/src/screen/panterm/chrome.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..5206df1e883593ea0d31fb4ed33aad7329e7c5ae
+index 0000000000000000000000000000000000000000..ae2e837e453986f68e2aeccafe279da154001545
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/chrome.rs
 @@ -0,0 +1,435 @@
@@ -2142,7 +2142,7 @@ index 0000000000000000000000000000000000000000..5206df1e883593ea0d31fb4ed33aad73
 +                    mouse_y as f32,
 +                    scale_factor,
 +                    window_width,
-+                    num_tabs,
++                    self.sugarloaf.window_size().height,
 +                    &mut self.context_manager,
 +                )
 +            } else {

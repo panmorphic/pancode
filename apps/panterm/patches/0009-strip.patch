@@ -1637,7 +1637,7 @@ index 0000000..847868a
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/menu.rs b/frontends/rioterm/src/renderer/island/panterm/menu.rs
 new file mode 100644
-index 0000000..3513950
+index 0000000..e996448
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/menu.rs
 @@ -0,0 +1,668 @@
@@ -1691,7 +1691,7 @@ index 0000000..3513950
 +
 +pub(crate) struct Menu {
 +    title: String,
-+    anchor: Option<(f32, f32)>,
++    pub(crate) anchor: Option<(f32, f32)>,
 +    rows: Vec<(String, MenuAction)>,
 +    selected: Option<usize>,
 +    start: usize,
@@ -2311,10 +2311,10 @@ index 0000000..3513950
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/mod.rs b/frontends/rioterm/src/renderer/island/panterm/mod.rs
 new file mode 100644
-index 0000000..c96e59f
+index 0000000..b621bfb
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/mod.rs
-@@ -0,0 +1,3114 @@
+@@ -0,0 +1,3107 @@
 +// Copyright (c) 2023-present, Raphael Amorim.
 +//
 +// This source code is licensed under the MIT license found in the
@@ -3132,6 +3132,9 @@ index 0000000..c96e59f
 +    compact_title_slots: Vec<TextFitSlot>,
 +    drag_title_slot: TextFitSlot,
 +    color_picker_tab: Option<TabId>,
++    pub(crate) editor_anchor: Option<(f32, f32)>,
++    rename_cursor: usize,
++    rename_selected: bool,
 +    rename_edited: bool,
 +    pinned_drag: bool,
 +    pub(crate) drag_tab: Option<TabId>,
@@ -3190,6 +3193,9 @@ index 0000000..c96e59f
 +            compact_title_slots: Vec::new(),
 +            drag_title_slot: TextFitSlot::default(),
 +            color_picker_tab: None,
++            editor_anchor: None,
++            rename_cursor: 0,
++            rename_selected: false,
 +            rename_edited: false,
 +            pinned_drag: false,
 +            drag_tab: None,
@@ -4278,32 +4284,14 @@ index 0000000..c96e59f
 +            }
 +            self.window_chrome
 +                .draw(sugarloaf, dimensions, bg_color, self.window_hover);
-+            if self.color_picker_tab.is_some() && self.menu.is_none() {
-+                let (picker_slots, picker_geo) = strip(
-+                    window_width,
-+                    scale_factor,
-+                    self.max_tab_width,
-+                    self.strip_insets(),
-+                    context_manager,
-+                );
-+                self.render_overlays(
-+                    sugarloaf,
-+                    dimensions,
-+                    context_manager,
-+                    bg_color,
-+                    &picker_geo,
-+                    &picker_slots,
-+                );
-+            } else {
-+                self.render_overlays(
-+                    sugarloaf,
-+                    dimensions,
-+                    context_manager,
-+                    bg_color,
-+                    &geometry,
-+                    &[],
-+                );
-+            }
++            self.render_overlays(
++                sugarloaf,
++                dimensions,
++                context_manager,
++                bg_color,
++                &geometry,
++                &[],
++            );
 +            return;
 +        }
 +
@@ -4976,13 +4964,18 @@ index 0000000..c96e59f
 +            );
 +            return;
 +        }
++        let size = (window_width / scale_factor, window_height / scale_factor);
++        if self.sidebar.editing() {
++            self.draw_editor(sugarloaf, self.editor_bounds(size, None), None, bg_color);
++            return;
++        }
 +        if let Some(id) = self.color_picker_tab {
 +            if let Some(picker_tab) = context_manager.visible_index(id) {
-+                let x = geometry.picker_x(slots, picker_tab, window_width / scale_factor);
-+                self.render_color_picker(
++                let x = geometry.picker_x(slots, picker_tab, size.0);
++                self.draw_editor(
 +                    sugarloaf,
-+                    x,
-+                    context_manager.tab_style(picker_tab),
++                    self.editor_bounds(size, Some(x)),
++                    Some(context_manager.tab_style(picker_tab)),
 +                    bg_color,
 +                );
 +                return;
@@ -5431,27 +5424,47 @@ index 0000000..c96e59f
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/picker.rs b/frontends/rioterm/src/renderer/island/panterm/picker.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..885a7489744298ac2c5cb39237bfbaf2b7f90d9c
+index 0000000000000000000000000000000000000000..4b1c481b94f71d203934ea97fd1b9b2e7f2485cd
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/picker.rs
-@@ -0,0 +1,368 @@
+@@ -0,0 +1,534 @@
 +use super::*;
++use rio_backend::clipboard::{Clipboard, ClipboardType};
++use rio_window::keyboard::{Key, ModifiersState, NamedKey};
 +
 +pub enum ColorPickerOutcome {
 +    Consumed,
 +    Ignored,
 +}
 +
-+const PICKER_WIDTH: f32 =
-+    SWATCHES.len() as f32 * (PICKER_SWATCH_SIZE + PICKER_SWATCH_GAP) + PICKER_SWATCH_SIZE;
-+const PICKER_PIN_Y: f32 = ISLAND_HEIGHT
-+    + PICKER_TOP_PADDING
-+    + PICKER_SWATCH_SIZE
-+    + PICKER_PADDING * 2.0
-+    + PICKER_INPUT_MARGIN_TOP
-+    + PICKER_INPUT_HEIGHT;
-+const PICKER_HEIGHT: f32 =
-+    PICKER_PIN_Y - ISLAND_HEIGHT + PICKER_INPUT_HEIGHT + PICKER_PADDING;
++const PICKER_WIDTH: f32 = 226.0;
++const PAD: f32 = 10.0;
++const FIELD: f32 = 30.0;
++const FONT: f32 = 13.0;
++const SWATCH: f32 = 22.0;
++
++pub(super) struct EditorBounds {
++    x: f32,
++    y: f32,
++    width: f32,
++    height: f32,
++}
++
++impl EditorBounds {
++    fn contains(&self, (x, y): (f32, f32)) -> bool {
++        (self.x..=self.x + self.width).contains(&x)
++            && (self.y..=self.y + self.height).contains(&y)
++    }
++
++    fn swatch(&self, i: usize) -> (f32, f32, f32) {
++        let inner = self.width - 2.0 * PAD;
++        let size =
++            (inner / (SWATCHES.len() + 1) as f32 - PICKER_SWATCH_GAP).clamp(0.0, SWATCH);
++        let x = self.x + PAD + (inner - size) * i as f32 / SWATCHES.len() as f32;
++        (x, self.y + 2.0 * PAD + FIELD, size)
++    }
++}
++
 +impl StripGeometry {
 +    pub(super) fn picker_x(
 +        &self,
@@ -5460,10 +5473,7 @@ index 0000000000000000000000000000000000000000..885a7489744298ac2c5cb39237bfbaf2
 +        logical_width: f32,
 +    ) -> f32 {
 +        let (x, width) = self.place(slots, tab).unwrap_or((0.0, logical_width));
-+        (x + (width - PICKER_WIDTH) / 2.0).clamp(
-+            PICKER_PADDING,
-+            (logical_width - PICKER_WIDTH - PICKER_PADDING).max(PICKER_PADDING),
-+        )
++        (x + (width - PICKER_WIDTH) / 2.0).max(PICKER_PADDING)
 +    }
 +}
 +
@@ -5476,16 +5486,19 @@ index 0000000000000000000000000000000000000000..885a7489744298ac2c5cb39237bfbaf2
 +    /// Reuse the strip's single text buffer and printable/IME input policy.
 +    pub(crate) fn edit_island(&mut self, target: IslandEdit, name: String) {
 +        self.dismiss_color_picker();
-+        self.rename_input = name;
++        self.start_name(name);
 +        self.sidebar.editor = Some(target);
 +    }
 +
 +    pub(crate) fn island_editor_input(
 +        &mut self,
 +        event: &rio_window::event::WindowEvent,
++        mods: ModifiersState,
++        clipboard: &mut Clipboard,
++        pointer: (f32, f32),
++        size: (f32, f32),
 +    ) -> bool {
 +        use rio_window::event::{ElementState, Ime, WindowEvent};
-+        use rio_window::keyboard::{Key, NamedKey};
 +        if !self.sidebar.editing() {
 +            return false;
 +        }
@@ -5515,14 +5528,7 @@ index 0000000000000000000000000000000000000000..885a7489744298ac2c5cb39237bfbaf2
 +                            }
 +                        }
 +                    }
-+                    Key::Named(NamedKey::Backspace) => {
-+                        self.rename_input.pop();
-+                    }
-+                    _ => {
-+                        if let Some(text) = event.text.as_ref() {
-+                            self.append_rename_text(text.as_str());
-+                        }
-+                    }
++                    _ => self.edit_name(event, mods, clipboard),
 +                }
 +            }
 +            WindowEvent::KeyboardInput { event, .. } => {
@@ -5540,7 +5546,9 @@ index 0000000000000000000000000000000000000000..885a7489744298ac2c5cb39237bfbaf2
 +                ..
 +            } => {
 +                self.captured_button = Some(*button);
-+                self.sidebar.cancel_edit();
++                if !self.editor_bounds(size, None).contains(pointer) {
++                    self.sidebar.cancel_edit();
++                }
 +            }
 +            _ => return false,
 +        }
@@ -5559,13 +5567,11 @@ index 0000000000000000000000000000000000000000..885a7489744298ac2c5cb39237bfbaf2
 +            self.color_picker_tab = None;
 +        } else {
 +            self.color_picker_tab = Some(id);
-+            self.rename_edited = false;
-+            // Initialize rename input with custom title or current displayed title
-+            self.rename_input = context_manager
++            let name = context_manager
 +                .custom_title(tab_index)
 +                .map(str::to_string)
 +                .unwrap_or_else(|| current_title.to_string());
-+            self.rename_caret_time = Instant::now();
++            self.start_name(name);
 +        }
 +    }
 +
@@ -5605,10 +5611,11 @@ index 0000000000000000000000000000000000000000..885a7489744298ac2c5cb39237bfbaf2
 +    pub fn handle_rename_input(
 +        &mut self,
 +        key_event: &rio_window::event::KeyEvent,
++        mods: ModifiersState,
++        clipboard: &mut Clipboard,
 +        context_manager: &mut ContextManager<EventProxy>,
 +    ) {
 +        use rio_window::event::ElementState;
-+        use rio_window::keyboard::{Key, NamedKey};
 +
 +        if key_event.state != ElementState::Pressed {
 +            return; // consume release events too
@@ -5624,51 +5631,137 @@ index 0000000000000000000000000000000000000000..885a7489744298ac2c5cb39237bfbaf2
 +                self.apply_rename(context_manager);
 +                self.color_picker_tab = None;
 +            }
-+            Key::Named(NamedKey::Backspace) => {
-+                self.rename_input.pop();
-+                self.rename_edited = true;
-+                self.rename_caret_time = Instant::now();
-+            }
-+            _ => {
-+                if let Some(text) = key_event.text.as_ref() {
-+                    self.append_rename_text(text.as_str());
-+                }
-+            }
++            _ => self.edit_name(key_event, mods, clipboard),
 +        }
 +    }
 +
-+    /// Append committed or typed text to the rename input, applying
-+    /// the shared overlay input policy (`is_printable_text`) so the
-+    /// key path and the IME commit path can never drift. Returns
-+    /// whether text was actually appended (same contract as
-+    /// `CommandPalette::append_query`).
++    fn start_name(&mut self, name: String) {
++        self.rename_cursor = name.len();
++        self.rename_selected = !name.is_empty();
++        self.rename_input = name;
++        self.rename_edited = false;
++    }
++
++    fn edit_name(
++        &mut self,
++        event: &rio_window::event::KeyEvent,
++        mods: ModifiersState,
++        clipboard: &mut Clipboard,
++    ) {
++        use NamedKey::*;
++        let shortcut = mods.super_key() || (mods.control_key() && !mods.alt_key());
++        let ctrl_w = mods.control_key()
++            && matches!(&event.logical_key, Key::Character(c) if c.eq_ignore_ascii_case("w"));
++        let word = mods.control_key() || (cfg!(target_os = "macos") && mods.alt_key());
++        let pos = self.rename_cursor;
++        let text = &self.rename_input;
++        let prev = || text[..pos].char_indices().next_back().map_or(0, |(i, _)| i);
++        let next = || pos + text[pos..].chars().next().map_or(0, char::len_utf8);
++        let selected = self.rename_selected;
++        match &event.logical_key {
++            Key::Character(c) if shortcut && c.eq_ignore_ascii_case("a") => {
++                self.rename_selected = !text.is_empty();
++                return;
++            }
++            Key::Character(c) if shortcut && c.eq_ignore_ascii_case("v") => {
++                self.paste_name(&clipboard.get(ClipboardType::Clipboard));
++                return;
++            }
++            Key::Named(Insert) if mods.shift_key() => {
++                self.paste_name(&clipboard.get(ClipboardType::Clipboard));
++                return;
++            }
++            Key::Named(Home) => self.rename_cursor = 0,
++            Key::Named(End) => self.rename_cursor = text.len(),
++            Key::Named(ArrowLeft) => {
++                self.rename_cursor = if selected { 0 } else { prev() }
++            }
++            Key::Named(ArrowRight) => {
++                self.rename_cursor = if selected { text.len() } else { next() }
++            }
++            _ if ctrl_w
++                || matches!(event.logical_key, Key::Named(Backspace | Delete)) =>
++            {
++                let range = if selected {
++                    0..text.len()
++                } else if event.logical_key == Key::Named(Delete) {
++                    pos..next()
++                } else if word {
++                    let prefix = text[..pos].trim_end();
++                    prefix.trim_end_matches(|c: char| !c.is_whitespace()).len()..pos
++                } else {
++                    prev()..pos
++                };
++                if !range.is_empty() {
++                    self.rename_cursor = range.start;
++                    self.rename_input.replace_range(range, "");
++                    self.rename_edited = true;
++                }
++            }
++            _ => {
++                if !shortcut {
++                    if let Some(text) = event.text.as_deref() {
++                        self.append_rename_text(text);
++                    }
++                }
++                return;
++            }
++        }
++        self.rename_selected = false;
++    }
++
++    pub(crate) fn paste_name(&mut self, text: &str) {
++        self.append_rename_text(
++            &text.replace("\r\n", " ").replace(['\n', '\r', '\t'], " "),
++        );
++    }
++
 +    pub fn append_rename_text(&mut self, text: &str) -> bool {
 +        if (self.color_picker_tab.is_none() && !self.sidebar.editing())
 +            || !crate::renderer::is_printable_text(text)
 +        {
 +            return false;
 +        }
-+        self.rename_input.push_str(text);
++        if self.rename_selected {
++            self.rename_input.clear();
++            self.rename_cursor = 0;
++            self.rename_selected = false;
++        }
++        let pos = self.rename_cursor;
++        self.rename_input.insert_str(pos, text);
++        self.rename_cursor += text.len();
 +        self.rename_edited = true;
-+        self.rename_caret_time = Instant::now();
 +        true
 +    }
 +
-+    pub(super) fn picker_anchor(
++    pub(super) fn editor_bounds(
 +        &self,
-+        window_width: f32,
-+        scale_factor: f32,
-+        picker_tab: usize,
-+        context_manager: &ContextManager<EventProxy>,
-+    ) -> f32 {
-+        let (slots, geometry) = strip(
-+            window_width,
-+            scale_factor,
-+            self.max_tab_width,
-+            self.strip_insets(),
-+            context_manager,
-+        );
-+        geometry.picker_x(&slots, picker_tab, window_width / scale_factor)
++        (w, h): (f32, f32),
++        tab_x: Option<f32>,
++    ) -> EditorBounds {
++        let sidebar = self.sidebar.width(w);
++        let width = PICKER_WIDTH.min((w - 8.0).max(0.0));
++        let height = if tab_x.is_some() {
++            4.0 * PAD + FIELD * 2.0 + SWATCH
++        } else {
++            2.0 * PAD + FIELD
++        };
++        let (x, y) = if sidebar > 0.0 {
++            let (x, y) = self.editor_anchor.unwrap_or((sidebar, ISLAND_HEIGHT));
++            (x.max(sidebar) + 4.0, y - PAD - FIELD / 2.0)
++        } else {
++            (tab_x.unwrap_or_default(), ISLAND_HEIGHT + 4.0)
++        };
++        EditorBounds {
++            x: x.clamp(4.0, (w - width - 4.0).max(4.0)),
++            y: y.max(ISLAND_HEIGHT + 4.0).min((h - height - 4.0).max(0.0)),
++            width,
++            height,
++        }
++    }
++
++    pub(super) fn picker_over_sidebar(&self, size: (f32, f32), width: f32) -> bool {
++        self.is_color_picker_open() && self.editor_bounds(size, Some(0.0)).x < width
 +    }
 +
 +    pub fn handle_strip_picker_click(
@@ -5677,7 +5770,7 @@ index 0000000000000000000000000000000000000000..885a7489744298ac2c5cb39237bfbaf2
 +        mouse_y: f32,
 +        scale_factor: f32,
 +        window_width: f32,
-+        _num_tabs: usize,
++        window_height: f32,
 +        context_manager: &mut ContextManager<EventProxy>,
 +    ) -> ColorPickerOutcome {
 +        let Some(id) = self.color_picker_tab else {
@@ -5688,32 +5781,27 @@ index 0000000000000000000000000000000000000000..885a7489744298ac2c5cb39237bfbaf2
 +            return ColorPickerOutcome::Consumed;
 +        };
 +
-+        let mouse_x_unscaled = mouse_x / scale_factor;
-+        let mouse_y_unscaled = mouse_y / scale_factor;
-+
-+        // Compute the exact same reserved geometry and anchor as render_overlays().
-+        let picker_start_x =
-+            self.picker_anchor(window_width, scale_factor, picker_tab, context_manager);
-+
-+        // Picker is rendered just below the island
-+        let picker_y = ISLAND_HEIGHT;
-+
-+        // Check if click is within picker vertical range
-+        if mouse_y_unscaled < picker_y
-+            || mouse_y_unscaled > picker_y + PICKER_HEIGHT
-+            || !(picker_start_x - PICKER_PADDING
-+                ..=picker_start_x + PICKER_WIDTH + PICKER_PADDING)
-+                .contains(&mouse_x_unscaled)
-+        {
++        let (x, y) = (mouse_x / scale_factor, mouse_y / scale_factor);
++        let size = (window_width / scale_factor, window_height / scale_factor);
++        let (slots, geometry) = strip(
++            window_width,
++            scale_factor,
++            self.max_tab_width,
++            self.strip_insets(),
++            context_manager,
++        );
++        let b =
++            self.editor_bounds(size, Some(geometry.picker_x(&slots, picker_tab, size.0)));
++        if !b.contains((x, y)) {
 +            // Click outside picker — apply rename and close
 +            self.apply_rename(context_manager);
 +            self.color_picker_tab = None;
 +            return ColorPickerOutcome::Ignored;
 +        }
 +
-+        if (picker_start_x..=picker_start_x + PICKER_WIDTH).contains(&mouse_x_unscaled)
-+            && (PICKER_PIN_Y..=PICKER_PIN_Y + PICKER_INPUT_HEIGHT)
-+                .contains(&mouse_y_unscaled)
++        let pin_y = b.y + b.height - PAD - FIELD;
++        if (b.x + PAD..=b.x + b.width - PAD).contains(&x)
++            && (pin_y..=pin_y + FIELD).contains(&y)
 +        {
 +            let mut style = context_manager.tab_style(picker_tab);
 +            style.pinned = !style.pinned;
@@ -5724,78 +5812,149 @@ index 0000000000000000000000000000000000000000..885a7489744298ac2c5cb39237bfbaf2
 +            return ColorPickerOutcome::Consumed;
 +        }
 +
-+        // Rio draws one reset swatch immediately after the colours.
-+        let swatch_y = picker_y + PICKER_PADDING + PICKER_TOP_PADDING;
-+        let offset = mouse_x_unscaled - picker_start_x;
-+        let pitch = PICKER_SWATCH_SIZE + PICKER_SWATCH_GAP;
-+        if (swatch_y..=swatch_y + PICKER_SWATCH_SIZE).contains(&mouse_y_unscaled)
-+            && (0.0..=PICKER_WIDTH).contains(&offset)
-+            && offset % pitch <= PICKER_SWATCH_SIZE
-+        {
-+            let color = SWATCHES
-+                .get((offset / pitch) as usize)
-+                .map(|&(_, color)| color);
-+            context_manager.set_custom_color(picker_tab, color);
-+            self.close_color_picker(context_manager);
++        for i in 0..=SWATCHES.len() {
++            let (sx, sy, size) = b.swatch(i);
++            if (sx..=sx + size).contains(&x) && (sy..=sy + size).contains(&y) {
++                context_manager
++                    .set_custom_color(picker_tab, SWATCHES.get(i).map(|s| s.1));
++                self.close_color_picker(context_manager);
++                break;
++            }
 +        }
 +        ColorPickerOutcome::Consumed
 +    }
 +
-+    pub(super) fn render_color_picker(
-+        &mut self,
-+        sugarloaf: &mut Sugarloaf,
-+        content_x: f32,
-+        style: TabStyle,
++    pub(super) fn draw_editor(
++        &self,
++        sl: &mut Sugarloaf,
++        b: EditorBounds,
++        style: Option<TabStyle>,
 +        bg: [f32; 4],
 +    ) {
-+        let palette = Palette::new(bg);
-+        let text_inset = PICKER_PADDING;
-+        let inner_width = PICKER_WIDTH;
-+        sugarloaf.rounded_rect(
-+            None,
-+            content_x - PICKER_PADDING - 1.0,
-+            ISLAND_HEIGHT - 1.0,
-+            inner_width + 2.0 * PICKER_PADDING + 2.0,
-+            PICKER_HEIGHT + 2.0,
-+            palette.control,
-+            0.0,
-+            6.0,
-+            10,
++        let p = Palette::new(bg);
++        let (x, y, w) = (b.x + PAD, b.y + PAD, b.width - 2.0 * PAD);
++        if w < 20.0 {
++            return;
++        }
++        let mut panel =
++            |x, y, w, h, color, r| sl.rounded_rect(None, x, y, w, h, color, 0.0, r, 10);
++        panel(
++            b.x - 1.0,
++            b.y - 1.0,
++            b.width + 2.0,
++            b.height + 2.0,
++            p.line_strong,
++            9.0,
 +        );
-+        sugarloaf.rounded_rect(
-+            None,
-+            content_x - PICKER_PADDING,
-+            ISLAND_HEIGHT,
-+            inner_width + 2.0 * PICKER_PADDING,
-+            PICKER_HEIGHT,
-+            palette.overlay,
-+            0.0,
-+            5.0,
-+            10,
-+        );
-+        self.rio
-+            .render_color_picker(sugarloaf, content_x, inner_width, style.color);
-+        sugarloaf.rounded_rect(
-+            None,
-+            content_x,
-+            PICKER_PIN_Y,
-+            inner_width,
-+            PICKER_INPUT_HEIGHT,
-+            palette.sunk,
-+            0.0,
-+            4.0,
-+            10,
-+        );
-+        sugarloaf.text_mut().draw(
-+            content_x + text_inset,
-+            PICKER_PIN_Y + (PICKER_INPUT_HEIGHT - PICKER_INPUT_FONT_SIZE) / 2.0,
-+            if style.pinned { "Unpin tab" } else { "Pin tab" },
-+            &DrawOpts {
-+                font_size: PICKER_INPUT_FONT_SIZE,
-+                color: color_u8(palette.ink),
-+                ..DrawOpts::default()
-+            },
-+        );
++        panel(b.x, b.y, b.width, b.height, p.overlay, 8.0);
++        panel(x - 1.0, y - 1.0, w + 2.0, FIELD + 2.0, p.accent, 6.0);
++        panel(x, y, w, FIELD, p.paper, 5.0);
++        let mut opts = DrawOpts {
++            font_size: FONT,
++            color: color_u8(p.ink),
++            ..DrawOpts::default()
++        };
++        if let Some(style) = style {
++            let pin_y = b.y + b.height - PAD - FIELD;
++            panel(x, pin_y, w, FIELD, p.sunk, 5.0);
++            let label = if style.pinned { "Unpin tab" } else { "Pin tab" };
++            if sl.text_mut().measure(label, &opts) <= w - 16.0 {
++                sl.text_mut()
++                    .draw(x + 8.0, pin_y + (FIELD - FONT) / 2.0, label, &opts);
++            }
++            for i in 0..=SWATCHES.len() {
++                let (sx, sy, size) = b.swatch(i);
++                let color = SWATCHES.get(i).map(|s| s.1);
++                if color == style.color {
++                    sl.rounded_rect(
++                        None,
++                        sx - 2.0,
++                        sy - 2.0,
++                        size + 4.0,
++                        size + 4.0,
++                        p.ink,
++                        0.0,
++                        6.0,
++                        10,
++                    );
++                }
++                sl.rounded_rect(
++                    None,
++                    sx,
++                    sy,
++                    size,
++                    size,
++                    color.unwrap_or(p.paper),
++                    0.0,
++                    4.0,
++                    10,
++                );
++                if color.is_none() {
++                    sl.line(
++                        sx + 4.0,
++                        sy + size - 4.0,
++                        sx + size - 4.0,
++                        sy + 4.0,
++                        1.5,
++                        0.0,
++                        p.failed,
++                        10,
++                    );
++                }
++            }
++        }
++
++        let value = if self.rename_input.is_empty() {
++            opts.color = color_u8(p.muted);
++            if style.is_some() {
++                "Tab title"
++            } else {
++                "Island name"
++            }
++        } else {
++            &self.rename_input
++        };
++        let caret = if self.rename_selected {
++            0
++        } else {
++            self.rename_cursor
++        };
++        let budget = w - 16.0;
++        let mut start = caret;
++        let mut end = caret;
++        for (i, _) in value[..caret].char_indices().rev() {
++            if sl.text_mut().measure(&value[i..caret], &opts) > budget {
++                break;
++            }
++            start = i;
++        }
++        for c in value[caret..].chars() {
++            let next = end + c.len_utf8();
++            if sl.text_mut().measure(&value[start..next], &opts) > budget {
++                break;
++            }
++            end = next;
++        }
++        let text = &value[start..end];
++        if self.rename_selected {
++            let width = sl.text_mut().measure(text, &opts);
++            sl.rect(
++                None,
++                x + 7.0,
++                y + 5.0,
++                width + 2.0,
++                FIELD - 10.0,
++                p.accent,
++                0.0,
++                10,
++            );
++            opts.color = color_u8(p.on_fill);
++        } else {
++            let cx = x + 8.0 + sl.text_mut().measure(&value[start..caret], &opts);
++            sl.rect(None, cx, y + 5.0, 1.5, FIELD - 10.0, p.accent, 0.0, 10);
++        }
++        sl.text_mut()
++            .draw(x + 8.0, y + (FIELD - FONT) / 2.0, text, &opts);
 +    }
 +
 +    /// Whether the color picker is currently open
@@ -5913,14 +6072,14 @@ index 0000000000000000000000000000000000000000..44507ac36d3ea44d7699866133ee30f8
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/sidebar.rs b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
 new file mode 100644
-index 0000000..5d838fa
+index 0000000..579e9d5
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
-@@ -0,0 +1,5317 @@
+@@ -0,0 +1,5275 @@
 +//! Window-local sidebar layout. Keep one set of logical row rectangles for
 +//! painting, scrolling, pointer hit tests and drop feedback.
 +use super::badge::{
-+    compact_count, draw_planned_badges, fit_text_opts, Badges, FitKey, PlannedBadge,
++    compact_count, draw_planned_badges, Badges, FitKey, PlannedBadge,
 +    TextFitSlot, BADGE_FONT_SIZE, MIN_PROJECT_LABEL, MIN_TAB_LABEL,
 +};
 +use super::*;
@@ -7764,7 +7923,7 @@ index 0000000..5d838fa
 +                    &mut self.fit_scratch,
 +                    |s| measure(s, PROJECT_FONT, true),
 +                );
-+            } else if !self.editing() {
++            } else {
 +                let title_font = HEADER_FONT;
 +                let create = new_button_rect(width);
 +                let title_budget = create.x - padding(width) - 25.0;
@@ -8316,7 +8475,7 @@ index 0000000..5d838fa
 +            .as_ref()
 +            .and_then(|m| m.sidebar_occlusion((window_w, height), width))
 +            .or_else(|| self.header_hint_sidebar_occlusion(geometry, window_w, height, width));
-+        let picker_open = self.is_color_picker_open();
++        let picker_open = self.picker_over_sidebar((window_w, height), width);
 +        self.sidebar.prepare_visible_fits(
 +            width,
 +            height,
@@ -8373,49 +8532,7 @@ index 0000000..5d838fa
 +        let sticky_occluded =
 +            picker_open || menu_occlusion.is_some_and(|m| m.contains(&cy));
 +
-+        if self.sidebar.editing() {
-+            let field_w = (width - 16.0).max(0.0);
-+            sl.rounded_rect(
-+                None,
-+                8.0,
-+                cy - 14.0,
-+                field_w,
-+                28.0,
-+                palette.accent,
-+                0.0,
-+                6.0,
-+                5,
-+            );
-+            sl.rounded_rect(
-+                None,
-+                10.0,
-+                cy - 12.0,
-+                (field_w - 4.0).max(0.0),
-+                24.0,
-+                palette.raised,
-+                0.0,
-+                4.0,
-+                6,
-+            );
-+            if !sticky_occluded {
-+                let (value, color) = if self.rename_input.is_empty() {
-+                    ("Island name".to_owned(), palette.muted)
-+                } else {
-+                    (format!("{}|", self.rename_input), palette.ink)
-+                };
-+                let opts = DrawOpts {
-+                    font_size: PROJECT_FONT,
-+                    color: color_u8(color),
-+                    ..DrawOpts::default()
-+                };
-+                let mut scratch = String::new();
-+                fit_text_opts(sl, &value, (width - 32.0).max(0.0), &opts, &mut scratch);
-+                if !scratch.is_empty() {
-+                    sl.text_mut()
-+                        .draw(16.0, cy - PROJECT_FONT / 2.0, &scratch, &opts);
-+                }
-+            }
-+        } else if self.sidebar.is_moving_project_out() {
++        if self.sidebar.is_moving_project_out() {
 +            let band_w = (width - 16.0).max(0.0);
 +            let hot = matches!(
 +                drop_site,
@@ -11767,10 +11884,10 @@ index 0000000000000000000000000000000000000000..e0cf222ef9ae9f245de64b7fa4e47a25
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/sidebar_input.rs b/frontends/rioterm/src/screen/panterm/sidebar_input.rs
 new file mode 100644
-index 0000000..0465257
+index 0000000..7cc1a4b
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/sidebar_input.rs
-@@ -0,0 +1,1410 @@
+@@ -0,0 +1,1416 @@
 +//! Sidebar input runs before pane and float hit testing. State-changing drops
 +//! resolve their stable IDs again at release, never a cached row index.
 +use super::*;
@@ -11899,7 +12016,13 @@ index 0000000..0465257
 +            return false;
 +        };
 +        let _ = strip.sidebar.take_damage();
-+        if strip.island_editor_input(event) {
++        if strip.island_editor_input(
++            event,
++            self.modifiers.state(),
++            clipboard,
++            (self.mouse.x as f32 / scale, self.mouse.y as f32 / scale),
++            (size.width / scale, height),
++        ) {
 +            self.mark_dirty();
 +            return true;
 +        }
@@ -13183,10 +13306,10 @@ index 0000000..0465257
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/strip.rs b/frontends/rioterm/src/screen/panterm/strip.rs
 new file mode 100644
-index 0000000..b1ff253
+index 0000000..b29fbeb
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/strip.rs
-@@ -0,0 +1,862 @@
+@@ -0,0 +1,866 @@
 +use super::*;
 +use crate::context::panterm::{
 +    CloseChoice, FloatRect, PaneId, Placement, TabId, WindowOp,
@@ -13329,6 +13452,7 @@ index 0000000..b1ff253
 +                }
 +                MenuOutcome::Action(action) => {
 +                    let overlay_only = menu_action_is_overlay_only(&action);
++                    strip.editor_anchor = menu.anchor;
 +                    strip.menu = None;
 +                    strip.menu_owner = None;
 +                    strip.clear_header_hover();
@@ -13592,6 +13716,9 @@ index 0000000..b1ff253
 +        }
 +        if self.modifiers.state().control_key() {
 +            if let StripHit::Tab(id) | StripHit::Close(id) = hit {
++                if let Some(strip) = &mut self.renderer.island {
++                    strip.editor_anchor = Some((x, y));
++                }
 +                if let Err(err) = self.strip_action(MenuAction::Edit(id), clipboard) {
 +                    log::error!("{err}");
 +                }
