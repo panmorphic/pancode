@@ -16,6 +16,7 @@
 
 ### Changed, look here first
 
+- The setting `interface.smoothStreaming` is gone, because text now always shows as it arrives. PanCode does not start while `settings.yaml` still names it, and `pancode doctor --fix --yes` takes the line out. The PanHub presets `minimal`, `everyday` and `fleet` had set it.
 - Your extensions need your permission again, once. The upgrade installs those from PanHub again and updates your other packages. The installer asks for each permission when you run it in a terminal. Otherwise an extension stays off, and `pancode upgrade` prints the `pancode hub allow` command for it. After an update in the background, `/extensions` shows that command.
 - Some extensions you have to install again yourself: those from a folder, for which the upgrade prints the command, and those in a project's `.pancode/`. If you update PanCode with npm, run `pancode upgrade --post-install` afterwards. An install from a bundle file only prints the commands, because it uses no network.
 - An upgrade that cannot ask you leaves a package as it is when the new version needs a permission you gave before, and prints the command to update it.
@@ -69,6 +70,11 @@
 
 ### Terminal and web app
 
+- Text shows the moment the model writes it. Before, PanCode held part of it back and let it trickle in.
+- The footer says in one fixed place what PanCode is doing or waiting for, such as "Thinking", "Running npm test" or "Waiting for 2 workers", and for how long.
+- The two lines of the input box are now the brightest thing on the screen. Header and footer are calmer.
+- YOLO stands in the middle of the footer with a red outline. When no sandbox contains it, the footer says so first, to the right of it.
+- A file shows while the model writes it, also with a model that thinks although its profile says it never does.
 - Results of workers, mail and background commands that arrive together wake Panos once.
 - Running workers stay visible when the footer is closed.
 - Tabs and panes of Herdr 0.9.5 are recognized.
