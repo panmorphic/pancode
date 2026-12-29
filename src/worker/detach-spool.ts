@@ -444,7 +444,7 @@ export function openWorkerDetachSpool(opts: OpenWorkerDetachSpoolOptions): Worke
 					...(opts.fault !== undefined ? { fault: opts.fault } : {}),
 				});
 			}
-			finishedMeta = writer.commitFinalMeta({ exitCode, work: workSummary, includeWorkLanes });
+			finishedMeta = await writer.commitFinalMeta({ exitCode, work: workSummary, includeWorkLanes });
 			if (
 				opts.scheduleSweeper !== false &&
 				opts.clock === undefined &&
@@ -980,6 +980,7 @@ async function handleAttachReplayHandshake(input: {
 
 	touchMtime(paths.attachBeatPath);
 	let stdinClosed = false;
+	let inboxFailed = false;
 	let rejectedAck = false;
 	let stdoutBroken = false;
 	const onStdoutError = (): void => {
@@ -990,8 +991,6 @@ async function handleAttachReplayHandshake(input: {
 	// Accept allowlisted inbound control frames only; reject `attach_ack`, `admit`, etc.
 	const stdinLoop = (async () => {
 		const append = createInboxAppender({ paths, deliveryId: req.deliveryId, keys, storeOptions });
-		let pending: Promise<void> | undefined;
-		let queuedBytes = 0;
 		try {
 			for await (const rawLine of lines) {
 				if (rawLine.length === 0) continue;
@@ -1011,21 +1010,13 @@ async function handleAttachReplayHandshake(input: {
 				if (typeof frame.type !== "string" || !ALLOWED_ATTACH_INBOX_TYPES.has(frame.type)) {
 					continue;
 				}
-				const line = `${rawLine}\n`;
-				const bytes = Buffer.byteLength(line);
-				queuedBytes += bytes;
-				pending = append(line).then(
-					() => {
-						queuedBytes -= bytes;
-					},
-					() => {
-						closeReadline();
-					},
-				);
-				if (queuedBytes >= WORKER_STDIN_FRAME_MAX_BYTES) await pending;
+				await append(`${rawLine}\n`);
 			}
+		} catch (error) {
+			inboxFailed = true;
+			stderr.write(`[worker] attach inbox failed: ${maskDeliveryDiagnostics(String(error), secretsToMask)}\n`);
+			closeReadline();
 		} finally {
-			await pending;
 			stdinClosed = true;
 		}
 	})();
@@ -1065,7 +1056,7 @@ async function handleAttachReplayHandshake(input: {
 	hb.unref?.();
 
 	const shouldAbortLive = (): boolean => stdoutBroken || stdinClosed || rejectedAck;
-	const shouldAbortFinished = (): boolean => stdoutBroken || rejectedAck;
+	const shouldAbortFinished = (): boolean => stdoutBroken || rejectedAck || inboxFailed;
 
 	try {
 		while (!shouldAbortFinished()) {

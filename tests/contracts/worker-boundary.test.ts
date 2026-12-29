@@ -4,7 +4,17 @@
 import { deepStrictEqual, doesNotMatch, match, ok, rejects, strictEqual, throws } from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	realpathSync,
+	statSync,
+	truncateSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -92,6 +102,7 @@ import {
 } from "../../src/lib/worker-wire/protocol.js";
 import { evaluateSpoolExpiry, type SpoolClock, sweepExpiredRemoteSpools } from "../../src/worker/detach-expiry.js";
 import { openWorkerDetachSpool, runWorkerReap } from "../../src/worker/detach-spool.js";
+import { createInboxAppender, remoteSpoolPaths } from "../../src/worker/detach-store.js";
 import { createRemoteEventSink, projectWorkerEventForStdout } from "../../src/worker/event-projection.js";
 import { createOrderedSteerHandler, createWorkerStdinDemux } from "../../src/worker/stdin-demux.js";
 import { makeDispatchBundle } from "../harness/dispatch.js";
@@ -1344,6 +1355,53 @@ describe("worker channel facts", () => {
 			await new Promise<void>((resolve) => server.close(() => resolve()));
 			env.restore();
 		}
+	});
+
+	it("repairs only the torn inbox suffix before the next append and before final freeze", async (t) => {
+		const env = await isolatePancodeEnv();
+		t.after(() => env.restore());
+		const stateDir = join(env.dir, "remote");
+		const runId = "inbox-repair";
+		const deliveryId = "d".repeat(32);
+		const token = "a".repeat(64);
+		const keys = deriveDeliveryKeys(token, deliveryId);
+		const paths = remoteSpoolPaths(runId, stateDir);
+		const spool = openWorkerDetachSpool({
+			runId,
+			deliveryId,
+			token,
+			stateDir,
+			attempt: 0,
+			pid: process.pid,
+			specDigest: "e".repeat(64),
+			receiptPublicKey: generateReceiptKeyPair().publicKeyBase64,
+			scheduleSweeper: false,
+		});
+		const append = createInboxAppender({ paths, deliveryId, keys });
+		const torn = createInboxAppender({
+			paths,
+			deliveryId,
+			keys,
+			storeOptions: {
+				fault(point) {
+					if (point !== "record.fsync") return;
+					truncateSync(paths.inbox, statSync(paths.inbox).size - 9);
+					throw Object.assign(new Error("inbox full"), { code: "ENOSPC" });
+				},
+			},
+		});
+		const control = (sequence: number) => `${JSON.stringify({ type: "steer", sequence, text: "continue" })}\n`;
+		await append(control(1));
+		const first = readFileSync(paths.inbox, "utf8");
+		await rejects(torn(control(2)), /inbox full/);
+		await append(control(2));
+		const both = readFileSync(paths.inbox, "utf8");
+		ok(both.startsWith(first));
+		await rejects(torn(control(3)), /inbox full/);
+		const meta = await spool.finish(0);
+		strictEqual(readFileSync(paths.inbox, "utf8"), both);
+		strictEqual(meta.lanes.inbox.count, 2);
+		strictEqual(meta.lanes.inbox.sha256, sha256Hex(both));
 	});
 
 	it("delivers permission_decision over attach inbox after stdin EOF and marks attach live (219b)", {

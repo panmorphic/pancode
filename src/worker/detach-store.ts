@@ -42,6 +42,7 @@ import {
 	type DeliveryKeys,
 	type DeliveryLane,
 	type DeliveryRecordWireFrame,
+	decryptDeliveryRecord,
 	type EncryptedRecordEnvelope,
 	emptyFileSpan,
 	encodeDeliveryRecordWireFrame,
@@ -60,7 +61,7 @@ import {
 	type RunningSpoolMeta,
 } from "../lib/worker-wire/delivery-codec.js";
 import { type DeliveryIo, resolveDeliveryIo } from "../lib/worker-wire/delivery-io.js";
-import { appendDeliveryBatch, groupDeliveryWrites } from "../lib/worker-wire/delivery-log.js";
+import { appendDeliveryBatch, repairDeliveryTail } from "../lib/worker-wire/delivery-log.js";
 import type { WorkSummary } from "../lib/worker-wire/delivery-work.js";
 import { DETACH_RUN_ID_RE } from "../lib/worker-wire/spec-contract.js";
 import { observeProcessStartId, type SpoolClock, sampleSpoolClock, systemSpoolClock } from "./detach-expiry.js";
@@ -397,7 +398,11 @@ function finalizeSpan(tracker: ActiveLaneFile): FileSpan {
  * Scan and validate one encrypted spool file from disk, computing exact stored
  * byte length, SHA-256 over envelope bytes + LFs, count, and contiguous seq range.
  */
-function measureEncryptedSpoolFile(filePath: string, expectedStartSeq = 1): FileSpan {
+function measureEncryptedSpoolFile(
+	filePath: string,
+	expectedStartSeq = 1,
+	validate?: (envelope: EncryptedRecordEnvelope) => void,
+): FileSpan {
 	if (!existsSync(filePath)) return emptyFileSpan();
 	assertOwnedRegularFile(filePath);
 	const fd = openSync(filePath, fsConstants.O_RDONLY | O_NOFOLLOW);
@@ -420,6 +425,7 @@ function measureEncryptedSpoolFile(filePath: string, expectedStartSeq = 1): File
 		if (env.seq !== expectedSeq) {
 			throw new Error(`spool file '${filePath}' sequence gap: expected ${expectedSeq}, got ${env.seq}`);
 		}
+		validate?.(env);
 		expectedSeq += 1;
 	}
 	return {
@@ -563,10 +569,16 @@ export async function readDurableInbox(
 	});
 }
 
-/**
- * Serialize inbound controls with finalization. Only the attach inbox has multiple
- * writers; the worker's output descriptors already append until a single sync at freeze.
- */
+/** Under the spool lock, only an unterminated suffix is disposable. Complete records
+ * must authenticate in order before a sequence can be reused or final metadata published. */
+async function recoverInbox(paths: RemoteSpoolPaths, deliveryId: string, keys: DeliveryKeys): Promise<FileSpan> {
+	await repairDeliveryTail(paths.inbox);
+	return measureEncryptedSpoolFile(paths.inbox, 1, (envelope) => {
+		decryptDeliveryRecord({ key: keys.inbox, deliveryId, lane: "inbox", expectedSeq: envelope.seq, envelope });
+	});
+}
+
+/** Serialize each inbound control with finalization. */
 export function createInboxAppender(input: {
 	paths: RemoteSpoolPaths;
 	deliveryId: string;
@@ -575,30 +587,26 @@ export function createInboxAppender(input: {
 }) {
 	const io = resolveSpoolIo(input.storeOptions?.io);
 	const fault = input.storeOptions?.fault;
-	return groupDeliveryWrites<string>((lines) =>
+	return (plaintext: string) =>
 		withSpoolLockAsync(input.paths, io, async () => {
 			if (existsSync(input.paths.metaPath)) return;
 			assertOwnedSpoolDir(input.paths.dir);
-			const span = measureEncryptedSpoolFile(input.paths.inbox);
-			const records = lines.map((plaintext, index) => {
-				const seq = span.count + index + 1;
-				const { line } = encryptDeliveryRecord({
-					key: input.keys.inbox,
-					deliveryId: input.deliveryId,
-					lane: "inbox",
-					seq,
-					plaintext,
-				});
-				const buf = Buffer.from(line);
-				fault?.("inbox.accept", { seq, bytes: buf.byteLength });
-				fault?.("record.append", { file: "inbox.ndjson", lane: "inbox", seq });
-				return buf;
+			const span = await recoverInbox(input.paths, input.deliveryId, input.keys);
+			const seq = span.count + 1;
+			const { line } = encryptDeliveryRecord({
+				key: input.keys.inbox,
+				deliveryId: input.deliveryId,
+				lane: "inbox",
+				seq,
+				plaintext,
 			});
-			await appendDeliveryBatch(input.paths.inbox, span.bytes, records, () =>
-				fault?.("record.fsync", { file: "inbox.ndjson", lane: "inbox", seq: span.count + records.length }),
+			const buf = Buffer.from(line);
+			fault?.("inbox.accept", { seq, bytes: buf.byteLength });
+			fault?.("record.append", { file: "inbox.ndjson", lane: "inbox", seq });
+			await appendDeliveryBatch(input.paths.inbox, span.bytes, [buf], () =>
+				fault?.("record.fsync", { file: "inbox.ndjson", lane: "inbox", seq }),
 			);
-		}),
-	);
+		});
 }
 
 /** Record an authenticated conflict quarantine without extending the delivery's original TTL. */
@@ -670,7 +678,11 @@ export interface RemoteSpoolWriter {
 		plaintext: string | Uint8Array,
 	): { seq: number; envelope: EncryptedRecordEnvelope; wireFrameLine: string };
 	touchRunningHeartbeat(): void;
-	commitFinalMeta(input: { exitCode: number; work: WorkSummary | null; includeWorkLanes: boolean }): FinalSpoolMeta;
+	commitFinalMeta(input: {
+		exitCode: number;
+		work: WorkSummary | null;
+		includeWorkLanes: boolean;
+	}): Promise<FinalSpoolMeta>;
 	closeWithoutCommit(): void;
 }
 
@@ -854,8 +866,8 @@ export function createRemoteSpoolWriter(input: {
 				// Best-effort liveness touch; running.json contents remain unchanged.
 			}
 		},
-		commitFinalMeta({ exitCode, work, includeWorkLanes }): FinalSpoolMeta {
-			return withSpoolLockSync(paths, io, () => {
+		commitFinalMeta({ exitCode, work, includeWorkLanes }): Promise<FinalSpoolMeta> {
+			return withSpoolLockAsync(paths, io, async () => {
 				if (frozen) throw new Error("spool final meta already committed");
 				frozen = true;
 				fault?.("spool.freeze", { runId: input.runId, deliveryId: input.deliveryId });
@@ -876,14 +888,8 @@ export function createRemoteSpoolWriter(input: {
 				closeTracker(workFilesTracker, true);
 
 				// Seal & measure inbox.ndjson under lock before publishing meta.json.
-				const inboxSpan = measureEncryptedSpoolFile(paths.inbox, 1);
-				const inboxFd = io.openSync(paths.inbox, fsConstants.O_RDONLY | O_NOFOLLOW);
-				try {
-					fault?.("data.sync", { file: "inbox.ndjson" });
-					io.fsyncFileSync(inboxFd);
-				} finally {
-					io.closeSync(inboxFd);
-				}
+				fault?.("data.sync", { file: "inbox.ndjson" });
+				const inboxSpan = await recoverInbox(paths, input.deliveryId, input.keys);
 				io.fsyncDirSync(paths.dir);
 
 				const finishSample = sampleSpoolClock(clock);
