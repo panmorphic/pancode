@@ -64,7 +64,6 @@ import {
 	pluginContentDigest,
 	pluginServerFilesDigest,
 	readPluginInstallRecord,
-	readPluginManifest,
 	removePlugin,
 	withPluginScopeLock,
 } from "../plugins/index.js";
@@ -103,7 +102,7 @@ import {
 	isHubComponentKind,
 	isHubKind,
 } from "./hub-types.js";
-import { validateHubEntry } from "./hub-validation.js";
+import { type HubValidationResult, validateHubEntry } from "./hub-validation.js";
 
 export const HUB_OPERATIONS = ["install", "update", "allow", "enable", "disable", "remove"] as const;
 export type HubOperation = (typeof HUB_OPERATIONS)[number];
@@ -403,8 +402,7 @@ function stateAfterInstall(entries: ReadonlyArray<InstalledPlugin>, identity: Hu
 	};
 }
 
-function contentOf(root: string): NonNullable<HubPlanStep["content"]> {
-	const result = validateHubEntry(root);
+function contentOf(result: HubValidationResult): NonNullable<HubPlanStep["content"]> {
 	return {
 		valid: result.valid,
 		resources: result.validation.resources
@@ -454,7 +452,7 @@ function installStep(
 			...hubTrustFacts(staged.entry),
 			...(staged.commit ? { commit: staged.commit } : {}),
 		},
-		content: contentOf(staged.sourceRoot as string),
+		content: contentOf(staged.candidate),
 		expected,
 		dependencies,
 		dependents: { newlyBroken: [], preexisting: [] },
@@ -675,7 +673,7 @@ export function planHubAction(request: HubActionRequest): HubActionPlan {
 					identity,
 					destination: copy.rootPath,
 					...(!refusal && (request.operation === "enable" || request.operation === "allow")
-						? { content: contentOf(copy.rootPath) }
+						? { content: contentOf(validateHubEntry(copy.rootPath)) }
 						: {}),
 					expected: expectedFor(cwd, identity, consulted, [], diagnostics),
 					dependencies,
@@ -740,6 +738,21 @@ function serverDisplayTarget(server: McpServerDeclaration, root: string): string
 
 type BuiltPackageCard = Omit<HubStepReview, "ref" | "scope" | "pairs">;
 
+function textComponentPaths(candidate: HubValidationResult, expected: string): Set<string> {
+	if (!candidate.valid || candidate.contentDigest !== expected) throw new Error("package changed during review");
+	const paths = new Set<string>();
+	for (const item of candidate.validation.resources) {
+		if (!item.valid || !isHubComponentKind(item.kind)) continue;
+		if (
+			item.kind === "skill"
+				? path.posix.basename(item.path) === "SKILL.md"
+				: item.componentRef && item.path.endsWith(".md")
+		)
+			paths.add(item.path);
+	}
+	return paths;
+}
+
 /**
  * Inspect one package root (staged or installed) and build its unified card
  * lines, update growth, and unchanged carry-over sets without running any code.
@@ -755,16 +768,17 @@ function buildPackageCard(input: {
 	resources?: ReadonlyArray<{ kind: string; name: string; valid?: boolean }>;
 	installed?: InstalledPlugin;
 	mode: "install" | "update" | "installed";
-	manifest?: InstalledPlugin["manifest"];
+	candidate?: HubValidationResult;
 }): BuiltPackageCard {
 	const { root, kind, name, scope, cwd, installed, mode } = input;
 	const saved = mode !== "install" && installed?.valid && !installed.trustBlocked ? installed.record : undefined;
 
 	if (kind === "extension") {
-		const manifest = loadManifestFromRoot(root).manifest;
-		if (!manifest) throw new Error(`${kind}:${name} capability envelope unreadable; review a fresh plan`);
-		const prevManifest =
-			mode === "update" && installed && saved ? loadManifestFromRoot(installed.rootPath).manifest : undefined;
+		const { manifest, manifestPath } = loadManifestFromRoot(root);
+		if (!manifest || !manifestPath)
+			throw new Error(`${kind}:${name} capability envelope unreadable; review a fresh plan`);
+		const previous = mode === "update" && installed && saved ? loadManifestFromRoot(installed.rootPath) : undefined;
+		const prevManifest = previous?.manifest;
 		const envReview = reviewExtensionEnvelope(manifest, prevManifest);
 		const program = manifest.runtimeV2 || manifest.capabilities || existsSync(path.join(root, "hooks.yaml"));
 		const sameProgram =
@@ -772,9 +786,9 @@ function buildPackageCard(input: {
 			!!saved &&
 			(saved.contentDigest === input.contentDigest ||
 				(!!prevManifest &&
-					!!installed &&
-					extensionProgramDigest(root, manifest, input.contentDigest) ===
-						extensionProgramDigest(installed.rootPath, prevManifest, saved.contentDigest)));
+					!!previous?.manifestPath &&
+					extensionProgramDigest(manifestPath, manifest, input.contentDigest) ===
+						extensionProgramDigest(previous.manifestPath, prevManifest, saved.contentDigest)));
 		const programApproved =
 			sameProgram &&
 			saved?.allow?.program === saved?.contentDigest &&
@@ -921,8 +935,7 @@ function buildPackageCard(input: {
 			core: false,
 		});
 		prevServers = new Map(prevLoaded.servers.map((server) => [server.id, server]));
-		const manifest = input.manifest;
-		if (manifest && installed.manifest) {
+		if (input.candidate) {
 			const referenced = loaded.servers
 				.flatMap((server) =>
 					server.url === undefined ? [server.command, server.cwd, ...server.args, ...Object.values(server.env)] : [],
@@ -933,13 +946,13 @@ function buildPackageCard(input: {
 					pluginServerFilesDigest(
 						installed.rootPath,
 						saved.contentDigest,
-						Object.values(installed.manifest.pancode.resources).filter(Boolean),
+						textComponentPaths(validateHubEntry(installed.rootPath), saved.contentDigest),
 						referenced,
 					) ===
 					pluginServerFilesDigest(
 						root,
 						input.contentDigest,
-						Object.values(manifest.pancode.resources).filter(Boolean),
+						textComponentPaths(input.candidate, input.contentDigest),
 						referenced,
 					);
 			} catch {
@@ -992,7 +1005,8 @@ function buildPackageCard(input: {
 		}
 	}
 
-	const egressPresets = reviewStepEgressPresets(input.manifest?.pancode.egressPresets);
+	const manifest = mode === "installed" ? installed?.manifest : input.candidate?.manifest;
+	const egressPresets = reviewStepEgressPresets(manifest?.pancode.egressPresets);
 	const currentPresets = egressPresets?.length && scope === "user" ? readUserMainEgressPresets() : null;
 	const prevPresets = new Set(installed?.manifest?.pancode.egressPresets ?? []);
 	const netGrowth: string[] = [];
@@ -1105,7 +1119,7 @@ function reviewSteps(
 				...(step.content?.resources ? { resources: step.content.resources } : {}),
 				...(existing ? { installed: existing } : {}),
 				mode: step.operation === "update" ? "update" : "install",
-				manifest: identity.kind === "extension" ? undefined : readPluginManifest(sourceRoot).manifest,
+				candidate: stagedPlan.candidate,
 			});
 		} else if (!step.refusal && existing) {
 			if (step.operation === "enable" || step.operation === "allow")
@@ -1396,7 +1410,6 @@ function inspectInstalledHubCard(
 		isCoreCatalog,
 		installed: copy,
 		mode: "installed",
-		manifest: copy.manifest,
 		...(resources ? { resources } : {}),
 	});
 }

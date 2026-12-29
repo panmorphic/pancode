@@ -64,6 +64,13 @@ it("approves an installed program later, keeps independent grants and reopens on
 	ok(copy()?.loadable);
 	ok(copy()?.networkDenied);
 
+	mkdirSync(join(source, "docs"));
+	writeFileSync(join(source, "docs", "guide.md"), "Program input\n");
+	const docs = planHubAction({ operation: "update", ref, cwd });
+	deepStrictEqual(requestedHubLines(docs.reviews?.[0]?.card ?? []), ["program"]);
+	equal(applyHubAction(docs, { allow: ["program"] }).committed, 1);
+	ok(copy()?.loadable);
+
 	writeFileSync(join(source, "README.js"), "export const value = 1;");
 	const code = planHubAction({ operation: "update", ref, cwd });
 	deepStrictEqual(requestedHubLines(code.reviews?.[0]?.card ?? []), ["program"]);
