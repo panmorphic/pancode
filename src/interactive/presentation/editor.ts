@@ -20,6 +20,7 @@ export function createPresentationEditor(scope: PresentationScope) {
 		...(deps.isApprovalSteerFocused ? { isApprovalSteerFocused: deps.isApprovalSteerFocused } : {}),
 		...(deps.getApprovalSteerTarget ? { getApprovalSteerTarget: deps.getApprovalSteerTarget } : {}),
 		getTurnPhase: () => deps.chat.turnPhase(),
+		getLoop: scope.loopsStage.getLoop,
 		getDraftOperator: draftOperator,
 		getSteerRecipient: (token) => {
 			try {

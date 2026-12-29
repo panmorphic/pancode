@@ -43,6 +43,12 @@ export type PancodeToken = SemanticRole | NamedColorToken;
 /** Strength of the light behind the header and footer, relative to the composer. */
 export const CHROME_LIGHT = 0.6;
 export const EMPTY_PROMPT_INK = { dark: hexRgb("#858d92"), light: hexRgb("#6f777b") };
+export const LOOP_INK = {
+	running: { fg: "composerRail" },
+	waiting: { fg: "wordmarkCode", bold: false },
+	paused: { fg: "composerRail", state: "warning" },
+	failing: { fg: "composerRail", state: "error" },
+} as const;
 
 const stoneTones = (light: boolean) => ({
 	ground: hexRgb(light ? "#fafaf7" : "#0c0c0c"),

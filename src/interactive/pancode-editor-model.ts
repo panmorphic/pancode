@@ -8,6 +8,7 @@
 
 import { renderFakeCursor, truncateToWidth, visibleWidth } from "../engine/tui.js";
 import type { TurnPhase } from "../session-control/turn-state.js";
+import type { LoopWords } from "./renderers/loop-rail.js";
 import type { SuggestionGhostView } from "./suggestion-controller.js";
 import { GLYPH } from "./theme/index.js";
 
@@ -31,6 +32,7 @@ export interface EditorChrome {
 	getApprovalSteerTarget?: () => { kind: "main" } | { kind: "worker"; agentId: string; runId: string } | null;
 	/** What the conversation is doing: whether Enter steers a run, or waits behind a prompt being prepared (#251). */
 	getTurnPhase?: () => TurnPhase | null;
+	getLoop?: () => LoopWords | null;
 	/** The draft is a command or a shell line, which Enter never queues for the run. */
 	getDraftOperator?: (text: string) => "command" | "shell" | null;
 	/** The worker a draft's `@target` resolves to, by agent name, and whether it still waits for a slot; null when none. */

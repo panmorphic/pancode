@@ -24,7 +24,6 @@ import { ACTIVE_DISPATCH_STATUSES } from "../footer-panel.js";
 import { actionKeyLabel, formatKeyLabel } from "../keybinding-manager.js";
 import { continuousMotionAllowed, MOTION_FLOW_MS } from "../motion.js";
 import { routeWeeklyQuota } from "../quota-view.js";
-import { displacedLoopAlertText } from "../renderers/loop-rail.js";
 import type { AgentStatus } from "../status/index.js";
 import { GLYPH } from "../theme/index.js";
 import { modelNames } from "../theme/labels.js";
@@ -205,7 +204,6 @@ function statusForms({ extensionFacts = [] }: FooterDashboardRenderState): strin
  * tasks and the week elsewhere and the loops there, which only a warning, an error or what is under way displaces.
  */
 function leftNotice(state: FooterDashboardRenderState, hasTasks: boolean, opened: boolean): StoneFacts["notice"] {
-	const { now } = state;
 	const say = (words: string | readonly string[] | null | undefined, alarm = false): StoneFacts["notice"] => {
 		const forms = (typeof words === "string" ? [words] : (words ?? []))
 			.map((text) => clean(stripTerminalSequences(text)).split("\n")[0]?.trim() ?? "")
@@ -219,7 +217,6 @@ function leftNotice(state: FooterDashboardRenderState, hasTasks: boolean, opened
 		say(pendingKey(state)) ??
 		say(noticeForms(live.find((entry) => entry.level === "error")), true) ??
 		say(routeFault(state), true) ??
-		say(displacedLoopAlertText(state.loops ?? [], now), true) ??
 		say(weekly?.severity === "critical" && !weekSaid ? weekly.label : null, true);
 	if (urgent || (!opened && tierPolicy().footerRows === 1)) return urgent;
 	const operation = state.agent.contextActivity;
@@ -352,7 +349,7 @@ function stoneFacts(
 		tasks,
 		notice: leftNotice(state, tasks !== null, opened),
 		activity: activityWords(state, work.workers.length, ask),
-		running: work.workers.length + work.shells.length + (state.loops?.length ?? 0),
+		running: work.workers.length + work.shells.length + (opened ? (state.loops?.length ?? 0) : 0),
 		clock: isMainBusy(status) ? turnClock(turnMs(state)) : null,
 		ask,
 		model: modelNames(session.modelId),

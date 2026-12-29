@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { tierPolicy, tierRevision } from "../core/presentation-tier.js";
+import { asciiOnly } from "../core/terminal-preferences.js";
 import {
 	type ApplicationInputTui,
 	copyMark,
@@ -52,15 +53,48 @@ import {
 	renderEmptyPrompt,
 	withoutFakeCursor,
 } from "./pancode-editor-model.js";
+import type { LoopWords } from "./renderers/loop-rail.js";
 import type { SlashCompletionItem } from "./slash-autocomplete.js";
-import { boxInk, drawBox } from "./theme/box.js";
+import { type BoxInk, boxInk, drawBox } from "./theme/box.js";
 import type { PancodeTheme } from "./theme/index.js";
 import { edgeRow, editorTheme, fitPathLabel, GLYPH, onRaisedTheme, padAnsi, pancodeTheme } from "./theme/index.js";
-import { skinEpoch } from "./theme/tokens.js";
+import { LOOP_INK, skinEpoch } from "./theme/tokens.js";
 import { createMenuPainter } from "./theme/yolo-surface.js";
 
 /** Fewest rows the `@` viewer takes before the list gives up rows to it. */
 const FILE_VIEW_MIN_ROWS = 6;
+
+function loopRule(loop: LoopWords, width: number, line: BoxInk["line"]): string {
+	const { state, count, share, more, detail } = loop;
+	const theme = pancodeTheme();
+	const tint = (text: string) => theme.paint(text, LOOP_INK[state]);
+	const mark = state === "failing" ? "!" : state === "paused" ? GLYPH.phaseBlocked : GLYPH.loop;
+	const { laneRule: heavy, meterHalf: stop, meterEmpty: thin } = GLYPH;
+	const start = asciiOnly() ? heavy : "╺";
+	const runsOnly = share === null && more && mark === GLYPH.loop && (theme.truecolor || theme.depth === "256");
+	const facts = (runsOnly ? "" : `${tint(state.padEnd(7))}  `) + theme.fg("body", count + more);
+	// Reserve the same cut for "next HH:MM" and faults so pausing never moves the progress boundary.
+	const tail = Math.max(10, detail.length) + 6;
+	const room = width - 8 - visibleWidth(facts) - tail;
+	if (room < 3) {
+		const brief = `${state} ${count}`;
+		const text = [`${brief}${more} ${detail}`, `${brief} ${detail}`, brief, state].find((form) => form.length <= width);
+		return padAnsi(tint(text ?? state), width);
+	}
+	const nameRoom = room - 2 - Math.floor(width / 4);
+	const name = nameRoom > 0 ? truncateToWidth(loop.name, nameRoom, GLYPH.ellipsis) : "";
+	const left = `${tint(mark)} ${name ? `${theme.fg("body", name)}  ` : ""}${facts}`;
+	const at = 5 + visibleWidth(left);
+	const cells = width - at - 1 - tail;
+	const full = share === null || share >= 1;
+	const fill = !full && share > 0 ? heavy.repeat(Math.round((cells - 1) * share)) + stop : "";
+	const track = start + fill.padEnd(cells + (detail ? 0 : tail), full ? heavy : thin);
+	const lead = `${line(heavy + heavy + stop, 0, width)} ${left} `;
+	if (!detail) return lead + line(track, at, width);
+	const end = start + heavy.repeat(tail - detail.length - 4);
+	const right = state === "failing" ? tint(detail) : theme.fg("body", detail);
+	return `${lead}${line(track + stop, at, width)} ${right} ${line(end, width - end.length, width)}`;
+}
 
 function sanitizeDictationText(text: string): string {
 	// Strip terminal escape sequences and ASCII control bytes before rail painting or composer insertion.
@@ -1026,6 +1060,7 @@ export class PancodeEditor extends Editor {
 		const visibleGhost = ghost !== null && canFitGhostSuggestion(ghost, room) ? ghost : null;
 		this.renderedGhostVisible = visibleGhost !== null;
 		const keys = docked === null ? this.draftKeys(width, completing, frame) : null;
+		const loop = this.chrome.getLoop?.();
 		let surfaceKey: string | null = null;
 		if (docked === null && !completing) {
 			const cursor = this.getCursor();
@@ -1042,6 +1077,7 @@ export class PancodeEditor extends Editor {
 				this.getScrollOffset(),
 				selection,
 				keys,
+				loop,
 				visibleGhost,
 			]);
 			if (this.surfaceCache?.key === surfaceKey) {
@@ -1087,6 +1123,7 @@ export class PancodeEditor extends Editor {
 		// One cursor on the screen: the surface above the box holds the keyboard.
 		if (docked !== null && !steerFocused) drafted = drafted.map(withoutFakeCursor);
 		const box = drawBox(drafted, width, ink);
+		if (loop) box[box.length - 1] = loopRule(loop, width, ink.line);
 		if (docked !== null) {
 			const above = docked.card
 				? this.renderCard(docked, width, box.length)
