@@ -3020,10 +3020,10 @@ index 0000000000000000000000000000000000000000..b1a15ce5eb066c522688a82c59833787
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/mod.rs b/frontends/rioterm/src/screen/panterm/mod.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..29d0f85cec8e375893dcad7f562238f2a41f0e0c
+index 0000000000000000000000000000000000000000..3b470b262ae10b8537ae8157bcae07a5aed91fe1
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/mod.rs
-@@ -0,0 +1,114 @@
+@@ -0,0 +1,122 @@
 +mod chrome;
 +mod commands;
 +mod floating;
@@ -3121,6 +3121,14 @@ index 0000000000000000000000000000000000000000..29d0f85cec8e375893dcad7f562238f2
 +        window: &Window,
 +        clipboard: &mut Clipboard,
 +    ) -> bool {
++        if let WindowEvent::KeyboardInput { event, .. } = event {
++            if self.renderer.island.as_mut().is_some_and(|strip| {
++                strip.field_shortcut(event, self.modifiers.state(), clipboard)
++            }) {
++                self.mark_dirty();
++                return true;
++            }
++        }
 +        if self.chooser_input(event, clipboard) {
 +            return true;
 +        }

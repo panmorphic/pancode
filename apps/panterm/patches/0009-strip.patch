@@ -578,10 +578,10 @@ index 0000000000000000000000000000000000000000..f995a243cccdd54bf22ff924bfa36fa5
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/chooser.rs b/frontends/rioterm/src/renderer/island/panterm/chooser.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..61acc3fc8c29901e1670ac6184e81b4949ef7371
+index 0000000000000000000000000000000000000000..6b54ce4d30be3ef20845bc789cfc28eab7f88738
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/chooser.rs
-@@ -0,0 +1,499 @@
+@@ -0,0 +1,519 @@
 +use super::*;
 +use crate::panterm_control::lists::{safe, Question, Row};
 +use rio_window::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
@@ -811,6 +811,10 @@ index 0000000000000000000000000000000000000000..61acc3fc8c29901e1670ac6184e81b49
 +        self.lines = lines;
 +    }
 +
++    pub(super) fn append(&mut self, text: &str) {
++        self.edit(format!("{}{text}", self.text));
++    }
++
 +    fn edit(&mut self, text: String) {
 +        if !safe(&text) {
 +            return;
@@ -992,14 +996,12 @@ index 0000000000000000000000000000000000000000..61acc3fc8c29901e1670ac6184e81b49
 +                    }
 +                    _ => {
 +                        if let Some(text) = &event.text {
-+                            self.edit(format!("{}{text}", self.text));
++                            self.append(text);
 +                        }
 +                    }
 +                }
 +            }
-+            WindowEvent::Ime(Ime::Commit(text)) => {
-+                self.edit(format!("{}{text}", self.text))
-+            }
++            WindowEvent::Ime(Ime::Commit(text)) => self.append(text),
 +            WindowEvent::MouseWheel { delta, .. } => {
 +                let dy = match delta {
 +                    MouseScrollDelta::LineDelta(_, y) => *y,
@@ -1060,6 +1062,24 @@ index 0000000000000000000000000000000000000000..61acc3fc8c29901e1670ac6184e81b49
 +#[cfg(test)]
 +mod tests {
 +    use super::*;
++
++    #[test]
++    fn paste_edits_the_front_field_and_refreshes_its_matches() {
++        let mut strip = Strip::new([0.0; 4], [1.0; 4], false, 200.0);
++        strip.chooser = Some(Chooser::default());
++        strip.chooser.as_mut().unwrap().replace(vec![Row {
++            id: ":island".into(),
++            ..line("New island", "island")
++        }]);
++        strip.paste_field("New\r\nis\u{1b}l");
++        let list = strip.chooser.as_mut().unwrap();
++        assert_eq!(list.text, "New isl");
++        assert!(matches!(list.choose(false), Choice::Island));
++        strip.chooser = None;
++        strip.edit_island(IslandEdit::Search, String::new());
++        strip.paste_field("Fix\tCI");
++        assert_eq!(strip.sidebar.threads.search.as_deref(), Some("fix ci"));
++    }
 +
 +    #[test]
 +    fn first_frame_and_filtered_selection_survive_late_rows() {
@@ -1346,10 +1366,10 @@ index 0000000000000000000000000000000000000000..2dafb5031e4f4b17ccc10c0d1e5eed6e
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/files.rs b/frontends/rioterm/src/renderer/island/panterm/files.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..fc380252a097e18af1602bda2b5fca9ca9d9f67a
+index 0000000000000000000000000000000000000000..39f21ea49e51128157519500d4fbd7204ecbff1e
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/files.rs
-@@ -0,0 +1,894 @@
+@@ -0,0 +1,900 @@
 +//! The window owns expansion and selection. Each expanded folder owns one
 +//! private question, dropped (and therefore cancelled) when it leaves the tree.
 +use super::{chooser::draw::Canvas, *};
@@ -1787,6 +1807,14 @@ index 0000000000000000000000000000000000000000..fc380252a097e18af1602bda2b5fca9c
 +        });
 +    }
 +
++    pub(super) fn filtering(&self) -> bool {
++        self.focused && self.menu.is_none()
++    }
++
++    pub(super) fn append(&mut self, text: &str) {
++        self.edit(format!("{}{text}", self.filter));
++    }
++
 +    fn edit(&mut self, text: String) {
 +        if safe(&text) && text.len() <= 256 {
 +            self.filter = text;
@@ -1948,9 +1976,7 @@ index 0000000000000000000000000000000000000000..fc380252a097e18af1602bda2b5fca9c
 +                    .min(self.lines.len().saturating_sub(count));
 +                self.wheel = self.wheel.fract();
 +            }
-+            WindowEvent::Ime(Ime::Commit(text)) if self.focused => {
-+                self.edit(format!("{}{text}", self.filter))
-+            }
++            WindowEvent::Ime(Ime::Commit(text)) if self.focused => self.append(text),
 +            WindowEvent::KeyboardInput { event, .. } if self.focused => {
 +                if event.state == ElementState::Released {
 +                    return true;
@@ -2005,7 +2031,7 @@ index 0000000000000000000000000000000000000000..fc380252a097e18af1602bda2b5fca9c
 +                    }
 +                    _ => {
 +                        if let Some(text) = &event.text {
-+                            self.edit(format!("{}{text}", self.filter));
++                            self.append(text);
 +                        }
 +                    }
 +                }
@@ -7160,10 +7186,10 @@ index 0000000000000000000000000000000000000000..196fb68dac163d63309b5621790b2e4b
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/picker.rs b/frontends/rioterm/src/renderer/island/panterm/picker.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..b2db3d788820d44a156ce3af768a8d54caaf82e1
+index 0000000000000000000000000000000000000000..250d69519aba9ec4073528e6aaa4b50422c12a90
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/picker.rs
-@@ -0,0 +1,561 @@
+@@ -0,0 +1,601 @@
 +use super::*;
 +use rio_backend::clipboard::{Clipboard, ClipboardType};
 +use rio_window::keyboard::{Key, ModifiersState, NamedKey};
@@ -7233,7 +7259,6 @@ index 0000000000000000000000000000000000000000..b2db3d788820d44a156ce3af768a8d54
 +        &mut self,
 +        event: &rio_window::event::WindowEvent,
 +        mods: ModifiersState,
-+        clipboard: &mut Clipboard,
 +        pointer: (f32, f32),
 +        size: (f32, f32),
 +    ) -> bool {
@@ -7280,7 +7305,7 @@ index 0000000000000000000000000000000000000000..b2db3d788820d44a156ce3af768a8d54
 +                            }
 +                        }
 +                    }
-+                    _ => self.edit_name(event, mods, clipboard),
++                    _ => self.edit_name(event, mods),
 +                }
 +            }
 +            WindowEvent::KeyboardInput { event, .. } => {
@@ -7308,10 +7333,7 @@ index 0000000000000000000000000000000000000000..b2db3d788820d44a156ce3af768a8d54
 +            }
 +            _ => return false,
 +        }
-+        if matches!(self.sidebar.editor, Some(IslandEdit::Search)) {
-+            let text = self.rename_input.clone();
-+            self.sidebar.filter_threads(&text);
-+        }
++        self.update_thread_filter();
 +        true
 +    }
 +
@@ -7372,7 +7394,6 @@ index 0000000000000000000000000000000000000000..b2db3d788820d44a156ce3af768a8d54
 +        &mut self,
 +        key_event: &rio_window::event::KeyEvent,
 +        mods: ModifiersState,
-+        clipboard: &mut Clipboard,
 +        context_manager: &mut ContextManager<EventProxy>,
 +    ) {
 +        use rio_window::event::ElementState;
@@ -7391,7 +7412,7 @@ index 0000000000000000000000000000000000000000..b2db3d788820d44a156ce3af768a8d54
 +                self.apply_rename(context_manager);
 +                self.color_picker_tab = None;
 +            }
-+            _ => self.edit_name(key_event, mods, clipboard),
++            _ => self.edit_name(key_event, mods),
 +        }
 +    }
 +
@@ -7402,12 +7423,7 @@ index 0000000000000000000000000000000000000000..b2db3d788820d44a156ce3af768a8d54
 +        self.rename_edited = false;
 +    }
 +
-+    fn edit_name(
-+        &mut self,
-+        event: &rio_window::event::KeyEvent,
-+        mods: ModifiersState,
-+        clipboard: &mut Clipboard,
-+    ) {
++    fn edit_name(&mut self, event: &rio_window::event::KeyEvent, mods: ModifiersState) {
 +        use NamedKey::*;
 +        let shortcut = mods.super_key() || (mods.control_key() && !mods.alt_key());
 +        let ctrl_w = mods.control_key()
@@ -7421,14 +7437,6 @@ index 0000000000000000000000000000000000000000..b2db3d788820d44a156ce3af768a8d54
 +        match &event.logical_key {
 +            Key::Character(c) if shortcut && c.eq_ignore_ascii_case("a") => {
 +                self.rename_selected = !text.is_empty();
-+                return;
-+            }
-+            Key::Character(c) if shortcut && c.eq_ignore_ascii_case("v") => {
-+                self.paste_name(&clipboard.get(ClipboardType::Clipboard));
-+                return;
-+            }
-+            Key::Named(Insert) if mods.shift_key() => {
-+                self.paste_name(&clipboard.get(ClipboardType::Clipboard));
 +                return;
 +            }
 +            Key::Named(Home) => self.rename_cursor = 0,
@@ -7470,10 +7478,68 @@ index 0000000000000000000000000000000000000000..b2db3d788820d44a156ce3af768a8d54
 +        self.rename_selected = false;
 +    }
 +
-+    pub(crate) fn paste_name(&mut self, text: &str) {
-+        self.append_rename_text(
-+            &text.replace("\r\n", " ").replace(['\n', '\r', '\t'], " "),
-+        );
++    fn update_thread_filter(&mut self) {
++        if matches!(self.sidebar.editor, Some(IslandEdit::Search)) {
++            self.sidebar.filter_threads(&self.rio.rename_input);
++        }
++    }
++
++    pub(crate) fn field_active(&self) -> bool {
++        self.chooser.is_some()
++            || self.is_color_picker_open()
++            || self.sidebar.editing()
++            || (self.menu.is_none() && self.files.filtering())
++    }
++
++    pub(crate) fn copy_field(&self, clipboard: &mut Clipboard) {
++        if self.chooser.is_none()
++            && (self.is_color_picker_open() || self.sidebar.editing())
++            && self.rename_selected
++        {
++            clipboard.set(ClipboardType::Clipboard, self.rename_input.clone());
++        }
++    }
++
++    pub(crate) fn paste_field(&mut self, text: &str) {
++        let mut text = text.replace("\r\n", " ").replace(['\n', '\r', '\t'], " ");
++        text.retain(|c| !c.is_control());
++        if text.is_empty() {
++            return;
++        }
++        if let Some(list) = &mut self.chooser {
++            list.append(&text);
++        } else if self.is_color_picker_open() || self.sidebar.editing() {
++            self.append_rename_text(&text);
++            self.update_thread_filter();
++        } else if self.files.filtering() {
++            self.files.append(&text);
++        }
++    }
++
++    pub(crate) fn field_shortcut(
++        &mut self,
++        event: &rio_window::event::KeyEvent,
++        mods: ModifiersState,
++        clipboard: &mut Clipboard,
++    ) -> bool {
++        if !self.field_active() || event.state != rio_window::event::ElementState::Pressed
++        {
++            return false;
++        }
++        let shortcut = mods.super_key() || (mods.control_key() && !mods.alt_key());
++        let key = |letter| {
++            shortcut && matches!(&event.logical_key, Key::Character(c) if c.eq_ignore_ascii_case(letter))
++        };
++        if key("v") || (mods.shift_key() && event.logical_key == Key::Named(NamedKey::Insert)) {
++            self.paste_field(&clipboard.get(ClipboardType::Clipboard));
++        } else if key("c") {
++            self.copy_field(clipboard);
++        } else {
++            return false;
++        }
++        self.captured_key = Some(event.physical_key);
++        self.sidebar.set_damage(SidebarDamage::Overlay);
++        true
 +    }
 +
 +    pub fn append_rename_text(&mut self, text: &str) -> bool {
@@ -14511,10 +14577,10 @@ index 0000000000000000000000000000000000000000..e0cf222ef9ae9f245de64b7fa4e47a25
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/sidebar_input.rs b/frontends/rioterm/src/screen/panterm/sidebar_input.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..1d9cfeaa3dc0161888a95d3c395273a947a7b842
+index 0000000000000000000000000000000000000000..4ee0680736705fbfc5d5837d7d3d3853263f054f
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/sidebar_input.rs
-@@ -0,0 +1,1536 @@
+@@ -0,0 +1,1535 @@
 +//! Sidebar input runs before pane and float hit testing. State-changing drops
 +//! resolve their stable IDs again at release, never a cached row index.
 +use super::*;
@@ -14648,7 +14714,6 @@ index 0000000000000000000000000000000000000000..1d9cfeaa3dc0161888a95d3c395273a9
 +        if strip.island_editor_input(
 +            event,
 +            self.modifiers.state(),
-+            clipboard,
 +            (self.mouse.x as f32 / scale, self.mouse.y as f32 / scale),
 +            (size.width / scale, height),
 +        ) {

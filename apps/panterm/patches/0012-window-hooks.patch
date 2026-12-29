@@ -4,7 +4,7 @@ Date: Sun, 20 Dec 2026 08:00:00 -0600
 Subject: [PATCH] panterm: connect Rio application, context manager, main, router and watcher
 
 diff --git a/frontends/rioterm/src/application.rs b/frontends/rioterm/src/application.rs
-index 46cf4f1ce7c6e89fe7d6039e6d7bf7e364ef7b6e..0ca15675d8c08b9dc78f3fdc3d6836fe761ee940 100644
+index 46cf4f1ce7c6e89fe7d6039e6d7bf7e364ef7b6e..ee8a6936e09216e8a28c601351135500c11cdec4 100644
 --- a/frontends/rioterm/src/application.rs
 +++ b/frontends/rioterm/src/application.rs
 @@ -1,8 +1,8 @@
@@ -913,7 +913,7 @@ index 46cf4f1ce7c6e89fe7d6039e6d7bf7e364ef7b6e..0ca15675d8c08b9dc78f3fdc3d6836fe
              Some(window_id) => window_id,
              None => return,
          };
-@@ -2571,25 +2830,43 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2571,25 +2830,49 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
              None => return,
          };
 
@@ -938,6 +938,12 @@ index 46cf4f1ce7c6e89fe7d6039e6d7bf7e364ef7b6e..0ca15675d8c08b9dc78f3fdc3d6836fe
 -        // to the shell, so no output would redraw the dialog.
 +        match action {
 +            MenuAction::Copy => {
++                if let Some(strip) = &route.window.screen.renderer.island {
++                    if strip.field_active() {
++                        strip.copy_field(&mut self.router.clipboard);
++                        return;
++                    }
++                }
 +                route
 +                    .window
 +                    .screen
@@ -946,8 +952,8 @@ index 46cf4f1ce7c6e89fe7d6039e6d7bf7e364ef7b6e..0ca15675d8c08b9dc78f3fdc3d6836fe
 +            MenuAction::Paste => {
 +                let content = self.router.clipboard.get(ClipboardType::Clipboard);
 +                if let Some(strip) = &mut route.window.screen.renderer.island {
-+                    if strip.is_color_picker_open() || strip.sidebar.editing() {
-+                        strip.paste_name(&content);
++                    if strip.field_active() {
++                        strip.paste_field(&content);
 +                        route.request_overlay_redraw();
 +                        return;
 +                    }
@@ -976,7 +982,7 @@ index 46cf4f1ce7c6e89fe7d6039e6d7bf7e364ef7b6e..0ca15675d8c08b9dc78f3fdc3d6836fe
          route.request_redraw();
      }
 
-@@ -2597,6 +2874,11 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2597,6 +2880,11 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
      // This is irreversible - if this event is emitted, it is guaranteed to be the last event that gets emitted.
      // You generally want to treat this as an “do on quit” event.
      fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
@@ -988,7 +994,7 @@ index 46cf4f1ce7c6e89fe7d6039e6d7bf7e364ef7b6e..0ca15675d8c08b9dc78f3fdc3d6836fe
          // Ensure that all the windows are dropped, so the destructors for
          // Renderer and contexts ran.
          self.router.routes.clear();
-@@ -2605,6 +2887,9 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2605,6 +2893,9 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
          // replace it with a safe no-op placeholder.
          self.router.clipboard = Clipboard::new_nop();
 
@@ -998,7 +1004,7 @@ index 46cf4f1ce7c6e89fe7d6039e6d7bf7e364ef7b6e..0ca15675d8c08b9dc78f3fdc3d6836fe
          std::process::exit(0);
      }
  }
-@@ -2681,9 +2966,57 @@ where
+@@ -2681,9 +2972,57 @@ where
      Ok(())
  }
 
@@ -1057,7 +1063,7 @@ index 46cf4f1ce7c6e89fe7d6039e6d7bf7e364ef7b6e..0ca15675d8c08b9dc78f3fdc3d6836fe
      use std::time::Duration;
 
      #[test]
-@@ -2705,4 +3038,92 @@ mod tests {
+@@ -2705,4 +3044,92 @@ mod tests {
          assert_eq!(format_duration(Duration::from_micros(1_000_500)), "1s 1ms");
          assert_eq!(format_duration(Duration::from_micros(400)), "0ms");
      }
@@ -2436,7 +2442,7 @@ index 0a592ffff153859eb2e8166744a0078053d23590..580e8a87a2834f25842952d51caf1979
      let app_id = args.window_options.terminal_options.app_id;
 
 diff --git a/frontends/rioterm/src/router/mod.rs b/frontends/rioterm/src/router/mod.rs
-index ca57b7f0b3367d6dfc70e5bde2db45a689c0daeb..f3bf953deb572c806e933ec3b964b81cfe3ef67a 100644
+index ca57b7f0b3367d6dfc70e5bde2db45a689c0daeb..1a80d9eb3149af1f2c737f318b2aad8e16fc8676 100644
 --- a/frontends/rioterm/src/router/mod.rs
 +++ b/frontends/rioterm/src/router/mod.rs
 @@ -1,9 +1,10 @@
@@ -2495,16 +2501,15 @@ index ca57b7f0b3367d6dfc70e5bde2db45a689c0daeb..f3bf953deb572c806e933ec3b964b81c
              return;
          }
 
-@@ -289,6 +307,8 @@ impl Route<'_> {
+@@ -289,6 +307,7 @@ impl Route<'_> {
                  if let Some(ref mut island) = self.window.screen.renderer.island {
                      island.handle_rename_input(
                          key_event,
 +                        self.window.screen.modifiers.state(),
-+                        clipboard,
                          &mut self.window.screen.context_manager,
                      );
                  }
-@@ -528,6 +548,7 @@ impl Route<'_> {
+@@ -528,6 +547,7 @@ impl Route<'_> {
 
  pub struct Router<'a> {
      pub routes: FxHashMap<WindowId, Route<'a>>,
@@ -2512,7 +2517,7 @@ index ca57b7f0b3367d6dfc70e5bde2db45a689c0daeb..f3bf953deb572c806e933ec3b964b81c
      propagated_report: Option<RioError>,
      pub font_library: Box<rio_backend::sugarloaf::font::FontLibrary>,
      pub config_route: Option<WindowId>,
-@@ -555,6 +576,7 @@ impl Router<'_> {
+@@ -555,6 +575,7 @@ impl Router<'_> {
 
          Router {
              routes: FxHashMap::default(),
@@ -2520,7 +2525,7 @@ index ca57b7f0b3367d6dfc70e5bde2db45a689c0daeb..f3bf953deb572c806e933ec3b964b81c
              propagated_report,
              config_route: None,
              quake_window_id: None,
-@@ -680,7 +702,7 @@ impl Router<'_> {
+@@ -680,7 +701,7 @@ impl Router<'_> {
          config: &'a rio_backend::config::Config,
          open_url: Option<String>,
          app_id: Option<&str>,
@@ -2529,7 +2534,7 @@ index ca57b7f0b3367d6dfc70e5bde2db45a689c0daeb..f3bf953deb572c806e933ec3b964b81c
          let tab_id = if config.navigation.is_native() {
              let id = self.current_tab_id;
              self.current_tab_id = self.current_tab_id.wrapping_add(1);
-@@ -715,6 +737,7 @@ impl Router<'_> {
+@@ -715,6 +736,7 @@ impl Router<'_> {
          }
 
          self.routes.insert(id, route);
@@ -2537,7 +2542,7 @@ index ca57b7f0b3367d6dfc70e5bde2db45a689c0daeb..f3bf953deb572c806e933ec3b964b81c
      }
 
      /// Create the quake dropdown window: borderless, always on top,
-@@ -785,6 +808,7 @@ impl Router<'_> {
+@@ -785,6 +807,7 @@ impl Router<'_> {
 
  pub struct RouteWindow<'a> {
      pub is_focused: bool,
@@ -2545,7 +2550,7 @@ index ca57b7f0b3367d6dfc70e5bde2db45a689c0daeb..f3bf953deb572c806e933ec3b964b81c
      /// Whether a real Focused event has ever arrived. A window created
      /// in the background starts `is_focused: false` and may never get
      /// a correcting event; render gating must not freeze it before its
-@@ -796,9 +820,15 @@ pub struct RouteWindow<'a> {
+@@ -796,9 +819,15 @@ pub struct RouteWindow<'a> {
      pub needs_render_after_occlusion: bool,
      #[cfg(target_os = "windows")]
      pub initial_frame_rendered: bool,
@@ -2561,7 +2566,7 @@ index ca57b7f0b3367d6dfc70e5bde2db45a689c0daeb..f3bf953deb572c806e933ec3b964b81c
      pub winit_window: Window,
      pub screen: Screen<'a>,
  }
-@@ -902,10 +932,71 @@ impl<'a> RouteWindow<'a> {
+@@ -902,10 +931,71 @@ impl<'a> RouteWindow<'a> {
          let mut window_builder =
              create_window_builder(window_name, config, tab_id, app_id, quake);
 
@@ -2635,7 +2640,7 @@ index ca57b7f0b3367d6dfc70e5bde2db45a689c0daeb..f3bf953deb572c806e933ec3b964b81c
              window_builder = window_builder.with_visible(false);
          }
 
-@@ -979,17 +1070,35 @@ impl<'a> RouteWindow<'a> {
+@@ -979,17 +1069,35 @@ impl<'a> RouteWindow<'a> {
          let is_focused = winit_window.has_focus();
          screen.renderer.is_window_focused = is_focused;
          screen.context_manager.set_window_focus(is_focused);
