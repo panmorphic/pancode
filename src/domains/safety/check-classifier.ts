@@ -368,9 +368,14 @@ function shellCheckReading(
 	gitHelpers: boolean,
 ): ShellCheckReading {
 	let attributableList: string | null | undefined;
+	let hasSetup = false;
 	const statusList = () => {
 		if (attributableList === undefined) {
-			const tail = shellExitSpeaksForCommand(command) ? command : finalListAfterPlainSteps(command, declaredSteps);
+			const tail = shellExitSpeaksForCommand(command)
+				? command
+				: finalListAfterPlainSteps(command, declaredSteps, () => {
+						hasSetup = true;
+					});
 			attributableList = tail !== null && shellExitSpeaksForCommand(tail) ? tail : null;
 		}
 		return attributableList;
@@ -382,7 +387,7 @@ function shellCheckReading(
 		passedMembers() {
 			if (base !== cwd || !/&&|[;\n]/u.test(command) || !this.failureAttributable) return [];
 			const list = statusList();
-			if (list === null) return [];
+			if (list === null || hasSetup) return [];
 			const offset = list === command ? 0 : readCommand(command).checkSteps.length - readCommand(list).checkSteps.length;
 			// A multi-step declaration describes the list, not a standalone check for each setup step.
 			const standalone = new Set(declaredRuns.flatMap((run) => (run.steps.length === 1 ? run.steps : [])));

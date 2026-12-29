@@ -552,6 +552,12 @@ test("only an attributable zero-exit && list settles individual checks, after an
 			command,
 		);
 	}
+	for (const command of ["export A=1; npm test", "export PATH=/opt/bin:$PATH\nnpm test"]) {
+		const { last, observed } = observe(command);
+		strictEqual(last.check?.settled, true, command);
+		strictEqual(last.check?.members, undefined, command);
+		strictEqual(observed.namedFailures, "npm test", command);
+	}
 	for (const command of [
 		'command ex""ec true; npm test',
 		"suspend; npm test",

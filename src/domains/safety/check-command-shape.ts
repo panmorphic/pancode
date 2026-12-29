@@ -408,8 +408,9 @@ export function shellStatusMasked(command: string): boolean {
 export function finalListAfterPlainSteps(
 	command: string,
 	declaredSteps: ReadonlySet<number> = new Set(),
+	onSetup?: () => void,
 ): string | null {
-	const steps = readCommand(command).checkSteps;
+	const steps = stepsOf(readCommand(command).bodyless);
 	let last = -1;
 	for (let position = 1; position < steps.length; position += 1)
 		if (steps[position - 1]?.joinedBy === ";") last = position;
@@ -430,12 +431,12 @@ export function finalListAfterPlainSteps(
 		if (
 			LIST_BENDING_BUILTINS.has(head) ||
 			segmentShellScript(step.argv) !== null ||
-			SHELL_SETUP_STEPS.has(head) ||
-			/[$`]/u.test(head) ||
 			head === "suspend" ||
 			(head === "printf" && option?.startsWith("-v"))
 		)
 			return false;
+		// Setup can change what a check runs without masking the exit of the complete command.
+		if (SHELL_SETUP_STEPS.has(head) || /[$`]/u.test(head)) onSetup?.();
 		return (
 			(inlinePythonVerdict(command, step) ?? stepVerdict(argv, false)) !== "unknown" ||
 			!SHELL_STATE_BUILTINS.has(argv[0] ?? "")
