@@ -37,6 +37,8 @@
 - A worktree whose task says to change nothing is never merged by itself.
 - Cancelling a background command through `monitor` is judged like `kill`, and a message to another session like any agent mail.
 - An extension's yes holds for its permissions and its files. When either changes, it stays off until you allow it again.
+- When you remove, mute or disable an extension while a session runs and its guard refuses a call, the refusal names the reason and what to do.
+- An ordinary source file in a worker's worktree may contain the text of a trust command. Scripts, hooks and `.pancode/` files there may still not grant trust.
 
 ### Checks and evidence
 
@@ -61,6 +63,9 @@
 - A background command says how long it may still run. A picture that was held back is no longer reported as shown.
 - A warning Anthropic gives for one model family counts for that family only.
 - A briefing for a worker may be up to 32,000 bytes long.
+- A reply reads "Partly done" when the turn left a task blocked or a refused change stayed undone.
+- `/context init` names the model it uses and shows what the run cost. It thinks at medium level at most, unless you gave that agent a level of its own.
+- An image counts as about 1,200 tokens when Panos reads files, whatever its file size. A few screenshots no longer use up the room for reading.
 
 ### Terminal and web app
 
@@ -69,6 +74,8 @@
 - Tabs and panes of Herdr 0.9.5 are recognized.
 - The web app sends a message once when it falls between the end of a turn and the next start, and an answer that streams while you write stays whole.
 - After a reload, the same browser tab has its input box again.
+- A greeting no longer counts as an open question, and a session named after a greeting gets a new name when your first task starts.
+- A window you open from the desktop finds `node` and other programs that your shell's settings put on the `PATH`.
 
 ### PanHub
 

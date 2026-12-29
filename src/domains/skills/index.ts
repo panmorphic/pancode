@@ -37,4 +37,4 @@ export type { MarketplaceSkill } from "./skills/marketplace.js";
 export { createSkillMarketplace } from "./skills/marketplace.js";
 export { checkSkillDrift, checkSkillDriftBatch } from "./skills/provenance-pin.js";
 export { skillDisablesModelInvocation, skillMetadata } from "./skills/skill-metadata.js";
-export { createSkillsReminderRegistration } from "./skills-reminder.js";
+export { createSkillsReminderRegistration, isSubstantiveUserTurn } from "./skills-reminder.js";

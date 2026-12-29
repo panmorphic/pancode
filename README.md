@@ -1,74 +1,101 @@
-<p align="center">
-  <a href="https://pancode.dev"><img src="https://raw.githubusercontent.com/panmorphic/pancode/main/assets/banner.webp" alt="PanCode: systems software for coding agents" width="100%" /></a>
-</p>
+<div align="center">
+
+<a href="https://pancode.dev">
+  <img src="https://raw.githubusercontent.com/panmorphic/pancode/main/assets/banner.webp" alt="PanCode: systems software for coding agents" width="100%" />
+</a>
 
 # PanCode
 
-**PanCode is a terminal coding agent for local and cloud models.**
+**Systems software for coding agents across local and cloud models.**
 
-Start with a local model and switch to a hosted one mid-task without starting a
-new session. PanCode can fix a failing test itself or hand the job to Claude Code
-or Codex as a worker. Review the diff and see which tests ran before you keep the
-change.
+Talk to **Panos** in your terminal, native window, desktop web workspace, or CI. Switch models mid-task without losing session state, dispatch bounded workers on this machine or verified SSH hosts alongside Claude Code, Codex, and OpenCode, and verify work against declared checks while surfacing any unverified changes.
 
 PanCode is [source-available](LICENSE) from Panmorphic.
 
-<p align="center">
-  <a href="LICENSE"><img alt="Panmorphic License 1.0" src="https://img.shields.io/badge/license-Panmorphic%201.0-07e4b4?labelColor=000000&amp;style=flat-square" /></a>
-  <a href="https://pancode.dev"><img alt="Website: pancode.dev" src="https://img.shields.io/badge/docs-pancode.dev-4aa8ff?labelColor=000000&amp;style=flat-square" /></a>
+<p>
+  <a href="https://www.npmjs.com/package/@panmorphic/pancode"><img alt="npm version" src="https://img.shields.io/npm/v/%40panmorphic%2Fpancode?color=07e4b4&amp;label=npm&amp;labelColor=0e1113&amp;style=flat-square" /></a>
+  <a href="LICENSE"><img alt="Panmorphic License 1.0" src="https://img.shields.io/badge/license-Panmorphic%201.0-07e4b4?labelColor=0e1113&amp;style=flat-square" /></a>
+  <img alt="Node.js requirement" src="https://img.shields.io/badge/node-%3E%3D24.7%20%3C26%20%7C%20%3E%3D26.15.1-4aa8ff?labelColor=0e1113&amp;style=flat-square" />
+  <img alt="Platforms" src="https://img.shields.io/badge/platforms-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows%20%2F%20WSL%202-28c6da?labelColor=0e1113&amp;style=flat-square" />
+  <img alt="Protocols" src="https://img.shields.io/badge/protocols-ACP%20%C2%B7%20MCP-ffa24d?labelColor=0e1113&amp;style=flat-square" />
+  <a href="https://pancode.dev/docs.html"><img alt="Documentation on pancode.dev" src="https://img.shields.io/badge/docs-pancode.dev-4aa8ff?labelColor=0e1113&amp;style=flat-square" /></a>
 </p>
 
-<p align="center">
-  <a href="#get-started"><strong>Get started</strong></a> ·
-  <a href="#your-first-task">First task</a> ·
-  <a href="#what-you-get">What you get</a> ·
-  <a href="#documentation">Docs</a> ·
-  <a href="https://pancode.dev">Website</a>
+<p>
+  <a href="#see-it-in-action">See it in action</a> · <a href="#get-started"><strong>Get started</strong></a> · <a href="#how-pancode-works">How it works</a> · <a href="#capabilities">Capabilities</a> · <a href="#arena-and-climb">Arena &amp; Climb</a> · <a href="#panhub">PanHub</a> · <a href="#documentation">Docs</a> · <a href="https://pancode.dev">Website</a>
 </p>
+
+</div>
+
+## See it in action
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="https://raw.githubusercontent.com/panmorphic/pancode/main/assets/screenshots/tui-boot.webp" alt="PanCode native window showing project sidebar, session header, and composer" width="100%" /><br />
+      <strong>Native window and sidebar.</strong> Open a single-row conversation header with a collapsible project sidebar (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd>) and adaptive footer (<kbd>Alt</kbd>+<kbd>U</kbd>).</td>
+    <td width="50%" valign="top"><img src="https://raw.githubusercontent.com/panmorphic/pancode/main/site/assets/guides/tui-verify-result.webp" alt="Structured diff and declared verification check result in the PanCode terminal" width="100%" /><br />
+      <strong>Diffs and verified checks.</strong> Review structured edits beside the declared checks PanCode ran through <code>verify</code> and <code>.pancode/quality.yaml</code>.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="https://raw.githubusercontent.com/panmorphic/pancode/main/site/assets/guides/panterm-routes.webp" alt="Model routing table showing which connection and model handles each role" width="100%" /><br />
+      <strong>Who does what.</strong> Open <code>/routes</code> to map chat, workers, memory, compaction, and the safety judge to local servers, routers, APIs, or subscriptions.</td>
+    <td width="50%" valign="top"><img src="https://raw.githubusercontent.com/panmorphic/pancode/main/site/assets/guides/tui-worker-list.webp" alt="Agents panel showing running workers with live stream and steer controls" width="100%" /><br />
+      <strong>Live worker steering.</strong> Follow running workers in the Agents panel (<kbd>Alt</kbd>+<kbd>2</kbd> or <code>/fleet</code>), open a worker tab, or steer and cancel live.</td>
+  </tr>
+</table>
+
+<details>
+<summary><strong>More views: split panes, desktop web workspace, evidence, and memory</strong></summary>
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="https://raw.githubusercontent.com/panmorphic/pancode/main/site/assets/guides/panterm-tabs-panes.webp" alt="Split panes and named tabs inside the PanCode window" width="100%" /><br />
+      <strong>Tabs, panes, and quick shell.</strong> Organize tabs and splits with <kbd>Alt</kbd>+<kbd>I</kbd> or toggle a quick shell beside your session with <kbd>Alt</kbd>+<kbd>~</kbd>.</td>
+    <td width="50%" valign="top"><img src="https://raw.githubusercontent.com/panmorphic/pancode/main/site/assets/gui-task.webp" alt="PanCode desktop web workspace showing sessions, diffs, and sidebar controls" width="100%" /><br />
+      <strong>Desktop web workspace.</strong> Launch <code>pancode gui</code> or <code>/web</code> to run the same sessions, approvals, Board, and SSH machine switcher in a browser.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="https://raw.githubusercontent.com/panmorphic/pancode/main/site/assets/guides/tui-view-result.webp" alt="Views panel displaying a selected test check with its command, operator approval, and test output preview" width="100%" /><br />
+      <strong>Checks, output, and evidence.</strong> Open <code>/views</code> (<kbd>Alt</kbd>+<kbd>5</kbd>) to inspect check output, redacted transcripts, stored tool output, and sealed worker run records.</td>
+    <td width="50%" valign="top"><img src="https://raw.githubusercontent.com/panmorphic/pancode/main/site/assets/guides/panterm-memory.webp" alt="Memory panel showing a saved repository lesson and its scope" width="100%" /><br />
+      <strong>Repository lessons.</strong> Open <code>/memory</code> to review saved repository lessons and their scope, or forget ones that no longer apply.</td>
+  </tr>
+</table>
+
+</details>
 
 ## Get started
 
-You need a model that supports tool calling. The installer downloads one
-verified archive that holds PanCode and the Node.js it runs on, and needs no
-root:
+You need a model that supports tool calling. The installer downloads one SHA-256 verified archive containing PanCode and its own Node.js runtime, and requires no root.
+
+**Linux, WSL 2, and Apple Silicon macOS:**
 
 ```bash
 curl -fsSL https://pancode.dev/install.sh | sh
 ```
 
-On Windows, run `irm https://pancode.dev/install.ps1 | iex` in PowerShell. On an
-interactive desktop Windows x64 fresh install, the installer offers Linux
-(WSL 2, recommended) for the Linux toolchain, bubblewrap OS sandbox and native
-workers (with the native PanCode window on WSL x64), while keeping Plain Windows
-one choice away. Pass `-PlainWindows` to install directly on native Windows (no
-administrator rights, Windows paths, no local OS sandbox), or run the
-`install.sh` command above inside an existing WSL 2 distribution.
+**Windows PowerShell:**
 
-The installer puts the launcher at `~/.local/bin/pancode` and adds it to
-`PATH` by default on interactive installs (pass `--no-modify-path` or
-`-NoModifyPath` to skip). On an interactive desktop session it also attempts to
-add a PanCode entry to your app launcher, the Start Menu on Windows and WSL, or
-`~/Applications/PanCode.app` on macOS, and to set up the background web service
-(on Linux and WSL, the background service also requires a running systemd user
-session; pass `--no-gui` or `-NoGui` to skip both). The entry opens PanCode in
-its own window when available, which the installer places beside PanCode.
+```powershell
+irm https://pancode.dev/install.ps1 | iex
+```
 
-The installer covers Linux x64 with glibc 2.28 or newer (WSL x64 included),
-Apple Silicon Macs and Windows x64. On any other system, install with npm as
-shown below; PanCode then runs in your terminal.
+On an interactive desktop Windows x64 fresh install, the installer recommends **Linux (WSL 2)** for the Linux toolchain, bubblewrap OS sandbox, native workers, and the native PanCode window on WSL x64. Pass `-PlainWindows` to install directly on native Windows without administrator rights, or run `install.sh` inside an existing WSL 2 distribution.
 
-If your shell cannot find `pancode`, open a new shell or follow the
-installer's `PATH` instruction, then run
-`command -v pancode` to see which file the bare name reaches.
+- **Launcher and `PATH`:** Installs `~/.local/bin/pancode` and adds it to `PATH` on interactive installs (`--no-modify-path` or `-NoModifyPath` skips it). If your shell cannot find `pancode`, open a new shell or follow the installer's `PATH` line, then check with `command -v pancode`.
+- **Desktop app and background service:** On interactive desktop sessions, the installer attempts to add a PanCode entry to your app launcher, Start Menu on Windows and WSL, or `~/Applications/PanCode.app` on macOS, and attempts to configure the background web service (Linux and WSL need a running systemd user session; pass `--no-gui` or `-NoGui` to skip both).
+- **Supported bundles:** Linux x64 with glibc 2.28 or newer (WSL x64 included), Apple Silicon Macs, and Windows x64. On any other system, install with npm below.
 
 <details>
-<summary><strong>npm, building from source, HPC login nodes</strong></summary>
+<summary><strong>npm, building from source, and HPC login nodes</strong></summary>
 
 With Node.js `>=24.7.0 <26 || >=26.15.1` (Node 24.7 or newer, excluding Node 26.0.0 through 26.15.0) already installed:
 
 ```bash
 npm install -g @panmorphic/pancode
 ```
+
+After updating an npm installation, run `pancode upgrade --post-install` to refresh installed components and extension permissions.
 
 From source, build the v0.9.18 release:
 
@@ -83,220 +110,254 @@ hash -r
 command -v pancode
 ```
 
-The installer supports x64 Linux with glibc 2.28 or newer, including HPC
-login nodes. [HPC clusters](docs/guide/hpc-clusters.md) covers proxies,
-mirrors and air-gapped sites, and
-[installation and lifecycle](docs/guide/installation-and-lifecycle.md) covers
-upgrade, rollback, reset and uninstall.
+The installer supports x64 Linux with glibc 2.28 or newer, including HPC login nodes. [HPC clusters](docs/guide/hpc-clusters.md) covers proxies, mirrors, and air-gapped sites, and [Installation and lifecycle](docs/guide/installation-and-lifecycle.md) covers upgrade, rollback, reset, and uninstall.
 
 </details>
 
+> [!IMPORTANT]
+> **Pre-1.0 and platform limits.** Commands and settings can change between minor releases. Native Windows has no local OS sandbox, so local native workers stay off unless you opt in. Apple Silicon macOS builds ship in each release, but this version was not live-verified on a Mac before release; use `/report` if something breaks there.
+
 ## Your first task
 
-Start PanCode in a project. The first launch connects a model: it offers what
-it found on this machine (environment keys, stored logins, installed vendor
-CLIs, or local model servers), or you pick an API key, a subscription, a model
-server or a setup file from your lab. From inside a session, ask
-`Show me around PanCode` and PanCode walks you through what you want to see
-([Show me around](docs/guide/show-me-around.md)).
+Start PanCode in a repository. On first launch it detects local model servers, environment API keys, stored logins, subscriptions, and installed vendor CLIs on this machine, or you can import a lab setup file with `pancode configure --import <path-or-https-url>`.
 
 ```bash
 cd /path/to/your/project
 pancode
 ```
 
-Ask a read-only question first:
+Start with a read-only question:
 
 > Explain how this repository builds and runs its tests. Do not change files.
 
-Then ask for one change with a finish line, such as the test that must pass:
+Then ask for one bounded change with an explicit finish line:
 
-> The test in tests/test_solver.py fails. Make the smallest fix, run the
-> tests, show me the diff, and tell me anything you could not verify.
+> The test in tests/test_solver.py fails. Make the smallest fix, run the tests, show me the diff, and tell me anything you could not verify.
 
-`/views` shows the evidence for the change, `/usage` what it cost, and
-`/rewind` restores your files from the snapshot taken before it. The same
-task runs from a script with `pancode run`, which prints the answer and exits
-with a status your CI can read:
+After the turn completes, inspect every claim directly:
+
+- `/views` (<kbd>Alt</kbd>+<kbd>5</kbd>) inspects stored tool outputs, diffs, and sealed run records; <kbd>Alt</kbd>+<kbd>H</kbd> shows the full `TurnEnd` record and <kbd>Alt</kbd>+<kbd>F</kbd> opens any unanswered questions and autonomous decisions.
+- `/usage` shows session spend, token counts, and subscription quota windows.
+- `/rewind` previews and restores workspace files from the snapshot taken before the turn.
+
+The same workflow runs headless in scripts and CI with `pancode run`:
 
 ```bash
 pancode run --read-only "Summarize this repository and how to run its tests."
+pancode run --verify "pytest tests/test_solver.py" --fail-on-verify --output-format json \
+  "Fix the failing test in tests/test_solver.py with the smallest change."
 ```
 
-## What you get
+> [!TIP]
+> Type `/tour` for a four-card walkthrough, or ask `Show me around PanCode` inside any session to explore features interactively ([Show me around](docs/guide/show-me-around.md)).
 
-- **Terminal and desktop.** The terminal is the primary interface: bare
-  `pancode` runs in the terminal you start it from, or opens in the PanCode
-  window from your app launcher when available, with a native sidebar
-  (`Ctrl+Shift+B`), optional session restore on launch (`window.restoreOnLaunch`),
-  and one set of keys for Agents, Tasks, the Board and Views. Panos manages tabs
-  and panes in the PanCode window or in attended `herdr`, `tmux` and `zellij`
-  multiplexer sessions. File edits render as structured diffs,
-  appearance adjusts through themes, contrast levels and window fonts, the
-  scrollable prompt editor offers inline next-prompt suggestions alongside
-  `/preview` and `/template`, and `Alt+~` opens a quick shell pane inside the
-  PanCode window. `pancode --persist` keeps a full terminal running across
-  disconnects on Linux with `herdr` (`pancode session reattach <id>`), and
-  `--attach` opens a local attach socket on interactive, headless (`pancode
-  run`) and ACP (`pancode acp`) hosts. `pancode gui` serves a desktop app
-  (alpha) from your machine on the same runtime, settings and sessions, with
-  background login services on Linux, macOS and Windows. `pancode gui background
-  install --tailnet` serves it over HTTPS inside your Tailscale network, so your
-  phone can sign in and install it. [Commands and modes](docs/guide/commands-and-modes.md) · [PanCode window](docs/guide/panes-and-files.md) · [Desktop](docs/guide/gui.md)
-- **Panos and fleets of workers.** Panos dispatches bounded workers on this
-  machine or on another machine over SSH after `pancode fleet hosts setup`, and
-  `pancode fleet run` runs a saved playbook as a fleet. In the PanCode window,
-  interactive worker view tabs follow live diffs and command output with in-tab
-  steer and cancel controls. [Fleet dispatch](docs/guide/fleet-dispatch.md)
-- **Routing across any provider.** `pancode configure` connects local servers,
-  lab model routers, cloud API keys and subscriptions such as ChatGPT, Claude and
-  GitHub Copilot, and a small local model gets the same tools and checks as a
-  frontier API. Scoped `routes` tables map every role to an ordered target chain,
-  from `main` and agents to `memory`, `compaction`, `judge`, `triage`, `title`,
-  `vision` and `comms`, with `/routes` and `pancode routes` to inspect or edit
-  them and `pancode routes plan --apply` to fill defaults from configured
-  connections. Named route sets (`routeSets`) switch roles together with
-  `pancode routes use <set>`, or for one launch with `pancode --routes <set>`,
-  `pancode run --routes <set>`, or `--route <role=target>`. [Connect a model](docs/guide/configuration-and-connections.md) · [Routes](docs/guide/configuration-and-connections.md#routes)
-- **Safety.** Commands run in an OS sandbox (bubblewrap on Linux,
-  `sandbox-exec` on macOS) that only your approval lets them leave, a floor
-  that no autonomy level removes refuses wiping your home directory or
-  rewriting PanCode's own settings, and a metered-call guard
-  (`safety.meteredCalls`, default `ask`) prompts before the first pay-per-token
-  call on a metered connection in a session. [Sandbox and safety](docs/guide/sandbox-and-safety.md)
-- **Verification.** A finished task is a claim that PanCode checks against
-  the commands that ran, and `pancode run --verify "<cmd>" --fail-on-verify`
-  exits 1 when the check fails. [Quality policies](docs/guide/quality-policy.md)
-- **Memory.** PanCode keeps requirements, failed attempts and diagnoses in
-  session memory, Panos maintains a per-repository working scratchpad for
-  confirmed Git repositories separate from operator memory, and `pancode memory`
-  reviews the notes that outlive a session. [Proactive memory](docs/guide/proactive-memory.md)
-- **Codemap and PanWiki.** PanCode builds a structural codemap for symbol and
-  dependency navigation through `code_nav`, and `pancode context wiki` (or
-  `/context wiki`) generates and refreshes a source-grounded architecture wiki
-  (PanWiki) under `.pancode/wiki/` with preflight previews, out-of-date tracking
-  and optional idle updates. [Project context](docs/architecture/project-context.md) · [Context engine](docs/architecture/context-engine.md#codemap-and-architecture-wiki)
-- **PanHub packages.** `pancode hub` installs skills, plugins and
-  extensions, each pinned by a SHA-256 of its whole tree, with `/hub` or Alt+L in the terminal. [The hub](hub/README.md)
-- **HPC and science plugins.** The hub's `hpc` plugin carries an MCP server for
-  node facts, software modules, Spack and Darshan I/O traces, and the
-  `science-data` plugin one for dataset catalogs. `pancode hub install
-  plugin:hpc` adds it, and Claude Code and Codex can run the same servers.
-  [Science plugins](docs/guide/panhub.md#science-plugins)
-- **Data analytics.** PanCode's built-in `data` tool computes exact column
-  profiles, filtered counts, group-by aggregates and exact decimal sums across
-  CSV, TSV, `.xlsx` and Parquet without a script.
-  `pancode hub install plugin:data-analytics --project` adds nine skills for
-  pandas, matplotlib and interactive Plotly charts, AppTest-verified Streamlit
-  dashboards, Tableau, scikit-learn and time series, DuckDB and Excel MCP
-  servers, four analytics agents, a `pypi` egress preset, and a skill that
-  starts and checks a pinned uv Python project on request. `Alt+4` opens the
-  board, where PanCode shows the session's data, charts and model runs, and in
-  VS Code's terminal PanCode draws charts inline when the terminal's image
-  setting is on and opens files in the editor. [Data analytics](docs/guide/analytics.md)
-- **ACP beside other agents.** `pancode acp` serves PanCode to ACP editors, and
-  Panos can delegate a task to an installed coding agent, and
-  `pancode interop adopt` brings that agent's skills, agents and prompts in
-  after review. [Interoperability](docs/guide/interop.md)
+## How PanCode works
 
-> **Pre-1.0.** Commands and settings can change between minor releases.
+```mermaid
+flowchart TB
+  subgraph sg_surfaces ["Surfaces"]
+    S1["PanCode Window and Terminal"]
+    S2["Desktop Web and Phone"]
+    S3["Headless CI pancode run"]
+    S4["ACP Editors"]
+  end
+  subgraph sg_control ["Panos and Session Control"]
+    C1["Layered Routes and Route Sets"]
+    C2["Context, Codemap, PanWiki, and Memory"]
+  end
+  subgraph sg_safety ["Safety and Containment"]
+    G1["OS Sandbox and Egress Proxy"]
+    G2["Safety Judge and Metered Guard"]
+    G3["Strict-Only Project Trust"]
+  end
+  subgraph sg_exec ["Execution"]
+    E1["Built-in and MCP Tools"]
+    E2["Local and SSH Worker Fleets"]
+    E3["Playbooks, Councils, Arena, and Climb"]
+    E4["External ACP and CLI Agents"]
+  end
+  subgraph sg_verify ["Verification and Evidence"]
+    V1["CallFact Settlement"]
+    V2["Declared Checks and Second Look"]
+    V3["Sealed Run Records and Doubt Line"]
+  end
+  sg_surfaces --> sg_control
+  sg_control --> sg_safety
+  sg_safety --> sg_exec
+  sg_exec --> sg_verify
+  sg_verify -.->|"settled state and doubt line"| sg_control
+```
 
-**Your data, your call.** PanCode masks the credentials it recognizes in shell
-and script output before a model reads it, runs on local AI when you want
-privacy, and lets you choose any model from any provider. A hosted provider
-sees what you send it, and a free hosted model often exists to keep it, so
-PanCode marks every connection as *Yours*, *Hosted, nothing kept* or *Hosted*.
-Your prompts go to the models and agents you set up, and background memory
-stays on your session's connection or one that is *Yours* or *Hosted, nothing
-kept* until you route it elsewhere.
+| Subsystem | What you can do with it | Guide |
+| --- | --- | --- |
+| **Route** | Map chat, worker roles, memory, compaction, and the safety judge across local servers, routers, cloud APIs, and subscriptions, and switch mid-session. | [Configuration and connections](docs/guide/configuration-and-connections.md#routes) |
+| **Delegate** | Run bounded workers, review gates, councils, and playbooks on this machine or verified SSH hosts, with direct write-root edits or isolated task worktrees and crash resumption. | [Fleet dispatch](docs/guide/fleet-dispatch.md) |
+| **Contain** | Keep main shell commands and native workers inside an OS sandbox with a default-deny egress proxy, safety judge, metered-call guard, and strict-only project trust. | [Sandbox and safety](docs/guide/sandbox-and-safety.md) |
+| **Verify** | Settle every turn against real tool and check records, enforce `.pancode/quality.yaml`, surface standing doubts and unverified changes, and send self-written worker tests for a second look. | [Quality policy](docs/guide/quality-policy.md) |
+| **Remember** | Navigate code with `code_nav`, build source-grounded PanWiki pages, carry verified repository lessons and PanStore artifacts across sessions, and transfer a session's task bank with the `context-handoff` skill and `/memory seed`. | [Proactive memory](docs/guide/proactive-memory.md) · [PanStore](docs/guide/panstore.md) |
 
-PanCode needs no account and sends no usage data home. It is source-available
-and free for individuals, small organizations, and noncommercial research and
-teaching. See [License](#license).
+## Capabilities
 
-## For AI agents: installing PanCode
+### Model routing across any provider
 
-If a user asked you to install or drive PanCode, every step here is
-non-interactive.
+Use local servers, routers, cloud APIs, or subscriptions under one tool loop and safety policy.
+
+- Switch models mid-session with `/model` (<kbd>Alt</kbd>+<kbd>M</kbd>) or swap named route sets.
+- Configure ordered fallback chains and subscription quota budgeting across roles.
+
+Guide: [Configuration and connections](docs/guide/configuration-and-connections.md#routes).
+
+### Panos, worker fleets, and SSH hosts
+
+Delegate multi-step work to bounded workers locally or over SSH.
+
+- Run built-in agents, playbooks, and custom recipes in batches, pipelines, or councils.
+- Isolate edits in task worktrees (`pancode fleet land`) with remote runs surviving disconnects.
+
+Guide: [Fleet dispatch](docs/guide/fleet-dispatch.md).
+
+### Verification and quality policy
+
+Settle every turn against real tool and check records before calling work finished.
+
+- Reject partial proofs so one passing test file never masks a failing suite.
+- Enforce per-path rules in `.pancode/quality.yaml` alongside custom verifiers and validation checks.
+
+Guide: [Quality policy](docs/guide/quality-policy.md).
+
+### Sandbox, safety, and data control
+
+Contain shell commands and native workers while keeping control of your data.
+
+- Enforce an OS sandbox, default-deny proxy, safety judge, and strict trust (`/trust`).
+- Run locally with no account and no usage data sent by default.
+
+Guide: [Sandbox and safety](docs/guide/sandbox-and-safety.md).
+
+### Interfaces, window, web workspace, and ACP
+
+Work from your terminal, native window, browser, CI, or ACP editor.
+
+- Use worker tabs, quick shell (<kbd>Alt</kbd>+<kbd>~</kbd>), or the alpha web workspace (`pancode gui`).
+- Run headless in CI and interoperate with external agents over ACP.
+
+Guide: [Desktop app](docs/guide/gui.md).
+
+### Context, memory, data analytics, and PanStore
+
+Give Panos durable project knowledge and handle data artifacts cleanly.
+
+- Navigate code, build source-grounded wiki pages, and carry lessons across sessions with `/remember`.
+- Inspect structured data files and keep versioned datasets outside Git with PanStore.
+
+Guide: [Proactive memory](docs/guide/proactive-memory.md).
+
+## Arena and Climb
+
+Evaluate models, rules, and optimizations on your own repository in isolated copies without touching your checkout.
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="https://raw.githubusercontent.com/panmorphic/pancode/main/site/assets/city/arena.webp" alt="Finished blind-vote Arena showing the winning candidate, revealed model names, and merge branch" width="100%" /><br />
+      <strong>Blind-vote Arena (<code>/arena</code>).</strong> Run 2 to 4 models on one task in isolated copies, vote blind on anonymized diffs A through D, then reveal who built which and track repository standings.</td>
+    <td width="50%" valign="top"><img src="https://raw.githubusercontent.com/panmorphic/pancode/main/site/assets/city/climb.webp" alt="Finished Climb showing rounds played, kept round, gate, and merge branch" width="100%" /><br />
+      <strong>Gated metric Climb (<code>/climb</code>).</strong> Optimize one declared JSON metric round by round using paired repeated trials, optional <code>--gate</code> correctness checks, and an optional end-of-run <code>--holdout</code> check that reports generalization without deciding the winner.</td>
+  </tr>
+</table>
+
+Commit your work and `.pancode/verifiers.yaml` checks first; for shell runs on pay-per-token models, set `safety.meteredCalls: allow` in user settings before starting.
 
 ```bash
-curl -fsSL https://pancode.dev/install.sh | sh -s -- --no-gui
-export PATH="$HOME/.local/bin:$PATH"
-"$HOME/.local/bin/pancode" --version
-pancode configure --list
-pancode configure --id local --runtime ollama \
-  --url http://127.0.0.1:11434 --model <model>
-pancode routes set main local/<model>
-pancode doctor
-pancode run --read-only "Summarize this repository and how to run its tests."
+# Blind-vote 2 models on a refactor with a mandatory correctness gate
+pancode arena "Simplify summary() in stats.py without changing outputs" \
+  --coder openai/gpt-5.5 --coder anthropic/claude-opus-5-6 --gate correct
+pancode arena vote <id> A && pancode arena standings
+# Ablation test: measure whether a handbook section, rule file, or skill helps
+pancode arena "Add a --json flag to export" --without PANCODE.md#tests --gate tests --max-cost-usd 10
+# Iterative metric optimization with a mandatory gate and an unseen holdout check
+pancode climb "Reduce wall time of summary() in stats.py" \
+  --check bench --metric wall_ms --direction min --rounds 5 \
+  --gate correct --holdout bench_holdout --max-time 30m
+pancode climb resume <id> --hint "Try precomputing the bucket index once per batch"
 ```
 
-`pancode configure --list` names every runtime and what it needs, and
-`--api-key-env <VAR>` names a key variable so no key is written down. Run
-`pancode routes plan --apply` to fill every remaining role from configured
-connections. For GitHub Copilot, the user signs in with `copilot login` or
-`gh auth login`, then `pancode programs install copilot-sdk`,
-`pancode configure --id copilot --runtime copilot-sdk --model <model>`, and
-`pancode routes set main copilot/<model>`.
-Subscription sign-ins, the interactive terminal, project trust and sending a
-report are the user's to do. [Exit codes and output](docs/guide/exit-codes-and-output.md)
-documents every `pancode run` flag, exit code and JSON field.
+Winners land on reviewable branches (`pancode/arena/<id>/<round>` and `pancode/climb/<id>`). With `/arena resume` or `/climb resume`, crash continuation resumes an interrupted round without repeating finished coders, whereas resuming after a cancel, a limit, or `--hint` restarts the round from scratch. See [Arena and climb](docs/guide/arena-and-climb.md).
+
+## PanHub
+
+PanHub's bundled catalog lists **49 packages** (**35 skills**, **12 plugins**, and **2 extensions**) across **6 domains**, none active until installed: **42 bundled packages** install offline, and **7 verified Panmorphic packages** (`plugin:keepindex`, `plugin:pancite`, `plugin:panclip`, `plugin:pantldr`, `plugin:panwrite`, `extension:panwrite`, `plugin:zulipchat`) fetch from GitHub on install. Index refreshes carry dual **Ed25519 + ML-DSA-65** signatures, and packages pin full-tree SHA-256 checksums.
+
+Each install shows one review card covering package contents and only the applicable optional permission lines (`program`, `servers`, `network`, `model`, `credentials`). Bundled Node MCP servers need no extra approval, and text-only skills request no optional capabilities. Unapproved lines stay off until granted later with `pancode hub allow <ref> <lines>`.
+
+| Domain | Packages | Highlights |
+| --- | --- | --- |
+| **Developer tools** | 22 (19 skills, 2 plugins, 1 extension) | `plugin:ts-simplify`, `plugin:panclip`, `extension:local-status`, plus skills including `tdd`, `code-review`, `fix-issue`, `ast-grep`, `harden`, `skill-authoring`, and `branch-closeout`. |
+| **Planning, teamwork and learning** | 12 (12 skills) | `plan-interview`, `sprint-plan`, `design-council`, `context-handoff`, `architecture`, `tech-spec`, `socratic-tutor`, and `team-lead`. |
+| **Science and data** | 4 (4 plugins) | `plugin:data-analytics`, `plugin:hpc` (modules, Spack, MPI-IO, Darshan MCP server), `plugin:science-data` (catalogs, HDF5/NetCDF/Parquet, PanStore), `plugin:life-science`. |
+| **Documents and knowledge** | 4 (2 skills, 2 plugins) | `plugin:keepindex`, `plugin:pantldr`, `skill:deep-research`, and `skill:report-writing`. |
+| **Papers, citations and writing** | 5 (1 skill, 3 plugins, 1 extension) | `plugin:literature`, `plugin:pancite` (bibliography and retraction verification), `plugin:panwrite`, `extension:panwrite`, and `skill:arxiv-literature`. |
+| **Communications** | 2 (1 skill, 1 plugin) | `plugin:zulipchat` and `skill:panvoice`. |
+
+```bash
+pancode hub search tables
+pancode hub install plugin:hpc --project
+pancode hub install plugin:data-analytics --project
+pancode hub allow plugin:data-analytics servers,network
+# Use the same package sources in Claude Code or Codex (Codex command from a PanCode source checkout)
+claude plugin marketplace add panmorphic/pancode && claude plugin install hpc@pancode
+codex mcp add hpc -- node "$PWD/hub/packs/plugins/hpc/server.mjs"
+```
+
+See [Hub catalog](hub/README.md) and [PanHub guide](docs/guide/panhub.md).
 
 ## Documentation
 
 | You want to | Start here |
 | --- | --- |
-| Get productive in the first hour | [Documentation map](docs/README.md) |
-| Install, connect, troubleshoot | [Installation](docs/guide/installation-and-lifecycle.md) · [Connect a model](docs/guide/configuration-and-connections.md) · [Troubleshooting](docs/guide/troubleshooting.md) |
-| Run on a cluster | [HPC clusters](docs/guide/hpc-clusters.md) · [The store](docs/guide/panstore.md) · [Science plugins](docs/guide/panhub.md#science-plugins) |
-| Find a command or setting | [Commands and modes](docs/guide/commands-and-modes.md) · [Configuration reference](docs/guide/configuration-reference.md) · [Environment variables](docs/guide/environment-variables.md) |
-| Script it | [Exit codes and output](docs/guide/exit-codes-and-output.md) · [Tool usage](docs/guide/tool-usage.md) |
-| Define checks or coordinate workers | [Quality policies](docs/guide/quality-policy.md) · [Fleet dispatch](docs/guide/fleet-dispatch.md) |
-| Extend PanCode | [The hub](docs/guide/panhub.md) · [Plugins](docs/guide/plugins.md) · [Extensions](docs/guide/harness-extensions.md) · [Extension API](docs/guide/sdk.md) · [Interop](docs/guide/interop.md) |
-| Understand what PanCode may touch | [Sandbox and safety](docs/guide/sandbox-and-safety.md) · [Safety model](docs/architecture/safety-model.md) |
-| Learn a word | [Glossary](docs/guide/glossary.md) |
-| Explore the implementation | [Architecture](docs/architecture/architecture.md) |
+| Get oriented across every guide | [Documentation map](docs/README.md) · [Show me around](docs/guide/show-me-around.md) · [Glossary](docs/guide/glossary.md) |
+| Install, upgrade, roll back, or troubleshoot | [Installation and lifecycle](docs/guide/installation-and-lifecycle.md) · [Doctor](docs/guide/doctor.md) · [Troubleshooting](docs/guide/troubleshooting.md) |
+| Connect models, sign in, and configure routes | [Configuration and connections](docs/guide/configuration-and-connections.md) · [Configuration reference](docs/guide/configuration-reference.md) · [Environment variables](docs/guide/environment-variables.md) |
+| Look up commands, shortcuts, window panes, or desktop app | [Commands and modes](docs/guide/commands-and-modes.md) · [Panes and files](docs/guide/panes-and-files.md) · [Desktop app](docs/guide/gui.md) · [Keyboard and terminals](docs/guide/keyboard-and-terminals.md) |
+| Dispatch workers, playbooks, councils, or SSH hosts | [Fleet dispatch](docs/guide/fleet-dispatch.md) · [Built-in agents](docs/guide/built-in-agents.md) · [Arena and climb](docs/guide/arena-and-climb.md) |
+| Define quality policies and script CI runs | [Quality policy](docs/guide/quality-policy.md) · [Exit codes and output](docs/guide/exit-codes-and-output.md) · [Tool usage](docs/guide/tool-usage.md) |
+| Understand sandbox, safety judge, and information flow | [Sandbox and safety](docs/guide/sandbox-and-safety.md) · [Safety model](docs/architecture/safety-model.md) · [Information flow](docs/guide/information-flow.md) |
+| Work with memory, codemap, PanWiki, and semantic search | [Proactive memory](docs/guide/proactive-memory.md) · [Context engine](docs/architecture/context-engine.md#codemap-and-architecture-wiki) · [Project context](docs/architecture/project-context.md) · [Semantic context](docs/guide/semantic-context.md) |
+| Run on HPC clusters, analyze tables, or manage artifacts | [HPC clusters](docs/guide/hpc-clusters.md) · [Data analytics](docs/guide/analytics.md) · [PanStore](docs/guide/panstore.md) · [Science plugins](docs/guide/panhub.md#science-plugins) |
+| Install packages, author extensions, or connect ACP agents | [PanHub](docs/guide/panhub.md) · [Plugins](docs/guide/plugins.md) · [Harness extensions](docs/guide/harness-extensions.md) · [Extension API](docs/guide/sdk.md) · [Interoperability](docs/guide/interop.md) · [ACP](docs/architecture/acp.md) |
+| Explore the internal architecture | [Architecture](docs/architecture/architecture.md) · [Telemetry](docs/architecture/telemetry.md) · [Worker dispatch mechanics](docs/architecture/worker-dispatch-mechanics.md) |
 
-The same guides, with tutorials and research pages, are on
-[pancode.dev](https://pancode.dev/docs.html), and PanCode searches them for
-you from inside a session.
+The same guides, with tutorials and research pages, are published on [pancode.dev](https://pancode.dev/docs.html), and PanCode searches them for you from inside a session.
 
 ## Contribute and get help
 
-Questions are welcome as
-[issues](https://github.com/panmorphic/pancode/issues/new?template=question.yml). To ask one or
-report a bug, run `/report` inside PanCode or `pancode report` in a shell: it
-fills in your version and setup, masks private details, and shows you the
-text before it is sent. Multiple issues can be drafted in one turn and reviewed
-or sent together with `/report send --all` or `pancode report send --all`.
+Questions are welcome as [issues](https://github.com/panmorphic/pancode/issues/new?template=question.yml). To ask a question or report a bug, run `/report` inside PanCode or `pancode report` in a shell: it fills in your version and setup, masks private details, and shows you the draft before anything is sent. Multiple issues can be drafted in one turn and reviewed or sent together with `/report send --all` or `pancode report send --all`.
 
-[Issues](https://github.com/panmorphic/pancode/issues) ·
-[Contributing and conduct](CONTRIBUTING.md) ·
-[Changelog](CHANGELOG.md) ·
-[Security](CONTRIBUTING.md#reporting-a-vulnerability)
+[Issues](https://github.com/panmorphic/pancode/issues) · [Contributing and conduct](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Security](CONTRIBUTING.md#reporting-a-vulnerability)
 
 ## License
 
 PanCode is source-available under the Panmorphic License 1.0. In plain words:
 
-- PanCode is free to use for individuals, for small organizations (fewer than
-  100 people and under 1,000,000 USD in yearly revenue), and for
-  noncommercial research and teaching.
-- Larger organizations need a commercial license. One person
-  may evaluate PanCode for such an organization for up to 32 days.
-- Nobody may sell PanCode or offer it as a paid hosted service. Using PanCode
-  to produce your own work, paid work included, is not selling it.
+- PanCode is free to use for individuals, for small organizations (fewer than 100 people and under 1,000,000 USD in yearly revenue), and for noncommercial research and teaching.
+- Larger organizations need a commercial license. One person may evaluate PanCode for such an organization for up to 32 days.
+- Nobody may sell PanCode or offer it as a paid hosted service. Using PanCode to produce your own work, paid work included, is not selling it.
 
 This summary is not the license. The full terms are in [LICENSE](LICENSE).
 
 ## Author
 
-PanCode is written and maintained by [Panmorphic](https://github.com/panmorphic).
-For a commercial license, write to `contact@pancode.dev`.
+PanCode is written and maintained by [Panmorphic](https://github.com/panmorphic). For a commercial license, write to `contact@pancode.dev`.
 
-PanCode speaks [ACP](https://agentclientprotocol.com) and [MCP](https://modelcontextprotocol.io).
-It uses two [Pi libraries](https://github.com/earendil-works/pi): `pi-ai` for
-provider adapters and `pi-tui` for terminal rendering. See [NOTICE](NOTICE) and
-[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for dependency and component notices.
+PanCode speaks [ACP](https://agentclientprotocol.com) and [MCP](https://modelcontextprotocol.io), and uses two [Pi libraries](https://github.com/earendil-works/pi): `pi-ai` for provider adapters and `pi-tui` for terminal rendering. See [NOTICE](NOTICE) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for dependency and component notices.
 
-Copyright 2026 Anthony Kougkas.
+Copyright 2026 Panmorphic.
+
+<div align="center">
+  <a href="https://pancode.dev">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/panmorphic/pancode/main/assets/brand/pancode-mark.svg" />
+      <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/panmorphic/pancode/main/assets/brand/pancode-mark-light.svg" />
+      <img alt="PanCode" src="https://raw.githubusercontent.com/panmorphic/pancode/main/assets/brand/pancode-mark.svg" width="40" />
+    </picture>
+  </a>
+</div>
