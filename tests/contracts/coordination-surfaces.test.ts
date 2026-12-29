@@ -143,6 +143,26 @@ describe("mailed task settlement", () => {
 		deepStrictEqual(lines, ["ready", "failed"]);
 	});
 
+	it("a later blocked report supersedes held done until the task is explicitly resumed", async () => {
+		const key = await assign("check");
+		const next = await assign("next", ["check"]);
+		child.claimed(key);
+		strictEqual((await child.report({ taskId: "check", state: "done", note: "premature" })).held, true);
+		await child.report({ taskId: "check", state: "blocked", note: "need input" });
+		child.settled(key, evidence(key, "passed"), null);
+		await lead.send({ to: "session:child", text: "input" });
+		deepStrictEqual(
+			child.tasks().held.map((task) => task.state),
+			["blocked", "waiting"],
+		);
+		deepStrictEqual(delivered, [key]);
+		strictEqual((await child.report({ taskId: "check", state: "done", note: "confirmed" })).held, true);
+		child.settled(key, evidence(key, "passed"), null);
+		await lead.send({ to: "session:child", text: "confirm" });
+		deepStrictEqual(delivered, [key, next]);
+		match(child.tasks().held[0]?.note ?? "", /confirmed/);
+	});
+
 	it("reserves a staged launch's task id before claim, including against auto-generated ids", async () => {
 		const first = {
 			kind: "task.assign" as const,

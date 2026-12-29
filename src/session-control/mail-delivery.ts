@@ -288,7 +288,6 @@ export function createMailDelivery(deps: MailDeliveryDeps) {
 	let disposed = false;
 	let pending: MailDelivery[] = [];
 	const { inRun, carry, onQueueEvent } = queuedTasks(deps);
-	const heldNotes = new Map<string, string>();
 	/** Every non-urgent delivery this seam put in the follow-up queue; pruned to what is still queued when read. */
 	let waiting: WaitingMail[] = [];
 	/** The queue entry of the last waiting-mail notice; it is replaced only while the run has not taken it. */
@@ -351,10 +350,8 @@ export function createMailDelivery(deps: MailDeliveryDeps) {
 	};
 	/** Settle a task whose turn ended, or hand a spared one back to the model as still open. */
 	const settle = (owner: MailHost, task: string, end: TurnEnd | null, failure: string | null): void => {
-		const held = heldNotes.get(task);
-		heldNotes.delete(task);
 		if (!spared.delete(task)) {
-			owner.settled(task, end, failure, held);
+			owner.settled(task, end, failure);
 			return;
 		}
 		pending.push({
@@ -588,7 +585,6 @@ export function createMailDelivery(deps: MailDeliveryDeps) {
 			spared.clear();
 			activeTools.clear();
 			inRun.clear();
-			heldNotes.clear();
 			inTurn.clear();
 			oldRouteRuns = false;
 			lastEnd = null;
@@ -607,7 +603,7 @@ export function createMailDelivery(deps: MailDeliveryDeps) {
 							: Promise.resolve("the assignee session was switched away"),
 					turnAuthoredCheckLine: () =>
 						sessionId === current && !disposed ? turnAuthoredChecks(deps.readEntries(), process.cwd()).doubt : null,
-					holdTaskDone: (task, note) => {
+					holdTaskDone: (task) => {
 						if (sessionId !== current || disposed || !deps.isStreaming()) return false;
 						if (!inTurn.has(task) && inRun.get(task)?.phase !== "injected") {
 							// A later turn can resume blocked work, but cannot finish mail it has not read.
@@ -615,7 +611,6 @@ export function createMailDelivery(deps: MailDeliveryDeps) {
 							carry([task]);
 							inRun.set(task, { entry: randomUUID(), phase: "injected" });
 						}
-						heldNotes.set(task, note?.slice(0, 2000) ?? "");
 						return true;
 					},
 					takeWaiting: () => (sessionId === current && !disposed ? takeWaiting() : []),

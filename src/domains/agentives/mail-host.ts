@@ -164,7 +164,7 @@ export interface MailHost extends AgentCommsOps {
 	/** Record a launch this session staged, so the child that claims it is recognised as created here. */
 	noteLaunch(line: Extract<MailRecord, { kind: "launch" }>): Promise<void>;
 	/** Only the settled turn that carried the task can authorize a successful receipt. */
-	settled(task: string, end: TurnEnd | null, failure: string | null, heldNote?: string): void;
+	settled(task: string, end: TurnEnd | null, failure: string | null): void;
 	/** The mail waiting for this session's turn boundary, taken from the seam: each is handed over once, here. */
 	inbox(): MailDelivery[];
 	/** The session that claimed a launch this session staged, once recorded here; null after `timeoutMs`. */
@@ -196,7 +196,7 @@ interface MailHostOptions {
 	deliver(delivery: MailDelivery): void;
 	interruptTask?(task: string, notice: string): Promise<string>;
 	turnAuthoredCheckLine?(): string | null;
-	holdTaskDone?(task: string, note?: string): boolean;
+	holdTaskDone?(task: string): boolean;
 	takeWaiting?(): MailDelivery[];
 	/** The ids of the mail the conversation's record holds, which is the mail its model read. */
 	readMail?(): ReadonlySet<string>;
@@ -1495,7 +1495,11 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		flushWriter,
 		resolveLaunches,
 		move,
-		holdDone: (task, note) => options.holdTaskDone?.(taskKey(task.assigner, task.taskId), note) ?? false,
+		holdDone(task, note) {
+			if (!options.holdTaskDone?.(taskKey(task.assigner, task.taskId))) return false;
+			task.pendingDone = note?.slice(0, 2000) ?? "";
+			return true;
+		},
 		openGates,
 		forwardSettledDeps,
 		recordDecision,
@@ -1544,15 +1548,20 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 			void serial(async () => {
 				const held = state.held.get(task);
 				if (held?.state === "ready") await move(held, "claimed");
+				else if (held?.state === "claimed") delete held.pendingDone;
 			}).catch(() => undefined);
 		},
 		inbox: () => options.takeWaiting?.() ?? [],
-		settled(task, end, failure, heldNote) {
+		settled(task, end, failure) {
 			void serial(async () => {
 				const held = state.held.get(task);
-				if (held?.state !== "claimed" && held?.state !== "ready" && !(held?.state === "blocked" && heldNote !== undefined))
+				if (
+					held?.state !== "claimed" &&
+					held?.state !== "ready" &&
+					!(held?.state === "blocked" && held.pendingDone !== undefined)
+				)
 					return;
-				const { outcome, note } = taskSettlement(task, end, failure, heldNote);
+				const { outcome, note } = taskSettlement(task, end, failure, held.pendingDone);
 				await move(held, outcome, note);
 				await openGates();
 			}).catch(() => undefined);

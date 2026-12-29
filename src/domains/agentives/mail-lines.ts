@@ -281,6 +281,8 @@ export interface HeldTask {
 	/** Epoch ms the task times out at, when it has a deadline. */
 	deadline?: number;
 	state: MailTaskState;
+	/** A done report belongs only to the current turn, and only until the next accepted transition. */
+	pendingDone?: string;
 	note?: string;
 	updatedAt: string;
 	/** True when this task arrived via cross-host relay (enforces ready->handoff crash guard). */
@@ -516,6 +518,7 @@ export function applyMailLine(state: MailState, line: Pick<MailLine, "at" | "rec
 		case "task": {
 			const held = state.held.get(taskKey(rec.assigner, rec.taskId));
 			if (held === undefined || TASK_TERMINAL_STATES.has(held.state)) return;
+			delete held.pendingDone;
 			held.state = rec.state;
 			held.updatedAt = at;
 			if (rec.note !== undefined) held.note = rec.note;
