@@ -59,8 +59,8 @@ export interface CallFactCheck {
 	readonly settled: boolean;
 	readonly declared: readonly string[];
 	readonly authored: readonly string[];
-	/** Script files an observed-only check ran; absent on an inline command that names no file. */
-	readonly files?: readonly string[];
+	/** The observation named a script file, even if its author is unknown. */
+	readonly observedFiles?: true;
 	readonly workers?: Readonly<Record<string, string>>;
 	readonly independent?: true;
 	/** A script observation, not a classifier verdict. Never settles a completion obligation. */
@@ -156,7 +156,7 @@ export function isCallFact(value: unknown): value is CallFact {
 			typeof check.settled !== "boolean" ||
 			!isStringArray(check.declared) ||
 			!isStringArray(check.authored) ||
-			(check.files !== undefined && !isStringArray(check.files)) ||
+			(check.observedFiles !== undefined && check.observedFiles !== true) ||
 			(check.workers !== undefined && !isWorkerMap(check.workers)) ||
 			(check.independent !== undefined && check.independent !== true) ||
 			(check.observedOnly !== undefined && check.observedOnly !== true)
@@ -205,10 +205,6 @@ export function turnAuthoredChecks(entries: readonly unknown[], cwd: string, tur
 		else if (fact.outcome === "failed") standing.delete(check.identity);
 	}
 	const passing = [...standing.values()];
-	// An observed-only check with no file, author or worker (an inline command) says nothing about who wrote what.
-	const attributed = passing.filter(
-		(check) => !(check.observedOnly && !check.files?.length && !check.authored.length && !check.workers),
-	);
 	const files = [...new Set(passing.flatMap((check) => check.authored))].map((file) => relative(cwd, file));
 	const parts = files.length ? [`its own script ${files.join(", ")}`] : [];
 	for (const check of passing) {
@@ -217,8 +213,12 @@ export function turnAuthoredChecks(entries: readonly unknown[], cwd: string, tur
 	}
 	const line = `checked by ${[...new Set(parts)].join("; ")}`.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ");
 	return {
+		// A fileless observation neither establishes authorship nor counters a standing self-written pass.
 		allPassingSelfWritten:
-			attributed.length > 0 && attributed.every((check) => check.authored.length > 0 && !check.workers),
+			files.length > 0 &&
+			passing.every(
+				(check) => !check.workers && (check.authored.length > 0 || (check.observedOnly && !check.observedFiles)),
+			),
 		files,
 		doubt: parts.length ? line.slice(0, 480) : null,
 		independent: passing.some((check) => check.independent === true),
