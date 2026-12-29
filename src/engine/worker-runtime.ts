@@ -97,7 +97,6 @@ export function startWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): Wo
 		toolExecutionsStarted: 0,
 		evidenceRepairActive: false,
 		acceptedHelperResult: null,
-		helperExposedThisRound: false,
 		helperTerminalRequest: false,
 		helperTurnFailure: null,
 		observedReadRanges: new Map(),

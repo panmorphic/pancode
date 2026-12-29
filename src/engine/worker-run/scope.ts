@@ -64,7 +64,8 @@ export interface WorkerRunScope {
 	toolExecutionsStarted: number;
 	evidenceRepairActive: boolean;
 	acceptedHelperResult: StructuredHelperResult | null;
-	helperExposedThisRound: boolean;
+	/** Launch ids not yet settled by a collection or stop. */
+	runningCommands?: Set<string>;
 	helperTerminalRequest: boolean;
 	helperTurnFailure: string | null;
 	readonly observedReadRanges: Map<string, Array<readonly [number, number]>>;

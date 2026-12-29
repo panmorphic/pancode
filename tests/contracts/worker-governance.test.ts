@@ -1591,6 +1591,88 @@ describe("worker result contract enforcement", () => {
 	const lastToolText = (body: Body | undefined) =>
 		JSON.stringify(body?.messages.filter((m) => m.role === "tool").at(-1));
 
+	const submit = (data: unknown) => ({ name: "pancode_submit_result", arguments: JSON.stringify(data) });
+	const validSubmission = submit({
+		completion: { state: "done", limitations: [], unverified: [] },
+		summary: "Inspected plan.md.",
+	});
+
+	async function runBuilder(replies: Round[]) {
+		const env = await isolatePancodeEnv("pancode-builder-handoff-");
+		const previousCwd = process.cwd();
+		const bodies: Body[] = [];
+		const events: Array<AgentEvent | PancodeWorkerEvent> = [];
+		const model = await startScriptedModel(replies, (body) => bodies.push(body as Body));
+		try {
+			process.chdir(env.dir);
+			writeFileSync("plan.md", "No changes needed.\n");
+			const worker = startWorkerRun(
+				{
+					...model.input,
+					agentId: "coder",
+					systemPrompt: "Inspect the plan.",
+					task: "Read plan.md and change it only if needed.",
+					allowedTools: ["read", "write"],
+					budget: { mode: "advisory", toolCalls: 12, synthesis: true, hardCap: 20 },
+					cwd: env.dir,
+					helperResult: true,
+					resultContract: { kind: "mutation-report" },
+				},
+				(event) => events.push(event),
+			);
+			const result = await worker.promise;
+			return { result, bodies, events, wrote: existsSync("sibling.txt") };
+		} finally {
+			await model.close();
+			process.chdir(previousCwd);
+			env.restore();
+		}
+	}
+
+	test("one valid mutation handoff ends work without another model request", async () => {
+		const { result, bodies, events } = await runBuilder([read, [validSubmission]]);
+		strictEqual(result.exitCode, 0);
+		strictEqual(bodies.length, 2);
+		deepStrictEqual(bodies[1]?.tools, bodies[0]?.tools);
+		strictEqual(events.filter((event) => event.type === "pancode_helper_result").length, 1);
+	});
+
+	test("a refused work submission returns the actual reason and leaves tools and repair budget available", async () => {
+		const { result, bodies, events } = await runBuilder([
+			read,
+			[
+				submit({
+					completion: { state: "done", limitations: [], unverified: [] },
+					mutatedPaths: ["missing.ts"],
+				}),
+			],
+			read,
+			[validSubmission],
+		]);
+		strictEqual(result.exitCode, 0);
+		strictEqual(bodies.length, 4);
+		match(lastToolText(bodies[2]), /never wrote.*missing\.ts/u);
+		deepStrictEqual(bodies[2]?.tools, bodies[0]?.tools);
+		deepStrictEqual(
+			events.flatMap((e) => (e.type === "pancode_repair_rounds_started" ? [e.payload.started] : [])),
+			[0],
+		);
+	});
+
+	test("a mixed or duplicate mutation handoff accepts no result and runs no sibling", async () => {
+		const write = { name: "write", arguments: JSON.stringify({ path: "sibling.txt", content: "not allowed" }) };
+		for (const batch of [
+			[write, validSubmission],
+			[validSubmission, validSubmission],
+		]) {
+			const { bodies, events, wrote } = await runBuilder([read, batch, [validSubmission]]);
+			strictEqual(wrote, false);
+			strictEqual(bodies.length, 3);
+			ok(events.some((e) => e.type === "pancode_helper_result_rejected" && e.payload.reason.includes("alone")));
+			strictEqual(events.filter((e) => e.type === "pancode_helper_result").length, 1);
+		}
+	});
+
 	test("a prose answer is repaired in a final-only round bound to the contract's schema", {
 		timeout: 15_000,
 	}, async () => {

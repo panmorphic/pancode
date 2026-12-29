@@ -161,6 +161,10 @@ export function createWorkerEvidence(scope: WorkerRunScope) {
 				}
 			}
 			if (fact) {
+				if (fact.delivery === "running") {
+					scope.runningCommands ??= new Set();
+					scope.runningCommands.add(fact.of ?? event.toolCallId);
+				} else if (fact.of && fact.delivery === "ran") scope.runningCommands?.delete(fact.of);
 				settledFacts.push(fact);
 				recordToolExecutionEffects(runEffects, { ...event, fact });
 			}

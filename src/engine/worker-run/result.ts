@@ -74,6 +74,20 @@ export function createWorkerResult(scope: WorkerRunScope) {
 	let handoffFromOpenWork = false;
 	const canReturn = (): boolean =>
 		!input.budget.returnSpent && scope.resultContractRepairsQueued < RESULT_CONTRACT_REPAIR_LIMIT;
+	const unfinishedWork = (): string | null => {
+		if (scope.runningCommands?.size)
+			return "A background command is still running. Collect or stop it before submitting the result.";
+		if (scope.activeEscalation !== null)
+			return "A tool approval is still pending. Wait for its outcome before submitting the result.";
+		if (
+			mutationResult &&
+			scope.toolExecutionsStarted === 0 &&
+			input.readOnly !== true &&
+			activeWorkerTools.some((tool) => tool === ToolNames.Edit || tool === ToolNames.Write)
+		)
+			return `no tool was called, so none of the assignment was done. Admitted tools: ${permittedToolsLabel}. Inspect the workspace and do the assignment, or report any refusal as a limitation.`;
+		return null;
+	};
 	const builderDoubtFor = (completion: unknown): string | null => {
 		if (!canReturn() || scope.toolExecutionsStarted === 0) return null;
 		if (!isRecord(completion) || completion.state !== "done") return null;
@@ -124,6 +138,8 @@ export function createWorkerResult(scope: WorkerRunScope) {
 			observedRunEffects: runEffects.snapshot(),
 		});
 		if (checked.structured === null) return checked.validation.reason ?? "invalid helper result";
+		const unfinished = unfinishedWork();
+		if (unfinished !== null) return unfinished;
 		const unobserved = unobservedReportReason();
 		if (unobserved !== null) return unobserved;
 		const doubt = mutationResult ? builderDoubtFor(checked.structured.data.completion) : null;
@@ -170,8 +186,6 @@ export function createWorkerResult(scope: WorkerRunScope) {
 							terminate: true,
 						};
 					}
-					phase.forceResult("result");
-					phase.lockTools("result");
 					const submitted = submittedHelperArguments.has(id) ? submittedHelperArguments.get(id) : args;
 					submittedHelperArguments.delete(id);
 					scope.helperTurnFailure = acceptHelperResult(args, submitted);
@@ -199,7 +213,6 @@ export function createWorkerResult(scope: WorkerRunScope) {
 				reason: `Tool '${toolCall.name}' is not admitted for this worker run; use only your permitted tools: ${permittedToolsLabel}.`,
 			};
 		}
-		if (toolCall.name === INTERNAL_HELPER_RESULT_TOOL) submittedHelperArguments.set(toolCall.id, toolCall.arguments);
 		if (phase.lastRound !== null && toolCall.name !== INTERNAL_HELPER_RESULT_TOOL)
 			return { block: true, reason: WORKER_REFUSAL_REPORT_BLOCK };
 		// The evidence repair reopened reading, not the whole work surface (M-31).
@@ -215,10 +228,6 @@ export function createWorkerResult(scope: WorkerRunScope) {
 		if (helperSchema === null) return undefined;
 		if (scope.acceptedHelperResult !== null || phase.sealedBy !== null)
 			return { block: true, reason: "The helper result is sealed.", terminate: true };
-		if (mutationResult && toolCall.name === INTERNAL_HELPER_RESULT_TOOL && !scope.helperExposedThisRound) {
-			scope.helperTurnFailure = "The terminal handoff is unavailable during work. Finish the work phase first.";
-			return { block: true, reason: scope.helperTurnFailure };
-		}
 		const calls = assistantMessage.content.filter((block) => block.type === "toolCall");
 		if (calls.some((call) => call.name === INTERNAL_HELPER_RESULT_TOOL) && calls.length !== 1) {
 			scope.helperTurnFailure =
@@ -229,6 +238,7 @@ export function createWorkerResult(scope: WorkerRunScope) {
 			scope.helperTurnFailure = "Work tools are disabled. Submit only the internal terminal result.";
 			return { block: true, reason: scope.helperTurnFailure };
 		}
+		if (toolCall.name === INTERNAL_HELPER_RESULT_TOOL) submittedHelperArguments.set(toolCall.id, toolCall.arguments);
 		return undefined;
 	};
 
@@ -243,8 +253,7 @@ export function createWorkerResult(scope: WorkerRunScope) {
 			scope.acceptedHelperResult === null &&
 			toolResults.length > 0 &&
 			(toolResults.some((result) => result.toolName === INTERNAL_HELPER_RESULT_TOOL) ||
-				(scope.helperTerminalRequest && scope.helperTurnFailure !== null)) &&
-			(phase.resultForced || phase.toolsLocked)
+				(scope.helperTerminalRequest && scope.helperTurnFailure !== null))
 		) {
 			const error = toolResults.find((result) => result.isError);
 			const reason =
@@ -259,7 +268,9 @@ export function createWorkerResult(scope: WorkerRunScope) {
 				if (block.type === "toolCall" && block.name === INTERNAL_HELPER_RESULT_TOOL)
 					reportRejectedHelperResult(block.arguments, reason);
 			}
-			repairHelperResult(reason);
+			// A lone work-phase submission is an ordinary tool call until accepted. Its error
+			// already answers the model; it neither locks work nor spends the terminal repair.
+			if (phase.resultForced || phase.toolsLocked) repairHelperResult(reason);
 		}
 		return helperSchema !== null && (scope.acceptedHelperResult !== null || phase.sealedBy !== null)
 			? { action: "end" }
@@ -352,6 +363,7 @@ export function createWorkerResult(scope: WorkerRunScope) {
 		if (helperSchema !== null && event.type === "message_end" && isAssistantMessage(event.message)) {
 			const calls = event.message.content.filter((block) => block.type === "toolCall");
 			if (calls.some((call) => call.name === INTERNAL_HELPER_RESULT_TOOL)) {
+				if (mutationResult && calls.length === 1 && phase.name === "work") return;
 				handoffFromOpenWork = !phase.toolsLocked && !phase.resultForced;
 				phase.forceResult("result");
 				phase.lockTools("result");
@@ -444,18 +456,10 @@ export function createWorkerResult(scope: WorkerRunScope) {
 			isTerminalAssistantMessage(event.message)
 		) {
 			const repeatNoWork = !canReturn() && scope.toolExecutionsStarted === 0 && contract.kind === "mutation-report";
-			const zeroToolViolation =
-				canReturn() &&
-				scope.toolExecutionsStarted === 0 &&
-				contract.kind === "mutation-report" &&
-				input.readOnly !== true &&
-				!phase.toolsLocked &&
-				activeWorkerTools.some((tool) => tool === ToolNames.Edit || tool === ToolNames.Write)
-					? `no tool was called, so none of the assignment was done. Admitted tools: ${activeWorkerTools.join(", ")}. Inspect the workspace and do the assignment, or report any refusal as a limitation.`
-					: null;
+			const unfinished = canReturn() && !phase.toolsLocked ? unfinishedWork() : null;
 			const contractViolation = repeatNoWork
 				? null
-				: (zeroToolViolation ??
+				: (unfinished ??
 					terminalContractViolation(
 						contract,
 						event.message,
@@ -487,14 +491,14 @@ export function createWorkerResult(scope: WorkerRunScope) {
 					if (reason !== null) repairHelperResult(reason, { steer: false });
 				}
 			} else if (violation !== null) {
-				const reopenWork = !phase.toolsLocked && (zeroToolViolation !== null || builderDoubt !== null);
+				const reopenWork = !phase.toolsLocked && (unfinished !== null || builderDoubt !== null);
 				const readFirst = !reopenWork && evidenceRepairFor(violation, !phase.toolsLocked);
 				const constrained =
 					!reopenWork &&
 					!readFirst &&
 					scope.contractResponseFormat !== undefined &&
 					finishedReplyWithoutJsonResult(event.message);
-				const shapeFail = mutationResult && contractViolation !== null && zeroToolViolation === null;
+				const shapeFail = mutationResult && contractViolation !== null && unfinished === null;
 				const keepOpen = !reopenWork && !readFirst && !phase.toolsLocked && !shapeFail && !constrained;
 				repairHelperResult(violation, { reopenWork, keepOpen, steer: false });
 			}
