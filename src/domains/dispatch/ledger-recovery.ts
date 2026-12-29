@@ -32,6 +32,7 @@ import {
 } from "./fleet-root-record.js";
 import { sealTerminalRunJournal } from "./run-telemetry.js";
 import type { RunRegistry } from "./state.js";
+import type { RunEnvelope } from "./types.js";
 
 /**
  * End the agent-ledger attempts of the runs startup recovery settled, each with its run's settled outcome and the
@@ -41,7 +42,7 @@ import type { RunRegistry } from "./state.js";
  */
 export async function endRecoveredAttempts(
 	runs: RunRegistry,
-	runIds: Iterable<string>,
+	include: (row: Readonly<RunEnvelope>) => boolean,
 	stateDir: string,
 ): Promise<void> {
 	const ownerStates = new Map<string, OwnerState>();
@@ -65,31 +66,16 @@ export async function endRecoveredAttempts(
 	};
 	// Refuse any session that still has a row owned by another live or indeterminate process (e.g. stale heartbeat after
 	// sleep/SIGSTOP). A row of this process says the session is its own: a resumed headless run opens one before this scan.
-	const liveOwnerSessions = new Set(
-		runs
-			.list({
-				where: (row) =>
-					row.sessionId !== null &&
-					row.owner !== undefined &&
-					!ownerIsThisProcess(row.owner) &&
-					stateOf(row.owner) !== "gone",
-			})
-			.map(({ sessionId }) => sessionId),
-	);
+	const liveOwnerSessions = new Set<string>();
 	const seatsByLedger = new Map<string, { sessions: Set<string>; collectives: Set<string> }>();
-	for (const runId of runIds) {
-		const row = runs.get(runId) ?? undefined;
-		const locator = row?.ledgerLocator;
-		if (
-			row === undefined ||
-			!locator ||
-			!runRecordEnded(row) ||
-			row.sessionId === null ||
-			(row.owner !== undefined && stateOf(row.owner) !== "gone") ||
-			liveOwnerSessions.has(row.sessionId) ||
-			sessionHasRegisteredOwner(row.sessionId)
-		)
-			continue;
+	runs.forEach((row) => {
+		if (row.sessionId === null) return;
+		if (row.owner !== undefined && stateOf(row.owner) !== "gone") {
+			if (!ownerIsThisProcess(row.owner)) liveOwnerSessions.add(row.sessionId);
+			return;
+		}
+		const locator = row.ledgerLocator;
+		if (!locator || !include(row) || !runRecordEnded(row) || sessionHasRegisteredOwner(row.sessionId)) return;
 		let seats = seatsByLedger.get(locator.ledger);
 		if (seats === undefined) {
 			seats = { sessions: new Set(), collectives: new Set() };
@@ -97,10 +83,11 @@ export async function endRecoveredAttempts(
 		}
 		seats.sessions.add(row.sessionId);
 		seats.collectives.add(locator.collective);
-	}
+	});
 	const needsWriter = (view: CollectiveView | undefined): boolean =>
 		view !== undefined && view.close === undefined && view.attempts.some((attempt) => attempt.end === undefined);
 	for (const [ledgerId, { sessions, collectives: collectiveIds }] of seatsByLedger) {
+		if ([...sessions].some((session) => liveOwnerSessions.has(session))) continue;
 		// Every settled session's ledger is read again at boot, up to 20 ms each: keys and frames go between them.
 		await yieldToEventLoop();
 		if (!existsSync(ledgerDir(ledgerId))) continue;

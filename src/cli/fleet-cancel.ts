@@ -211,7 +211,7 @@ async function cancelOrphan(
 	}
 	await ledger.persist();
 	await (owner.fleetRoot === null
-		? endRecoveredAttempts(ledger, [row.id], pancodeStateDir())
+		? endRecoveredAttempts(ledger, (run) => run.id === row.id, pancodeStateDir())
 		: sealOrphanedFleetRoots(ledger, pancodeStateDir()));
 	const sealed = ledger.get(row.id);
 	return {

@@ -79,7 +79,11 @@ export interface DispatchPlanState extends DispatchPlanOptions {
 	baseCommit?: string | undefined;
 }
 
-/** One fleet root's durable record. */
+/**
+ * The plan and step verdicts for resume. FleetRootRecord owns process liveness and the saved fleet_end owns
+ * the root verdict. A step may reject a successful worker: its run.settled owns the worker outcome, runs.json
+ * tracks live state, and the agent ledger records which collective seat that run answered.
+ */
 export interface FleetRunRecord {
 	version: 1;
 	id: string;
@@ -153,6 +157,8 @@ export interface RunRegistry {
 	get(id: string): RunEnvelope | null;
 	/** The row itself, uncloned, for a hot read that neither keeps nor mutates it. */
 	peek(id: string): Readonly<RunEnvelope> | null;
+	/** Like peek, for a synchronous scan that neither keeps nor mutates the rows. */
+	forEach(visit: (run: Readonly<RunEnvelope>) => void): void;
 	/** `where` selects rows before they are copied, so a caller after a few rows does not clone the whole ring. */
 	list(opts?: {
 		status?: RunStatus;
@@ -713,6 +719,11 @@ export function openRunRegistry(opts?: LedgerOptions): RunRegistry {
 		peek(id: string): Readonly<RunEnvelope> | null {
 			syncFromDisk();
 			return runs.find((r) => r.id === id) ?? null;
+		},
+
+		forEach(visit): void {
+			syncFromDisk();
+			runs.forEach(visit);
 		},
 
 		list(opts?: {
