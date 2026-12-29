@@ -107,7 +107,6 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 					invalidateEntryCache(entry);
 					settleUnfinishedToolSegment(seg, aborted ? "aborted" : "orphaned");
 				}
-				scope.openAssistants.clear();
 			}
 			if (entry.pending) {
 				invalidateEntryCache(entry);
@@ -118,6 +117,7 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 				entry.messageStartSegmentIndex = undefined;
 			}
 		}
+		scope.openAssistants.clear();
 		// An entry opened for a message that never showed anything renders no rows, yet it would still draw a separator.
 		for (let tail = transcript.at(-1); tail?.role === "assistant"; tail = transcript.at(-1)) {
 			if (tail.turnUsage !== undefined || tail.models?.length) break;

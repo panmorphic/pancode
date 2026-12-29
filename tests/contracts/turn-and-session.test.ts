@@ -127,12 +127,14 @@ import {
 	sessionPaths,
 } from "../../src/engine/session.js";
 import { relayStream } from "../../src/engine/stream-relay.js";
+import { stripTerminalSequences } from "../../src/engine/tui.js";
 import type { AgentEvent, AgentMessage } from "../../src/engine/types.js";
 import { createThrashOutcome } from "../../src/engine/worker-thrash-outcome.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { bootRoutePins } from "../../src/entry/boot/settings.js";
 import { buildExtensionPromptGate } from "../../src/entry/extension-runtime-hooks.js";
 import { createSessionSettingsView } from "../../src/entry/session-settings-view.js";
+import { createChatPanel } from "../../src/interactive/chat-panel.js";
 import { liveRecordPath } from "../../src/lib/heartbeat/heartbeat.js";
 import { SessionLiveError } from "../../src/lib/heartbeat/live-owner.js";
 import type { TurnOutcomeRecord } from "../../src/lib/turn-control/index.js";
@@ -225,6 +227,25 @@ function scriptedAgent(
 }
 
 describe("turn-outcome-settlement", () => {
+	it("aborting a turn stops tool clocks on both sides of a transcript notice", async () => {
+		let now = 1_000;
+		const panel = createChatPanel({ now: () => now, getOutputStyle: () => "detailed" });
+		panel.applyEvent({ type: "agent_start" });
+		const start = (toolCallId: string) =>
+			panel.applyEvent({ type: "tool_execution_start", toolName: "bash", toolCallId, args: { command: "sleep 60" } });
+		start("first");
+		panel.applyEvent({ type: "notice", surface: "transcript", level: "info", text: "Between commands" });
+		start("second");
+		now += 2_000;
+		panel.applyEvent({ type: "agent_end", messages: [fauxAssistantMessage("", { stopReason: "aborted" })] });
+		const calls = panel.inspectionArtifacts().filter((artifact) => artifact.toolName === "bash");
+		strictEqual(calls.length, 2);
+		const rows = () => Promise.all(calls.map(async (call) => (await call.load()).lines.map(stripTerminalSequences)));
+		const stopped = await rows();
+		now += 20_000;
+		deepStrictEqual(await rows(), stopped);
+	});
+
 	it("a late cancelled outcome and a sibling's answer cannot replace the selected branch's open question", () => {
 		const timestamp = new Date().toISOString();
 		const end = (id: string) => ({
