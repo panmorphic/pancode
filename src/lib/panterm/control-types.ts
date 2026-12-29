@@ -37,6 +37,7 @@
  * | `focus, id`                                          | (none)            | Selects the tab (and the pane); raises the window unless it is hidden (tray, `--hidden`). |
  * | `title, id, text`                                    | (none)            | Tabs only; empty text restores the automatic title. |
  * | `style-tab, id, color, status, pinned`               | (none)            | A tab, or with only `status` set one of its panes, which the tab rolls up. An empty field leaves that property alone. |
+ * | `waiting-on, id, text`                               | (none)            | Set the sanitized line for a waiting pane or tab. Empty clears it; leaving waiting also clears it. |
  * | `resize, id, ratio`                                  | (none)            | Panes only: the pane's share of its split, 0.1..0.9. |
  * | `send, id, text`                                     | (none)            | Writes text as typed to the pane (a tab: its active pane). |
  * | `events`                                             | (none), then frames | One frame per event until the client disconnects. |
@@ -77,6 +78,9 @@
  * Session task board: `place-pane, new, float` with tag `<session>/dashboard/<name>` and ref `<session>`.
  * Use that ref's saved rectangle, else the last rectangle the person gave a board, else the requested rectangle
  * (default 667,0,333,500). PanCode alone remembers whether to reopen the board when that Panos resumes.
+ *
+ * `waiting-on` is private to the window's sidebar. Other agents read `list`, `list-all`, `watch-window` and
+ * `watch-window-2`; none may include the line, even in a title, label, or extra field.
  *
  * `watch-window` / `watch-window-2`: `ok`, then zero or more `surface` frames and `ready` alone, then batches of
  * `surface` and `removed, id` ending in `sync` alone. Apply each batch as one change; a moved id is upserted, not

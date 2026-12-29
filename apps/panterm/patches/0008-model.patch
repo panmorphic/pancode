@@ -144,10 +144,10 @@ index 0000000..663e1f8
 +}
 diff --git a/frontends/rioterm/src/context/lifecycle.rs b/frontends/rioterm/src/context/lifecycle.rs
 new file mode 100644
-index 0000000..c5ee971
+index 0000000..c8106d7
 --- /dev/null
 +++ b/frontends/rioterm/src/context/lifecycle.rs
-@@ -0,0 +1,310 @@
+@@ -0,0 +1,312 @@
 +use super::*;
 +
 +impl<T: EventListener> Context<T> {
@@ -221,6 +221,7 @@ index 0000000..c5ee971
 +            pane.release_views();
 +            let exit = crate::panterm_exit::ChildExitStatus::from_raw(raw_status);
 +            pane.exit_status = Some(exit);
++            pane.waiting_on = None;
 +            if !pane.exited {
 +                pane.status = if exit == crate::panterm_exit::ChildExitStatus::Success {
 +                    crate::panterm_tab::TabStatus::Done
@@ -259,6 +260,7 @@ index 0000000..c5ee971
 +        use crate::panterm_tab::TabStatus;
 +        if !other_live {
 +            grid.style.status = TabStatus::Idle;
++            grid.waiting_on = None;
 +        }
 +        let pane = grid.get_mut(node)?.context_mut();
 +        if let Binding::Opening(target) = &pane.workspace {
@@ -460,10 +462,10 @@ index 0000000..c5ee971
 +}
 diff --git a/frontends/rioterm/src/context/panterm.rs b/frontends/rioterm/src/context/panterm.rs
 new file mode 100644
-index 0000000..9c24f68
+index 0000000..d513267
 --- /dev/null
 +++ b/frontends/rioterm/src/context/panterm.rs
-@@ -0,0 +1,975 @@
+@@ -0,0 +1,979 @@
 +use super::*;
 +use crate::panterm_tab::{TabStatus, TabStyle};
 +use crate::screen::Screen;
@@ -852,7 +854,11 @@ index 0000000..9c24f68
 +                    if style.pinned {
 +                        return Err("show the tab before pinning it".into());
 +                    }
-+                    tabs.grid_mut(tab).ok_or("no tab")?.style = style;
++                    let grid = tabs.grid_mut(tab).ok_or("no tab")?;
++                    grid.style = style;
++                    if style.status != TabStatus::Waiting {
++                        grid.waiting_on = None;
++                    }
 +                } else {
 +                    tabs.set_tab_style(index(tab)?, style);
 +                }
@@ -2427,10 +2433,10 @@ index 0000000..5d00326
 +}
 diff --git a/frontends/rioterm/src/context/tabs.rs b/frontends/rioterm/src/context/tabs.rs
 new file mode 100644
-index 0000000..25c8dbd
+index 0000000..eb334c7
 --- /dev/null
 +++ b/frontends/rioterm/src/context/tabs.rs
-@@ -0,0 +1,900 @@
+@@ -0,0 +1,904 @@
 +use super::*;
 +
 +/// One equal-width place in the tab strip: a tab, or a folded group's tabs
@@ -2864,6 +2870,9 @@ index 0000000..25c8dbd
 +            self.pinned_count() - usize::from(was_pinned)
 +        };
 +        self.contexts[index].style = style;
++        if style.status != crate::panterm_tab::TabStatus::Waiting {
++            self.contexts[index].waiting_on = None;
++        }
 +        if index != target {
 +            self.reorder_tab(index, target);
 +        }
@@ -3143,6 +3152,7 @@ index 0000000..25c8dbd
 +            Some(pane) if !pane.exited => {
 +                let changed = std::mem::replace(&mut pane.status, status) != status;
 +                if changed {
++                    pane.waiting_on = None;
 +                    crate::panterm_control::changed();
 +                }
 +                changed
@@ -5066,13 +5076,14 @@ index 0000000..843eb31
 +}
 diff --git a/frontends/rioterm/src/sidebar_tree.rs b/frontends/rioterm/src/sidebar_tree.rs
 new file mode 100644
-index 0000000..d1d9c58
+index 0000000..9ab86e3
 --- /dev/null
 +++ b/frontends/rioterm/src/sidebar_tree.rs
-@@ -0,0 +1,1136 @@
+@@ -0,0 +1,1191 @@
 +//! One projection of the manager's visible grids, including #95 offers. Stable
 +//! identities survive tab moves; no separate tree of sessions is maintained.
-+use crate::context::{panterm::TabId, Context, ContextManager};
++use crate::context::panterm::{PaneId, TabId};
++use crate::context::{Context, ContextGrid, ContextManager};
 +use crate::panterm_tab::{TabStatus, TabStyle};
 +use crate::sidebar_state::{Accent, IslandIcon, ProjectKey, SidebarState, UNASSIGNED};
 +use rio_backend::event::EventListener;
@@ -5107,6 +5118,8 @@ index 0000000..d1d9c58
 +
 +#[derive(Clone)]
 +pub enum SidebarRow {
++    NeedsHeader { count: usize },
++    Shortcut(TabShortcut),
 +    Island {
 +        island_id: String,
 +        name: String,
@@ -5149,6 +5162,58 @@ index 0000000..d1d9c58
 +        grouped: bool,
 +        offered: bool,
 +    },
++}
++
++#[derive(Clone)]
++pub struct TabShortcut {
++    pub tab_id: TabId,
++    pub pane: PaneId,
++    pub title: String,
++    pub style: TabStyle,
++    pub detail: String,
++}
++
++impl TabShortcut {
++    // Compare borrowed inputs before copying any titles or private lines.
++    pub fn sync<T: EventListener + Clone + Send + 'static>(
++        rows: &mut Vec<Self>,
++        index: usize,
++        grid: &ContextGrid<T>,
++        title: &str,
++        status: TabStatus,
++    ) -> bool {
++        let target = grid.contexts().values().map(|item| &item.val)
++            .filter(|pane| pane.status == status)
++            .min_by_key(|pane| (pane.waiting_on.is_none(), pane.route_id));
++        let pane = target.unwrap_or_else(|| grid.current()).route_id;
++        let detail = if status == TabStatus::Failed {
++            "Review the error"
++        } else {
++            target.and_then(|p| p.waiting_on.as_deref())
++                .or(grid.waiting_on.as_deref())
++                .unwrap_or("Respond to the prompt")
++        };
++        let style = TabStyle { status, ..grid.style };
++        if rows.get(index).is_some_and(|r| {
++            r.tab_id == grid.tab_id && r.pane == pane && r.title == title
++                && r.detail == detail && tab_style_eq(r.style, style)
++        }) {
++            return false;
++        }
++        let row = Self {
++            tab_id: grid.tab_id,
++            pane,
++            title: title.to_owned(),
++            style,
++            detail: detail.to_owned(),
++        };
++        if index == rows.len() {
++            rows.push(row);
++        } else {
++            rows[index] = row;
++        }
++        true
++    }
 +}
 +
 +pub fn tab_style_eq(a: TabStyle, b: TabStyle) -> bool {

@@ -7,7 +7,7 @@
  * retries transient transport failures with bounded backoff.
  */
 
-import { listPantermSurfaces, markPantermTab, PANTERM_PANE_ENV } from "./control.js";
+import { listPantermSurfaces, markPantermTab, PANTERM_PANE_ENV, setPantermWaitingOn } from "./control.js";
 import type { PantermTabStatus } from "./control-types.js";
 
 /** Growing retry delays for transient control transport failures (`timeout` or dropped socket). */
@@ -16,7 +16,7 @@ const TAB_MARK_RETRY_MS = [250, 500, 1_000] as const;
 type PumpMode = "active" | "draining" | "stopped";
 
 export interface TabMarkPump {
-	set(status: PantermTabStatus): void;
+	set(status: PantermTabStatus, waitingOn?: string): void;
 	stop(): void;
 	drain(final: PantermTabStatus): void;
 }
@@ -29,6 +29,8 @@ export function createTabMarkPump(
 	let target = initialTarget;
 	let wanted: PantermTabStatus | null = null;
 	let sent: PantermTabStatus | null = null;
+	let wantedLine = "";
+	let sentLine = "";
 	let sending = false;
 	let retries = 0;
 	let retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -49,11 +51,15 @@ export function createTabMarkPump(
 		sending = true;
 		clearRetry();
 		try {
-			while (!isStopped() && wanted !== null && sent !== wanted) {
+			while (!isStopped() && wanted !== null && (sent !== wanted || sentLine !== wantedLine)) {
 				const next = wanted;
-				const marked = await markPantermTab(target, next, { env });
+				const line = wantedLine;
+				const marking = sent !== next;
+				const marked = marking
+					? await markPantermTab(target, next, { env })
+					: await setPantermWaitingOn(target, line, { env });
 				if (isStopped()) return;
-				if (!marked.ok && marked.kind === "refused" && target === env[PANTERM_PANE_ENV]?.trim()) {
+				if (marking && !marked.ok && marked.kind === "refused" && target === env[PANTERM_PANE_ENV]?.trim()) {
 					const listed = await listPantermSurfaces({ env });
 					if (isStopped()) return;
 					const current = listed.ok && listed.surfaces.find((s) => s.kind === "pane" && s.id === target);
@@ -64,10 +70,13 @@ export function createTabMarkPump(
 				}
 				if (marked.ok) {
 					sent = next;
+					// A status transition clears the previous card in the window, even on drain.
+					sentLine = marking ? "" : line;
 					retries = 0;
 					continue;
 				}
-				if (wanted !== next) {
+				if (wanted !== next || wantedLine !== line) {
+					if (!marking) sentLine = line;
 					if (options.reassertAfterUncertain === true && (marked.kind === "timeout" || marked.kind === "failed")) {
 						// The window may have applied the superseded status before its reply was lost, so re-send the latest one.
 						sent = null;
@@ -80,6 +89,7 @@ export function createTabMarkPump(
 				if (!transient || !isActive() || delay === undefined) {
 					// Refused, missing window, draining, or retries exhausted: do not retry further.
 					sent = next;
+					sentLine = line;
 					retries = 0;
 					continue;
 				}
@@ -97,9 +107,11 @@ export function createTabMarkPump(
 	};
 
 	return {
-		set: (status: PantermTabStatus): void => {
-			if (!isActive() || status === wanted) return;
+		set: (status: PantermTabStatus, waitingOn = ""): void => {
+			const line = status === "waiting" ? waitingOn : "";
+			if (!isActive() || (status === wanted && line === wantedLine)) return;
 			wanted = status;
+			wantedLine = line;
 			retries = 0;
 			clearRetry();
 			void pump();
@@ -113,6 +125,7 @@ export function createTabMarkPump(
 			mode = "draining";
 			clearRetry();
 			wanted = final;
+			wantedLine = "";
 			retries = 0;
 			void pump();
 		},
