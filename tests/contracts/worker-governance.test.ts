@@ -1904,19 +1904,22 @@ describe("worker result contract enforcement", () => {
 		}
 		const producer = createToolCallFacts();
 		const effects = createRunEffectsRecorder(process.cwd());
-		for (const [check, code] of [
+		for (const [command, code] of [
+			[focused, 1],
+			[`${focused} 2>&1; echo "exit=$?"`, 1],
 			[focused, 0],
-			["node --test", 1],
+			[`${focused} | cat missing`, 1],
+			["node --test", 0],
+			['node --test 2>&1; echo "exit=$?"', 1],
 		] as const) {
-			const command = `${check} 2>&1; echo "exit=$?"`;
 			const args = { command };
-			const result = {
-				kind: "ok" as const,
-				details: { exitCode: 0, checkExitCode: echoedCheckStatus(command, `exit=${code}\n`) },
-			};
-			effects.start(check, "bash", args);
-			const fact = producer.settle(producer.start("bash", args), { tool: "bash", args, verdictOutcome: "ok", result });
-			effects.finish(check, false, result, fact);
+			const checkExitCode = echoedCheckStatus(command, `exit=${code}\n`);
+			const exitCode = checkExitCode === null ? code : 0;
+			const kind = exitCode ? "error" : "ok";
+			const result = { kind, details: { exitCode, checkExitCode } } as const;
+			effects.start(command, "bash", args);
+			const fact = producer.settle(producer.start("bash", args), { tool: "bash", args, verdictOutcome: kind, result });
+			effects.finish(command, !!exitCode, result, fact);
 		}
 		const result = groundClaimedValidations({
 			contractKind: "mutation-report",

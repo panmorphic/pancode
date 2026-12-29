@@ -175,7 +175,7 @@ function currentMatcher(input: ValidationGroundingInput) {
 		const label = validationClaimCommand(claim.name, input.cwd);
 		const command = namesCommand(label);
 		const key = identity(label);
-		const exact = calls.filter((call) => call.identities.has(key));
+		const exact = calls.filter((call) => call.identities.has(key)).slice(-1);
 		const matching = command || exact.length ? exact : calls.filter((call) => groundedByVerifyRun(claim, call.verify));
 		const failed = matching.find((call) => !call.passed);
 		if (failed) return { command: command || exact.length > 0, passed: false, refuted: failed.check };

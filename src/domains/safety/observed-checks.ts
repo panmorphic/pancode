@@ -114,12 +114,9 @@ function plainCheck(entry: StandingEntry): { plainCommand?: string } {
 		if (step.grouped || step.index !== 0 || isCheckStep(step) || step.tokens.some((t) => t.substitutions)) return {};
 		const [tool = ""] = step.argv;
 		if (join === "|" || join === "|&") {
+			if (!entry.passed) return {};
 			if (!/^(?:cat|tee|head|tail|grep|cut|tr|wc|jq)$/u.test(tool) && !READ_ONLY_FILTERS.get(tool)?.(step.args)) return {};
-		} else if (
-			(tool !== "echo" && tool !== "printf") ||
-			!(join === ";" ? echoed : join === "&&" && (entry.passed || echoed))
-		)
-			return {};
+		} else if ((tool !== "echo" && tool !== "printf") || !(join === ";" ? echoed : join === "&&")) return {};
 		join = step.joinedBy;
 	}
 	return { plainCommand: observedValidationCommand(command) };
@@ -564,21 +561,23 @@ export function createFactFold(options: FactFoldOptions) {
 		},
 		currentMutationCount: () => mutationCount,
 		currentCheckCalls: () =>
-			[...entries.values()].flatMap((entry) =>
-				entry.launchId !== undefined && currentWorkspaceCheck(entry)
-					? [
-							{
-								id: entry.launchId,
-								passed: entry.passed,
-								tool: entry.tool,
-								args: entry.args,
-								keys: entry.verifyId ? [entry.verifyId, ...entry.outcomeKeys.slice(1)] : entry.outcomeKeys,
-								...plainCheck(entry),
-								declared: entry.declared,
-							},
-						]
-					: [],
-			),
+			[...entries.values()]
+				.sort((a, b) => a.sequence - b.sequence)
+				.flatMap((entry) =>
+					entry.launchId !== undefined && currentWorkspaceCheck(entry)
+						? [
+								{
+									id: entry.launchId,
+									passed: entry.passed,
+									tool: entry.tool,
+									args: entry.args,
+									keys: entry.verifyId ? [entry.verifyId, ...entry.outcomeKeys.slice(1)] : entry.outcomeKeys,
+									...plainCheck(entry),
+									declared: entry.declared,
+								},
+							]
+						: [],
+				),
 		read() {
 			const all = [...entries.values()];
 			const redIds = new Set(all.flatMap((e) => (!e.passed && e.checkId ? [e.checkId] : [])));
