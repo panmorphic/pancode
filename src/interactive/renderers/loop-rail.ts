@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { clockLocal } from "../../core/format-time.js";
 import { type JobRecord, jobPollFailure } from "../../core/job-types.js";
-import { loopName } from "../../session-control/loop-command.js";
+import { loopName } from "../../domains/scheduling/index.js";
 
 const priority = { failing: 0, running: 1, waiting: 2, paused: 3 };
 

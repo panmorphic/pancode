@@ -11,11 +11,12 @@ import { canOpenBrowser } from "../../core/open-browser.js";
 import { mainRoute } from "../../core/route-layers.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
 import { type PromptRef, promptRefs } from "../../domains/extensions/operator-commands.js";
+import { loopName } from "../../domains/scheduling/index.js";
 import { setDiffusionFramesEnabled } from "../../engine/apis/diffusion-frames.js";
 import { createAgentProgress, TuiAltScreen } from "../../engine/tui.js";
 import { createAttachController } from "../../session-control/attach-host.js";
 import { openBackgroundWork } from "../../session-control/detached-batch-wake.js";
-import { loopName, reportLoopChanges } from "../../session-control/loop-command.js";
+import { reportLoopChanges } from "../../session-control/loop-command.js";
 import {
 	type BackgroundShell,
 	backgroundShellFailed,
