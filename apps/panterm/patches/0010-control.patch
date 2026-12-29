@@ -5,7 +5,7 @@ Subject: [PATCH] panterm: local control socket/pipe, window api verbs and watch-
 
 diff --git a/frontends/rioterm/src/panterm_control.rs b/frontends/rioterm/src/panterm_control.rs
 new file mode 100644
-index 0000000..c263f0c
+index 0000000000000000000000000000000000000000..a60979cf2fcd12167cc42acc8181f5259bb70ec2
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_control.rs
 @@ -0,0 +1,2187 @@
@@ -474,7 +474,7 @@ index 0000000..c263f0c
 +            );
 +            let _ = CHANNEL.set(channel);
 +        }
-+        Err(err) => tracing::warn!("control channel unavailable: {err}"),
++        Err(err) => log::warn!("control channel unavailable: {err}"),
 +    }
 +}
 +
@@ -2067,7 +2067,7 @@ index 0000000..c263f0c
 +            };
 +            let screen = &mut route.window.screen;
 +            let grid = screen.context_manager.grid_mut(tab).ok_or("no tab")?;
-+            grid.set_share(node, share, &mut screen.sugarloaf)?;
++            grid.set_share(node, share)?;
 +            changed();
 +            screen.mark_dirty();
 +            route.request_control_redraw();
@@ -2198,7 +2198,7 @@ index 0000000..c263f0c
 +}
 diff --git a/frontends/rioterm/src/panterm_control_api.rs b/frontends/rioterm/src/panterm_control_api.rs
 new file mode 100644
-index 0000000..53569ad
+index 0000000000000000000000000000000000000000..53569ad229f4d9da740672c5e2fd1f2ea7f73d2c
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_control_api.rs
 @@ -0,0 +1,263 @@

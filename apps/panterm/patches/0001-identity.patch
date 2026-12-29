@@ -4,12 +4,12 @@ Date: Sun, 20 Dec 2026 08:00:00 -0600
 Subject: [PATCH] panterm: build identity, dependencies and Windows resources
 
 diff --git a/Cargo.lock b/Cargo.lock
-index de52ae7..a27dc69 100644
+index 8bcd43bc80e9ca712cd6b8468ae2e16224abcf29..061e8c56d22c342b74ac07972abe87b6448108c2 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
-@@ -4100,10 +4100,12 @@ dependencies = [
+@@ -4076,10 +4076,12 @@ dependencies = [
   "rio-window",
-  "rustc-hash 2.1.3",
+  "rustc-hash 2.1.5",
   "serde",
 + "serde_json",
   "smallvec",
@@ -18,9 +18,9 @@ index de52ae7..a27dc69 100644
   "teletypewriter",
 + "tempfile",
   "tinyvec",
-  "tracing",
-  "tracing-subscriber",
-@@ -4629,6 +4631,7 @@ dependencies = [
+  "url",
+  "wgpu",
+@@ -4591,6 +4593,7 @@ dependencies = [
   "criterion",
   "dashmap",
   "deflate",
@@ -29,19 +29,19 @@ index de52ae7..a27dc69 100644
   "fontconfig-parser",
   "futures",
 diff --git a/frontends/rioterm/Cargo.toml b/frontends/rioterm/Cargo.toml
-index 760d916..63fef68 100644
+index db54b49d5a7ff40bab477e333314d0233458a7c0..c840a959732a4d12f8df36a815cb018b11318d89 100644
 --- a/frontends/rioterm/Cargo.toml
 +++ b/frontends/rioterm/Cargo.toml
 @@ -13,7 +13,7 @@ documentation.workspace = true
  readme.workspace = true
- 
+
  [[bin]]
 -name = "rio"
 +name = "panterm"
  path = "src/main.rs"
- 
+
  [dependencies]
-@@ -46,6 +46,8 @@ image_rs = { workspace = true }
+@@ -45,6 +45,8 @@ image_rs = { workspace = true }
  libc = { workspace = true }
  parking_lot = { workspace = true }
  serde = { workspace = true }
@@ -50,7 +50,7 @@ index 760d916..63fef68 100644
  taffy = { version = "0.10.1", features = ["flexbox","grid"] }
  teletypewriter = { workspace = true }
  rio-unicode = { workspace = true }
-@@ -79,6 +81,8 @@ windows-sys = { version = "0.60.2", features = [
+@@ -77,6 +79,8 @@ windows-sys = { version = "0.60.2", features = [
      "Win32_System_Threading",
      "Win32_System_WindowsProgramming",
      "Win32_System_IO",
@@ -60,7 +60,7 @@ index 760d916..63fef68 100644
      "Win32_UI_Shell",
      "Win32_UI_WindowsAndMessaging",
 diff --git a/frontends/rioterm/build.rs b/frontends/rioterm/build.rs
-index 93e2722..bc7426b 100644
+index 93e27228190dada18633b18cbfc56895500b4c31..bc7426b304d8815ab409e60c8d88ed30c7c155fb 100644
 --- a/frontends/rioterm/build.rs
 +++ b/frontends/rioterm/build.rs
 @@ -1,3 +1,5 @@
@@ -72,7 +72,7 @@ index 93e2722..bc7426b 100644
 @@ -28,28 +30,5 @@ fn main() {
          println!("cargo:rustc-link-arg-bins=CoreGraphics");
      }
- 
+
 -    #[cfg(windows)]
 -    load_app_icon();
 -}
@@ -101,7 +101,7 @@ index 93e2722..bc7426b 100644
  }
 diff --git a/frontends/rioterm/panterm_build.rs b/frontends/rioterm/panterm_build.rs
 new file mode 100644
-index 0000000..6e9ee1c
+index 0000000000000000000000000000000000000000..6e9ee1c7ffdf23399b2cfc423bcdd6e768e94577
 --- /dev/null
 +++ b/frontends/rioterm/panterm_build.rs
 @@ -0,0 +1,225 @@
@@ -331,7 +331,7 @@ index 0000000..6e9ee1c
 +    }
 +}
 diff --git a/frontends/rioterm/src/panic.rs b/frontends/rioterm/src/panic.rs
-index ca222dc..46a6d26 100644
+index ca222dceebf0b2db8da680fe95680820e7466378..46a6d26fbf91dbc3e3950eeed755225e46b9176b 100644
 --- a/frontends/rioterm/src/panic.rs
 +++ b/frontends/rioterm/src/panic.rs
 @@ -25,7 +25,7 @@ pub fn attach_handler() {
@@ -344,76 +344,21 @@ index ca222dc..46a6d26 100644
              );
          }
 diff --git a/frontends/rioterm/src/renderer/assistant.rs b/frontends/rioterm/src/renderer/assistant.rs
-index a24041d..a1679d8 100644
+index a24041ded96f90cb8ff4c130ca3198f4b78614c0..a1679d8e74d40d56b7c3d72902a85144c3751a07 100644
 --- a/frontends/rioterm/src/renderer/assistant.rs
 +++ b/frontends/rioterm/src/renderer/assistant.rs
 @@ -39,7 +39,7 @@ const HEADING_HEIGHT: f32 = 28.0;
  const LINK_ROW_HEIGHT: f32 = 24.0;
  const MAX_VISIBLE_LINES: usize = 16;
- 
+
 -const DOCS_URL: &str = "rioterm.com/docs/config";
 +const DOCS_URL: &str = "pancode.dev";
- 
+
  // Colors
  const BACKDROP_COLOR: [f32; 4] = [0.0, 0.0, 0.0, 0.35];
-diff --git a/rio-notifier/build.rs b/rio-notifier/build.rs
-new file mode 100644
-index 0000000..fe9bb25
---- /dev/null
-+++ b/rio-notifier/build.rs
-@@ -0,0 +1,49 @@
-+use std::collections::HashMap;
-+use std::path::Path;
-+
-+fn read_panterm_fields(lock_path: &Path) -> HashMap<String, String> {
-+    let content = std::fs::read_to_string(lock_path).unwrap_or_else(|err| {
-+        panic!(
-+            "failed to read {} (stage apps/panterm/upstream.lock as panterm.lock): {err}",
-+            lock_path.display()
-+        )
-+    });
-+    let mut fields = HashMap::new();
-+    let mut in_panterm = false;
-+    for raw_line in content.lines() {
-+        let line = raw_line.trim();
-+        if line.is_empty() || line.starts_with('#') {
-+            continue;
-+        }
-+        if line.starts_with('[') && line.ends_with(']') {
-+            in_panterm = line == "[panterm]";
-+            continue;
-+        }
-+        if in_panterm {
-+            if let Some((key, val)) = line.split_once('=') {
-+                if let Some(unquoted) = val.trim().strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
-+                    fields.insert(key.trim().to_string(), unquoted.to_string());
-+                }
-+            }
-+        }
-+    }
-+    fields
-+}
-+
-+fn require_field(fields: &mut HashMap<String, String>, key: &str, lock_path: &Path) -> String {
-+    fields
-+        .remove(key)
-+        .filter(|v| !v.is_empty())
-+        .unwrap_or_else(|| panic!("missing [panterm].{key} in {}", lock_path.display()))
-+}
-+
-+fn main() {
-+    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
-+    let lock_path = Path::new(&manifest_dir).join("..").join("panterm.lock");
-+    println!("cargo:rerun-if-changed={}", lock_path.display());
-+    let mut fields = read_panterm_fields(&lock_path);
-+    let app_id = require_field(&mut fields, "app_id", &lock_path);
-+    let window_title = require_field(&mut fields, "window_title", &lock_path);
-+    println!("cargo:rustc-env=PANTERM_APP_ID={app_id}");
-+    println!("cargo:rustc-env=PANTERM_WINDOW_TITLE={window_title}");
-+}
 diff --git a/rio-vt/build.rs b/rio-vt/build.rs
 new file mode 100644
-index 0000000..19a40ba
+index 0000000000000000000000000000000000000000..19a40baaf49aa323d9b44a14f53de1b588886e75
 --- /dev/null
 +++ b/rio-vt/build.rs
 @@ -0,0 +1,49 @@

@@ -333,6 +333,7 @@ function renderPantermConfigToml(
 		"confirm-before-quit = false",
 		"# PanTerm launches PanCode, not an interactive shell; skip shell-integration hook extraction.",
 		"shell-integration = false",
+		"paste-protection = false",
 		"# PanCode renders its own fullscreen TUI and scroll state; hide terminal scrollbar chrome.",
 		"enable-scroll-bar = false",
 		"# Preset DEC mode 2027 grapheme clustering so multi-codepoint emoji and PanCode glyphs align on first paint.",
