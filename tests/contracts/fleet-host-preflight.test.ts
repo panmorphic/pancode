@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
+import { doesNotMatch, match, ok, strictEqual, throws } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,9 +17,13 @@ import { type HomeDeliveryRecord, homeDeliveryPaths } from "../../src/domains/di
 import { freeHostNotice, remoteJobsByHost } from "../../src/domains/dispatch/delivery-status.js";
 import { compileExecutionPlan } from "../../src/domains/dispatch/execution-plan.js";
 import { prepareFleetChangeReturn } from "../../src/domains/dispatch/fleet-change-return.js";
+import { hostUnavailableReason, lostHostReason } from "../../src/domains/dispatch/fleet-host-failure.js";
 import { addFleetHost } from "../../src/domains/dispatch/fleet-hosts.js";
 import { readFleetPreflightRecords, runFleetHostPreflight } from "../../src/domains/dispatch/fleet-preflight.js";
-import { verifyFleetProject } from "../../src/domains/dispatch/fleet-project-verification.js";
+import {
+	assertFleetProjectAuthority,
+	verifyFleetProject,
+} from "../../src/domains/dispatch/fleet-project-verification.js";
 import { executeFleetRun } from "../../src/domains/dispatch/fleet-run.js";
 import {
 	createFleetPlacementPreviewResolver,
@@ -163,6 +167,38 @@ process.exit(result.status ?? 1);
 	};
 	return { dir, root, base, ssh, clone };
 }
+
+test("only a transient host failure is a missing worker, not a wrong pin, failed preflight or SSH trust refusal", {
+	skip: process.platform === "win32",
+}, async (t) => {
+	const env = await isolatePancodeEnv();
+	t.after(() => env.restore());
+	const { root, ssh } = independentCheckouts();
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	const host = { id: "mini", host: "mini.invalid", maxWorkers: 1 };
+	settings.fleet.hosts = [host];
+	const fleet = createFleetRegistry(() => settings.fleet.hosts);
+	const preview = createFleetPlacementPreviewResolver({ getSettings: () => settings, fleet });
+	const seat = (id: string) =>
+		preview({ agentId: "scout", task: "Inspect", executionRole: "explorer", cwd: root, host: id, readOnly: true });
+	const refused = (error: unknown) => hostUnavailableReason(error) === null;
+	const unavailable = (error: unknown) => hostUnavailableReason(error)?.includes("'mini'") === true;
+	throws(() => seat("unknown"), refused);
+	throws(() => seat("mini"), refused);
+	for (let i = 0; i < 10; i++) fleet.recordChannelFailure("mini", "lost SSH link");
+	throws(() => seat("mini"), unavailable);
+	for (const [message, expected] of [
+		["Host key verification failed.", refused],
+		["No route to host", unavailable],
+	] as const) {
+		writeFileSync(ssh, `#!/bin/sh\necho '${message}' >&2\nexit 255\n`, { mode: 0o700 });
+		const result = await verifyFleetProject(host, root, false, true, ssh);
+		throws(() => assertFleetProjectAuthority(result, true), expected);
+	}
+	const failed = { runId: "seat", digest: "a".repeat(64), host, outcome: "failed" };
+	match(lostHostReason({ ...failed, record: { settled: { frameType: "ssh_link" } } }) ?? "", /mini.*lost/);
+	strictEqual(lostHostReason({ ...failed, record: { settled: { frameType: null } } }), null);
+});
 
 test("SSH playbook steps use the project preflight and carry their changes through a local code step", {
 	skip: process.platform === "win32",
