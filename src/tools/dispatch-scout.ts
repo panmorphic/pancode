@@ -11,7 +11,7 @@ import type { RunEnvelope, RunResult } from "../domains/dispatch/types.js";
 import { sessionLedgerId } from "./dispatch-call.js";
 import type { ResolvedDispatchPlanArtifact } from "./dispatch-plan.js";
 import { validateScoutSource } from "./dispatch-scout-admission.js";
-import { finishedRun } from "./worker-evidence.js";
+import type { FinishedRun } from "./worker-evidence.js";
 
 type ScoutTransitionDetail =
 	| {
@@ -29,12 +29,12 @@ type ScoutTransitionDetail =
 	  };
 
 export function scoutTransitionDetail(input: {
-	receipt: RunResult;
+	run: FinishedRun;
 	envelope: RunEnvelope;
 	agentSpecs: ReadonlyArray<AgentSpec>;
 }): ScoutTransitionDetail | null {
 	try {
-		const source = validateScoutSource(finishedRun(input.receipt), input.envelope, input.agentSpecs);
+		const source = validateScoutSource(input.run, input.envelope, input.agentSpecs);
 		return source.scout.needsSplit
 			? {
 					kind: "proposed",
