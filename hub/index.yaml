@@ -864,15 +864,15 @@ entries:
     category: papers-and-writing
     lineage:
       kind: native
-    version: 1.5.0
+    version: 1.5.1
     source:
       repo: https://github.com/panmorphic/panwrite
-      commit: c87f9aad4e0e6f1735cf22839142067e5750fc97
+      commit: ab35d205f2586452c37c74346b80764476805298
       subdir: pancode/plugin
-    sha256: ff99838023a7ad24640586293a31d2ae600614cb60f610d9d9f108fc933a451a
+    sha256: 23dbab8532ad24d9c31fd82268128252ce00463d10514f93c639b1d0cd06dcab
     license: LicenseRef-Panmorphic-1.0
     tier: verified
-    mcpDigest: 882a43a265c54738b3c2f03b528c3a77633c2d77778abe37ca83d49759b0eb77
+    mcpDigest: 17f53a823e98881ba2f148652f939da9b5dca3af4d59536d6643f403770992b6
     provides:
       - kind: agent
         name: panwrite-coherence-checker
@@ -1040,9 +1040,9 @@ entries:
       - kind: skill
         name: panwrite
         description: Write documents that others will judge, together with their author.
-          Grant proposals (ERC, NSF SBIR/STTR, DOE and other calls), research
-          papers, pitch decks, executive summaries, business plans, posters and
-          talks. Use it to start such a document or take in…
+          Grant proposals, research papers, pitch decks, executive summaries,
+          business plans, posters and talks. Use it to start such a document or
+          take in existing drafts, interview the author…
   - kind: extension
     publisher: panmorphic
     name: panwrite
@@ -1051,12 +1051,12 @@ entries:
     category: papers-and-writing
     lineage:
       kind: native
-    version: 1.5.0
+    version: 1.5.1
     source:
       repo: https://github.com/panmorphic/panwrite
-      commit: c87f9aad4e0e6f1735cf22839142067e5750fc97
+      commit: ab35d205f2586452c37c74346b80764476805298
       subdir: pancode/extension
-    sha256: 4abd1c05024556448243e3edb1de19ef20dd4ed24ed3b2333e59585528f0a95b
+    sha256: cb37273eb9277f2637f85556dcd3ef33393ff482d7346c2a54e7e082cbf4f452
     license: LicenseRef-Panmorphic-1.0
     tier: verified
     envelopeDigest: e4ed5e54de40e19f78d8e235e6d78420a3b14c53911ad8b96bc93928dec66487

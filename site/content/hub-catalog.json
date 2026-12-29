@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "7f184b63c821b32d9b5b248efa3e89dc7beaa9b52be2311302fefb0ef0c75a38",
+		"sha256": "9d7e8fca7867414d77243d3d4184f46155d9a5e705082d7a7487f621ad638c51",
 		"rows": 49,
 		"revoked": 0
 	},
@@ -1365,7 +1365,7 @@
 			"kind": "plugin",
 			"name": "panwrite",
 			"publisher": "panmorphic",
-			"version": "1.5.0",
+			"version": "1.5.1",
 			"description": "Write grant proposals, papers, pitch decks, business plans, posters and talks together with their author.",
 			"domain": "papers-and-writing",
 			"lineage": {
@@ -1375,7 +1375,7 @@
 			"licence": "LicenseRef-Panmorphic-1.0",
 			"source": {
 				"repository": "https://github.com/panmorphic/panwrite",
-				"commit": "c87f9aad4e0e6f1735cf22839142067e5750fc97",
+				"commit": "ab35d205f2586452c37c74346b80764476805298",
 				"path": "pancode/plugin"
 			},
 			"paired": "extension:panwrite",
@@ -1565,8 +1565,8 @@
 					"name": "panwrite"
 				}
 			],
-			"mcpDigest": "882a43a265c54738b3c2f03b528c3a77633c2d77778abe37ca83d49759b0eb77",
-			"sha256": "ff99838023a7ad24640586293a31d2ae600614cb60f610d9d9f108fc933a451a",
+			"mcpDigest": "17f53a823e98881ba2f148652f939da9b5dca3af4d59536d6643f403770992b6",
+			"sha256": "23dbab8532ad24d9c31fd82268128252ce00463d10514f93c639b1d0cd06dcab",
 			"install": "pancode hub install plugin:panwrite"
 		},
 		{
@@ -1574,7 +1574,7 @@
 			"kind": "extension",
 			"name": "panwrite",
 			"publisher": "panmorphic",
-			"version": "1.5.0",
+			"version": "1.5.1",
 			"description": "The PanWrite writing desk for PanCode; paper state, gates and the write guard run in code.",
 			"domain": "papers-and-writing",
 			"lineage": {
@@ -1584,7 +1584,7 @@
 			"licence": "LicenseRef-Panmorphic-1.0",
 			"source": {
 				"repository": "https://github.com/panmorphic/panwrite",
-				"commit": "c87f9aad4e0e6f1735cf22839142067e5750fc97",
+				"commit": "ab35d205f2586452c37c74346b80764476805298",
 				"path": "pancode/extension"
 			},
 			"paired": "plugin:panwrite",
@@ -1595,7 +1595,7 @@
 				}
 			],
 			"envelopeDigest": "e4ed5e54de40e19f78d8e235e6d78420a3b14c53911ad8b96bc93928dec66487",
-			"sha256": "4abd1c05024556448243e3edb1de19ef20dd4ed24ed3b2333e59585528f0a95b",
+			"sha256": "cb37273eb9277f2637f85556dcd3ef33393ff482d7346c2a54e7e082cbf4f452",
 			"install": "pancode hub install extension:panwrite"
 		},
 		{
