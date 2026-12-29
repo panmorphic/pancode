@@ -257,6 +257,6 @@ export function assertFleetProjectAuthority(
 	if (project.kind === "unverified") throw new Error(`dispatch: admission denied: ${project.reason}`);
 	if (project.kind === "independent" && !readOnly && !isolatedWorktree)
 		throw new Error(
-			"dispatch: admission denied: this host has an independent checkout; mutating workers require worktree: true for verified SSH change return. Use an isolated task worktree, a read-only worker or host 'local'.",
+			"dispatch: admission denied: this host has an independent checkout; add worktree: true to the writing task for verified SSH change return.",
 		);
 }

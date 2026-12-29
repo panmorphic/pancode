@@ -28,6 +28,8 @@ export function assertApprovedStepRoute(
 ): void {
 	const approved = approvedRoutes?.get(stepId);
 	if (approved === undefined) return;
+	if (resolution.independentWorktree !== approved.independentWorktree)
+		throw new Error(`fleet step '${stepId}' worktree placement changed since approval; preview the plan again`);
 	if (
 		resolution.connectionId !== approved.connectionId ||
 		resolution.wireModelId !== approved.wireModelId ||

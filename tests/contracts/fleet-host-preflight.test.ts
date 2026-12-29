@@ -2,7 +2,16 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, doesNotMatch, match, ok, strictEqual, throws } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	renameSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
@@ -37,6 +46,7 @@ import {
 	verifyFleetProject,
 } from "../../src/domains/dispatch/fleet-project-verification.js";
 import { executeFleetRun } from "../../src/domains/dispatch/fleet-run.js";
+import { fleetRouteResolver } from "../../src/domains/dispatch/fleet-run-preview.js";
 import {
 	createFleetPlacementPreviewResolver,
 	createFleetPlacementResolver,
@@ -62,6 +72,7 @@ import { createFleetRegistry } from "../../src/domains/scheduling/cluster.js";
 import { readVerifiedRun } from "../../src/domains/telemetry/index.js";
 import { generateReceiptKeyPair } from "../../src/lib/worker-wire/delivery-codec.js";
 import { createDispatchTool } from "../../src/tools/dispatch.js";
+import { createDispatchAdmissionController } from "../../src/tools/dispatch-admission.js";
 import { recoverGate } from "../../src/tools/dispatch-gate-runs.js";
 import type { DispatchToolDeps } from "../../src/tools/dispatch-types.js";
 import { makeDispatchBundle, observedReadEvents } from "../harness/dispatch.js";
@@ -184,6 +195,193 @@ process.exit(result.status ?? 1);
 	};
 	return { dir, root, base, ssh, clone };
 }
+
+test("SSH return gives existing and base directories subtree scope without widening file or missing roots", {
+	skip: process.platform === "win32",
+}, () => {
+	const { root } = independentCheckouts();
+	mkdirSync(join(root, "src"));
+	writeFileSync(join(root, "src/format.mjs"), "export const format = String;\n");
+	writeFileSync(join(root, "file"), "exact");
+	git(root, "add", "src", "file");
+	git(root, "commit", "-qm", "fixture");
+	const base = git(root, "rev-parse", "HEAD");
+	const policy = (rule: string, output: string, protectedPaths: string[] = []) =>
+		buildWorkReturnPolicy({
+			taskWorktree: { root, path: root, base, branch: "pancode/task/test" },
+			writeRoots: [rule],
+			protectedPaths,
+			expectedOutputs: [output],
+		});
+	deepStrictEqual(policy("src", "src/format.mjs"), policy("src/", "src/format.mjs"));
+	deepStrictEqual(policy(join(root, "src"), "src/format.mjs").writeRoots, ["src/"]);
+	throws(() => policy("src", "src-other/format.mjs"), /outside writeRoots/u);
+	throws(() => policy("src", "src/format.mjs", [join(root, "src/format.mjs")]), /protectedPaths/u);
+	for (const exact of ["file", "missing"]) {
+		deepStrictEqual(policy(exact, exact).writeRoots, [exact]);
+		throws(() => policy(exact, `${exact}/child`), /outside writeRoots/u);
+	}
+	renameSync(join(root, "src"), join(root, "moved"));
+	deepStrictEqual(policy("src", "src/format.mjs").writeRoots, ["src/"]);
+	symlinkSync("moved", join(root, "src"));
+	throws(() => policy("src", "src/format.mjs"), /outside writeRoots/u);
+});
+
+test("remoteesc plans isolate only writers on independent hosts and check returned outputs before dispatch", {
+	skip: process.platform === "win32",
+}, async (t) => {
+	const env = await isolatePancodeEnv();
+	const previous = process.cwd();
+	t.after(() => {
+		process.chdir(previous);
+		env.restore();
+	});
+	const { root } = independentCheckouts();
+	process.chdir(root);
+	mkdirSync("src");
+	const outputs = ["format", "median", "parse", "total"].map((name) => `src/${name}.mjs`);
+	for (const file of outputs) writeFileSync(file, "export default 1;\n");
+	git(root, "add", "src");
+	git(root, "commit", "-qm", "fixture");
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	settings.safety.autonomy = "yolo";
+	settings.fleet.hosts = ["mini", "blade", "shared"].map((id) => ({ id, host: `${id}.invalid`, maxWorkers: 4 }));
+	settings.connections = [{ id: "fixture", runtime: "openai", defaultModel: "model" }];
+	settings.routes = {
+		coder: { to: "fixture/model", host: ["mini"] },
+		debugger: { to: "fixture/model", host: ["blade"] },
+		scout: { to: "fixture/model" },
+	};
+	const fleet = createFleetRegistry(() => settings.fleet.hosts);
+	const context = dispatchStubContext({ settings, scheduling: { fleet } });
+	const previewHost = createFleetPlacementPreviewResolver({
+		getSettings: () => settings,
+		fleet,
+		hostSandbox: () => ({ available: true, backend: "bwrap", reason: null, network: null }),
+		preflightVerdict: (host) => ({
+			ok: true,
+			current: true,
+			reason: null,
+			project: { kind: host.id === "shared" ? "shared" : "independent", head: null, reason: null },
+		}),
+	});
+	const bundle = makeDispatchBundle(context, { previewHost });
+	await bundle.extension.start();
+	t.after(() => bundle.extension.stop?.());
+	const admission = createDispatchAdmissionController({
+		dispatch: bundle.contract,
+		getAgentSpecs: () => context.getContract("agents")?.listSpecs() ?? [],
+		getWorkspaceRoot: () => root,
+		getAutonomy: () => "yolo",
+	});
+	const prepare = (args: Record<string, unknown>, text?: string) => {
+		const prepared = admission.prepareAdmissionArguments(
+			args,
+			text
+				? {
+						message: { text },
+						knownHost: (id) => id === "blade",
+						knownRoute: () => false,
+					}
+				: undefined,
+		);
+		const snapshot = admission.state.trustedExecutionSnapshots.get(prepared);
+		admission.disposeAdmissionArguments(prepared);
+		ok(snapshot);
+		return snapshot;
+	};
+	const coder = {
+		agent: "coder",
+		task: "Add a doc comment to each file under src.",
+		intent: { write_roots: ["src"], expected_outputs: outputs },
+	};
+	const debuggerTask = {
+		agent: "debugger",
+		task: "Run sleep 170 with bash, then name the bug in src/total.mjs.",
+		intent: { read_roots: ["src"] },
+	};
+	const timedPair = prepare({ tasks: [{ ...debuggerTask, agent: "coder", worktree: true }, debuggerTask] });
+	ok(timedPair.kind === "dispatch", JSON.stringify(timedPair));
+	deepStrictEqual(
+		timedPair.planView.tasks.map(({ host, worktree }) => [host, worktree]),
+		[
+			["mini", true],
+			["blade", true],
+		],
+	);
+	strictEqual(timedPair.notices?.filter((line) => line.includes("has its own checkout")).length, 1);
+	const batch = prepare({ tasks: [coder, debuggerTask] });
+	ok(batch.kind === "dispatch", JSON.stringify(batch));
+	deepStrictEqual(
+		batch.planView.tasks.map(({ agent, host, worktree }) => [agent, host, worktree]),
+		[
+			["coder", "mini", true],
+			["debugger", "blade", true],
+		],
+	);
+	strictEqual(
+		batch.requests.every((r) => r.worktree),
+		true,
+	);
+	match(batch.notices?.join("\n") ?? "", /\[dispatch normalize\].*worktree: true, because mini has its own checkout/u);
+	match(batch.notices?.join("\n") ?? "", /worktree: true, because blade has its own checkout/u);
+	const mixed = prepare({
+		tasks: [
+			{ ...coder, worktree: true },
+			{ agent: "scout", host: "blade", task: "Read src/format.mjs." },
+		],
+	});
+	ok(mixed.kind === "dispatch", JSON.stringify(mixed));
+	deepStrictEqual(
+		mixed.requests.map((r) => r.worktree),
+		[true, undefined],
+		JSON.stringify(mixed.rejectedTasks),
+	);
+	const explicit = prepare({ ...coder, host: "blade" });
+	ok(explicit.kind === "dispatch");
+	strictEqual(explicit.planView.tasks[0]?.worktree, true);
+	const named = prepare({ ...coder, task: "Edit src/format.mjs." }, "Edit src/format.mjs on host blade.");
+	ok(named.kind === "dispatch", JSON.stringify(named));
+	strictEqual(named.planView.tasks[0]?.host, "blade");
+	strictEqual(named.planView.tasks[0]?.worktree, true);
+	const shared = prepare({ ...coder, host: "shared" });
+	ok(shared.kind === "dispatch");
+	strictEqual(shared.planView.tasks[0]?.worktree, undefined);
+	const refused = prepare({ ...coder, worktree: false });
+	ok(refused.kind === "refused");
+	match(refused.message, /mini.*worktree: true/u);
+	doesNotMatch(refused.message, /host 'local'/u);
+	strictEqual(prepare({ ...coder, apply: "none" }).kind, "refused");
+	strictEqual(prepare({ ...coder, mode: "pipeline", worktree: false, apply: "merge" }).kind, "refused");
+	const outside = prepare({ ...coder, intent: { write_roots: ["missing"], expected_outputs: ["missing/file"] } });
+	ok(outside.kind === "refused", JSON.stringify(outside));
+	match(outside.message, /outside writeRoots/u);
+	const step = {
+		stepId: "build",
+		agentId: "coder",
+		executionRole: "builder" as const,
+		cwd: root,
+		task: coder.task,
+		scope: "workspace" as const,
+	};
+	const resolve = fleetRouteResolver(bundle.contract.preview);
+	strictEqual(resolve(step)?.independentWorktree, true);
+	strictEqual(resolve({ ...step, scope: "readonly" })?.independentWorktree, undefined);
+	const council = prepare({
+		mode: "council",
+		task: "Compare the two options.",
+		members: [
+			{ label: "one", agent: "coder", host: "mini" },
+			{ label: "two", agent: "scout", host: "blade" },
+		],
+	});
+	ok(council.kind === "dispatch", JSON.stringify(council));
+	deepStrictEqual(
+		council.planView.tasks.map((task) => task.worktree),
+		[undefined, undefined],
+	);
+	strictEqual(bundle.contract.listRuns().length, 0);
+});
 
 test("only a transient host failure is a missing worker, not a wrong pin, failed preflight or SSH trust refusal", {
 	skip: process.platform === "win32",

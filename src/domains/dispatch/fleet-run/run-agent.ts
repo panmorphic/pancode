@@ -49,6 +49,7 @@ export function fleetAgentRequest(
 		task: step.task,
 		cwd: workspaceRoot,
 		...(fleetWorktree !== undefined ? { fleetWorktree } : {}),
+		...(input.approvedRoutes?.get(step.id)?.independentWorktree ? { worktree: true } : {}),
 		...fleetStepIntent(step.writes, input.intent),
 		...(input.turnConstraints !== undefined ? { turnConstraints: input.turnConstraints } : {}),
 		...stepRequestOrigin(input),

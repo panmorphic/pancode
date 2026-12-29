@@ -5,10 +5,12 @@
  * sandbox, session hooks it runs with or without, and the spec itself.
  */
 
+import { lstatSync } from "node:fs";
 import { isAbsolute, relative, resolve as resolvePath } from "node:path";
 import { DEFAULT_SETTINGS } from "../../core/defaults.js";
 import { devRootOwnerForWorkers } from "../../core/dev-roots.js";
 import { GUARDRAIL_DEFAULTS } from "../../core/guardrails.js";
+import { asDirectoryPathBoundary } from "../../core/path-boundary.js";
 import { canonicalizeExistingPath } from "../../core/path-canonical.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { protectedResidencyModels } from "../../core/residency-protection.js";
@@ -85,6 +87,7 @@ import {
 import { workerApprovalBackstopMs } from "./worker-approval-window.js";
 import type { WorkerSpec } from "./worker-spawn.js";
 import { shareWorktreeDependencies } from "./worktree/task-worktree-dependencies.js";
+import { gitBytes } from "./worktree/worktree-git.js";
 
 interface DispatchWorkerSpecInput {
 	req: DispatchRequest;
@@ -383,6 +386,44 @@ function normalizePathRuleForWorktree(
 }
 
 /**
+ * SSH spells a subtree with a trailing slash. Only a plain directory in this checkout or a tree
+ * in its pinned base proves that spelling; a declared output alone must never widen its root.
+ */
+function directoryWriteRoots(worktree: BuildWorkReturnPolicyInput["taskWorktree"], roots: string[]): string[] {
+	const directories = new Set<string>();
+	const missing: string[] = [];
+	nextRoot: for (const root of roots) {
+		if (root.endsWith("/")) continue;
+		let path = worktree.path;
+		for (const segment of root.split("/")) {
+			path = resolvePath(path, segment);
+			const stat = lstatSync(path, { throwIfNoEntry: false });
+			if (stat === undefined) {
+				missing.push(root);
+				continue nextRoot;
+			}
+			if (!stat.isDirectory()) continue nextRoot;
+		}
+		directories.add(root);
+	}
+	if (missing.length > 0) {
+		const entries = gitBytes(worktree.root, [
+			"--literal-pathspecs",
+			"ls-tree",
+			"-z",
+			"--full-tree",
+			worktree.base,
+			"--",
+			...missing,
+		]);
+		for (const entry of entries.toString("utf8").split("\0")) {
+			if (entry.startsWith("040000 tree ")) directories.add(entry.slice(entry.indexOf("\t") + 1));
+		}
+	}
+	return [...new Set(roots.map((root) => (directories.has(root) ? asDirectoryPathBoundary(root) : root)))].sort();
+}
+
+/**
  * Derive a strict canonical `WorkReturnPolicy` from an approved task worktree,
  * envelope write roots, frozen protected paths, and declared expected outputs (#41).
  */
@@ -445,7 +486,7 @@ export function buildWorkReturnPolicy(input: BuildWorkReturnPolicyInput): WorkRe
 			baseCommit: input.taskWorktree.base,
 			branch: input.taskWorktree.branch,
 			worktreePath: input.taskWorktree.path,
-			writeRoots: coversWholeWorktree ? [] : writeRoots.sort(),
+			writeRoots: coversWholeWorktree ? [] : directoryWriteRoots(input.taskWorktree, writeRoots),
 			protectedPaths: protectedPaths.sort(),
 			declaredOutputs: declaredOutputs.sort(),
 		},

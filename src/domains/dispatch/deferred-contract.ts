@@ -64,6 +64,7 @@ export function createDeferredDispatchContract(
 		settleDeadRuns: boot.recovery.settleDeadRuns,
 		ownsProgressBus: (bus) => now("ownsProgressBus").ownsProgressBus(bus),
 		preview: (req) => now("preview").preview(req),
+		independentWorktreeHost: (req) => now("independentWorktreeHost").independentWorktreeHost(req),
 		beginPreviewWave: (batchSize) => now("beginPreviewWave").beginPreviewWave(batchSize),
 		workerRouteHints: () => engine.current()?.workerRouteHints() ?? null,
 		budgetEconomics: async () => await (await engine.load()).budgetEconomics(),

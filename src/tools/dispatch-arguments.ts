@@ -526,7 +526,7 @@ function dispatchRequestFromArgs(
 	request.requiredCapabilities = routing.intent.requiredCapabilities;
 	let cwd = stringArg(args, "cwd");
 	if (cwd) request.cwd = cwd;
-	// false is the same as omitted (bt-23).
+	// The job spec only carries true. Placement still sees an explicit false in the original item.
 	if (args.worktree !== undefined && args.worktree !== false) {
 		if (args.worktree !== true) return { ok: false, message: "worktree must be true or false; omit it to work in place" };
 		request.worktree = true;
@@ -757,7 +757,7 @@ export function dispatchRequestsFromArgs(
 				if (!explicitWorktree) Reflect.deleteProperty(itemArgs, "worktree");
 				if (!explicitApply) Reflect.deleteProperty(itemArgs, "apply");
 			} else if (isPipeline) {
-				if (args.apply !== undefined && !explicitWorktree && itemArgs.worktree !== true) {
+				if (args.apply !== undefined && !explicitWorktree && itemArgs.worktree === undefined) {
 					itemArgs.worktree = true;
 				}
 				if (itemArgs.worktree === true && itemArgs.apply === undefined) {
