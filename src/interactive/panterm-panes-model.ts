@@ -99,6 +99,7 @@ function roleFromTag(tag: string | undefined): PanesManagerRowKind | null {
 		case "dashboard":
 			return "dashboard";
 		case "pancode-view":
+		case "file-view":
 			return "view";
 		case "command":
 			return "command";

@@ -455,7 +455,7 @@ index 0000000..6ea15bd
 +}
 diff --git a/frontends/rioterm/src/context/panterm.rs b/frontends/rioterm/src/context/panterm.rs
 new file mode 100644
-index 0000000..5fea2ab
+index 0000000000000000000000000000000000000000..fb069bd64439919ce4b84c180920bc5415d2be1b
 --- /dev/null
 +++ b/frontends/rioterm/src/context/panterm.rs
 @@ -0,0 +1,978 @@
@@ -745,14 +745,14 @@ index 0000000..5fea2ab
 +    pub fn is_board(&self) -> bool {
 +        matches!(
 +            self.tag.split('/').nth(1),
-+            Some("dashboard" | "worker-view")
++            Some("dashboard" | "worker-view" | "file-view")
 +        )
 +    }
 +
 +    pub fn is_view(&self) -> bool {
 +        matches!(
 +            self.tag.split('/').nth(1),
-+            Some("dashboard" | "worker-view" | "pancode-view")
++            Some("dashboard" | "worker-view" | "pancode-view" | "file-view")
 +        )
 +    }
 +
@@ -3523,7 +3523,7 @@ index 0000000000000000000000000000000000000000..a87867481a9dfe0bc0bc939785af186e
 +}
 diff --git a/frontends/rioterm/src/panterm_workspace.rs b/frontends/rioterm/src/panterm_workspace.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..d36655fbd27ac0c797ff01a9f3721710aa72426c
+index 0000000000000000000000000000000000000000..a8b7d35045e5c02c681f54ea348197f9f80f4d82
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_workspace.rs
 @@ -0,0 +1,1033 @@
@@ -3713,7 +3713,7 @@ index 0000000000000000000000000000000000000000..d36655fbd27ac0c797ff01a9f3721710
 +            } => {
 +                if !matches!(
 +                    kind.as_str(),
-+                    "command" | "dashboard" | "worker-view" | "pancode-view" | "shell"
++                    "command" | "dashboard" | "worker-view" | "pancode-view" | "file-view" | "shell"
 +                ) || !valid_label(title)
 +                    || !valid_label(reference)
 +                {
@@ -4562,10 +4562,10 @@ index 0000000000000000000000000000000000000000..d36655fbd27ac0c797ff01a9f3721710
 +}
 diff --git a/frontends/rioterm/src/sidebar_state.rs b/frontends/rioterm/src/sidebar_state.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..f25b6cd3869b4e958d9ddd7f9ba207daa71afa47
+index 0000000000000000000000000000000000000000..3de912f3717404ad1078b2e492745e9315555116
 --- /dev/null
 +++ b/frontends/rioterm/src/sidebar_state.rs
-@@ -0,0 +1,480 @@
+@@ -0,0 +1,499 @@
 +//! Config-scoped organization. No session, terminal or transient view state lives here.
 +use serde::{Deserialize, Serialize};
 +use std::cell::RefCell;
@@ -4645,9 +4645,26 @@ index 0000000000000000000000000000000000000000..f25b6cd3869b4e958d9ddd7f9ba207da
 +    version: u8,
 +    pub visible: bool,
 +    pub width: f32,
++    #[serde(default)]
++    pub files: FilesState,
 +    pub islands: Vec<IslandRecord>,
 +    pub collapsed_projects: BTreeSet<ProjectKey>,
 +    pub ungrouped_order: Vec<ProjectKey>,
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
++#[serde(default)]
++pub struct FilesState {
++    pub height: f32,
++    pub open: bool,
++    pub full: bool,
++    pub hidden: bool,
++}
++
++impl Default for FilesState {
++    fn default() -> Self {
++        Self { height: 218.0, open: false, full: false, hidden: false }
++    }
 +}
 +impl Default for SidebarState {
 +    fn default() -> Self {
@@ -4655,6 +4672,7 @@ index 0000000000000000000000000000000000000000..f25b6cd3869b4e958d9ddd7f9ba207da
 +            version: 1,
 +            visible: true,
 +            width: DEFAULT_WIDTH,
++            files: FilesState::default(),
 +            islands: vec![],
 +            collapsed_projects: BTreeSet::new(),
 +            ungrouped_order: vec![],
@@ -4963,6 +4981,7 @@ index 0000000000000000000000000000000000000000..f25b6cd3869b4e958d9ddd7f9ba207da
 +        s.set_width(-1.0);
 +        assert_eq!(s.width, 188.0);
 +        s.set_visible(false);
++        s.files = FilesState { height: 271.0, open: true, full: true, hidden: true };
 +        assert_eq!(s.effective_width(900.0), 0.0);
 +        assert!(s.create_island(" ").is_none());
 +        let id = s.create_island(" Code ").unwrap();

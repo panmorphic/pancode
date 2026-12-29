@@ -144,6 +144,9 @@
 
 import type { SurfaceState } from "../../core/views/surface-state.js";
 
+/** For `files`, the root's note is its parent and each child id is its absolute
+ * path. `inside` means folder, `right` the Git mark and `note` a link out.
+ * Actions are [verb, id] in JSON and apply only to the current replacement. */
 export interface PantermListRow {
 	readonly id: string;
 	readonly icon: string;

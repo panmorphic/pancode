@@ -2512,10 +2512,10 @@ index 0000000000000000000000000000000000000000..53569ad229f4d9da740672c5e2fd1f2e
 +}
 diff --git a/frontends/rioterm/src/panterm_control/lists.rs b/frontends/rioterm/src/panterm_control/lists.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..20b1778d7d27d42dfc99e5f7df92307f5dabfb00
+index 0000000000000000000000000000000000000000..fbc1f09cc960dbeef3fa60313235988f9565d29a
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_control/lists.rs
-@@ -0,0 +1,173 @@
+@@ -0,0 +1,177 @@
 +//! Private list traffic never enters the surface event hub. The source reads
 +//! a normal stream; replacements arrive as one-shot requests, including on WSL.
 +use super::*;
@@ -2649,28 +2649,32 @@ index 0000000000000000000000000000000000000000..20b1778d7d27d42dfc99e5f7df92307f
 +    answer: Option<(&str, &str)>,
 +) -> Vec<String> {
 +    for route in router.routes.values_mut() {
-+        let Some(list) = route
-+            .window
-+            .screen
-+            .renderer
-+            .island
-+            .as_mut()
-+            .and_then(|s| s.chooser.as_mut())
-+        else {
++        let Some(strip) = route.window.screen.renderer.island.as_mut() else {
 +            continue;
 +        };
 +        if let Some((seq, json)) = answer {
-+            if !list.question.accepts(seq) {
++            if strip.files.accepts(seq) {
++                let Some(rows) = parse(json) else {
++                    return error("invalid list rows");
++                };
++                strip.files.replace(seq, rows);
++            } else if let Some(list) =
++                strip.chooser.as_mut().filter(|l| l.question.accepts(seq))
++            {
++                let Some(rows) = parse(json) else {
++                    return error("invalid list rows");
++                };
++                list.replace(rows);
++            } else {
 +                continue;
 +            }
-+            let Some(rows) = parse(json) else {
-+                return error("invalid list rows");
-+            };
-+            list.replace(rows);
-+        } else if list.question.changed() {
-+            list.ask();
 +        } else {
-+            continue;
++            let changed = strip.files.refresh();
++            if let Some(list) = strip.chooser.as_mut().filter(|l| l.question.changed()) {
++                list.ask();
++            } else if !changed {
++                continue;
++            }
 +        }
 +        route.request_overlay_redraw();
 +    }

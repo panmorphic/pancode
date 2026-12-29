@@ -17,6 +17,7 @@ import { readHostStateEvents } from "./fleet-hosts.js";
 import { FLEET_PREFLIGHT_MAX_AGE_MS, fleetConnectionHash, readFleetPreflightRecords } from "./fleet-preflight.js";
 import type { HostTab } from "./host-tab.js";
 import { planHostTab, probeHostTab } from "./host-tab.js";
+import { fileLists } from "./panterm-files.js";
 import { buildSshArgs } from "./transport.js";
 
 interface Place {
@@ -173,6 +174,7 @@ async function openDestination({ host, cwd, create }: Destination): Promise<void
 }
 
 export function startTabLists(signal: AbortSignal, warn: (text: string) => void): Promise<void> {
+	const files = fileLists(openDestination, warn);
 	const checks = new Map<string, { at: number; ready: Promise<boolean> }>();
 	const actions = new Map<string, Map<string, Destination>>();
 	let recents: ReturnType<typeof recentProjectEntries> | undefined;
@@ -261,12 +263,15 @@ export function startTabLists(signal: AbortSignal, warn: (text: string) => void)
 	return offerPantermLists(
 		{
 			query(question) {
+				if (question.kind === "files") return files.query(question);
 				void query(question).catch(() => question.replace([row("error", "hint", "Could not read this location")]));
 			},
 			cancel(seq) {
+				files.cancel(seq);
 				actions.delete(seq);
 			},
 			action(seq, id) {
+				if (files.action(seq, id)) return;
 				const target = actions.get(seq)?.get(id);
 				actions.delete(seq);
 				if (target)
