@@ -94,7 +94,6 @@ import {
 	isRetryableRecoveryFailure,
 	type RecoveryFailureInput,
 	type RecoveryFailureKind,
-	recoveryAttemptHasOutput,
 	recoveryRetryDelayMs,
 } from "../../src/domains/session/retry.js";
 import { activePath, filterEntriesToActivePath } from "../../src/domains/session/tree/active-path.js";
@@ -919,7 +918,7 @@ describe("turn-recovery-lifecycle", () => {
 		});
 
 	test("recovery matrix preserves route, output, cancellation and loading policy", async (t) => {
-		type RowOpts = { delay?: number; maxDelayMs?: number; output?: AgentMessage[]; stopDuringWait?: boolean };
+		type RowOpts = { delay?: number; maxDelayMs?: number; stopDuringWait?: boolean };
 		const cases: Array<[string, RecoveryFailureInput, RecoveryFailureKind, RowOpts?]> = [
 			["cancelled loading request", { runtimeId: "openai", message: "Model is unloaded.", cancelled: true }, "cancelled"],
 			[
@@ -942,17 +941,29 @@ describe("turn-recovery-lifecycle", () => {
 					{ type: "thinking", thinking: "partial reasoning" },
 					{ type: "toolCall", id: "call", name: "read", arguments: {} },
 				] as const
-			).map((block): [string, RecoveryFailureInput, RecoveryFailureKind, RowOpts] => [
+			).map((block): [string, RecoveryFailureInput, RecoveryFailureKind] => [
 				`LiteLLM connection after ${block.type}`,
-				{ runtimeId: "litellm", message: "Connection error." },
+				{
+					runtimeId: "litellm",
+					message: "Connection error.",
+					failedResponse: { role: "assistant", content: [block] } as AgentMessage,
+				},
 				"terminal-provider",
-				{ output: [{ role: "assistant", content: [block] }] as AgentMessage[] },
 			]),
 			[
-				"LiteLLM connection after tool result",
-				{ runtimeId: "litellm", message: "Connection error." },
+				"LiteLLM connection after raw streamed output",
+				{
+					runtimeId: "litellm",
+					message: "Connection error.",
+					failedResponse: { role: "assistant", content: [], pancodeOutputChars: 1 } as unknown as AgentMessage,
+				},
 				"terminal-provider",
-				{ output: [{ role: "toolResult", content: [] }] as unknown as AgentMessage[] },
+			],
+			[
+				"LiteLLM closed keep-alive socket",
+				{ runtimeId: "litellm", message: "Connection error.: other side closed (UND_ERR_SOCKET)" },
+				"connection",
+				{ delay: 0 },
 			],
 			["local loading floor", { runtimeId: "lmstudio", message: "Model is unloaded." }, "model-loading", { delay: 15000 }],
 			[
@@ -975,17 +986,14 @@ describe("turn-recovery-lifecycle", () => {
 				const signal = new AbortController();
 				if (input.cancelled) signal.abort();
 				const cause = new Error(input.message);
-				const failure = classifyRecoveryFailure({
-					...input,
-					cause,
-					hasAttemptOutput: recoveryAttemptHasOutput(opts.output ?? []),
-				});
+				const failure = classifyRecoveryFailure({ ...input, cause });
 				strictEqual(failure.kind, kind);
 				strictEqual(failure.cause, cause);
 				strictEqual(failure.status, input.status);
 				strictEqual(isRetryableRecoveryFailure(failure), opts.delay !== undefined);
 				const settings = { ...DEFAULT_RETRY_SETTINGS, maxRetries: 1, maxDelayMs: opts.maxDelayMs ?? 60000 };
 				if (opts.delay !== undefined) strictEqual(recoveryRetryDelayMs(1, settings, failure), opts.delay);
+				if (opts.delay === 0) strictEqual(recoveryRetryDelayMs(2, settings, failure), 2 * settings.baseDelayMs);
 				let continues = 0,
 					prompts = 0,
 					compactions = 0;
@@ -1015,12 +1023,11 @@ describe("turn-recovery-lifecycle", () => {
 					emitRetryStatus: (status) => statuses.push(status.phase),
 				});
 				try {
-					const pending = recovery.runTransientRetryChain(
-						runtime,
-						"request",
-						{ stopReason: "error", errorMessage: input.message },
-						opts.output,
-					);
+					const pending = recovery.runTransientRetryChain(runtime, "request", {
+						stopReason: "error",
+						errorMessage: input.message,
+						...(input.failedResponse ? { message: input.failedResponse } : {}),
+					});
 					if (opts.stopDuringWait) signal.abort();
 					if (opts.delay !== undefined) {
 						now = opts.delay;
@@ -1123,12 +1130,11 @@ describe("turn-recovery-lifecycle", () => {
 					emitRetryStatus: (s) =>
 						statuses.push({ phase: s.phase, ...(s.errorMessage ? { errorMessage: s.errorMessage } : {}) }),
 				});
-				const handled = await recovery.runTransientRetryChain(
-					runtime,
-					"request",
-					{ stopReason: "error", errorMessage: rejection, message: failed },
-					[failed],
-				);
+				const handled = await recovery.runTransientRetryChain(runtime, "request", {
+					stopReason: "error",
+					errorMessage: rejection,
+					message: failed,
+				});
 				strictEqual(handled, true);
 				deepStrictEqual(rejectedKeys, ["stale"], "exactly one forced refresh of the token that was sent");
 				strictEqual(continues, refreshed ? 1 : 0);
@@ -1202,12 +1208,11 @@ describe("turn-recovery-lifecycle", () => {
 					if (s.phase !== "waiting") statuses.push([s.phase, s.attempt]);
 				},
 			});
-			const handled = await recovery.runTransientRetryChain(
-				runtime,
-				"request",
-				{ stopReason: "error", errorMessage: "Connection error.", message: failed },
-				[failed],
-			);
+			const handled = await recovery.runTransientRetryChain(runtime, "request", {
+				stopReason: "error",
+				errorMessage: "Connection error.",
+				message: failed,
+			});
 			return { handled, statuses, phases: turn.phases(), listeners: listeners.size, messages: state.messages };
 		};
 

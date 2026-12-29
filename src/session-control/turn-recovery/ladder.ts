@@ -10,7 +10,6 @@ import {
 	PROVIDER_WAIT_LIMIT,
 	RATE_LIMIT_WAIT_BUDGET_MS,
 	type RetryWaitCause,
-	recoveryAttemptHasOutput,
 	recoveryRetryDelayMs,
 	retryWaitCause,
 	statedRetryWaitMs,
@@ -86,7 +85,6 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 		agentRuntime: AgentRuntime,
 		text: string,
 		initialFailure: TerminalAssistantFailure,
-		attemptMessages?: ReadonlyArray<AgentMessage>,
 		classification?: RecoveryFailure,
 	): Promise<boolean> => {
 		const signal = deps.turnSignal?.();
@@ -96,17 +94,15 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 		// Retry only a client connection failure before output on this exact
 		// route. Keep HTTP gateway/backend failures terminal and never substitute
 		// a model. The SDK itself still performs no hidden gateway retries.
-		const classify = (failure: TerminalAssistantFailure, messages: ReadonlyArray<AgentMessage>): RecoveryFailure =>
+		const classify = (failure: TerminalAssistantFailure): RecoveryFailure =>
 			classifyRecoveryFailure({
 				message: failure.errorMessage,
 				runtimeId: agentRuntime.runtimeId,
 				...(agentRuntime.lastProviderStatus !== undefined ? { status: agentRuntime.lastProviderStatus } : {}),
 				cancelled: cancelled() || state.activeInterruptReason !== null || failure.stopReason === "aborted",
-				hasAttemptOutput: recoveryAttemptHasOutput(messages),
+				failedResponse: failure.message,
 			});
-		let classified =
-			classification ??
-			classify(initialFailure, attemptMessages ?? (initialFailure.message ? [initialFailure.message] : []));
+		let classified = classification ?? classify(initialFailure);
 		const retryAuth = async (failure: TerminalAssistantFailure): Promise<boolean> => {
 			const rejected = agentRuntime.lastAuthResolution;
 			if (!deps.auth || rejected?.source !== "stored-oauth" || rejected.apiKey === undefined) return false;
@@ -407,7 +403,7 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 				classified = classifyRecoveryFailure({
 					message,
 					runtimeId: agentRuntime.runtimeId,
-					hasAttemptOutput: recoveryAttemptHasOutput(state.runEvidence.attempt()),
+					failedResponse: agentRuntime.agent.state.streamingMessage,
 					cause: err,
 					...(typeof err === "object" && err !== null && "status" in err ? { status: err.status } : {}),
 				});
@@ -476,7 +472,7 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 			// watchdog's abort as an operator cancel and stop one rung in.
 			const nextFailure = reclassifyStallAbort(state, settled);
 			ensureFailureVisibleAndPersisted(nextFailure);
-			classified = classify(nextFailure, state.runEvidence.attempt());
+			classified = classify(nextFailure);
 			if (moving()) {
 				failure = nextFailure;
 				continue;
