@@ -38,6 +38,7 @@ import {
 	validateEd25519PublicKeyBase64,
 } from "../../lib/worker-wire/delivery-codec.js";
 import { type DeliveryIo, resolveDeliveryIo } from "../../lib/worker-wire/delivery-io.js";
+import { readDeliveryFile } from "../../lib/worker-wire/delivery-log.js";
 import { validateWorkReturnPolicy, type WorkReturnPolicy } from "../../lib/worker-wire/delivery-work.js";
 import { DETACH_RUN_ID_RE } from "../../lib/worker-wire/spec-contract.js";
 import type { RunLimits } from "./run-limits.js";
@@ -1391,19 +1392,29 @@ export function acquireDeliveryClaim(input: {
 	);
 }
 
+function claimMatches(claim: DeliveryClaimHandle, onDisk: DeliveryClaimRecord | null): boolean {
+	return (
+		activeInProcessClaims.get(resolve(claim.claimPath)) === claim.nonce &&
+		onDisk !== null &&
+		onDisk.nonce === claim.nonce &&
+		onDisk.runId === claim.runId &&
+		onDisk.deliveryId === claim.deliveryId &&
+		onDisk.pid === process.pid
+	);
+}
+
+/** Keep the ownership read off the coordinator thread too, including single-record groups. */
+export async function verifyDeliveryBatchClaim(claim: DeliveryClaimHandle): Promise<boolean> {
+	const chunks: Buffer[] = [];
+	await readDeliveryFile(claim.claimPath, (chunk) => chunks.push(chunk));
+	const raw = Buffer.concat(chunks).toString("utf8").trim();
+	return claimMatches(claim, parseClaimRecord(parseStrictJsonObject(raw, "recovery.claim")));
+}
+
 /** Verify this process still holds `claim` on disk with matching nonce and delivery identity. */
 export function verifyDeliveryClaim(claim: DeliveryClaimHandle): boolean {
-	const canonicalClaimPath = resolve(claim.claimPath);
-	if (activeInProcessClaims.get(canonicalClaimPath) !== claim.nonce) return false;
 	try {
-		const onDisk = readClaimFileSync(claim.claimPath);
-		return (
-			onDisk !== null &&
-			onDisk.nonce === claim.nonce &&
-			onDisk.runId === claim.runId &&
-			onDisk.deliveryId === claim.deliveryId &&
-			onDisk.pid === process.pid
-		);
+		return claimMatches(claim, readClaimFileSync(claim.claimPath));
 	} catch {
 		return false;
 	}

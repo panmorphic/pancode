@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { constants } from "node:fs";
-import { open } from "node:fs/promises";
+import { lstat, open } from "node:fs/promises";
 import { dirname } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -9,13 +9,21 @@ import { setTimeout as delay } from "node:timers/promises";
 export function groupDeliveryWrites<T>(commit: (items: T[]) => Promise<void>): (item: T) => Promise<void> {
 	let waiting: T[] = [];
 	let tail: Promise<void> | undefined;
+	let failed = false;
 	return (item) => {
+		if (failed && tail) return tail;
 		if (!tail || !waiting.length) {
 			// Coalesce a burst across pipe reads. During I/O the commit itself provides the window.
 			tail = (tail ?? delay(8)).then(async () => {
 				const batch = waiting;
 				waiting = [];
-				await commit(batch);
+				try {
+					await commit(batch);
+				} catch (error) {
+					failed = true;
+					waiting = [];
+					throw error;
+				}
 				if (!waiting.length) tail = undefined;
 			});
 		}
@@ -27,6 +35,9 @@ export function groupDeliveryWrites<T>(commit: (items: T[]) => Promise<void>): (
 const flags = constants.O_RDWR | constants.O_APPEND;
 
 async function openLog(path: string, mode: number) {
+	const parent = await lstat(dirname(path));
+	if (!parent.isDirectory() || (process.getuid && parent.uid !== process.getuid()))
+		throw new Error(`unsafe delivery directory: ${dirname(path)}`);
 	const file = await open(path, mode | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0), 0o600);
 	try {
 		const stat = await file.stat();
@@ -40,7 +51,7 @@ async function openLog(path: string, mode: number) {
 }
 
 /** Read in bounded chunks so rechecking a large spool never monopolizes the coordinator. */
-export async function readDeliveryLog(path: string, onChunk: (chunk: Buffer) => void): Promise<void> {
+export async function readDeliveryFile(path: string, onChunk: (chunk: Buffer) => void): Promise<void> {
 	const { file, size } = await openLog(path, constants.O_RDONLY);
 	try {
 		let offset = 0;
@@ -78,7 +89,12 @@ export async function appendDeliveryBatch(
 	try {
 		if (size !== offset) throw new Error(`delivery log changed before append: ${path}`);
 		const data = Buffer.concat(records);
-		await file.writeFile(data);
+		let written = 0;
+		while (written < data.length) {
+			const { bytesWritten } = await file.write(data, written, data.length - written);
+			if (!bytesWritten) throw new Error("delivery append made no progress");
+			written += bytesWritten;
+		}
 		beforeSync?.();
 		await file.sync();
 		if (offset === 0) await syncParent(path);

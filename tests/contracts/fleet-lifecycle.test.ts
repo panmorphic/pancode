@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, ok, rejects, strictEqual, throws } from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
@@ -249,8 +250,31 @@ describe("fleet lifecycle boundary", () => {
 		const delivery = updateHomeDeliveryRecord(stateDir, runId, (d) => ({ ...d, phase: "live", reasonCode: null }));
 		const log = join(homeDeliveryPaths(stateDir, runId).deliveryStageDir(delivery.deliveryId), "records.ndjson");
 		strictEqual(readFileSync(log, "utf8").trim().split("\n").length, 1);
-		// A crash during the next append must request the torn suffix again, not the sealed prefix.
-		appendFileSync(log, '{"deliveryId":"');
+		// Kill the reattaching coordinator with the last line torn, before its sync or receipt.
+		const interrupted = spawnSync(
+			process.execPath,
+			[
+				"--import",
+				"tsx",
+				"--input-type=module",
+				"-e",
+				`
+				import {statSync,truncateSync} from "node:fs";
+				import {recoverPendingDeliveries} from "${new URL("../../src/domains/dispatch/delivery-recovery.ts", import.meta.url).href}";
+				import {openRunRegistry} from "${new URL("../../src/domains/dispatch/state.ts", import.meta.url).href}";
+				const deps=${JSON.stringify({ stateDir, sshBinary, hosts: [host] })};
+				deps.fault=(point,ctx)=>{
+					if(point!=="stage.publish.fsync")return;
+					truncateSync(ctx.path,statSync(ctx.path).size-5);
+					process.kill(process.pid,"SIGKILL");
+				};
+				await recoverPendingDeliveries(openRunRegistry(),deps,new Set([${JSON.stringify(runId)}]));
+				`,
+			],
+			{ encoding: "utf8", timeout: 30_000 },
+		);
+		strictEqual(interrupted.signal, "SIGKILL", interrupted.stderr);
+		strictEqual(readFileSync(log, "utf8").endsWith("\n"), false);
 		const find = () => findResumablePlans(sessionId, process.cwd());
 		deepStrictEqual(await find(), []);
 		throws(

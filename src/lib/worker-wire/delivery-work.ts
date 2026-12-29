@@ -345,7 +345,7 @@ export function validateWorkReturnPolicy(value: unknown, source = "workReturn"):
 }
 
 /** Deterministic SHA-256 digest of the canonical sorted-key JSON encoding of a `WorkManifest`. */
-export function computeWorkManifestDigest(manifest: WorkManifest): string {
+function computeWorkManifestDigest(manifest: WorkManifest): string {
 	return sha256Hex(canonicalJsonStrict(manifest));
 }
 
