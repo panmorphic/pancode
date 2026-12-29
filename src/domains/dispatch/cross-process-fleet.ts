@@ -90,6 +90,7 @@ interface CrossProcessFleetDeps {
 }
 
 interface CrossProcessFleet {
+	readonly answeredElsewhere: ReadonlyMap<string, ForeignAnswerOrigin>;
 	/** Answer an ask another process holds. False when no live foreign ask has that id. */
 	answerForeign(runId: string, requestId: string, decision: "approve" | "deny"): boolean;
 	/**
@@ -181,6 +182,7 @@ export function createCrossProcessFleet(deps: CrossProcessFleetDeps): CrossProce
 	// ---------------------------------------------------------------- owner side
 	/** This process's recorded asks that are still pending, by request id. */
 	const ownAsks = new Map<string, GrantRequestRecord>();
+	const answeredElsewhere = new Map<string, ForeignAnswerOrigin>();
 
 	const ensureTimer = (): void => {
 		if (deps.timers === false || disposed || timer !== null) return;
@@ -198,12 +200,12 @@ export function createCrossProcessFleet(deps: CrossProcessFleetDeps): CrossProce
 		for (const record of [...ownAsks.values()]) {
 			const answer = takeGrantAnswer(stateDir(), record);
 			if (answer === null) continue;
+			const origin = { pid: answer.answeredBy.pid, host: answer.answeredBy.host };
+			answeredElsewhere.set(record.requestId, origin);
 			try {
-				deps.resolve(record.runId, record.requestId, answer.decision, {
-					pid: answer.answeredBy.pid,
-					host: answer.answeredBy.host,
-				});
+				deps.resolve(record.runId, record.requestId, answer.decision, origin);
 			} catch (error) {
+				answeredElsewhere.delete(record.requestId);
 				// Still pending here means nothing settled it: the answering side is told why and may answer again.
 				if (ownAsks.get(record.requestId) !== record) continue;
 				const reason = error instanceof Error ? error.message : String(error);
@@ -214,6 +216,7 @@ export function createCrossProcessFleet(deps: CrossProcessFleetDeps): CrossProce
 
 	const settleOwnAsk = (record: GrantRequestRecord, resolved: PermissionResolvedPayload): void => {
 		ownAsks.delete(record.requestId);
+		answeredElsewhere.delete(record.requestId);
 		resolveGrantRequestRecord(stateDir(), record, resolved);
 		// An answer another process wrote after this one settled, such as when this process's own card answered first.
 		removeGrantAnswer(stateDir(), record);
@@ -494,6 +497,7 @@ export function createCrossProcessFleet(deps: CrossProcessFleetDeps): CrossProce
 	ensureTimer();
 
 	return {
+		answeredElsewhere,
 		answerForeign(runId, requestId, decision) {
 			const record = foreignAsks.get(requestId);
 			if (record === undefined || record.runId !== runId) return false;
