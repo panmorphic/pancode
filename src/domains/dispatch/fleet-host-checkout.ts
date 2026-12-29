@@ -7,7 +7,14 @@ import { gitVia } from "../../core/internal-git-run.js";
 import { runCommandVector } from "../../core/safe-exec.js";
 import { shellQuote } from "../../core/shell-quote.js";
 import { pancodeCacheDir } from "../../core/xdg.js";
-import { REMOTE_CHECKOUT_GUARD, REMOTE_CHECKOUT_STATUS, remoteGit } from "./fleet-project-verification.js";
+import {
+	HOST_AHEAD,
+	hostBranchObstacle,
+	REMOTE_CHECKOUT_GUARD,
+	REMOTE_CHECKOUT_STATUS,
+	remoteBranchFacts,
+	remoteGit,
+} from "./fleet-project-verification.js";
 import { SSH_ANSWER_BOUND_MS } from "./remote-worker-state.js";
 import { buildSshArgs } from "./transport.js";
 
@@ -155,8 +162,12 @@ interface FleetHostSyncPlan {
 	host: FleetHostSettings;
 	root: string;
 	branch: string;
+	/** The branch the host checkout is on; another one than `branch` stays at `from` while the checkout moves to `branch`. */
+	fromBranch: string;
 	/** The host checkout's commit, which `to` contains. */
 	from: string;
+	/** Where `branch` stands on the host, also contained in `to`; empty when the host has no such branch yet. */
+	target: string;
 	to: string;
 	commits: number;
 	bundle: string;
@@ -166,9 +177,10 @@ interface FleetHostSyncPlan {
 
 /**
  * A landed change moves this checkout past every host's, and the new commits exist only here and on the host that
- * made them, so a host cannot pull them. Plan a fast-forward for a host checkout that is clean, on this branch and at
- * a commit this HEAD contains. Null when there is nothing to bring: no Git checkout on either side, or the host is
- * current. A refusal names why a host that differs cannot be fast-forwarded.
+ * made them, so a host cannot pull them. Plan to bring a clean host checkout at a commit this HEAD contains to this
+ * branch and commit: a fast-forward, after a switch when the host is still on another branch, as every new version
+ * branch leaves it. Null when there is nothing to bring: no Git checkout on either side, or the host is current. A
+ * refusal names why a host that differs cannot be moved.
  */
 export async function prepareFleetHostSync(
 	host: FleetHostSettings,
@@ -186,7 +198,7 @@ export async function prepareFleetHostSync(
 				`head=$(${remoteGit(["rev-parse", "HEAD"])} 2>/dev/null) || exit 0`,
 				`[ "$head" != ${shellQuote(local.head)} ] || exit 0`,
 				`echo "head=$head"`,
-				`echo "branch=$(${remoteGit(["symbolic-ref", "--quiet", "--short", "HEAD"])} 2>/dev/null)"`,
+				...remoteBranchFacts(local.branch),
 				REMOTE_CHECKOUT_GUARD,
 				REMOTE_CHECKOUT_STATUS,
 				`echo "dirty=$(printf '%s' "$status" | grep -c .)"`,
@@ -202,27 +214,29 @@ export async function prepareFleetHostSync(
 			.trim() ?? null;
 	const remoteHead = value("head=");
 	if (value("refused="))
-		return { refusal: `could not verify a clean, safe checkout on ${host.id}; setup will not fast-forward it` };
+		return { refusal: `could not verify a clean, safe checkout on ${host.id}; setup leaves it as it is` };
 	if (probe.exitCode !== 0 || remoteHead === null || !/^[0-9a-f]{40,64}$/u.test(remoteHead)) return null;
 	if (remoteHead === local.head) return null;
 	const where = `the checkout at ${root} on host '${host.id}'`;
-	const remoteBranch = value("branch=") ?? "";
-	if (remoteBranch !== local.branch)
-		return {
-			refusal: `${where} is on ${remoteBranch === "" ? "a detached HEAD" : `branch ${remoteBranch}`}, not ${local.branch}; setup fast-forwards only the same branch`,
-		};
 	const dirty = Number.parseInt(value("dirty=") ?? "", 10);
-	if (!Number.isFinite(dirty))
-		return { refusal: `${where} did not report a clean status; setup will not fast-forward it` };
+	if (!Number.isFinite(dirty)) return { refusal: `${where} did not report a clean status; setup leaves it as it is` };
 	if (dirty > 0)
 		return {
-			refusal: `${where} has ${dirty} uncommitted or untracked ${dirty === 1 ? "file" : "files"}, so setup does not fast-forward it; commit, stash or remove ${dirty === 1 ? "it" : "them"} there`,
+			refusal: `${where} has ${dirty} uncommitted or untracked ${dirty === 1 ? "file" : "files"}, so setup leaves it as it is; commit, stash or remove ${dirty === 1 ? "it" : "them"} there`,
 		};
 	const contained = await git(["merge-base", "--is-ancestor", remoteHead, local.head]);
 	if (contained.exitCode !== 0)
 		return {
-			refusal: `${where} is at ${remoteHead.slice(0, 8)}, which ${local.branch} at ${local.head.slice(0, 8)} does not contain; setup fast-forwards only a host that is behind, so reconcile it there`,
+			refusal: `${where} is at ${remoteHead.slice(0, 8)}, which ${local.branch} at ${local.head.slice(0, 8)} does not contain; ${HOST_AHEAD}`,
 		};
+	const obstacle = await hostBranchObstacle({
+		host,
+		root,
+		head: local.head,
+		localBranch: local.branch,
+		fact: (prefix) => value(prefix) ?? "",
+	});
+	if (obstacle !== null) return { refusal: `setup leaves ${where} as it is: ${obstacle}` };
 	const count = await git(["rev-list", "--count", `${remoteHead}..${local.head}`]);
 	const directory = mkdtempSync(join(pancodeCacheDir(), "fleet-sync-"));
 	try {
@@ -233,7 +247,9 @@ export async function prepareFleetHostSync(
 			host,
 			root,
 			branch: local.branch,
+			fromBranch: value("branch=") ?? "",
 			from: remoteHead,
+			target: value("target=") ?? "",
 			to: local.head,
 			commits: Number.parseInt(count.stdout.trim(), 10) || 0,
 			bundle,
@@ -247,17 +263,36 @@ export async function prepareFleetHostSync(
 }
 
 export function describeFleetHostSync(plan: FleetHostSyncPlan): string {
+	const to = plan.to.slice(0, 8);
+	const commits = `${plan.commits} ${plan.commits === 1 ? "commit" : "commits"}`;
+	const at = `the checkout at ${plan.root} on ${plan.host.id}`;
 	return [
-		`Fast-forward the checkout at ${plan.root} on ${plan.host.id}: branch ${plan.branch} from ${plan.from.slice(0, 8)} to ${plan.to.slice(0, 8)} (${plan.commits} ${plan.commits === 1 ? "commit" : "commits"}).`,
+		...(plan.fromBranch === plan.branch
+			? [`Fast-forward ${at}: branch ${plan.branch} from ${plan.from.slice(0, 8)} to ${to} (${commits}).`]
+			: [
+					`Switch ${at} from branch ${plan.fromBranch} to ${plan.branch}, ${plan.target === "" ? `created there at ${to}` : `fast-forwarded there from ${plan.target.slice(0, 8)} to ${to}`} (${commits} ahead of ${plan.fromBranch}).`,
+					`Branch ${plan.fromBranch} stays on the host at ${plan.from.slice(0, 8)}.`,
+				]),
 		`Transfer a Git bundle of those commits (${bundleSize(plan.bytes)}) over SSH; the host needs no access to the project's remote.`,
 		"Setup stops if the host checkout moves or gains changes first; it never merges, rebases or discards.",
 	].join("\n");
 }
 
-/** Fetch the bundle into the host checkout and fast-forward it, after confirming the host still stands where the plan saw it. */
+/** Fetch the bundle into the host checkout and move it, after confirming the host still stands where the plan saw it. */
 export async function executeFleetHostSync(plan: FleetHostSyncPlan): Promise<void> {
 	const g = remoteGit([]);
-	const assertBranch = `[ "$(${g} symbolic-ref --quiet HEAD)" = ${shellQuote(`refs/heads/${plan.branch}`)} ] && [ "$(${g} rev-parse HEAD)" = ${shellQuote(plan.from)} ] || { echo moved=yes; exit 3; }`;
+	const branch = shellQuote(plan.branch);
+	const switches = plan.fromBranch !== plan.branch;
+	const assertUnmoved = [
+		`[ "$(${g} symbolic-ref --quiet HEAD)" = ${shellQuote(`refs/heads/${plan.fromBranch}`)} ]`,
+		`[ "$(${g} rev-parse HEAD)" = ${shellQuote(plan.from)} ]`,
+		...(switches
+			? [
+					`[ "$(${g} rev-parse --verify --quiet ${shellQuote(`refs/heads/${plan.branch}`)})" = ${shellQuote(plan.target)} ]`,
+				]
+			: []),
+	];
+	const assertBranch = `${assertUnmoved.join(" && ")} || { echo moved=yes; exit 3; }`;
 	// The bundle waits inside the checkout's own Git directory, never in the host's /tmp.
 	const script = [
 		"set -e",
@@ -272,8 +307,12 @@ export async function executeFleetHostSync(plan: FleetHostSyncPlan): Promise<voi
 		REMOTE_CHECKOUT_GUARD,
 		REMOTE_CHECKOUT_STATUS,
 		`[ -z "$status" ] || { echo dirty=yes; exit 3; }`,
-		`${g} -c core.hooksPath=/dev/null fetch --quiet "$b" ${shellQuote(plan.branch)}`,
-		`${g} -c core.hooksPath=/dev/null merge --ff-only --quiet ${shellQuote(plan.to)}`,
+		`${g} -c core.hooksPath=/dev/null fetch --quiet "$b" ${branch}`,
+		// The plan proved both commits contained in `to`, so -B only ever moves the branch forward; Git refuses it for a
+		// branch another worktree holds.
+		switches
+			? `${g} -c core.hooksPath=/dev/null checkout --quiet -B ${branch} ${shellQuote(plan.to)}`
+			: `${g} -c core.hooksPath=/dev/null merge --ff-only --quiet ${shellQuote(plan.to)}`,
 		`echo "head=$(${g} rev-parse HEAD)"`,
 	].join("; ");
 	const result = await runCommandVector("ssh", buildSshArgs(plan.host, script), {
@@ -289,7 +328,7 @@ export async function executeFleetHostSync(plan: FleetHostSyncPlan): Promise<voi
 		throw new Error(`could not verify a clean, safe checkout on ${plan.host.id}; setup left it as it is`);
 	if (result.exitCode !== 0)
 		throw new Error(
-			`could not fast-forward the checkout on ${plan.host.id}: ${result.stderr.trim().split("\n").at(-1) ?? ""}`,
+			`could not move the checkout on ${plan.host.id} to ${plan.branch}: ${result.stderr.trim().split("\n").at(-1) ?? ""}`,
 		);
 	const head = result.stdout
 		.split("\n")

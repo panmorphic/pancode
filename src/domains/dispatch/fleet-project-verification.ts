@@ -10,7 +10,7 @@ import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { shellQuote } from "../../core/shell-quote.js";
 import { HostUnavailableError } from "./fleet-host-failure.js";
 import type { SshHostEndpoint } from "./transport.js";
-import { runOwnSsh } from "./transport.js";
+import { runOwnSsh, sshCommandText } from "./transport.js";
 
 export interface FleetProjectVerification {
 	kind: "shared" | "independent" | "unverified";
@@ -77,6 +77,50 @@ async function localCheckout(root: string, batchBase?: string) {
 	return { head, identity, status };
 }
 
+/** A host checkout with commits of its own is never moved; both ways out leave them where they are. */
+export const HOST_AHEAD =
+	"it has commits this checkout lacks, so merge them here or switch the host to a branch this checkout contains, then rerun setup";
+
+/** The host checkout's branch, where the local branch stands there and whether another worktree holds it. */
+export function remoteBranchFacts(localBranch: string | null): string[] {
+	return [
+		`echo "branch=$(${remoteGit(["symbolic-ref", "--quiet", "--short", "HEAD"])} 2>/dev/null)"`,
+		...(localBranch !== null
+			? [
+					`echo "target=$(${remoteGit(["rev-parse", "--verify", "--quiet", `refs/heads/${localBranch}`])} 2>/dev/null)"`,
+					`if ${remoteGit(["worktree", "list", "--porcelain"])} 2>/dev/null | grep -qxF ${shellQuote(`branch refs/heads/${localBranch}`)}; then echo held=yes; fi`,
+				]
+			: []),
+	];
+}
+
+/**
+ * Why setup cannot bring a clean host checkout that is behind `head` to the local branch, with the step that clears it;
+ * null when setup can. Setup and the recorded check read the same answer, so neither advises what the other refuses.
+ */
+export async function hostBranchObstacle(input: {
+	host: SshHostEndpoint;
+	root: string;
+	head: string;
+	localBranch: string | null;
+	/** What the host answered to `remoteBranchFacts`; empty means detached, absent or not held. */
+	fact: (prefix: string) => string;
+}): Promise<string | null> {
+	const { host, root, head, localBranch, fact } = input;
+	const remoteBranch = fact("branch=");
+	const target = fact("target=");
+	const setup = `'pancode fleet hosts setup ${host.id} --yes'`;
+	if (localBranch === null) return `this checkout is on a detached HEAD, so check out a branch here, then run ${setup}`;
+	const git = (...args: string[]) => `'${sshCommandText(host, ["git", "-C", root, ...args])}'`;
+	if (target !== "" && (await localGit(root, ["merge-base", "--is-ancestor", target, head])).exitCode !== 0)
+		return `branch ${localBranch} there is at ${target.slice(0, 8)}, which this checkout does not contain; keep it under another name with ${git("branch", "-m", localBranch, `${localBranch}-${target.slice(0, 8)}`)}, then run ${setup}`;
+	if (remoteBranch !== localBranch && fact("held=") !== "")
+		return `another worktree there holds branch ${localBranch}; ${git("worktree", "list")} shows which, so remove it or switch it to another branch, then run ${setup}`;
+	if (remoteBranch === "")
+		return `it is on a detached HEAD; put it on the branch with ${git("switch", ...(target === "" ? ["-c"] : []), localBranch)}, then run ${setup}`;
+	return null;
+}
+
 /** A transient client-side challenge proves shared files; independent trees require matching clean Git history. */
 export async function verifyFleetProject(
 	host: SshHostEndpoint,
@@ -87,6 +131,8 @@ export async function verifyFleetProject(
 	batchBase?: string,
 ): Promise<FleetProjectVerification> {
 	const token = randomUUID();
+	const branch = await localGit(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+	const localBranch = branch.exitCode === 0 ? branch.stdout.trim() : null;
 	const marker = join(root, `${PROBE_MARKER_PREFIX}${token}`);
 	const start = `pancode-project=${token}`;
 	let markerWritten = false;
@@ -110,6 +156,7 @@ export async function verifyFleetProject(
 			`echo "gitdir=$gitdir"; [ "$gitdir" = yes ] || { echo head=; exit 0; }`,
 			`echo "head=$(${remoteGit(["rev-parse", "HEAD"])} 2>/dev/null)"`,
 			`echo "roots=$(${remoteGit(["rev-list", "--max-parents=0", "HEAD"])} 2>/dev/null | sort | tr '\\n' ',')"`,
+			...remoteBranchFacts(localBranch),
 			REMOTE_CHECKOUT_STATUS,
 			`if [ -z "$status" ]; then echo clean=yes; else echo clean=no; fi`,
 			`echo "dirty=$(printf '%s' "$status" | grep -c .)"`,
@@ -161,20 +208,28 @@ export async function verifyFleetProject(
 						reason: "matching clean checkout; mutations require an isolated task worktree and SSH return",
 					};
 				}
-				const remoteHead =
+				const value = (prefix: string): string =>
 					lines
-						.filter((line) => line.startsWith("head="))
+						.filter((line) => line.startsWith(prefix))
 						.at(-1)
-						?.slice("head=".length) ?? "";
+						?.slice(prefix.length) ?? "";
+				const remoteHead = value("head=");
 				if (/^[0-9a-f]{7,64}$/iu.test(remoteHead) && remoteHead !== head) {
 					const localShort = head.slice(0, 8);
 					const localNote =
 						status?.exitCode === 0 && status.stdout.trim() !== "" ? "; local tree also has uncommitted changes" : "";
-					// Only a host behind this checkout can be fast-forwarded; one with commits of its own is the operator's to reconcile.
+					// Only a host behind this checkout can be brought along; one with commits of its own is the operator's to reconcile.
 					const behind = (await localGit(root, ["merge-base", "--is-ancestor", remoteHead, head])).exitCode === 0;
-					const fix = behind
-						? "; 'pancode fleet hosts setup --all --yes' fast-forwards it"
-						: "; it has commits this checkout lacks, so reconcile it on the host";
+					const obstacle = behind
+						? await hostBranchObstacle({
+								host,
+								root,
+								head,
+								localBranch,
+								fact: value,
+							})
+						: HOST_AHEAD;
+					const fix = `; ${obstacle ?? "'pancode fleet hosts setup --all --yes' brings it here"}`;
 					return {
 						kind: "unverified",
 						head,

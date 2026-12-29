@@ -38,6 +38,7 @@ import { type HomeDeliveryRecord, homeDeliveryPaths } from "../../src/domains/di
 import { freeHostNotice, remoteJobsByHost } from "../../src/domains/dispatch/delivery-status.js";
 import { compileExecutionPlan } from "../../src/domains/dispatch/execution-plan.js";
 import { prepareFleetChangeReturn } from "../../src/domains/dispatch/fleet-change-return.js";
+import { executeFleetHostSync, prepareFleetHostSync } from "../../src/domains/dispatch/fleet-host-checkout.js";
 import { hostUnavailableReason, lostHostReason } from "../../src/domains/dispatch/fleet-host-failure.js";
 import { addFleetHost } from "../../src/domains/dispatch/fleet-hosts.js";
 import { readFleetPreflightRecords, runFleetHostPreflight } from "../../src/domains/dispatch/fleet-preflight.js";
@@ -183,7 +184,7 @@ if (command.startsWith("node -e ")) {
   const bytes = fs.readFileSync(0), boundary = bytes.indexOf(10);
   input = Buffer.concat([Buffer.from(bytes.subarray(0, boundary).toString().replaceAll(root, remote)), bytes.subarray(boundary)]);
 }
-const result = cp.spawnSync("sh", ["-c", mapped], { input, stdio: ["pipe", "inherit", "inherit"] });
+const result = cp.spawnSync("sh", ["-c", mapped], { input, stdio: [input ? "pipe" : "inherit", "inherit", "inherit"] });
 process.exit(result.status ?? 1);
 `,
 		{ mode: 0o700 },
@@ -196,6 +197,33 @@ process.exit(result.status ?? 1);
 	};
 	return { dir, root, base, ssh, clone };
 }
+
+test("setup moves a clean host checkout to a new local branch, keeps its old one and refuses one with its own commit", {
+	skip: process.platform === "win32",
+}, async (t) => {
+	const { dir, root, base, clone } = independentCheckouts();
+	const { host: endpoint, path } = clone("behind");
+	const host = { ...endpoint, maxWorkers: 1 };
+	const searchPath = process.env.PATH;
+	t.after(() => {
+		process.env.PATH = searchPath;
+	});
+	process.env.PATH = `${dir}:${searchPath}`;
+	git(root, "switch", "-qc", "next");
+	git(root, "commit", "--allow-empty", "-qm", "next");
+	const plan = await prepareFleetHostSync(host, root);
+	ok(plan !== null && !("refusal" in plan));
+	await executeFleetHostSync(plan);
+	plan.cleanup();
+	strictEqual(git(path, "symbolic-ref", "--short", "HEAD"), "next");
+	strictEqual(git(path, "rev-parse", "HEAD"), git(root, "rev-parse", "HEAD"));
+	strictEqual(git(path, "rev-parse", "main"), base);
+	git(path, "commit", "--allow-empty", "-qm", "own");
+	git(path, "switch", "-q", "main");
+	const refused = await prepareFleetHostSync(host, root);
+	ok(refused !== null && "refusal" in refused);
+	match(refused.refusal, /ssh behind\.invalid git -C \S+ branch -m next next-/);
+});
 
 test("SSH return gives existing and base directories subtree scope without widening file or missing roots", {
 	skip: process.platform === "win32",

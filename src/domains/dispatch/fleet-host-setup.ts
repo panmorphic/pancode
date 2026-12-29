@@ -81,7 +81,7 @@ function copyIdDestination(host: FleetHostSettings): string {
 
 /**
  * Probe, install when the host lacks this exact build, create the project's checkout when the host has none at this
- * path or fast-forward it when it is behind, then record the preflight that admits it. Rerunning after every rebuild is the intended use, so a host that
+ * path or bring it to this branch and commit when it is behind, then record the preflight that admits it. Rerunning after every rebuild is the intended use, so a host that
  * already runs this build is only re-recorded.
  */
 export async function setupFleetHost(id: string, options: FleetHostSetupOptions): Promise<FleetHostSetupResult> {
@@ -168,7 +168,9 @@ export async function setupFleetHost(id: string, options: FleetHostSetupOptions)
 			const steps = [
 				...(install !== null ? ["install"] : []),
 				...(plannedCheckout !== null ? ["create the checkout"] : []),
-				...(plannedSync !== null ? ["fast-forward the checkout"] : []),
+				...(plannedSync !== null
+					? [plannedSync.fromBranch === plannedSync.branch ? "fast-forward the checkout" : "switch the checkout's branch"]
+					: []),
 			];
 			write(`  Run 'pancode fleet hosts setup ${id} --yes' to ${steps.join(" and ")}, then record.`);
 			const headline = (text: string): string => text.split("\n")[0] ?? text;
@@ -200,7 +202,7 @@ export async function setupFleetHost(id: string, options: FleetHostSetupOptions)
 			try {
 				await executeFleetHostSync(plannedSync);
 				write(
-					`  Fast-forwarded ${plannedSync.root} from ${plannedSync.from.slice(0, 8)} to ${plannedSync.to.slice(0, 8)}.`,
+					`  ${plannedSync.root} is on ${plannedSync.branch} at ${plannedSync.to.slice(0, 8)} (it was on ${plannedSync.fromBranch} at ${plannedSync.from.slice(0, 8)}).`,
 				);
 			} catch (error) {
 				write(`  ${error instanceof Error ? error.message : String(error)}`);
