@@ -867,7 +867,7 @@ function createOpenPointsOpener(
 	};
 }
 
-function createWorkerStop(scope: ApplicationScope) {
+export function createWorkerStop(scope: ApplicationScope, isStreaming: () => boolean) {
 	const { deps, tui } = scope;
 	const { footer, notify } = scope.appPresentation;
 	const { canStopWork, cancelActiveRun } = scope.appOverlays;
@@ -903,14 +903,21 @@ function createWorkerStop(scope: ApplicationScope) {
 			}
 			// A delayed expiry callback must not disarm a new pair of presses.
 			clearStop();
-			const stop = deps.backgroundWork?.backgroundDispatch?.(sessionId);
-			if (!stop) return false;
+			const workers = deps.backgroundWork?.backgroundDispatch?.(sessionId);
+			if (!workers) return false;
 			const timer = setTimeout(clearStop, APPLICATION_DOUBLE_TAP_MS).unref();
-			scope.workerStop = { at: Date.now(), sessionId, turnId, stop, timer };
+			scope.workerStop = {
+				at: Date.now(),
+				sessionId,
+				turnId: workers.converted ? turnId : null,
+				stop: workers.stop,
+				timer,
+			};
 			footer.refresh();
 			tui.requestRender();
-			setTimeout(() => detachedBatchWake.poke(), 150).unref();
-			return true;
+			if (workers.converted) setTimeout(() => detachedBatchWake.poke(), 150).unref();
+			// Only a conversion freed the turn. Otherwise let this same Esc interrupt it, leaving the workers armed.
+			return workers.converted || !isStreaming();
 		},
 		dispose() {
 			unsubscribe();
@@ -1083,7 +1090,10 @@ export function createAppInput(scope: ApplicationScope) {
 	// An external SIGTSTP (kill -TSTP, a job-control stop) suspends as Ctrl+Z does, so the terminal leaves raw,
 	// mouse and keyboard-protocol modes first and gets them back on fg. Pi listens only while the TUI owns the terminal.
 	if (process.platform !== "win32") tui.setSuspendSignalHandler(suspendProcess);
-	const workerStop = createWorkerStop(scope);
+	// A settling turn has nothing left to stop, so Esc and Ctrl+C go back to the draft and the exit.
+	const isStreaming = () =>
+		!["idle", "settling"].includes(deps.chat.turnPhase().kind) || (operatorExtensions?.busy ?? false);
+	const workerStop = createWorkerStop(scope, isStreaming);
 	const hasStoppableCommand = () => editorSubmit.hasActiveEditorBash() || hasOperatorWaits();
 	const openTurnRecord = (): void => {
 		const lines = turnRecordLines(
@@ -1241,8 +1251,7 @@ export function createAppInput(scope: ApplicationScope) {
 		handleInlineSteerInput,
 		// The same Esc and Ctrl+C that stop a local command stop an attachment read and a command waiting on its workers.
 		cancelActiveEditorBash: () => editorSubmit.cancelActiveEditorBash() || cancelOperatorWaits(),
-		// A settling turn has nothing left to stop, so Esc and Ctrl+C go back to the draft and the exit.
-		isStreaming: () => !["idle", "settling"].includes(deps.chat.turnPhase().kind) || (operatorExtensions?.busy ?? false),
+		isStreaming,
 		cancelActiveRun,
 		handleEscape: workerStop.handleEscape,
 		continueInterruptedPlan() {

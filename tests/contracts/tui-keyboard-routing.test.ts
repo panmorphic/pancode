@@ -15,6 +15,8 @@ import {
 	Text,
 	VStack,
 } from "../../src/engine/tui.js";
+import { createWorkerStop } from "../../src/interactive/application/input.js";
+import type { ApplicationScope } from "../../src/interactive/application/scope.js";
 import { footerFacts, openFooterFacts, renderFooterRows } from "../../src/interactive/footer/status-line.js";
 import { createInteractiveInputRuntime } from "../../src/interactive/interactive-input-runtime.js";
 import { dispatchInteractiveAction } from "../../src/interactive/interactive-key-actions.js";
@@ -26,6 +28,7 @@ import { openInteropOverlay } from "../../src/interactive/overlays/interop.js";
 import { ListOverlayView } from "../../src/interactive/overlays/list-overlay.js";
 import { PancodeEditor } from "../../src/interactive/pancode-editor.js";
 import type { SlashCommandContext } from "../../src/session-control/slash-command-types.js";
+import { type BackgroundWork, createBackgroundWork } from "../../src/tools/background-work.js";
 import { footerState } from "../harness/footer-fixture.js";
 
 class KeyboardTerminal implements Terminal {
@@ -84,7 +87,7 @@ it("a closed footer counts the workers Alt+U can select at ordinary terminal wid
 	assert.doesNotMatch(renderFooterRows(footerFacts(state), state.now, 80).join("\n"), /\d+ running/u);
 });
 
-function fixture(overrides: Record<string, string | string[]> = {}) {
+function fixture(overrides: Record<string, string | string[]> = {}, backgroundWork?: BackgroundWork) {
 	const previousKeys = getKeybindings();
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.interface.keybindings = overrides;
@@ -161,6 +164,29 @@ function fixture(overrides: Record<string, string | string[]> = {}) {
 		);
 		open("skills-hub", list);
 	};
+	const isStreaming = () => active.streaming;
+	const cancelActiveRun = count("cancel");
+	const workerStop =
+		backgroundWork &&
+		createWorkerStop(
+			{
+				deps: {
+					backgroundWork,
+					bus: { subscribe: () => noop },
+					chat: {
+						getSessionId: () => "operator",
+						activeTurnId: () => (active.streaming ? "turn" : null),
+						turnPhase: () => ({ kind: active.streaming ? "streaming" : "idle" }),
+					},
+				},
+				tui,
+				appPresentation: { footer: { refresh: noop }, notify: noop },
+				appOverlays: { canStopWork: () => true, cancelActiveRun },
+				appTurnSources: { detachedBatchWake: { poke: noop } },
+			} as unknown as ApplicationScope,
+			isStreaming,
+		);
+	if (workerStop) cleanups.push(workerStop.dispose);
 	const controller = createInteractiveInputRuntime({
 		tui,
 		keybindings: keys,
@@ -244,9 +270,10 @@ function fixture(overrides: Record<string, string | string[]> = {}) {
 		steerSelectedDispatch: count("steer"),
 		cancelSelectedDispatch: count("runCancel"),
 		cancelActiveEditorBash: () => false,
-		isStreaming: () => active.streaming,
+		isStreaming,
+		...(workerStop ? { handleEscape: workerStop.handleEscape } : {}),
 		hasQueuedMessages: () => active.queued,
-		cancelActiveRun: count("cancel"),
+		cancelActiveRun,
 		editor,
 		editorSubmit: {
 			openExternalEditorForInput: noop,
@@ -325,6 +352,39 @@ function fixture(overrides: Record<string, string | string[]> = {}) {
 		},
 	};
 }
+
+it("one Esc frees the turn and only a second Esc stops workers, including from idle", () => {
+	for (const mode of ["attached", "detached", "/run", "idle"] as const) {
+		const work = createBackgroundWork();
+		const f = fixture({}, work);
+		f.active.streaming = mode !== "idle";
+		let conversions = 0;
+		const stop = () => f.counts.runCancel++;
+		if (mode === "attached") {
+			const release = work.register({
+				sessionId: "operator",
+				toolCallId: "dispatch",
+				level: "dispatch",
+				label: "worker",
+				stop,
+				convert() {
+					release();
+					conversions++;
+					return { ok: true, message: "backgrounded" };
+				},
+			});
+		} else if (mode === "/run") {
+			const worker = new AbortController();
+			worker.signal.addEventListener("abort", stop);
+			work.trackWorkerStop("operator", () => worker.abort());
+		} else {
+			work.trackWorkerStop("operator", stop);
+		}
+		f.expectAfter(esc, { cancel: mode === "attached" || mode === "idle" ? 0 : 1, runCancel: 0 }, `${mode} first Esc`);
+		assert.equal(conversions, mode === "attached" ? 1 : 0);
+		f.expectAfter(esc, { cancel: mode === "idle" ? 0 : 1, runCancel: 1 }, `${mode} second Esc`);
+	}
+});
 
 it("leader menu p Allow for this session respects the permission settle and choicesOutOfView gate (225)", () => {
 	const f = fixture();
