@@ -219,6 +219,8 @@ export async function testFleetHost(
 			host,
 			resolve(projectRoot),
 			options.record === true || options.sharedProbe === true,
+			false,
+			options.sshBinary,
 		);
 		if (result.project.kind === "unverified") {
 			result.ok = false;
