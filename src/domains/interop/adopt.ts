@@ -419,12 +419,12 @@ function installedResources(cwd: string) {
 			return dir ? [{ path: path.join(pkg.rootPath, dir), rootPath: pkg.rootPath, scope: "package" as const }] : [];
 		}),
 	];
-	const packs = path.join(resolvePackageRoot(), "hub", "packs");
+	const hubRoot = path.join(resolvePackageRoot(), "hub", "packs");
 	const [skills, bundled] = withFrontmatterCache(
 		() =>
 			[
 				loadSkills({ cwd, roots: roots("skills") }).items,
-				loadSkills({ cwd, roots: [{ path: packs, scope: "package" }] }).items,
+				loadSkills({ cwd, roots: [{ path: hubRoot, scope: "package" }] }).items,
 			] as const,
 		true,
 	);
@@ -444,7 +444,7 @@ function installedResources(cwd: string) {
 			installedContent.add(hash);
 			if (pkg.origin?.kind === "interop") bySource.set(pkg.origin.source, { pkg, hash });
 		} catch {
-			// A native pack may contain executables and have no comparable text tree.
+			// A native plugin may contain executables and have no comparable text tree.
 		}
 	}
 	return {

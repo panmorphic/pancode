@@ -65,7 +65,7 @@ function extensionBinaryTool(extensionId: string, binary: ExtensionBinaryDeclara
 		license: binary.license,
 		binaries: [binary.name],
 		primaryBinary: binary.name,
-		// Nothing probes a pack binary's version: only the pin runs.
+		// Nothing probes an extension binary's version: only the pin runs.
 		minimumVersion: binary.version,
 		versionArgs: [],
 		downloads,
@@ -117,7 +117,7 @@ async function installExtensionBinaries(
  * Brings one extension's vendored binaries in line with its installed copies
  * once an install, update or removal has committed: the enabled copy's pins
  * are downloaded and verified, a superseded pin is pruned, and everything goes
- * once no copy declares a binary. A failed download does not undo the committed pack.
+ * once no copy declares a binary. A failed download does not undo the committed extension.
  */
 export async function syncExtensionBinaries(
 	extensionId: string,
@@ -152,7 +152,7 @@ export async function syncExtensionBinaries(
 			.filter((result) => !result.ok)
 			.map((result) => {
 				const program = path.posix.basename(result.id);
-				// Enabling the existing copy resyncs its pins without reinstalling or overwriting the pack.
+				// Enabling the existing copy resyncs its pins without reinstalling or overwriting the extension.
 				const retryCommand =
 					copy && copy.scope !== "dev" ? `pancode hub enable extension:${extensionId} --${copy.scope}` : null;
 				return {

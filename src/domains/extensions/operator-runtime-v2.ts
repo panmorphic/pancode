@@ -40,7 +40,7 @@ import { ExtensionRequestTimeout, ExtensionRuntimeProcessV2, type RuntimeProcess
 import type { ExtensionSandboxReport } from "./runtime-sandbox.js";
 import { createExtensionKeyValueHost } from "./runtime-state.js";
 import { type ExtensionGlobWatch, watchExtensionGlobs } from "./runtime-watch.js";
-import { type ExtensionBinaryCaller, packLaunch, runPackBinary } from "./services/binary-runs.js";
+import { type ExtensionBinaryCaller, extensionLaunch, runExtensionBinary } from "./services/binary-runs.js";
 import type { ExtensionKeyClaims } from "./services/keys.js";
 import { pruneOrphanedExtensionSessionState } from "./session-state.js";
 import { type ActiveExtensionWorkspace, ExtensionSurfaceModel } from "./surface-model.js";
@@ -125,7 +125,7 @@ export interface OperatorRuntimeV2Options {
 	onDiagnostic?: (message: string) => void;
 	onReload?: (result: OperatorReloadResult, reason: ReloadReason) => void;
 	/** Optional notice when an invoked extension is older than the bundled copy in this build. */
-	behindBundledNotice?: (pack: {
+	behindBundledNotice?: (extension: {
 		kind: "extension";
 		name: string;
 		version: string;
@@ -478,7 +478,7 @@ export class OperatorExtensionRuntimeV2 {
 		const unixSockets = this.options.sandboxUnixSockets?.();
 		const sandboxMode = (this.options.sandboxMode ?? layeredSandboxMode)(context.workspace);
 		const launchFor = () =>
-			packLaunch(
+			extensionLaunch(
 				entry.id,
 				(this.options.confine ?? layeredConfineList)(context.workspace),
 				context.workspace,
@@ -495,7 +495,7 @@ export class OperatorExtensionRuntimeV2 {
 			...(binaries.length > 0
 				? {
 						binaries: (request, signal, parent) =>
-							runPackBinary(entry.id, binaries, request, paths.storeDir, caller(parent), signal, launchFor),
+							runExtensionBinary(entry.id, binaries, request, paths.storeDir, caller(parent), signal, launchFor),
 					}
 				: {}),
 			...(unixSockets !== undefined ? { unixSockets } : {}),

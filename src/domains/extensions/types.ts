@@ -15,6 +15,11 @@ import type {
 import type { EmbeddingResponse } from "../providers/embedding/types.js";
 
 export type ExtensionScope = import("../plugins/types.js").PluginScope;
+/**
+ * `dev` is a folder the operator develops in: loaded by the terminal for one
+ * session after the operator approves its capability envelope, from a private
+ * copy taken at each reload, and never written to install state.
+ */
 export type ExtensionLoadScope = ExtensionScope | "dev";
 export type ExtensionProvenance = Omit<import("../plugins/types.js").PluginProvenance, "scope" | "installedAt"> & {
 	scope: ExtensionLoadScope;

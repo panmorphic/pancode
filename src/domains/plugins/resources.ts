@@ -116,11 +116,11 @@ provideEgressPresetPlugins((cwd) => {
 	const snapshot = committedPluginSnapshot(cwd);
 	if (snapshot === undefined) return undefined;
 	const byPreset: Partial<Record<EgressPresetName, string[]>> = {};
-	for (const pack of snapshot.packages) {
-		if (!pack.loadable) continue;
-		const declared = pack.manifest?.pancode.egressPresets;
+	for (const plugin of snapshot.packages) {
+		if (!plugin.loadable) continue;
+		const declared = plugin.manifest?.pancode.egressPresets;
 		if (!declared?.length) continue;
-		const ref = `${pack.kind ?? "plugin"}:${pack.id}`;
+		const ref = `${plugin.kind ?? "plugin"}:${plugin.id}`;
 		for (const preset of declared) {
 			const list = byPreset[preset] ?? [];
 			if (!list.includes(ref)) list.push(ref);

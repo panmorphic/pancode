@@ -35,7 +35,7 @@ import {
 import type { HubCatalogEntry, HubComponentKind, HubRequirementRef } from "../plugins/hub-types.js";
 import {
 	installPlugin,
-	listInstalledPackages as listInstalledPlugins,
+	listInstalledPackages,
 	loadManifestFromRoot,
 	type PluginExpectedState,
 	type PluginInstallRecord,
@@ -251,7 +251,7 @@ export function discoverHub(
 	}
 	if (options.includeInstalled !== false) {
 		const cwd = options.cwd ?? process.cwd();
-		const installed = listInstalledPlugins(cwd, { all: true });
+		const installed = listInstalledPackages(cwd, { all: true });
 		if (installed.length > 0) {
 			for (const s of ["user", "project"] as const) {
 				const r = readPluginInstallState(s, cwd);
@@ -344,7 +344,7 @@ export interface HubInstallPlan {
 	expectedEnvelopeDigest?: string | null;
 	/** The exact commit a remote source was fetched at. */
 	commit?: string;
-	/** The packs of the same install whose `requires` brought this one in; kept in its install record. */
+	/** The plugins of the same install whose `requires` brought this one in; kept in its install record. */
 	requiredBy?: HubRequirementRef[];
 }
 
@@ -359,11 +359,11 @@ export function resolveInstalledHubEntry(
 	options: HubScopeOptions = {},
 ): HubEntry & { scope: PluginScope } {
 	const item = installedCopiesNamed(
-		listInstalledPlugins(options.cwd ?? process.cwd(), { ...options, all: true }),
+		listInstalledPackages(options.cwd ?? process.cwd(), { ...options, all: true }),
 		ref,
 	)[0];
 	if (!item) throw new Error(`not installed: ${ref}`);
-	const saved = readPluginInstallRecord(item.id, { ...options, scope: item.scope, kind: item.kind });
+	const saved = item.record;
 	return {
 		scope: item.scope,
 		kind: item.kind ?? "plugin",
@@ -444,7 +444,7 @@ export function classifyHubRequirements(
 	options: HubScopeOptions = {},
 ): HubRequirementStatus {
 	const ordered = resolveHubRequirements(entry, catalog).slice(0, -1);
-	const installed = listInstalledPlugins(options.cwd ?? process.cwd(), { ...options, all: true });
+	const installed = listInstalledPackages(options.cwd ?? process.cwd(), { ...options, all: true });
 	const inactive: HubEntry[] = [];
 	const untrusted: HubEntry[] = [];
 	const satisfied: HubEntry[] = [];
@@ -474,7 +474,7 @@ export function classifyHubRequirements(
 
 /**
  * Operator refusal message for inactive requirements. Distinguishes project
- * copies blocked by missing workspace trust from disabled or damaged packs so
+ * copies blocked by missing workspace trust from disabled or damaged plugins so
  * the operator gets the exact trust command instead of "enable or repair".
  */
 export function formatInactiveRequirementRefusal(
@@ -736,12 +736,12 @@ export function planHubUpdate(
 	options: { cwd?: string; scope?: PluginScope; force?: boolean; catalog?: string } = {},
 ): HubInstallPlan {
 	const plugin = installedCopiesNamed(
-		listInstalledPlugins(options.cwd ?? process.cwd(), { ...options, all: true }),
+		listInstalledPackages(options.cwd ?? process.cwd(), { ...options, all: true }),
 		id,
 	)[0];
 	if (!plugin) throw new Error(`not installed: ${id}`);
 	const kind = plugin.kind ?? "plugin";
-	const record = readPluginInstallRecord(plugin.id, { ...options, scope: plugin.scope, kind });
+	const record = plugin.record;
 	if (!options.force && record && pluginContentDigest(plugin.rootPath) !== record.contentDigest)
 		throw new Error(`plugin_local_changes: ${id}; use --force to replace local changes`);
 	if (record?.origin.kind === "interop")

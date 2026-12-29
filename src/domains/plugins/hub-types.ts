@@ -43,7 +43,7 @@ export const HUB_LINEAGE_LIMITS = {
 	contribution: 512,
 } as const;
 
-/** A plugin manifest's `requires` entry: a plugin-backed pack by kind and name, no version. */
+/** A plugin manifest's `requires` entry: a plugin or skill by kind and name, no version. */
 export function isHubRequirementRef(value: unknown): value is HubRequirementRef {
 	return typeof value === "string" && /^(?:plugin|skill):[a-z0-9][a-z0-9.-]*$/u.test(value);
 }
@@ -145,7 +145,7 @@ export interface HubCatalogEntry {
 	provides?: HubProvidedResource[];
 	/** A community row's exact source; `sourceUrl` then shows it as a tree URL at the commit. */
 	source?: HubRowSource;
-	/** Lowercase GitHub owner, or pancode for first-party packs. */
+	/** Lowercase GitHub owner, or pancode for first-party plugins. */
 	publisher?: string;
 	/** SPDX expression. */
 	license?: string;
@@ -153,9 +153,9 @@ export interface HubCatalogEntry {
 	tier?: HubTier;
 	/** Extension rows: digest of the capability envelope the row was reviewed with. */
 	envelopeDigest?: string;
-	/** Packs with an mcp.json: digest of their MCP declarations. */
+	/** Plugins with an mcp.json: digest of their MCP declarations. */
 	mcpDigest?: string;
-	/** Bundled first-party rows only: `upgrade --post-install` installs the pack once into the user scope. */
+	/** Bundled first-party rows only: `upgrade --post-install` installs the plugin once into the user scope. */
 	default?: true;
 	/** Absolute path of the index file that produced this row. Discovery evidence; never written back. */
 	index?: string;

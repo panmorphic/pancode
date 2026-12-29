@@ -421,7 +421,7 @@ function inspectExtensions(cwd: string, graph: CustomizationGraph): void {
 				sourcePath: ext.rootPath,
 				hash: shortHash(`${ext.id}@${ext.version}`),
 				// User installs carry the operator's consent; a project copy is
-				// trust-blocked until `config trust extensions` approves its state.
+				// trust-blocked until `config trust plugins` approves its state.
 				trust: ext.trustBlocked ? "untrusted" : "trusted",
 				precedence: ext.effective ? "winner" : "loser",
 				reloadClass: "reload",

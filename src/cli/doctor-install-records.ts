@@ -8,6 +8,7 @@ import {
 	type InstallRecordReport,
 	type PluginInstallRecord,
 	type PluginScope,
+	parseInstallStateKey,
 	readPluginInstallState,
 	repairPluginInstallRecords,
 } from "../domains/plugins/index.js";
@@ -22,7 +23,7 @@ function droppedDetail(file: string, entry: DroppedInstallRecord): string {
 			: entry.kept
 				? `; left ${entry.kept} in place because it is a link`
 				: "";
-	return `dropped installed.${entry.id} from ${file} (${entry.reason})${files}; reinstall with \`pancode hub install ${entry.pack}\``;
+	return `dropped installed.${entry.id} from ${file} (${entry.reason})${files}; reinstall with \`pancode hub install ${entry.ref}\``;
 }
 
 /**
@@ -66,14 +67,14 @@ export function installRecordFindings(options: { fix?: boolean; cwd?: string } =
 				ok: true,
 				level: "warn",
 				name: `plugin install record ${entry.id} (${scope})`,
-				detail: `installed.${entry.id} in ${path} is not loaded: ${entry.reason}; \`pancode doctor --fix\` drops it, then \`pancode hub install ${entry.pack}\` reinstalls it`,
+				detail: `installed.${entry.id} in ${path} is not loaded: ${entry.reason}; \`pancode doctor --fix\` drops it, then \`pancode hub install ${entry.ref}\` reinstalls it`,
 			});
 		if (valid > 0) {
 			const stateRead = readPluginInstallState(scope, cwd);
 			for (const [key, record] of Object.entries(stateRead.state.installed)) {
 				if (record.origin.kind !== "catalog" || (record.origin.index !== "bundled" && record.origin.index !== "remote"))
 					continue;
-				const id = key.startsWith("extension:") ? key.slice("extension:".length) : key;
+				const { id } = parseInstallStateKey(key);
 				candidates.push({ ref: `${record.kind}:${id}`, kind: record.kind, name: id, scope, record });
 			}
 		}

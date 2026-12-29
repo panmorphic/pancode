@@ -19,7 +19,7 @@ import { describeMissing } from "../domains/install/setup-status.js";
 // The leaf, not the domain index: the index loads OAuth, the model SDK and node:http, all ahead of the first frame.
 import { MCP_TRUST_ACTION_CLASSES, resolveMcpServers } from "../domains/mcp/trust.js";
 import { loadUserHooks, type UserHookDeclarationBatch } from "../domains/middleware/hooks.js";
-import { projectPackageHolds } from "../domains/plugins/index.js";
+import { projectPackageHolds, projectPackageRoot } from "../domains/plugins/index.js";
 import { loadProjectSafetyPolicy } from "../domains/safety/project-policy.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { credentialMissing } from "./default-connection.js";
@@ -180,10 +180,7 @@ function packageSummary(snapshot: ProjectSurfaceSnapshot): string[] {
 	const entries = projectPackageEntries(snapshot);
 	if (entries === null) return ["install state cannot be parsed"];
 	if (entries.length === 0) return ["(none)"];
-	const approvedIds =
-		snapshot.surface === "plugins"
-			? projectPackageTrust(snapshot.workspaceRoot, "plugins").approvedIds
-			: new Set<string>();
+	const approvedIds = projectPackageTrust(snapshot.workspaceRoot).approvedIds;
 	const pending = entries.filter((entry) => !approvedIds.has(entry.id));
 	const shown = pending.length > 0 ? pending : entries;
 	return [
@@ -336,10 +333,8 @@ function packageReviewFiles(snapshot: ProjectSurfaceSnapshot): Array<{ path: str
 		});
 	};
 	for (const entry of entries) {
-		const isExt = entry.id.startsWith("extension:");
-		const dirName = isExt ? entry.id.slice("extension:".length) : entry.id;
-		if (dirName === "." || dirName === ".." || !/^[a-zA-Z0-9._-]+$/u.test(dirName)) continue;
-		const root = join(snapshot.workspaceRoot, ".pancode", isExt ? "extensions" : "plugins", dirName);
+		const root = projectPackageRoot(snapshot.workspaceRoot, entry.id);
+		if (!root) continue;
 		try {
 			const stat = lstatSync(root);
 			if (stat.isSymbolicLink()) {
@@ -350,7 +345,7 @@ function packageReviewFiles(snapshot: ProjectSurfaceSnapshot): Array<{ path: str
 		} catch {
 			continue;
 		}
-		if (isExt) {
+		if (entry.kind === "extension") {
 			push(join(root, "pancode-extension.yaml"));
 			push(join(root, "pancode-extension.yml"));
 			push(join(root, "pancode-extension.json"));

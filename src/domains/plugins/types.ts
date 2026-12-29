@@ -63,7 +63,7 @@ export interface PancodePluginConfiguration {
 	/** Absent in portable bundles means plugin. All kinds share the package lifecycle. */
 	kind?: HubEntryKind;
 	requires?: HubRequirementRef[];
-	/** Built-in egress preset names this pack requests for `safety.egress.main.presets`. */
+	/** Built-in egress preset names this plugin requests for `safety.egress.main.presets`. */
 	egressPresets?: EgressPresetName[];
 	/** Up to three short first prompts, one plain line each, that the home screens offer. */
 	starters?: string[];
@@ -126,9 +126,13 @@ export type PluginTrust = "trusted" | "foreign";
 export interface PluginProvenance {
 	id: string;
 	scope: PluginScope;
+	/** Path recorded in install state, when known. */
 	sourcePath?: string;
+	/** Canonical filesystem identity of the installed package root. */
 	canonicalRoot: string;
+	/** SHA-256 of the manifest bytes covered by the installed-tree digest. */
 	manifestDigest: string;
+	/** Installed-tree digest recorded at install and reverified on this load. */
 	contentDigest: string;
 	/** When this content was installed; installing the same content over itself keeps it. Absent on an extension's copy. */
 	installedAt?: string;
@@ -193,19 +197,24 @@ export interface PluginMutationOptions extends PluginListOptions {
 
 export interface PluginInstallOptions extends PluginMutationOptions {
 	force?: boolean;
+	/** Optional hub pin, rechecked against the staged tree by the canonical writer. */
 	expectedDigest?: string;
 	expectedId?: string;
 	expectedVersion?: string;
-	/** Extension capability envelope reviewed by the operator (`null` means declared none; absent means unbound). */
+	/**
+	 * A digest binds the install to exactly the extension capability envelope
+	 * the operator reviewed. `null` says the reviewed package declared none;
+	 * absent means the caller reviewed nothing to bind.
+	 */
 	expectedEnvelopeDigest?: string | null;
-	/** Durable source recorded in install state when `sourcePath` is only a staged working copy. */
+	/** Keep the durable source so a later update never resolves a discarded staging path. */
 	source?: string;
 	origin?: PluginOrigin;
 	trust?: PluginTrust;
 	expectedKind?: HubEntryKind;
 	/** Who answers for the package; defaults to the GitHub owner of the origin, else local. */
 	publisher?: string;
-	/** The packs whose `requires` brought this one into the same install. */
+	/** The plugins whose `requires` brought this one into the same install. */
 	requiredBy?: HubRequirementRef[];
 }
 
@@ -230,9 +239,9 @@ export interface PluginInstallRecord {
 	envelopeDigest?: string;
 	/** Extension only: the operator's choices for the host services the envelope declares. */
 	services?: { model?: import("../extensions/types.js").ExtensionModelAssignment };
-	/** The packs whose `requires` brought this copy in; descriptive, outside the workspace-trust identity. */
+	/** The plugins whose `requires` brought this copy in; descriptive, outside the workspace-trust identity. */
 	requiredBy?: HubRequirementRef[];
-	/** Egress presets added to user settings when this pack was approved; absent when none were added. */
+	/** Egress presets added to user settings when this plugin was approved; absent when none were added. */
 	egressPresetsAdded?: EgressPresetName[];
 }
 

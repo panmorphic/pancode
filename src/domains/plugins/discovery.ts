@@ -106,14 +106,14 @@ function components(value: unknown, root: string): PluginComponent[] {
 	return [...refs.values()];
 }
 
-/** The packs a package needs installed beside it, each refusal naming the entry and why. */
+/** The plugins a package needs installed beside it, each refusal naming the entry and why. */
 function pluginRequirements(value: unknown, name: string): void {
 	const at = `extensions["${PLUGIN_EXTENSION_KEY}"].requires`;
 	if (!Array.isArray(value)) throw new Error(`${at} must be a list of plugin:<name> or skill:<name> references`);
 	value.forEach((ref: unknown, index) => {
 		if (!isHubRequirementRef(ref))
 			throw new Error(`${at}[${index}]: ${JSON.stringify(ref)} is not a plugin:<name> or skill:<name> reference`);
-		// Plugins and skills share one install directory per scope, so either kind under this name is this pack.
+		// Plugins and skills share one install directory per scope, so either kind under this name is this plugin.
 		if (ref.slice(ref.indexOf(":") + 1) === name) throw new Error(`${at}[${index}]: ${ref} names this plugin itself`);
 		if (value.indexOf(ref) !== index) throw new Error(`${at}[${index}]: ${ref} is listed twice`);
 	});
@@ -121,7 +121,7 @@ function pluginRequirements(value: unknown, name: string): void {
 
 const KNOWN_EGRESS_PRESETS: ReadonlySet<string> = new Set(EGRESS_PRESET_NAMES);
 
-/** Built-in egress preset names a pack requests; arbitrary hosts and unknown names are refused. */
+/** Built-in egress preset names a plugin requests; arbitrary hosts and unknown names are refused. */
 function pluginEgressPresets(value: unknown): EgressPresetName[] {
 	const at = `extensions["${PLUGIN_EXTENSION_KEY}"].egressPresets`;
 	if (!Array.isArray(value))
@@ -138,12 +138,12 @@ function pluginEgressPresets(value: unknown): EgressPresetName[] {
 	return presets;
 }
 
-/** Starters one pack may declare, and the characters each may hold, so it reads whole on an 80-column home screen. */
+/** Starters one plugin may declare, and the characters each may hold, so it reads whole on an 80-column home screen. */
 const STARTER_LIMITS = { entries: 3, text: 60 } as const;
 
 /**
- * The first prompts a pack offers, each cleaned to one plain line (#117). They end up in the message box, where a
- * leading `/` or `!` runs something instead of asking for it, so a pack may not offer one.
+ * The first prompts a plugin offers, each cleaned to one plain line (#117). They end up in the message box, where a
+ * leading `/` or `!` runs something instead of asking for it, so a plugin may not offer one.
  */
 function pluginStarters(value: unknown): string[] {
 	const at = `extensions["${PLUGIN_EXTENSION_KEY}"].starters`;

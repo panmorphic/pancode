@@ -96,7 +96,7 @@ export function installSkill(input: InstallSkillInput): InstallSkillResult {
 		scope,
 		force: input.force ?? false,
 	});
-	const baseline = scope === "project" ? captureProjectInstallBaseline(cwd, "plugins") : null;
+	const baseline = scope === "project" ? captureProjectInstallBaseline(cwd) : null;
 	const installed = installHubPlan(plan);
 	const candidate = readPluginManifest(plan.path);
 	const component = candidate.manifest?.pancode.components.find((item) => item.kind === "skill");
@@ -109,6 +109,6 @@ export function installSkill(input: InstallSkillInput): InstallSkillResult {
 		path: pluginResourcePath(plan.path, component.path),
 		sourceUrl: entry.sourceUrl,
 		installedHash: plan.sha256,
-		warnings: scope === "project" && !projectPackagesTrusted(cwd, "plugins") ? [PROJECT_SKILL_TRUST_REMEDY] : [],
+		warnings: scope === "project" && !projectPackagesTrusted(cwd) ? [PROJECT_SKILL_TRUST_REMEDY] : [],
 	};
 }

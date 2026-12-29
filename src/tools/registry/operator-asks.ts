@@ -136,7 +136,7 @@ export function createShellEgress(
 		const preset = egressPresetForOrigin(origin);
 		const candidateKeys = preset !== null ? egressPresetOrigins(preset) : [key];
 		const how = "Settings -> Safety -> Sandbox, pancode configure --settings, or user settings.yaml";
-		const packs = preset !== null ? presetPlugins?.[preset] : undefined;
+		const plugins = preset !== null ? presetPlugins?.[preset] : undefined;
 		const admission = evaluateAdmission({
 			principal: "main",
 			effects: [probe],
@@ -174,7 +174,7 @@ export function createShellEgress(
 			preset !== null && plural ? `${admittedKeys.join(", ")} (preset ${preset})` : (admittedKeys[0] ?? key);
 		const grantNote =
 			preset !== null
-				? `safety.egress.main.presets (${preset})${packs?.length ? ` (declared by ${packs.join(", ")})` : ""} or safety.egress.main.allow grants ${plural ? "them" : "it"} for good (${how}).`
+				? `safety.egress.main.presets (${preset})${plugins?.length ? ` (declared by ${plugins.join(", ")})` : ""} or safety.egress.main.allow grants ${plural ? "them" : "it"} for good (${how}).`
 				: `safety.egress.main.allow grants it for good (${how}).`;
 		const detail = `Allow your session's sandboxed commands to connect to ${targetLabel}? Approving lasts until this session ends or restarts; ${grantNote}`;
 		const decision: SafetyDecision = {

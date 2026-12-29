@@ -22,7 +22,7 @@ export interface EgressBridgePlan {
 	ask?: EgressAsk;
 	/** The setting a denied origin would need, named in the denial. */
 	denyHint: string;
-	/** Installed packs that declare each preset, named in ungranted package index refusals. */
+	/** Installed plugins that declare each preset, named in ungranted package index refusals. */
 	presetPlugins?: EgressPresetPlugins;
 	/** `safety.egress.upstreamProxy`, credentials included; never shown. */
 	upstreamProxy?: string;
@@ -47,7 +47,7 @@ export interface EgressReport {
 	setupFailed: boolean;
 	/** What would grant a refused origin. */
 	denyHint: string;
-	/** Installed packs that declare each preset, named in ungranted package index refusals. */
+	/** Installed plugins that declare each preset, named in ungranted package index refusals. */
 	presetPlugins?: EgressPresetPlugins;
 	/** Connection attempts no receipt lists, past the proxy's receipt bound. */
 	dropped?: number;

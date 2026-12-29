@@ -30,6 +30,7 @@ import type {
 	HubTier,
 } from "../plugins/index.js";
 import {
+	assertPackageBase,
 	clipAtWord,
 	type HubCategory,
 	packageNamespace as hubNamespace,
@@ -37,8 +38,9 @@ import {
 	isHubComponentKind,
 	isHubKind,
 	isSemanticVersion,
-	listInstalledPackages as listInstalledPlugins,
+	listInstalledPackages,
 	packageBaseDir,
+	parseInstallStateKey,
 	readPluginInstallRecord,
 	readPluginInstallState,
 	readPluginManifest,
@@ -502,29 +504,29 @@ function bundledPluginBehindVersion(kind: HubEntryKind, name: string, installedV
 }
 
 /**
- * Once-per-process notice when a command or tool is served by an installed pack older than the
+ * Once-per-process notice when a command or tool is served by an installed entry older than the
  * bundled copy in this PanCode build. Notice only; never updates automatically.
  */
-export function bundledPluginBehindNotice(pack: {
+export function bundledPluginBehindNotice(entry: {
 	kind: HubEntryKind;
 	name: string;
 	version: string;
 	scope?: PluginScope;
 	cwd?: string;
 }): string | undefined {
-	const bundled = bundledPluginBehindVersion(pack.kind, pack.name, pack.version);
+	const bundled = bundledPluginBehindVersion(entry.kind, entry.name, entry.version);
 	if (bundled === undefined) return undefined;
-	const ref: HubRequirementRef = `${pack.kind}:${pack.name}`;
-	const key = `${ref}@${pack.version}`;
+	const ref: HubRequirementRef = `${entry.kind}:${entry.name}`;
+	const key = `${ref}@${entry.version}`;
 	if (notifiedBehindBundled.has(key)) return undefined;
 	notifiedBehindBundled.add(key);
 	let canHubUpdate = true;
-	if (pack.scope !== undefined) {
+	if (entry.scope !== undefined) {
 		try {
-			const record = readPluginInstallRecord(pack.name, {
-				cwd: pack.cwd ?? process.cwd(),
-				scope: pack.scope,
-				kind: pack.kind,
+			const record = readPluginInstallRecord(entry.name, {
+				cwd: entry.cwd ?? process.cwd(),
+				scope: entry.scope,
+				kind: entry.kind,
 			});
 			canHubUpdate = record?.origin.kind === "catalog";
 		} catch {
@@ -532,8 +534,8 @@ export function bundledPluginBehindNotice(pack: {
 		}
 	}
 	return canHubUpdate
-		? `${pack.name} ${pack.version} is behind the bundled ${bundled}: pancode hub update ${ref}`
-		: `${pack.name} ${pack.version} is behind the bundled ${bundled}`;
+		? `${entry.name} ${entry.version} is behind the bundled ${bundled}: pancode hub update ${ref}`
+		: `${entry.name} ${entry.version} is behind the bundled ${bundled}`;
 }
 
 /**
@@ -1133,7 +1135,7 @@ function readHubInventoryInPass(options: HubInventoryOptions): HubInventory {
 	// whenever either of those is requested. The package engine enumerates every
 	// scoped copy for precedence; only the projection is capped here.
 	const installed =
-		include.copies || include.packages || include.resources ? listInstalledPlugins(cwd, { all: true }) : [];
+		include.copies || include.packages || include.resources ? listInstalledPackages(cwd, { all: true }) : [];
 	const copyRows = new Bounded<HubCopy>(HUB_INVENTORY_LIMITS.copies);
 	const catalogInstalled = new Set<string>();
 	const recordByCopy = new Map<string, PluginInstallRecord>();
@@ -1363,28 +1365,20 @@ export function inspectHubCopy(
 		cwd?: string;
 		scope?: PluginScope;
 		catalog?: string;
-		pack?: InstalledPlugin;
-		record?: PluginInstallRecord;
+		entry?: InstalledPlugin;
 		catalogEntry?: HubCatalogEntry | undefined;
 		catalogEntries?: ReadonlyArray<HubCatalogEntry>;
 	} = {},
 ): HubCopyInspection {
 	const cwd = path.resolve(options.cwd ?? process.cwd());
 	const plugin =
-		options.pack ??
+		options.entry ??
 		installedCopiesNamed(
-			listInstalledPlugins(cwd, { all: true }).filter((item) => !options.scope || item.scope === options.scope),
+			listInstalledPackages(cwd, { all: true }).filter((item) => !options.scope || item.scope === options.scope),
 			ref,
 		)[0];
 	if (!plugin) throw new Error(`not installed: ${ref}`);
-	let record = options.record ?? plugin.record;
-	if (!options.pack && record === undefined) {
-		try {
-			record = readPluginInstallRecord(plugin.id, { cwd, scope: plugin.scope, kind: plugin.kind });
-		} catch {
-			// Unreadable state is already reported on the copy.
-		}
-	}
+	const record = plugin.record;
 	const copy = projectHubCopyBase(plugin, record);
 	let catalogEntries = options.catalogEntries;
 	const loadCatalog = (): ReadonlyArray<HubCatalogEntry> => {
@@ -1459,6 +1453,10 @@ function hubCopySourceId(copy: { kind?: HubEntryKind | undefined; scope: PluginS
 	return `${hubNamespace(copy.kind)}:${copy.scope}:${copy.name}`;
 }
 
+/**
+ * `kind:name` is exact. A bare name that both a plugin and an extension
+ * carry is refused with both refs, as install refuses an ambiguous catalog name.
+ */
 export function installedCopiesNamed<T extends Pick<InstalledPlugin, "id" | "kind" | "scope">>(
 	copies: ReadonlyArray<T>,
 	ref: string,
@@ -1482,7 +1480,7 @@ export interface OperatorHubCopy extends Omit<HubCopy, "trust"> {
 	pluginPrompts?: readonly string[];
 	pluginSource?: string;
 	remedy?: string;
-	pack: InstalledPlugin;
+	entry: InstalledPlugin;
 	record?: PluginInstallRecord;
 }
 
@@ -1494,23 +1492,23 @@ export function listOperatorCopies(options: {
 	catalogByRef?: ReadonlyMap<string, HubCatalogEntry>;
 }): OperatorHubCopy[] {
 	return withPluginDiscoveryPass(() => {
-		const packs = listInstalledPlugins(
+		const entries = listInstalledPackages(
 			options.cwd,
 			{ all: true, ...(options.kind ? { kind: options.kind } : {}) },
 			readServedPlugins,
 		);
 		const catalogEntries = options.catalogByRef ? [...options.catalogByRef.values()] : undefined;
 		const copies: OperatorHubCopy[] = [];
-		for (const pack of packs) {
-			const kind = pack.kind ?? "plugin";
-			if ((options.kind && kind !== options.kind) || (options.scope && pack.scope !== options.scope)) continue;
-			if (!options.all && !options.scope && !pack.effective && !pack.trustBlocked && pack.valid && pack.compatible)
+		for (const entry of entries) {
+			const kind = entry.kind ?? "plugin";
+			if ((options.kind && kind !== options.kind) || (options.scope && entry.scope !== options.scope)) continue;
+			if (!options.all && !options.scope && !entry.effective && !entry.trustBlocked && entry.valid && entry.compatible)
 				continue;
-			const { extension: ext, record } = pack;
+			const { extension: ext, record } = entry;
 			const base = projectHubCopyBase(
-				pack,
+				entry,
 				record,
-				pack.diagnostics.map((d) => (d.path ? `${d.message}: ${d.path}` : d.message)),
+				entry.diagnostics.map((d) => (d.path ? `${d.message}: ${d.path}` : d.message)),
 			);
 			const tools = ext
 				? [...new Set([...(ext.capabilities?.tools ?? []), ...(ext.runtimeV2?.tools ?? [])].map((t) => t.name))]
@@ -1524,16 +1522,16 @@ export function listOperatorCopies(options: {
 					? delistedHubCopyNotice(base, record, catalogEntries)
 					: undefined;
 			if (delisted && !base.diagnostics.includes(delisted)) base.diagnostics.push(delisted);
-			const remedy = pack.trustBlocked
+			const remedy = entry.trustBlocked
 				? inactiveCopyRemedy({ ref: base.ref, scope: base.scope, state: "untrusted" })
 				: base.state === "loadable" || base.state === "shadowed"
 					? undefined
 					: inactiveCopyRemedy(base);
 			copies.push({
 				...base,
-				description: pack.description,
-				trust: pack.trustBlocked ? "untrusted" : base.trust,
-				...(pack.trustBlocked ? { trustBlocked: true } : {}),
+				description: entry.description,
+				trust: entry.trustBlocked ? "untrusted" : base.trust,
+				...(entry.trustBlocked ? { trustBlocked: true } : {}),
 				...(record?.publisher ? { publisher: record.publisher } : {}),
 				...(ext?.plugin ? { plugin: ext.plugin } : {}),
 				...(tools.length ? { tools } : {}),
@@ -1541,7 +1539,7 @@ export function listOperatorCopies(options: {
 				...(ext?.pluginSource ? { pluginSource: ext.pluginSource } : {}),
 				...(update ? { update } : {}),
 				...(remedy ? { remedy } : {}),
-				pack,
+				entry,
 				...(record ? { record } : {}),
 			});
 		}
@@ -1558,28 +1556,32 @@ export function listHubDriftTargets(cwd: string, scope?: PluginScope) {
 		root: string;
 		record?: PluginInstallRecord;
 	}> = [];
-	for (const s of scope ? [scope] : (["user", "project"] as const)) {
-		const read = readPluginInstallState(s, cwd);
+	for (const currentScope of scope ? [scope] : (["user", "project"] as const)) {
+		const read = readPluginInstallState(currentScope, cwd);
 		if (read.status === "corrupt") {
-			diagnostics.push(`${s} plugin install state unreadable: ${read.message}`);
+			diagnostics.push(`${currentScope} plugin install state unreadable: ${read.message}`);
 			if (read.bytes === undefined) continue;
-		} else
-			for (const bad of read.invalid) diagnostics.push(`${s} plugin install record ${bad.pack} is invalid: ${bad.reason}`);
-		const keys = Object.keys(read.state.installed);
+		} else {
+			for (const bad of read.invalid)
+				diagnostics.push(`${currentScope} plugin install record ${bad.ref} is invalid: ${bad.reason}`);
+		}
+		const keys = Object.keys(read.state.installed).map(parseInstallStateKey);
 		for (const ns of ["plugin", "extension"] as const) {
-			const base = packageBaseDir(ns, s, cwd);
-			const ids = new Set(
-				keys.flatMap((k) =>
-					ns === "extension" ? (k.startsWith("extension:") ? [k.slice(10)] : []) : k.startsWith("extension:") ? [] : [k],
-				),
-			);
-			if (existsSync(base)) {
-				try {
-					for (const e of readdirSync(base, { withFileTypes: true }))
-						if (ns === "extension" ? e.isDirectory() && !e.name.startsWith(".") : isPluginId(e.name)) ids.add(e.name);
-				} catch (error) {
-					diagnostics.push(`${s} ${ns} directory unreadable: ${error instanceof Error ? error.message : String(error)}`);
+			const base = packageBaseDir(ns, currentScope, cwd);
+			const ids = new Set(keys.filter(({ kind }) => kind === ns).map(({ id }) => id));
+			try {
+				// A managed-path refusal stands before any traversal, including the separate extension directory.
+				assertPackageBase(ns, currentScope, cwd);
+				if (existsSync(base)) {
+					for (const entry of readdirSync(base, { withFileTypes: true }))
+						if (ns === "extension" ? entry.isDirectory() && !entry.name.startsWith(".") : isPluginId(entry.name))
+							ids.add(entry.name);
 				}
+			} catch (error) {
+				diagnostics.push(
+					`${currentScope} ${ns} directory unreadable: ${error instanceof Error ? error.message : String(error)}`,
+				);
+				continue;
 			}
 			for (const id of ids) {
 				const record = read.state.installed[installStateKey(id, ns)];
@@ -1588,7 +1590,7 @@ export function listHubDriftTargets(cwd: string, scope?: PluginScope) {
 					ns === "extension"
 						? "extension"
 						: (record?.kind ?? (existsSync(root) ? readPluginManifest(root).manifest?.pancode.kind : undefined) ?? "plugin");
-				targets.push({ id, kind, scope: s, root, ...(record ? { record } : {}) });
+				targets.push({ id, kind, scope: currentScope, root, ...(record ? { record } : {}) });
 			}
 		}
 	}

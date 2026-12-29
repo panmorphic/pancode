@@ -73,7 +73,7 @@ import { HUB_VERIFIED_LICENSES, pluginLocalPath } from "../domains/plugins/catal
 import type { HubComponentKind, HubEntryKind, HubProvidedResource } from "../domains/plugins/hub-types.js";
 import {
 	installStateKey,
-	listInstalledPackages as listInstalledPlugins,
+	listInstalledPackages,
 	loadManifestFromRoot,
 	type PluginScope,
 } from "../domains/plugins/index.js";
@@ -249,7 +249,7 @@ function lifecycleJson(
 		};
 	const plugin =
 		last?.status === "committed"
-			? listInstalledPlugins(plan.cwd, { scope: last.identity.scope, all: true }).find(
+			? listInstalledPackages(plan.cwd, { scope: last.identity.scope, all: true }).find(
 					(item) => item.id === last.identity.name && (item.kind ?? "plugin") === last.identity.kind,
 				)
 			: undefined;
@@ -448,7 +448,7 @@ async function promptEgressApproval(plan: HubActionPlan): Promise<HubEgressAppro
 
 /**
  * One reviewed plan and its outcome lines; the caller decides what follows them. A committed update also
- * returns its pack's CHANGELOG.md sections newer than the version it replaced, up to the one it wrote.
+ * returns its entry's CHANGELOG.md sections newer than the version it replaced, up to the one it wrote.
  */
 async function runLifecycleStep(
 	operation: HubOperation,
@@ -540,7 +540,7 @@ async function runLifecycleStep(
 function printRefreshNote(apply: HubApplyResult, cwd = process.cwd()): void {
 	if (!apply.committed) return;
 	const refresh = apply.refresh;
-	const approved = projectPackageTrust(cwd, "plugins").approvedIds;
+	const approved = projectPackageTrust(cwd).approvedIds;
 	const untrustedProject = apply.outcomes.some(
 		(item) =>
 			item.status === "committed" &&
@@ -718,7 +718,7 @@ function runHubList(parsed: Parsed, options: HubCommandOptions, emit: (value: un
 		catalogByRef: catalog.byRef,
 	});
 	if (parsed.json) {
-		emit({ copies: copies.map(({ pack: _p, record: _r, ...wire }) => wire), diagnostics: catalog.diagnostics });
+		emit({ copies: copies.map(({ entry: _p, record: _r, ...wire }) => wire), diagnostics: catalog.diagnostics });
 		return 0;
 	}
 	if (copies.length === 0) {
@@ -879,19 +879,18 @@ function runHubInspect(
 	}
 	const catalog = readCommandCatalog(options);
 	const allCopies = listOperatorCopies({ cwd: options.cwd, all: true, catalogByRef: catalog.byRef });
-	const allPacks = allCopies.map((c) => c.pack);
+	const allEntries = allCopies.map((c) => c.entry);
 	const matched = installedCopiesNamed(
-		parsed.scope ? allPacks.filter((p) => p.scope === parsed.scope) : allPacks,
+		parsed.scope ? allEntries.filter((p) => p.scope === parsed.scope) : allEntries,
 		ref,
 	)[0];
-	const installed = matched ? allCopies.find((c) => c.pack === matched) : undefined;
+	const installed = matched ? allCopies.find((c) => c.entry === matched) : undefined;
 	if (installed) {
 		const catalogEntry = catalog.byRef.get(installed.ref);
 		const inspection = inspectHubCopy(ref, {
 			...options,
 			scope: installed.scope,
-			pack: installed.pack,
-			...(installed.record ? { record: installed.record } : {}),
+			entry: installed.entry,
 			catalogEntry,
 			catalogEntries: catalog.entries,
 		});
@@ -899,17 +898,18 @@ function runHubInspect(
 		const ok = installed.valid && inspection.valid;
 		const verified = catalogMatchesCopy(catalogEntry, installed) ? catalogEntry : undefined;
 		const catalogAlt = catalogEntry && !verified ? catalogEntry : undefined;
-		const pairs = pairsForTarget(installed, catalog.entries, allPacks, verified !== undefined);
-		const catalogPairs = catalogAlt ? pairsForTarget(catalogAlt, catalog.entries, allPacks, true) : [];
+		const pairs = pairsForTarget(installed, catalog.entries, allEntries, verified !== undefined);
+		const catalogPairs = catalogAlt ? pairsForTarget(catalogAlt, catalog.entries, allEntries, true) : [];
 		const envelope = installed.kind === "extension" ? reviewExtensionEnvelope(installed.root) : null;
 		const projection = { valid: ok, trust: installed.trust, ...(installed.trustBlocked ? { trustBlocked: true } : {}) };
+		const { extension: _extension, record: _record, ...publicEntry } = installed.entry;
 		const altText = catalogAlt
 			? `${hubEntryRef(catalogAlt)}${catalogAlt.version ? ` ${catalogAlt.version}` : ""} (${trustLabel(catalogAlt)}${catalogAlt.lineage ? `, ${hubLineageLabel(catalogAlt.lineage)}` : ""})${catalogPairs.length > 0 ? `; partner ${catalogPairs.map((p) => p.ref).join(", ")}` : ""}`
 			: undefined;
 		return finish(
 			ok,
 			{
-				...installed.pack,
+				...publicEntry,
 				...projection,
 				hub: {
 					...inspection,
@@ -967,7 +967,7 @@ function runHubInspect(
 					],
 					["envelope sha256", envelope?.digest],
 					["installed", copy.installedAt],
-					["egress presets", installed.pack.manifest?.pancode.egressPresets?.join(", ")],
+					["egress presets", installed.entry.manifest?.pancode.egressPresets?.join(", ")],
 					["needs on this host", inspection.prerequisites.map((p) => `${p.type} ${p.identifier}`).join(", ") || undefined],
 				],
 				envelope,
@@ -992,7 +992,7 @@ function runHubInspect(
 	const entry = resolveHubEntry(ref, { ...options, catalogOnly: true, entries: catalog.entries });
 	const entryRef = hubEntryRef(entry);
 	const origin = classifyHubOrigin({ kind: "catalog-row", entry });
-	const pairs = pairsForTarget(entry, catalog.entries, allPacks, true);
+	const pairs = pairsForTarget(entry, catalog.entries, allEntries, true);
 	const localSource =
 		entry.source !== undefined || /^[a-z][a-z0-9+.-]*:\/\//iu.test(entry.sourceUrl)
 			? undefined

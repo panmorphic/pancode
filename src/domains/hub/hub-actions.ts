@@ -36,8 +36,8 @@ import {
 	installStateKey,
 	isHubComponentKind,
 	isHubKind,
-	listInstalledPackages as listInstalledPlugins,
-	listInstalledPlugins as listPluginCopies,
+	listInstalledPackages,
+	listInstalledPlugins,
 	newlyBrokenDependents,
 	observePluginCopy as observeHubCopy,
 	type PluginDependentBreak,
@@ -134,7 +134,7 @@ export interface HubPlanStep {
 		inactive: HubRequirementRef[];
 	};
 	dependents: { newlyBroken: PluginDependentBreak[]; preexisting: PluginDependentBreak[] };
-	/** Install only: the packs of this plan whose `requires` brought this step in. */
+	/** Install only: the plugins of this plan whose `requires` brought this step in. */
 	requiredBy?: HubRequirementRef[];
 	effectiveAfter?: { scope: PluginScope; loadable: boolean; state: HubCopyState };
 	fallbackNote: string;
@@ -156,7 +156,7 @@ export interface HubStepReview {
 	growth?: string[];
 	/** The other half of a plugin and extension pair, so the review can say what installing one leaves out. */
 	pairs: HubPair[];
-	/** Built-in egress presets this pack declares, with the exact origins each grants. */
+	/** Built-in egress presets this plugin declares, with the exact origins each grants. */
 	egressPresets?: HubEgressPresetEntry[];
 }
 
@@ -453,7 +453,7 @@ export function planHubAction(request: HubActionRequest): HubActionPlan {
 	const diagnostics: string[] = [];
 	const steps: HubPlanStep[] = [];
 	const discoveryOptions = { cwd, ...(request.catalog ? { catalog: request.catalog } : {}) };
-	const entries = listInstalledPlugins(cwd, { all: true });
+	const entries = listInstalledPackages(cwd, { all: true });
 	try {
 		if (request.operation === "install") {
 			const scope = request.scope ?? "user";
@@ -597,7 +597,7 @@ export function planHubAction(request: HubActionRequest): HubActionPlan {
 						refusal += `. Inspect local changes first; to replace from the recorded source and preserve changed files in a recovery backup, run pancode hub update ${identity.ref} --${copy.scope} --force`;
 				} else if (missing.length)
 					refusal = `hub_requirement_missing: ${missing.join(", ")}; install or enable those first`;
-				const winner = entries.find((item) => item.id === identity.name && item.effective);
+				const winner = entries.find((item) => competes(item, identity) && item.effective);
 				effectiveAfter = winner
 					? {
 							scope: winner.scope,
@@ -746,7 +746,7 @@ function verifyHubStep(
 	cwd: string,
 	evidence: HubStepVerification["evidence"] = "pre-refresh",
 ): HubStepVerification {
-	const entries = listInstalledPlugins(cwd, { all: true });
+	const entries = listInstalledPackages(cwd, { all: true });
 	const copy = copyOf(entries, identity);
 	const root = path.join(packageBaseDir(identity.kind, identity.scope, cwd), identity.name);
 	let record: HubStepVerification["record"] = "absent";
@@ -905,7 +905,7 @@ function applyStep(plan: HubActionPlan, step: HubPlanStep, baseline: ProjectInst
 	// approval; an approved copy reports them as they read now.
 	const diagnostics =
 		approved && step.identity.kind !== "extension"
-			? (copyOf(listPluginCopies(plan.cwd, { all: true, id: step.identity.name }), step.identity)?.diagnostics ??
+			? (copyOf(listInstalledPlugins(plan.cwd, { all: true, id: step.identity.name }), step.identity)?.diagnostics ??
 				result.diagnostics)
 			: result.diagnostics;
 	// The writer committed durably. Verification can only annotate that fact;
@@ -976,7 +976,7 @@ export function applyHubAction(
 		// Captured before any step runs: an operator install may approve only a
 		// surface that had no state or was trusted (workspace trust).
 		const baseline = plan.steps.some((step) => step.operation === "install" && step.identity.scope === "project")
-			? captureProjectInstallBaseline(plan.cwd, "plugins")
+			? captureProjectInstallBaseline(plan.cwd)
 			: null;
 		let aborted = false;
 		for (const step of plan.steps) {

@@ -60,19 +60,19 @@ function normalizeParent(parent: string): BinaryParentKind {
 type ExtensionBinaryRefusalCode = "background-request" | "read-only" | "not-installed" | "no-sandbox";
 
 /** Where one pinned program runs (P8): its label, and the policy when `safety.confine` names the extension. */
-type PackLaunch = { label: HostLaunchLabel; policy?: MainSandboxPolicy } | { refused: string };
+type ExtensionLaunch = { label: HostLaunchLabel; policy?: MainSandboxPolicy } | { refused: string };
 
 /**
  * Where an extension's program runs now. A confined one sees the session's
  * workspace and its store directory writable, the rest of the host read-only,
  * and no network; any other runs on the host, as before, and says so.
  */
-export function packLaunch(
+export function extensionLaunch(
 	extensionId: string,
 	confine: ReadonlyArray<string>,
 	workspace: string,
 	storeDir: string,
-): PackLaunch {
+): ExtensionLaunch {
 	const decided = optInLaunch("extension-binary", `extension:${extensionId}`, confine);
 	if ("refused" in decided) return decided;
 	if (!decided.confined) return { label: decided.label };
@@ -197,7 +197,7 @@ function admitExtensionBinary(
 	binary: ExtensionBinaryDeclaration,
 	args: ReadonlyArray<string>,
 	caller: ExtensionBinaryCaller,
-	launch: PackLaunch,
+	launch: ExtensionLaunch,
 ): string {
 	const callerRefusal = extensionBinaryRefusal(caller);
 	if (callerRefusal !== null) {
@@ -234,20 +234,20 @@ function admitExtensionBinary(
  * The caller is checked first, on every call, and the run or its refusal is
  * journaled with where it ran (`launch`, read when the call arrives).
  */
-export async function runPackBinary(
+export async function runExtensionBinary(
 	extensionId: string,
 	binaries: ReadonlyArray<ExtensionBinaryDeclaration>,
 	request: ExtensionBinaryRunRequest,
 	storeDir: string,
 	caller: ExtensionBinaryCaller,
 	signal?: AbortSignal,
-	launchFor: () => PackLaunch = () => ({ label: notConfinedLabel("extension-binary", `extension:${extensionId}`) }),
+	launchFor: () => ExtensionLaunch = () => ({ label: notConfinedLabel("extension-binary", `extension:${extensionId}`) }),
 ): Promise<ExtensionBinaryRunResult> {
 	const binary = binaries.find((entry) => entry.name === request.name);
 	if (!binary) throw new Error(`binary '${request.name}' is not declared`);
 	const launch = launchFor();
 	const binaryPath = admitExtensionBinary(extensionId, binary, request.args, caller, launch);
-	const { label, policy } = launch as Exclude<PackLaunch, { refused: string }>;
+	const { label, policy } = launch as Exclude<ExtensionLaunch, { refused: string }>;
 	const started = performance.now();
 	let result: Awaited<ReturnType<typeof runCommandVector>>;
 	try {

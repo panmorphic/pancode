@@ -51,19 +51,19 @@ type EgressPresetPluginsProvider = (cwd: string) => EgressPresetPlugins | undefi
 
 let presetPluginsProvider: EgressPresetPluginsProvider | undefined;
 
-/** Register the host reader of installed packs declaring each egress preset, keeping workers free of plugin imports. */
+/** Register the host reader of installed plugins declaring each egress preset, keeping workers free of plugin imports. */
 export function provideEgressPresetPlugins(provider: EgressPresetPluginsProvider | undefined): void {
 	presetPluginsProvider = provider;
 }
 
-/** Installed packs declaring each egress preset for `cwd`, when the host has registered a reader. */
+/** Installed plugins declaring each egress preset for `cwd`, when the host has registered a reader. */
 export function installedEgressPresetPlugins(cwd: string): EgressPresetPlugins | undefined {
 	return presetPluginsProvider?.(cwd);
 }
 
 /**
  * Refusal hint for ungranted origins. When any refused origin belongs to a
- * built-in package index preset, names the preset (and any installed pack that
+ * built-in package index preset, names the preset (and any installed plugin that
  * declares it) ahead of the base `denyHint`.
  */
 export function egressRefusalHint(
@@ -79,8 +79,10 @@ export function egressRefusalHint(
 	const base = denyHint?.trim() ?? "";
 	if (presets.length === 0) return base;
 	const describePreset = (preset: EgressPresetName): string => {
-		const packs = presetPlugins?.[preset];
-		return packs !== undefined && packs.length > 0 ? `"${preset}" (declared by ${packs.join(", ")})` : `"${preset}"`;
+		const plugins = presetPlugins?.[preset];
+		return plugins !== undefined && plugins.length > 0
+			? `"${preset}" (declared by ${plugins.join(", ")})`
+			: `"${preset}"`;
 	};
 	const presetHint =
 		presets.length === 1

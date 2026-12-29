@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Pack-declared egress presets across the hub lifecycle.
+ * Plugin-declared egress presets across the hub lifecycle.
  *
- * A pack manifest may request built-in egress preset names only
+ * A plugin manifest may request built-in egress preset names only
  * (`extensions["dev.pancode"].egressPresets`). Planning surfaces the missing
  * presets and their exact origins on the existing approval card; apply adds
  * them to `safety.egress.main.presets` in XDG user settings only after
  * explicit attended approval and never from project scope. Workers' egress is
  * never touched. Disable and remove derive remaining declarations from
- * installed packs' manifests and offer to remove only presets this pack added.
+ * installed plugins' manifests and offer to remove only presets this plugin added.
  */
 import { readSettings, updateSettings } from "../../core/config.js";
 import { egressPresetOrigins } from "../../core/sandbox/egress/policy.js";
@@ -33,7 +33,7 @@ export interface HubEgressPresetEntry {
 
 export interface HubKeptEgressPreset extends HubEgressPresetEntry {
 	reason: "already-granted" | "declared-by-plugin" | "operator-set";
-	/** Other enabled user-scope packs that still declare this preset. */
+	/** Other enabled user-scope plugins that still declare this preset. */
 	by?: HubRequirementRef[];
 }
 
@@ -41,15 +41,15 @@ export interface HubKeptEgressPreset extends HubEgressPresetEntry {
  * Planned user-settings egress preset change for one hub action plan.
  *
  * `add`: user-scope install, update or enable with presets missing from `safety.egress.main.presets`.
- * `remove`: user-scope disable or remove with presets this pack added and no other enabled user pack declares.
- * `project-ignored`: project-scope pack declares presets, which never write user settings.
+ * `remove`: user-scope disable or remove with presets this plugin added and no other enabled user plugin declares.
+ * `project-ignored`: project-scope plugin declares presets, which never write user settings.
  * `none`: declared presets are already granted (install/enable) or kept (disable/remove).
  */
 export interface HubEgressPlan {
 	action: "add" | "remove" | "none" | "project-ignored";
 	presets: HubEgressPresetEntry[];
 	kept: HubKeptEgressPreset[];
-	packs: HubRequirementRef[];
+	plugins: HubRequirementRef[];
 }
 
 export type HubEgressApproval = "approve" | "decline" | "unattended";
@@ -137,7 +137,7 @@ function readAddedPresets(name: string, cwd: string): EgressPresetName[] {
 	}
 }
 
-/** Enabled valid compatible user-scope packs other than `excluding` that declare each preset. */
+/** Enabled valid compatible user-scope plugins other than `excluding` that declare each preset. */
 function otherEnabledUserPluginsByPreset(
 	installed: ReadonlyArray<InstalledPlugin>,
 	excluding: HubItemIdentity,
@@ -153,8 +153,8 @@ function otherEnabledUserPluginsByPreset(
 	return map;
 }
 
-function hubRefOf(pack: Pick<InstalledPlugin, "id" | "kind">): HubRequirementRef {
-	return `${pack.kind ?? "plugin"}:${pack.id}`;
+function hubRefOf(plugin: Pick<InstalledPlugin, "id" | "kind">): HubRequirementRef {
+	return `${plugin.kind ?? "plugin"}:${plugin.id}`;
 }
 
 function keptReasonSummary(kept: ReadonlyArray<HubKeptEgressPreset>): string {
@@ -196,11 +196,11 @@ export function planHubEgress(input: {
 		return copy?.enabled !== false;
 	});
 	if (grantSteps.length > 0) {
-		const packs = grantSteps.map((step) => step.identity.ref);
+		const plugins = grantSteps.map((step) => step.identity.ref);
 		const allPresets = grantSteps.flatMap((step) => reviewFor(step)?.egressPresets?.map((e) => e.preset) ?? []);
 		const entries = presetEntries(allPresets);
 		if (grantSteps.every((step) => step.identity.scope === "project")) {
-			return { action: "project-ignored", presets: entries, kept: [], packs };
+			return { action: "project-ignored", presets: entries, kept: [], plugins };
 		}
 		const userEntries = presetEntries(
 			grantSteps
@@ -213,7 +213,7 @@ export function planHubEgress(input: {
 		const kept: HubKeptEgressPreset[] = userEntries
 			.filter((entry) => current.has(entry.preset))
 			.map((entry) => ({ ...entry, reason: "already-granted" }));
-		return { action: missing.length > 0 ? "add" : "none", presets: missing, kept, packs };
+		return { action: missing.length > 0 ? "add" : "none", presets: missing, kept, plugins };
 	}
 
 	const revokeStep = activeSteps.find((step) => step.operation === "disable" || step.operation === "remove");
@@ -241,10 +241,15 @@ export function planHubEgress(input: {
 		kept.push(others?.length ? keptByPeers(preset, others) : { ...presetEntry(preset), reason: "operator-set" });
 	}
 	if (toRemove.length === 0 && kept.length === 0) return undefined;
-	return { action: toRemove.length > 0 ? "remove" : "none", presets: toRemove, kept, packs: [revokeStep.identity.ref] };
+	return {
+		action: toRemove.length > 0 ? "remove" : "none",
+		presets: toRemove,
+		kept,
+		plugins: [revokeStep.identity.ref],
+	};
 }
 
-/** Snapshot pack-added egress presets before `remove` deletes the install record. */
+/** Snapshot plugin-added egress presets before `remove` deletes the install record. */
 export function capturePreRemovalEgressAdded(plan: HubActionPlan): Map<HubRequirementRef, EgressPresetName[]> {
 	const captured = new Map<HubRequirementRef, EgressPresetName[]>();
 	for (const step of plan.steps) {
@@ -302,7 +307,7 @@ function applyGrantEgress(
 		const verb =
 			plan.request.operation === "enable" ? "enabled" : plan.request.operation === "update" ? "updated" : "installed";
 		const enableHint =
-			egressPlan.packs.length === 1 ? `, or interactively with pancode hub enable ${egressPlan.packs[0]}` : "";
+			egressPlan.plugins.length === 1 ? `, or interactively with pancode hub enable ${egressPlan.plugins[0]}` : "";
 		return egressOutcome(
 			"unattended",
 			`Plugin ${verb}, but egress presets were not granted without an attended operator: ${formatEgressPresetList(eligibleEntries)}. Add them to safety.egress.main.presets via ${GRANT_HOW}${enableHint}.`,
@@ -380,8 +385,8 @@ function applyRevokeEgress(
 	const surviving = listInstalledPlugins(plan.cwd, { scope: "user", all: true });
 	const otherDeclaring = otherEnabledUserPluginsByPreset(surviving, revokeOutcome.identity);
 
-	// Transfer pack-added provenance to a surviving enabled pack that still declares
-	// the preset so removing that last pack later still knows a pack originally added it.
+	// Transfer plugin-added provenance to a surviving enabled plugin that still declares
+	// the preset so removing that last plugin later still knows a plugin originally added it.
 	const transferred = new Set<EgressPresetName>();
 	for (const preset of addedByPlugin) {
 		const nextOwner = otherDeclaring.get(preset)?.[0];
@@ -474,7 +479,7 @@ function applyRevokeEgress(
 }
 
 /**
- * Apply the planned user-settings egress preset change after pack steps commit.
+ * Apply the planned user-settings egress preset change after plugin steps commit.
  * Never mutates user settings for project-scope plans, when unattended, or when
  * the operator declined. Workers' egress is never touched.
  */

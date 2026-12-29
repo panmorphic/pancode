@@ -55,7 +55,7 @@ interface EgressProxyOptions {
 	ask?: EgressAsk;
 	/** What a denial tells the caller to change, appended to the denial reason. */
 	denyHint?: string;
-	/** Installed packs that declare each preset, named in ungranted package index refusals. */
+	/** Installed plugins that declare each preset, named in ungranted package index refusals. */
 	presetPlugins?: EgressPresetPlugins;
 	/**
 	 * `safety.egress.upstreamProxy`: allowed traffic leaves through this http(s)

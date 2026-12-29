@@ -42,10 +42,12 @@ export {
 	isHubKind,
 } from "./hub-types.js";
 export {
+	assertPackageBase,
 	auditPluginInstallRecords,
 	type DroppedInstallRecord,
 	type InstallRecordReport,
 	installStateKey,
+	parseInstallStateKey,
 	readPluginInstallState,
 	reportInvalidInstallRecordsAsRows,
 } from "./install-store.js";
@@ -63,6 +65,7 @@ export {
 	type PluginDependentBreak,
 	packageNamespace,
 	projectPackageHolds,
+	projectPackageRoot,
 	readPackageManifest,
 } from "./listing.js";
 export { extensionBaseDir, packageBaseDir, pluginBaseDir, pluginDataDir } from "./paths.js";

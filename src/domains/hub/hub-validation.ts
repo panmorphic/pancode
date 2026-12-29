@@ -12,7 +12,7 @@ import { parseAgentRecipeSchema } from "../agents/recipe-schema.js";
 import { assertAgentSpecPolicy, normalizeAgentSpec } from "../agents/spec.js";
 import { loadPluginMcpFile } from "../mcp/config.js";
 import { pluginResourcePath } from "../plugins/discovery.js";
-import { isHubComponentKind, loadManifestFromRoot, readPackageManifest as readHubManifest } from "../plugins/index.js";
+import { isHubComponentKind, loadManifestFromRoot, readPackageManifest } from "../plugins/index.js";
 import type { PluginCandidate, PluginManifest } from "../plugins/types.js";
 import { loadPromptTemplates, type PromptTemplateRoot } from "./prompts/loader.js";
 import { skillAuthoringDiagnostics } from "./skills/authoring-check.js";
@@ -303,7 +303,7 @@ function validatePluginPrompts(
 	}
 }
 
-function validatePackAgents(
+function validatePluginAgents(
 	resolved: string,
 	declaredResources: DeclaredHubResources,
 	options: HubValidationOptions,
@@ -668,7 +668,7 @@ function validateDeclaredComponents(
 
 export function validateHubEntry(packageRoot: string, options: HubValidationOptions = {}): HubValidationResult {
 	const resolved = path.resolve(packageRoot);
-	const candidate = readHubManifest(resolved);
+	const { candidate } = readPackageManifest(resolved);
 
 	if (!candidate.valid || !candidate.manifest) {
 		const manifestErrors: HubValidationDiagnostic[] = candidate.diagnostics.map((diag) => ({
@@ -710,7 +710,7 @@ export function validateHubEntry(packageRoot: string, options: HubValidationOpti
 		resources,
 	);
 	validatePluginPrompts(resolved, declaredResources, contentDiagnostics, resources);
-	validatePackAgents(resolved, declaredResources, options, loadedSkills, skillRootDir, contentDiagnostics, resources);
+	validatePluginAgents(resolved, declaredResources, options, loadedSkills, skillRootDir, contentDiagnostics, resources);
 	validatePluginPlaybooks(resolved, declaredResources, contentDiagnostics, resources, prerequisites);
 	validateDeclaredComponents(resolved, declaredResources, declaredComponents, contentDiagnostics, resources);
 

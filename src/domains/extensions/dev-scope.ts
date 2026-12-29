@@ -119,7 +119,7 @@ export class ExtensionDevScope implements ExtensionSessionOverlay {
 
 	/** An approval given for plugins alone never covers extensions. */
 	private extensionsApproved(): boolean {
-		const trust = projectPackageTrust(this.cwd(), "plugins");
+		const trust = projectPackageTrust(this.cwd());
 		return trust.verdict === "trusted" && [...trust.approvedIds].some((id) => id.startsWith("extension:"));
 	}
 
