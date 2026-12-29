@@ -259,6 +259,10 @@ function resolvePlanTasks(
 		const task = admission.resolveTask(request, "task", position, placement?.wave);
 		const resolution = admission.state.taskResolutions.get(task);
 		if (resolution === undefined) throw new Error(`dispatch: task '${member.ref.id}' has no resolved route`);
+		if (resolution.independentWorktree)
+			throw new Error(
+				`dispatch: task '${member.ref.id}' must share the plan checkout, but ${resolution.host.id} has its own checkout; dispatch this writer separately with worktree: true`,
+			);
 		if (task.agent !== request.agentId)
 			throw new Error(`dispatch: task '${member.ref.id}' changed agent during routing; specify agent explicitly`);
 		return { ...member, request, task, resolution, wave: placement?.index ?? 0 };

@@ -103,6 +103,7 @@ function buildSshDeliveryContext(
 		remoteReturn !== undefined && req.taskWorktree !== undefined && attempt.spec.envelope.write.mode !== "none"
 			? buildWorkReturnPolicy({
 					taskWorktree: attempt.spec.taskWorktree ?? req.taskWorktree,
+					cwd: lifecycle.cwd,
 					writeRoots: attempt.spec.envelope.write.roots,
 					protectedPaths,
 					...(req.intent?.expectedOutputs !== undefined && req.intent.expectedOutputs.length > 0

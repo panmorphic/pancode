@@ -284,6 +284,7 @@ function admissionScope(
 			args,
 			{
 				workspaceRoot: sessionWorkspace,
+				resolveWorktreeAtPlacement: deps.dispatch.independentWorktreeHost !== undefined,
 				operatorNamedChecks(cwd) {
 					mentions ??= operatorCheckMentions(operatorTurnText(deps));
 					if (mentions.length === 0) return [];

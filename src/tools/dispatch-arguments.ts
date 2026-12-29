@@ -305,6 +305,8 @@ export function parseDispatchHostArg(
 interface DispatchArgumentParserOptions {
 	/** Host workspace used for repository-relative intent and Scout admission (#433). */
 	workspaceRoot?: string;
+	/** Ordinary admission can satisfy apply with an independent host's required tree after read-only narrowing. */
+	resolveWorktreeAtPlacement?: boolean;
 	isReadOnlyScout?: (id: string) => boolean;
 	isReadOnlyShadow?: (id: string) => boolean;
 	resolveFacts?: AgentRoleFactsResolver;
@@ -558,7 +560,16 @@ function dispatchRequestFromArgs(
 				message:
 					"apply cannot combine with mode: 'compete'; compete lands the winner via dispatch apply_winner={branch: ...} (or auto-merges under yolo)",
 			};
-		if (request.worktree !== true) return { ok: false, message: "apply requires worktree: true" };
+		if (request.worktree !== true) {
+			const pending =
+				options.resolveWorktreeAtPlacement &&
+				args.worktree === undefined &&
+				args.mode !== "council" &&
+				args.collective === undefined &&
+				args.id === undefined &&
+				args.depends_on === undefined;
+			if (!pending) return { ok: false, message: "apply requires worktree: true" };
+		}
 		request.apply = args.apply;
 	}
 	if (Object.hasOwn(args, "gate") && isRecord(args.intent) && Object.hasOwn(args.intent, "verification")) {
@@ -859,7 +870,11 @@ function withinSharedIntent(
 	if (
 		ceiling.intent.writeRoots.length &&
 		request.intent?.writeRoots.length === 0 &&
-		(memberWriteRoots.length || request.worktree || request.storeTags || request.intent.verification.length)
+		(memberWriteRoots.length ||
+			request.worktree ||
+			request.apply ||
+			request.storeTags ||
+			request.intent.verification.length)
 	) {
 		return { ok: false, message: "intent_scope_widening: the whole workspace exceeds the enclosing write_roots." };
 	}

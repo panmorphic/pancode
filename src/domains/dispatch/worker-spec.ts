@@ -350,6 +350,8 @@ export interface BuildWorkReturnPolicyInput {
 		base: string;
 	};
 	writeRoots: ReadonlyArray<string>;
+	/** Expected outputs are relative to the task, not necessarily the top of its checkout. */
+	cwd?: string;
 	protectedPaths?: ReadonlyArray<string>;
 	expectedOutputs?: ReadonlyArray<string>;
 }
@@ -390,10 +392,18 @@ function normalizePathRuleForWorktree(
  * SSH spells a subtree with a trailing slash. Only a plain directory in this checkout or a tree
  * in its pinned base proves that spelling; a declared output alone must never widen its root.
  */
-function directoryWriteRoots(worktree: BuildWorkReturnPolicyInput["taskWorktree"], roots: string[]): string[] {
+export function worktreeWriteRoots(
+	worktree: BuildWorkReturnPolicyInput["taskWorktree"],
+	roots: readonly string[],
+): string[] {
 	const directories = new Set<string>();
 	const missing: string[] = [];
-	nextRoot: for (const root of roots) {
+	const names = roots.map((raw) => {
+		const mapped = normalizePathRuleForWorktree(raw, worktree.path, worktree.root, true);
+		return mapped.kind === "rule" ? mapped.value : null;
+	});
+	nextRoot: for (const root of names) {
+		if (root === null) continue;
 		if (root.endsWith("/")) continue;
 		let path = worktree.path;
 		for (const segment of root.split("/")) {
@@ -421,7 +431,7 @@ function directoryWriteRoots(worktree: BuildWorkReturnPolicyInput["taskWorktree"
 			if (entry.startsWith("040000 tree ")) directories.add(entry.slice(entry.indexOf("\t") + 1));
 		}
 	}
-	return [...new Set(roots.map((root) => (directories.has(root) ? asDirectoryPathBoundary(root) : root)))].sort();
+	return roots.map((root, index) => (directories.has(names[index] ?? "") ? asDirectoryPathBoundary(root) : root));
 }
 
 /**
@@ -471,7 +481,11 @@ export function buildWorkReturnPolicy(input: BuildWorkReturnPolicyInput): WorkRe
 	const declaredOutputs: string[] = [];
 	const seenOutputLower = new Set<string>();
 	for (const rawOutput of input.expectedOutputs ?? []) {
-		const mapped = normalizePathRuleForWorktree(rawOutput, worktreePath, repoRoot, false);
+		const output =
+			!isAbsolute(rawOutput) && normalizeWorkRelativePath(rawOutput)
+				? resolvePath(input.cwd ?? worktreePath, rawOutput)
+				: rawOutput;
+		const mapped = normalizePathRuleForWorktree(output, worktreePath, repoRoot, false);
 		if (mapped.kind !== "rule") {
 			throw new Error(`dispatch: expected output '${rawOutput}' is not a valid repository-relative file path`);
 		}
@@ -487,7 +501,7 @@ export function buildWorkReturnPolicy(input: BuildWorkReturnPolicyInput): WorkRe
 			baseCommit: input.taskWorktree.base,
 			branch: input.taskWorktree.branch,
 			worktreePath: input.taskWorktree.path,
-			writeRoots: coversWholeWorktree ? [] : directoryWriteRoots(input.taskWorktree, writeRoots),
+			writeRoots: coversWholeWorktree ? [] : writeRoots.sort(),
 			protectedPaths: protectedPaths.sort(),
 			declaredOutputs: declaredOutputs.sort(),
 		},

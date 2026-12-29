@@ -12,7 +12,7 @@ import {
 	WORKER_EXTENSION_HOOKS_MAX,
 	type WorkerExtensionHook,
 } from "../../lib/worker-wire/protocol.js";
-import { isHoareResultContract } from "../agents/result-contract-types.js";
+import { isHoareResultContract } from "../agents/index.js";
 import {
 	agentSpecFingerprint,
 	isUserVisibleAgent,
@@ -74,8 +74,33 @@ import {
 	protectedArtifactStateForRequest,
 	resolveEffectiveWorkerBudget,
 	unhookedWorkerHooks,
+	worktreeWriteRoots,
 } from "./worker-spec.js";
 import { type CheckoutRootLookup, gitHeadCommit, WORKTREE_UNBORN_HEAD_MESSAGE } from "./worktree/task-worktree.js";
+
+/** Preview against the checkout before creation. At launch use the actual tree and its pinned stage input. */
+function returnTreeFor(req: DispatchRequest, placement: FleetPlacementPreview, checkoutRoot?: CheckoutRootLookup) {
+	if (placement.host.kind !== "ssh") return null;
+	const tree = req.taskWorktree;
+	if (tree) return { ...tree, base: tree.startCommit ?? tree.base };
+	if (!placement.independentCheckout || !req.worktree) return null;
+	const root = checkoutRoot?.(req.cwd ?? process.cwd());
+	if (!root)
+		throw new Error(`dispatch: ${placement.host.id} has its own checkout; worktree: true requires a Git checkout`);
+	const base = req.taskWorktreeBase ?? gitHeadCommit(root);
+	if (!base) throw new Error(WORKTREE_UNBORN_HEAD_MESSAGE);
+	return { root, path: root, base, branch: "pancode/task/preview" };
+}
+
+function describeHostOrigin(origin: RouteOrigin | null): string {
+	if (origin === null) return "";
+	const field = origin.set !== undefined ? `routeSets.${origin.set}.${origin.key}.host` : `routes.${origin.key}.host`;
+	const scope =
+		origin.scope === "user" || origin.scope === "project" || origin.scope === "project.local"
+			? `${origin.scope} settings`
+			: origin.scope;
+	return ` (from ${scope} ${field})`;
+}
 
 export function createRoutePreview(rt: DispatchRuntime) {
 	const { options } = rt;
@@ -109,6 +134,10 @@ export function createRoutePreview(rt: DispatchRuntime) {
 			return null;
 		if (req.rootsInPlace || req.candidateWorktree || req.gate?.role === "candidate")
 			throw new Error(`dispatch: ${placement.host.id} has its own checkout and cannot write this in-place task`);
+		if (req.plannedHost)
+			throw new Error(
+				`dispatch: ${placement.host.id} now needs its own checkout; add worktree: true and request a fresh plan`,
+			);
 		return placement.host.id;
 	}
 
@@ -137,7 +166,12 @@ export function createRoutePreview(rt: DispatchRuntime) {
 	 * Refuses a recipe the request may not run, before any route is resolved, and answers the capability mismatch it
 	 * only flags. Dispatch and preview share it, so a plan never shows a run admission refuses.
 	 */
-	function admitRecipe(req: DispatchRequest, settings: EffectiveSettings, placed?: FleetPlacementPreview) {
+	function admitRecipe(
+		req: DispatchRequest,
+		settings: EffectiveSettings,
+		placed?: FleetPlacementPreview,
+		checkoutRoot?: CheckoutRootLookup,
+	) {
 		const declared = agents.get(req.agentId);
 		if (!declared)
 			throw new Error(
@@ -195,7 +229,10 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		if (planOutside !== null) throw new Error(planOutside);
 		const placement = placed ?? previewHost(req);
 		if (independentWorktreeHost(req, placement)) req = { ...req, worktree: true };
+		const returnTree = returnTreeFor(req, placement, checkoutRoot);
 		const pathScope = withStoreGrantBoundaries(req, resolveDispatchPathScope(req), () => placement.host);
+		// The permit, envelope and work-return policy must all carry exactly the same subtree markers.
+		if (returnTree) pathScope.writeBoundaries = worktreeWriteRoots(returnTree, pathScope.writeBoundaries);
 		const admission = resolveDispatchAdmissionStage(req, recipe, safety, pathScope, {
 			noMcp: options?.noMcp === true,
 			spec,
@@ -209,6 +246,7 @@ export function createRoutePreview(rt: DispatchRuntime) {
 			capabilityMismatch,
 			appliedResultContract: contract ?? null,
 			placement,
+			returnTree,
 			pathScope,
 			admission,
 		};
@@ -245,16 +283,6 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		const workerPermissionMode = workerPermissionModeForPermit(stage.permit.allowance);
 		assertRuntimeCanHonorWorkerPermissionMode(connection.runtime, workerPermissionMode);
 		return { ...stage, workerPermissionMode };
-	}
-
-	function describeHostOrigin(origin: RouteOrigin | null): string {
-		if (origin === null) return "";
-		const field = origin.set !== undefined ? `routeSets.${origin.set}.${origin.key}.host` : `routes.${origin.key}.host`;
-		const scope =
-			origin.scope === "user" || origin.scope === "project" || origin.scope === "project.local"
-				? `${origin.scope} settings`
-				: origin.scope;
-		return ` (from ${scope} ${field})`;
 	}
 
 	// An external ACP agent runs its own tools where no extension tool hook
@@ -442,7 +470,7 @@ export function createRoutePreview(rt: DispatchRuntime) {
 			return { constrained, needsWorktree: false, resolution, grants: null, pricing: null };
 		}
 
-		const admitted = admitRecipe(req, settings);
+		const admitted = admitRecipe(req, settings, undefined, checkoutRoot);
 		req = admitted.req;
 		const { recipe, spec: agentSpec, placement, admission } = admitted;
 		const connection = resolveDispatchConnection(req, recipe, settings, providers, {
@@ -453,18 +481,10 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		// Preview resolves the envelope the run will: one function, so the card shows what the run gets (M7).
 		const stage = admitEnvelope(admitted, connection, checkoutRoot);
 		const independentWorktree = placement.independentCheckout && !stage.readOnly;
-		if (independentWorktree) {
-			// Preview the same return boundary before a sibling can start. The actual worktree and
-			// its frozen commit are checked again at spawn, including any inherited pipeline tip.
-			const root = req.taskWorktree?.root ?? checkoutRoot(req.cwd ?? process.cwd());
-			if (!root)
-				throw new Error(`dispatch: ${placement.host.id} has its own checkout; worktree: true requires a Git checkout`);
-			const base = req.taskWorktree?.startCommit ?? req.taskWorktree?.base ?? req.taskWorktreeBase ?? gitHeadCommit(root);
-			if (!base) throw new Error(WORKTREE_UNBORN_HEAD_MESSAGE);
+		if (independentWorktree && admitted.returnTree) {
 			buildWorkReturnPolicy({
-				taskWorktree: req.taskWorktree
-					? { ...req.taskWorktree, base }
-					: { root, path: root, base, branch: "pancode/task/preview" },
+				taskWorktree: admitted.returnTree,
+				cwd: req.cwd ?? process.cwd(),
 				writeRoots: stage.envelope.write.roots,
 				protectedPaths: getProtectedArtifactState().artifacts.map((artifact) => artifact.path),
 				expectedOutputs: req.intent?.expectedOutputs ?? [],

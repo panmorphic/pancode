@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, doesNotMatch, match, ok, strictEqual, throws } from "node:assert/strict";
+import { deepStrictEqual, doesNotMatch, match, ok, rejects, strictEqual, throws } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
 	existsSync,
@@ -53,7 +53,7 @@ import {
 } from "../../src/domains/dispatch/placement.js";
 import { newRunId } from "../../src/domains/dispatch/state.js";
 import type { WorkerTransport } from "../../src/domains/dispatch/transport.js";
-import { buildWorkReturnPolicy } from "../../src/domains/dispatch/worker-spec.js";
+import { buildWorkReturnPolicy, worktreeWriteRoots } from "../../src/domains/dispatch/worker-spec.js";
 import {
 	applyTaskWorktree,
 	createTaskWorktree,
@@ -71,6 +71,7 @@ import { runDoctorFleetChecks } from "../../src/domains/install/doctor/fleet.js"
 import { createFleetRegistry } from "../../src/domains/scheduling/cluster.js";
 import { readVerifiedRun } from "../../src/domains/telemetry/index.js";
 import { generateReceiptKeyPair } from "../../src/lib/worker-wire/delivery-codec.js";
+import { parseWorkerSpec } from "../../src/lib/worker-wire/spec-contract.js";
 import { createDispatchTool } from "../../src/tools/dispatch.js";
 import { createDispatchAdmissionController } from "../../src/tools/dispatch-admission.js";
 import { recoverGate } from "../../src/tools/dispatch-gate-runs.js";
@@ -206,10 +207,11 @@ test("SSH return gives existing and base directories subtree scope without widen
 	git(root, "add", "src", "file");
 	git(root, "commit", "-qm", "fixture");
 	const base = git(root, "rev-parse", "HEAD");
+	const taskWorktree = { root, path: root, base, branch: "pancode/task/test" };
 	const policy = (rule: string, output: string, protectedPaths: string[] = []) =>
 		buildWorkReturnPolicy({
-			taskWorktree: { root, path: root, base, branch: "pancode/task/test" },
-			writeRoots: [rule],
+			taskWorktree,
+			writeRoots: worktreeWriteRoots(taskWorktree, [rule]),
 			protectedPaths,
 			expectedOutputs: [output],
 		});
@@ -236,13 +238,17 @@ test("remoteesc plans isolate only writers on independent hosts and check return
 		process.chdir(previous);
 		env.restore();
 	});
-	const { root } = independentCheckouts();
+	const { root, dir, clone } = independentCheckouts();
 	process.chdir(root);
+	process.env.PATH = `${dir}:${process.env.PATH}`;
 	mkdirSync("src");
 	const outputs = ["format", "median", "parse", "total"].map((name) => `src/${name}.mjs`);
 	for (const file of outputs) writeFileSync(file, "export default 1;\n");
-	git(root, "add", "src");
+	mkdirSync("packages/a/src", { recursive: true });
+	writeFileSync("packages/a/src/x.ts", "export default 1;\n");
+	git(root, "add", "src", "packages");
 	git(root, "commit", "-qm", "fixture");
+	clone("mini");
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.safety.autonomy = "yolo";
 	settings.fleet.hosts = ["mini", "blade", "shared"].map((id) => ({ id, host: `${id}.invalid`, maxWorkers: 4 }));
@@ -254,7 +260,7 @@ test("remoteesc plans isolate only writers on independent hosts and check return
 	};
 	const fleet = createFleetRegistry(() => settings.fleet.hosts);
 	const context = dispatchStubContext({ settings, scheduling: { fleet } });
-	const previewHost = createFleetPlacementPreviewResolver({
+	const placement: Parameters<typeof createFleetPlacementPreviewResolver>[0] = {
 		getSettings: () => settings,
 		fleet,
 		hostSandbox: () => ({ available: true, backend: "bwrap", reason: null, network: null }),
@@ -264,8 +270,35 @@ test("remoteesc plans isolate only writers on independent hosts and check return
 			reason: null,
 			project: { kind: host.id === "shared" ? "shared" : "independent", head: null, reason: null },
 		}),
+	};
+	const bundle = makeDispatchBundle(context, {
+		previewHost: createFleetPlacementPreviewResolver(placement),
+		resolveHost: createFleetPlacementResolver({
+			...placement,
+			transportForHost: ({ id, host }) => ({
+				kind: "ssh",
+				host: { id, host, kind: "ssh" },
+				spawn(spec, opts) {
+					const workReturn = opts?.deliveryContext?.workReturn;
+					ok(workReturn && spec.taskWorktree);
+					const parsed = parseWorkerSpec({
+						...spec,
+						detach: {
+							runId: spec.taskWorktree.runId,
+							deliveryId: "a".repeat(32),
+							token: "b".repeat(64),
+							receiptPublicKey: generateReceiptKeyPair().publicKeyBase64,
+							workReturn,
+						},
+					});
+					deepStrictEqual(parsed.envelope.write.roots, [`${spec.taskWorktree.path}/packages/a/src/`]);
+					deepStrictEqual(workReturn.writeRoots, ["packages/a/src/"]);
+					deepStrictEqual(workReturn.declaredOutputs, ["packages/a/src/x.ts"]);
+					throw new Error("fixture: worker parsed SSH return policy");
+				},
+			}),
+		}),
 	});
-	const bundle = makeDispatchBundle(context, { previewHost });
 	await bundle.extension.start();
 	t.after(() => bundle.extension.stop?.());
 	const admission = createDispatchAdmissionController({
@@ -347,10 +380,20 @@ test("remoteesc plans isolate only writers on independent hosts and check return
 	const shared = prepare({ ...coder, host: "shared" });
 	ok(shared.kind === "dispatch");
 	strictEqual(shared.planView.tasks[0]?.worktree, undefined);
+	const preserve = prepare({ ...coder, apply: "preserve" });
+	ok(preserve.kind === "dispatch", JSON.stringify(preserve));
+	strictEqual(preserve.planView.tasks[0]?.worktree, true);
+	strictEqual(preserve.planView.tasks[0]?.apply, "preserve");
+	strictEqual(prepare({ ...coder, host: "shared", apply: "preserve" }).kind, "refused");
 	const refused = prepare({ ...coder, worktree: false });
 	ok(refused.kind === "refused");
 	match(refused.message, /mini.*worktree: true/u);
 	doesNotMatch(refused.message, /host 'local'/u);
+	for (const extra of [{}, { collective: "c1" }]) {
+		const graph = prepare({ ...extra, tasks: [{ ...coder, id: "build", worktree: false }] });
+		ok(graph.kind === "refused", JSON.stringify(graph));
+		match(graph.message, /must share the plan checkout/u);
+	}
 	strictEqual(prepare({ ...coder, apply: "none" }).kind, "refused");
 	strictEqual(prepare({ ...coder, mode: "pipeline", worktree: false, apply: "merge" }).kind, "refused");
 	const outside = prepare({ ...coder, intent: { write_roots: ["missing"], expected_outputs: ["missing/file"] } });
@@ -381,6 +424,15 @@ test("remoteesc plans isolate only writers on independent hosts and check return
 		[undefined, undefined],
 	);
 	strictEqual(bundle.contract.listRuns().length, 0);
+	const nested = prepare({
+		...coder,
+		cwd: join(root, "packages/a"),
+		intent: { write_roots: ["src"], expected_outputs: ["src/x.ts"] },
+	});
+	ok(nested.kind === "dispatch", JSON.stringify(nested));
+	const request = nested.requests[0];
+	ok(request);
+	await rejects(bundle.contract.dispatch(request), /fixture: worker parsed SSH return policy/u);
 });
 
 test("only a transient host failure is a missing worker, not a wrong pin, failed preflight or SSH trust refusal", {
