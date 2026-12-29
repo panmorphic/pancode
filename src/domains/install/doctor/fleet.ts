@@ -21,9 +21,7 @@ export async function runDoctorFleetChecks(
 	}
 	const hosts = settings.fleet?.hosts ?? [];
 	if (hosts.length === 0) return [];
-	const { fleetPreflightVerdict, fleetHostSandboxSummary } = await import(
-		"../../dispatch/fleet-preflight.js"
-	);
+	const { fleetPreflightVerdict, fleetHostSandboxSummary } = await import("../../dispatch/fleet-preflight.js");
 	const { testFleetHosts } = await import("../../dispatch/fleet-hosts.js");
 	const root = resolve(projectRoot);
 	const { records, recorded, previous, current } = await testFleetHosts(

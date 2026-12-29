@@ -220,22 +220,24 @@ export async function runFleetHosts(args: ReadonlyArray<string>): Promise<number
 			const { fleetSetupBatch, setupFleetHost } = await import("../domains/dispatch/fleet-host-setup.js");
 			const batch = all ? fleetSetupBatch(hosts) : undefined;
 			try {
-				const results = await Promise.all(ids.map(async (id) => {
-					try {
-						const result = await setupFleetHost(id, {
-							yes,
-							added,
-							...(batch ? { batch } : {}),
-							write: (line) => process.stdout.write(`${batch && !line.startsWith(`${id}:`) ? `${id}: ` : ""}${line}\n`),
-						});
-						if (result.recorded) writeRecord(result.record, true);
-						return result.outcome === "ready" || result.outcome === "previewed";
-					} catch (error) {
-						if (!batch) throw error;
-						process.stderr.write(`pancode fleet hosts: ${id}: ${error instanceof Error ? error.message : String(error)}\n`);
-						return false;
-					}
-				}));
+				const results = await Promise.all(
+					ids.map(async (id) => {
+						try {
+							const result = await setupFleetHost(id, {
+								yes,
+								added,
+								...(batch ? { batch } : {}),
+								write: (line) => process.stdout.write(`${batch && !line.startsWith(`${id}:`) ? `${id}: ` : ""}${line}\n`),
+							});
+							if (result.recorded) writeRecord(result.record, true);
+							return result.outcome === "ready" || result.outcome === "previewed";
+						} catch (error) {
+							if (!batch) throw error;
+							process.stderr.write(`pancode fleet hosts: ${id}: ${error instanceof Error ? error.message : String(error)}\n`);
+							return false;
+						}
+					}),
+				);
 				return results.every(Boolean) ? 0 : 1;
 			} finally {
 				await batch?.cleanup();

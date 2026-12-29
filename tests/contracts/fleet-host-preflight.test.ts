@@ -80,7 +80,9 @@ test("setup --all records a ready host while a peer is away; doctor keeps the ex
 	});
 	process.chdir(mkdtempSync(join(tmpdir(), "fleet-empty-")));
 	process.env.PATH = `${home.dir}:${process.env.PATH}`;
-	writeFileSync(join(home.dir, "ssh"), `#!/bin/sh
+	writeFileSync(
+		join(home.dir, "ssh"),
+		`#!/bin/sh
 dir=$(dirname "$0")
 while [ "$1" != -- ]; do shift; done
 if [ "$2" = away.invalid ] && [ ! -e "$dir/online" ]; then
@@ -98,7 +100,9 @@ case "$3" in
     ;;
   *) exec sh -c "$3" ;;
 esac
-`, { mode: 0o700 });
+`,
+		{ mode: 0o700 },
+	);
 	for (const id of ["away", "ready"]) addFleetHost({ id, host: `${id}.invalid`, maxWorkers: 1 });
 	strictEqual(await runFleetHosts(["setup", "--all"]), 1);
 	strictEqual(existsSync(join(home.dir, "overlap")), true);

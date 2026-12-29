@@ -257,5 +257,7 @@ export async function testFleetHost(
 	options: FleetPreflightRunOptions & { record?: boolean } = {},
 ): Promise<FleetPreflightRecord> {
 	const { records } = await testFleetHosts([id], projectRoot, options);
-	return records[0];
+	const [record] = records;
+	if (!record) throw new Error(`fleet preflight returned no result for host '${id}'`);
+	return record;
 }

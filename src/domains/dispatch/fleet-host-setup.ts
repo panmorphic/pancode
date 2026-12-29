@@ -11,9 +11,19 @@ import {
 	prepareFleetHostCheckout,
 	prepareFleetHostSync,
 } from "./fleet-host-checkout.js";
-import { describeFleetHostInstall, executeFleetHostInstall, packFleetClient, prepareFleetHostInstall } from "./fleet-host-install.js";
+import {
+	describeFleetHostInstall,
+	executeFleetHostInstall,
+	packFleetClient,
+	prepareFleetHostInstall,
+} from "./fleet-host-install.js";
 import { fleetHost, removeFleetHost, testFleetHost } from "./fleet-hosts.js";
-import { fleetMachineClaims, type FleetPreflightRecord, runFleetHostPreflight, setupManagesEntry } from "./fleet-preflight.js";
+import {
+	type FleetPreflightRecord,
+	fleetMachineClaims,
+	runFleetHostPreflight,
+	setupManagesEntry,
+} from "./fleet-preflight.js";
 
 type FleetHostSetupOutcome = "ready" | "previewed" | "needs-attention" | "unreachable";
 
@@ -36,10 +46,16 @@ export function fleetSetupBatch(hosts: ReadonlyArray<FleetHostSettings>) {
 	let client: ReturnType<typeof packFleetClient> | undefined;
 	return {
 		claim: fleetMachineClaims(hosts),
-		prepare: (host: FleetHostSettings) => prepareFleetHostInstall(host, (client ??= packFleetClient())),
+		prepare(host: FleetHostSettings) {
+			client ??= packFleetClient();
+			return prepareFleetHostInstall(host, client);
+		},
 		async cleanup() {
 			// The per-host caller already reported a pack failure and packFleetClient cleaned up its directory.
-			await client?.then((pkg) => pkg.cleanup(), () => undefined);
+			await client?.then(
+				(pkg) => pkg.cleanup(),
+				() => undefined,
+			);
 		},
 	};
 }

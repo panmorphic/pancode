@@ -3,11 +3,11 @@
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { FleetHostSettings } from "../../core/defaults.js";
-import { INTERNAL_GIT_BASE_OPTIONS } from "../../core/internal-git.js";
 import { gitVia } from "../../core/internal-git-run.js";
 import { runCommandVector } from "../../core/safe-exec.js";
 import { shellQuote } from "../../core/shell-quote.js";
 import { pancodeCacheDir } from "../../core/xdg.js";
+import { REMOTE_CHECKOUT_GUARD, REMOTE_CHECKOUT_STATUS, remoteGit } from "./fleet-project-verification.js";
 import { SSH_ANSWER_BOUND_MS } from "./remote-worker-state.js";
 import { buildSshArgs } from "./transport.js";
 
@@ -24,6 +24,25 @@ interface FleetHostCheckoutPlan {
 	cleanup(): void;
 }
 
+async function checkoutSource(projectRoot: string) {
+	const git = (args: ReadonlyArray<string>, timeoutMs = 10_000) =>
+		gitVia(runCommandVector, ["-C", projectRoot, ...args], { timeoutMs });
+	const [top, branch, head] = await Promise.all([
+		git(["rev-parse", "--show-toplevel"]),
+		git(["symbolic-ref", "--quiet", "--short", "HEAD"]),
+		git(["rev-parse", "HEAD"]),
+	]);
+	if (top.exitCode !== 0)
+		return {
+			refusal: `${projectRoot} is not a Git checkout, so setup cannot create it on the host; give the host shared storage at the same path`,
+		};
+	const root = top.stdout.trim();
+	if (branch.exitCode !== 0)
+		return { refusal: `${root} is on a detached HEAD; check out a branch so setup can create the host's checkout` };
+	if (head.exitCode !== 0) return { refusal: `${root} has no commit yet; commit once so the host can clone it` };
+	return { root, git, branch: branch.stdout.trim(), head: head.stdout.trim() };
+}
+
 /**
  * Bundle the checkout's current branch for a host that has no checkout at this path. The host clones it over the
  * SSH channel setup already proved, so it needs no access to the project's remote. A refusal says why no plan exists.
@@ -32,33 +51,22 @@ export async function prepareFleetHostCheckout(
 	host: FleetHostSettings,
 	projectRoot: string,
 ): Promise<FleetHostCheckoutPlan | { refusal: string }> {
-	const git = (args: ReadonlyArray<string>, timeoutMs = 10_000) =>
-		gitVia(runCommandVector, ["-C", projectRoot, ...args], { timeoutMs });
-	const top = await git(["rev-parse", "--show-toplevel"]);
-	if (top.exitCode !== 0)
-		return {
-			refusal: `${projectRoot} is not a Git checkout, so setup cannot create it on the host; give the host shared storage at the same path`,
-		};
-	const root = top.stdout.trim();
-	const branch = await git(["symbolic-ref", "--quiet", "--short", "HEAD"]);
-	if (branch.exitCode !== 0)
-		return { refusal: `${root} is on a detached HEAD; check out a branch so setup can create the host's checkout` };
-	const head = await git(["rev-parse", "HEAD"]);
-	if (head.exitCode !== 0) return { refusal: `${root} has no commit yet; commit once so the host can clone it` };
+	const source = await checkoutSource(projectRoot);
+	if (source.refusal !== undefined) return { refusal: source.refusal };
+	const { root, git, branch, head } = source;
 	const origin = await git(["config", "--get", "remote.origin.url"]);
 	const originUrl =
 		origin.exitCode === 0 && origin.stdout.trim() !== "" ? withoutCredentials(origin.stdout.trim()) : null;
 	const directory = mkdtempSync(join(pancodeCacheDir(), "fleet-checkout-"));
 	try {
 		const bundle = join(directory, "project.bundle");
-		const name = branch.stdout.trim();
-		const created = await git(["bundle", "create", bundle, `refs/heads/${name}`], 300_000);
+		const created = await git(["bundle", "create", bundle, `refs/heads/${branch}`], 300_000);
 		if (created.exitCode !== 0) throw new Error(`could not bundle ${root}: ${created.stderr.trim()}`);
 		return {
 			host,
 			root,
-			branch: name,
-			head: head.stdout.trim(),
+			branch,
+			head,
 			origin: originUrl,
 			bundle,
 			bytes: statSync(bundle).size,
@@ -156,9 +164,6 @@ interface FleetHostSyncPlan {
 	cleanup(): void;
 }
 
-/** The host's Git with the same fixed options PanCode's own Git calls carry. */
-const REMOTE_GIT = ["git", ...INTERNAL_GIT_BASE_OPTIONS].map(shellQuote).join(" ");
-
 /**
  * A landed change moves this checkout past every host's, and the new commits exist only here and on the host that
  * made them, so a host cannot pull them. Plan a fast-forward for a host checkout that is clean, on this branch and at
@@ -169,24 +174,22 @@ export async function prepareFleetHostSync(
 	host: FleetHostSettings,
 	projectRoot: string,
 ): Promise<FleetHostSyncPlan | { refusal: string } | null> {
-	const git = (args: ReadonlyArray<string>, timeoutMs = 10_000) =>
-		gitVia(runCommandVector, ["-C", projectRoot, ...args], { timeoutMs });
-	const top = await git(["rev-parse", "--show-toplevel"]);
-	const branch = await git(["symbolic-ref", "--quiet", "--short", "HEAD"]);
-	const head = await git(["rev-parse", "HEAD"]);
-	if (top.exitCode !== 0 || branch.exitCode !== 0 || head.exitCode !== 0) return null;
-	const root = top.stdout.trim();
-	const local = { branch: branch.stdout.trim(), head: head.stdout.trim() };
+	const local = await checkoutSource(projectRoot);
+	if (local.refusal !== undefined) return null;
+	const { git, root } = local;
 	const probe = await runCommandVector(
 		"ssh",
 		buildSshArgs(
 			host,
 			[
 				`cd ${shellQuote(root)} 2>/dev/null || exit 0`,
-				`${REMOTE_GIT} rev-parse --git-dir >/dev/null 2>&1 || exit 0`,
-				`echo "branch=$(${REMOTE_GIT} symbolic-ref --quiet --short HEAD 2>/dev/null)"`,
-				`echo "head=$(${REMOTE_GIT} rev-parse HEAD 2>/dev/null)"`,
-				`echo "dirty=$(${REMOTE_GIT} status --porcelain --untracked-files=all 2>/dev/null | grep -c .)"`,
+				`head=$(${remoteGit(["rev-parse", "HEAD"])} 2>/dev/null) || exit 0`,
+				`[ "$head" != ${shellQuote(local.head)} ] || exit 0`,
+				`echo "head=$head"`,
+				`echo "branch=$(${remoteGit(["symbolic-ref", "--quiet", "--short", "HEAD"])} 2>/dev/null)"`,
+				REMOTE_CHECKOUT_GUARD,
+				REMOTE_CHECKOUT_STATUS,
+				`echo "dirty=$(printf '%s' "$status" | grep -c .)"`,
 			].join("; "),
 		),
 		{ timeoutMs: SSH_ANSWER_BOUND_MS, maxOutputBytes: 16_000 },
@@ -198,6 +201,8 @@ export async function prepareFleetHostSync(
 			?.slice(prefix.length)
 			.trim() ?? null;
 	const remoteHead = value("head=");
+	if (value("refused="))
+		return { refusal: `could not verify a clean, safe checkout on ${host.id}; setup will not fast-forward it` };
 	if (probe.exitCode !== 0 || remoteHead === null || !/^[0-9a-f]{40,64}$/u.test(remoteHead)) return null;
 	if (remoteHead === local.head) return null;
 	const where = `the checkout at ${root} on host '${host.id}'`;
@@ -206,7 +211,9 @@ export async function prepareFleetHostSync(
 		return {
 			refusal: `${where} is on ${remoteBranch === "" ? "a detached HEAD" : `branch ${remoteBranch}`}, not ${local.branch}; setup fast-forwards only the same branch`,
 		};
-	const dirty = Number.parseInt(value("dirty=") ?? "0", 10);
+	const dirty = Number.parseInt(value("dirty=") ?? "", 10);
+	if (!Number.isFinite(dirty))
+		return { refusal: `${where} did not report a clean status; setup will not fast-forward it` };
 	if (dirty > 0)
 		return {
 			refusal: `${where} has ${dirty} uncommitted or untracked ${dirty === 1 ? "file" : "files"}, so setup does not fast-forward it; commit, stash or remove ${dirty === 1 ? "it" : "them"} there`,
@@ -249,16 +256,22 @@ export function describeFleetHostSync(plan: FleetHostSyncPlan): string {
 
 /** Fetch the bundle into the host checkout and fast-forward it, after confirming the host still stands where the plan saw it. */
 export async function executeFleetHostSync(plan: FleetHostSyncPlan): Promise<void> {
-	const g = REMOTE_GIT;
+	const g = remoteGit([]);
+	const assertBranch = `[ "$(${g} symbolic-ref --quiet HEAD)" = ${shellQuote(`refs/heads/${plan.branch}`)} ] && [ "$(${g} rev-parse HEAD)" = ${shellQuote(plan.from)} ] || { echo moved=yes; exit 3; }`;
 	// The bundle waits inside the checkout's own Git directory, never in the host's /tmp.
 	const script = [
 		"set -e",
 		`cd ${shellQuote(plan.root)}`,
-		`[ "$(${g} rev-parse HEAD)" = ${shellQuote(plan.from)} ] || { echo moved=yes; exit 3; }`,
-		`[ -z "$(${g} status --porcelain --untracked-files=all)" ] || { echo dirty=yes; exit 3; }`,
-		`b=$(mktemp "$(${g} rev-parse --absolute-git-dir)/pancode-sync-XXXXXX")`,
+		assertBranch,
+		`gitdir=$(${g} rev-parse --absolute-git-dir)`,
+		`b=$(mktemp "$gitdir/pancode-sync-XXXXXX")`,
 		`trap 'rm -f "$b"' EXIT`,
 		`cat > "$b"`,
+		// A branch switch at the same commit must not retarget a reviewed fast-forward during the transfer.
+		assertBranch,
+		REMOTE_CHECKOUT_GUARD,
+		REMOTE_CHECKOUT_STATUS,
+		`[ -z "$status" ] || { echo dirty=yes; exit 3; }`,
 		`${g} -c core.hooksPath=/dev/null fetch --quiet "$b" ${shellQuote(plan.branch)}`,
 		`${g} -c core.hooksPath=/dev/null merge --ff-only --quiet ${shellQuote(plan.to)}`,
 		`echo "head=$(${g} rev-parse HEAD)"`,
@@ -272,6 +285,8 @@ export async function executeFleetHostSync(plan: FleetHostSyncPlan): Promise<voi
 		throw new Error(`the checkout on ${plan.host.id} moved since the preview; setup left it as it is`);
 	if (result.stdout.includes("dirty=yes"))
 		throw new Error(`the checkout on ${plan.host.id} gained uncommitted changes; setup left it as it is`);
+	if (result.stdout.includes("refused="))
+		throw new Error(`could not verify a clean, safe checkout on ${plan.host.id}; setup left it as it is`);
 	if (result.exitCode !== 0)
 		throw new Error(
 			`could not fast-forward the checkout on ${plan.host.id}: ${result.stderr.trim().split("\n").at(-1) ?? ""}`,

@@ -20,7 +20,7 @@ export interface FleetProjectVerification {
 /** The transient file that proves shared storage; one per verification, removed when it ends. */
 const PROBE_MARKER_PREFIX = ".pancode-fleet-probe-";
 
-function remoteGit(args: ReadonlyArray<string>): string {
+export function remoteGit(args: ReadonlyArray<string>): string {
 	return ["git", ...INTERNAL_GIT_BASE_OPTIONS, "-c", "status.submoduleSummary=false", ...args].map(shellQuote).join(" ");
 }
 
@@ -31,6 +31,9 @@ const REMOTE_FILTER_CHECK = [
 	"config_status=$?",
 	'[ "$config_status" -eq 1 ] || exit 1',
 ].join("; ");
+
+export const REMOTE_CHECKOUT_GUARD = `if ! ( ${REMOTE_FILTER_CHECK} ) || ! ${remoteGit(["submodule", "foreach", "--quiet", "--recursive", REMOTE_FILTER_CHECK])}; then echo refused=executable-config; exit 3; fi`;
+export const REMOTE_CHECKOUT_STATUS = `if ! status=$(${remoteGit(["status", "--porcelain", "--untracked-files=all"])} 2>/dev/null); then echo refused=status; exit 3; fi`;
 
 function localGit(root: string, args: ReadonlyArray<string>) {
 	return gitVia(runCommandVector, ["-C", root, ...args], { timeoutMs: 5000 });
@@ -87,7 +90,7 @@ export async function verifyFleetProject(
 		const command = [
 			`echo ${shellQuote(start)}`,
 			`cd ${shellQuote(root)} 2>/dev/null || { echo cwd=missing; exit 0; }`,
-			`if ${remoteGit(["rev-parse", "--git-dir"])} >/dev/null 2>&1; then gitdir=yes; if ! ( ${REMOTE_FILTER_CHECK} ) || ! ${remoteGit(["submodule", "foreach", "--quiet", "--recursive", REMOTE_FILTER_CHECK])}; then echo refused=executable-config; exit 0; fi; else gitdir=no; fi`,
+			`if ${remoteGit(["rev-parse", "--git-dir"])} >/dev/null 2>&1; then gitdir=yes; ${REMOTE_CHECKOUT_GUARD}; else gitdir=no; fi`,
 			// The filter check applies to shared workspaces too. Only independent checkouts need a second history and status.
 			...(markerWritten
 				? [`if [ "$(cat ${shellQuote(marker)} 2>/dev/null)" = ${shellQuote(token)} ]; then echo shared=yes; exit 0; fi`]
@@ -95,7 +98,8 @@ export async function verifyFleetProject(
 			`echo "gitdir=$gitdir"; [ "$gitdir" = yes ] || { echo head=; exit 0; }`,
 			`echo "head=$(${remoteGit(["rev-parse", "HEAD"])} 2>/dev/null)"`,
 			`echo "roots=$(${remoteGit(["rev-list", "--max-parents=0", "HEAD"])} 2>/dev/null | sort | tr '\\n' ',')"`,
-			`if status=$(${remoteGit(["status", "--porcelain", "--untracked-files=all"])} 2>/dev/null) && [ -z "$status" ]; then echo clean=yes; else echo clean=no; fi`,
+			REMOTE_CHECKOUT_STATUS,
+			`if [ -z "$status" ]; then echo clean=yes; else echo clean=no; fi`,
 			`echo "dirty=$(printf '%s' "$status" | grep -c .)"`,
 		].join("; ");
 		// This call comes before the launch, so it also finds out how the host lets PanCode log in.
@@ -114,6 +118,8 @@ export async function verifyFleetProject(
 				reason: "remote Git verification refused executable filter configuration or could not verify it",
 			};
 		}
+		if (lines.includes("refused=status"))
+			return { kind: "unverified", head, reason: `could not read Git status on host '${host.id}' at ${root}` };
 		if (remote.exitCode === 0 && markerWritten && lines.includes("shared=yes"))
 			return { kind: "shared", head, reason: null };
 		if (head && identity !== null && remote.exitCode === 0 && lines.includes("clean=yes")) {
