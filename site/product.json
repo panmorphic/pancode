@@ -68,7 +68,7 @@
 			{
 				"title": "A paper with checked references",
 				"text": "Find the papers, verify the citations and write with an outline, a draft and a review.",
-				"refs": ["skill:arxiv-literature", "plugin:pancite", "plugin:literature", "plugin:panwrite", "extension:panwrite"]
+				"refs": ["skill:arxiv-literature", "plugin:pancite", "plugin:literature", "plugin:panwrite"]
 			},
 			{
 				"title": "Data on a cluster",
@@ -79,7 +79,7 @@
 		"faces": {
 			"skill": "skill:code-review",
 			"plugin": "plugin:science-data",
-			"extension": "extension:panwrite"
+			"extension": "extension:local-status"
 		}
 	},
 	"pages": {
