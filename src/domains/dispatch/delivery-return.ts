@@ -10,8 +10,8 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { existsSync, constants as fsConstants, lstatSync } from "node:fs";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { existsSync, constants as fsConstants, fstatSync, linkSync, lstatSync } from "node:fs";
+import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import { gitExecFileSync, gitVia } from "../../core/internal-git-run.js";
 import { writeRootsCover } from "../../core/path-boundary.js";
@@ -116,6 +116,8 @@ export interface ApplyIntentFileEntry {
 	beforeHash: string | null;
 	afterHash: string;
 	state: ApplyIntentFileState;
+	/** Random sibling name reserved by the durable plan before opening the output temporary. */
+	tempId?: string;
 }
 
 export interface ApplyIntentRecord {
@@ -182,7 +184,9 @@ function assertExactKeys(record: Record<string, unknown>, allowed: ReadonlyArray
 
 function parseApplyIntentFileEntry(value: unknown, source: string): ApplyIntentFileEntry {
 	if (!isRecord(value)) throw new Error(`${source} must be an object`);
-	assertExactKeys(value, ["pathId", "relPath", "beforeHash", "afterHash", "state"], source);
+	assertExactKeys(value, ["pathId", "relPath", "beforeHash", "afterHash", "state", "tempId"], source);
+	if (value.tempId !== undefined && (typeof value.tempId !== "string" || !/^[0-9a-f]{32}$/u.test(value.tempId)))
+		throw new Error(`${source}.tempId is invalid`);
 	if (typeof value.pathId !== "string" || value.pathId.length === 0 || value.pathId.length > 256) {
 		throw new Error(`${source}.pathId is invalid`);
 	}
@@ -209,6 +213,7 @@ function parseApplyIntentFileEntry(value: unknown, source: string): ApplyIntentF
 		beforeHash,
 		afterHash: value.afterHash,
 		state: value.state as ApplyIntentFileState,
+		...(value.tempId !== undefined ? { tempId: value.tempId } : {}),
 	};
 }
 
@@ -415,26 +420,33 @@ function parsePorcelainStatusZ(raw: string): ParsedStatusEntry[] {
 	return entries;
 }
 
-function hashWorktreeRegularFile(
-	worktreePath: string,
-	relPath: string,
-): { ok: true; hash: string | null } | { ok: false; reason: string } {
+function inspectWorktreeFile(worktreePath: string, relPath: string) {
 	const segments = relPath.split("/");
 	let cursor = worktreePath;
 	for (let i = 0; i < segments.length - 1; i += 1) {
 		cursor = join(cursor, segments[i] as string);
 		const st = lstatSync(cursor, { throwIfNoEntry: false });
-		if (st === undefined) return { ok: true, hash: null };
-		if (st.isSymbolicLink()) return { ok: false, reason: `symlink directory segment along '${relPath}'` };
-		if (!st.isDirectory()) return { ok: false, reason: `non-directory segment along '${relPath}'` };
+		if (st === undefined) return { ok: true, stat: null } as const;
+		if (st.isSymbolicLink()) return { ok: false, reason: `symlink directory segment along '${relPath}'` } as const;
+		if (!st.isDirectory()) return { ok: false, reason: `non-directory segment along '${relPath}'` } as const;
 	}
 	const target = join(cursor, segments[segments.length - 1] as string);
 	const st = lstatSync(target, { throwIfNoEntry: false });
-	if (st === undefined) return { ok: true, hash: null };
+	if (st === undefined) return { ok: true, stat: null } as const;
 	if (st.isSymbolicLink() || !st.isFile()) {
-		return { ok: false, reason: `target '${relPath}' in local worktree is not a regular file` };
+		return { ok: false, reason: `target '${relPath}' in local worktree is not a regular file` } as const;
 	}
-	const bytes = readOwnedRegularFileSync(target);
+	return { ok: true, stat: st } as const;
+}
+
+function hashWorktreeRegularFile(
+	worktreePath: string,
+	relPath: string,
+): { ok: true; hash: string | null } | { ok: false; reason: string } {
+	const inspected = inspectWorktreeFile(worktreePath, relPath);
+	if (!inspected.ok) return inspected;
+	if (!inspected.stat) return { ok: true, hash: null };
+	const bytes = readOwnedRegularFileSync(join(worktreePath, relPath));
 	return { ok: true, hash: bytes.byteLength === 0 ? EMPTY_SHA256_HEX : sha256Hex(bytes) };
 }
 
@@ -470,27 +482,83 @@ function ensureWorktreeParentDirsSync(worktreePath: string, targetDir: string, i
 	}
 }
 
+function outputTempPath(relPath: string, tempId: string): string {
+	return posix.join(posix.dirname(relPath), `.pancode-return-${tempId}.tmp`);
+}
+
+function matchesApplyIntent(
+	input: StagedWorkInput,
+	existing: ApplyIntentRecord,
+	base: string,
+	tip: string,
+	ref: string,
+) {
+	return (
+		existing.deliveryId === input.deliveryId &&
+		existing.rootDigest === input.rootDigest &&
+		existing.tip === tip &&
+		existing.base === base &&
+		existing.ref === ref &&
+		existing.branch === input.worktree.branch &&
+		existing.worktreePath === input.worktree.path &&
+		existing.policyDigest === sha256Hex(canonicalDeliveryJson(input.policy))
+	);
+}
+
+/** A crash can leave the synced temporary alone or still linked to its published output. Never sweep by filename. */
+function reconcileOutputTemps(input: StagedWorkInput, plan: ApplyIntentRecord, io: HomeDeliveryIo): Set<string> {
+	const removed = new Set<string>();
+	const root = input.worktree.path;
+	const outputs = new Map(
+		input.manifest.entries.filter((entry) => entry.source === "files").map((entry) => [entry.path, entry]),
+	);
+	for (const file of plan.files) {
+		if (!file.tempId || file.state !== "pending") continue;
+		const entry = outputs.get(file.relPath);
+		if (!entry || entry.sha256 !== file.afterHash || file.pathId !== stablePathId(entry.path)) continue;
+		const relTemp = outputTempPath(entry.path, file.tempId);
+		const inspected = inspectWorktreeFile(root, relTemp);
+		if (!inspected.ok || !inspected.stat) continue;
+		const stat = inspected.stat;
+		if (typeof process.getuid === "function" && stat.uid !== process.getuid()) continue;
+		const tempPath = join(root, relTemp);
+		if (stat.nlink === 1) {
+			if (stat.size !== entry.bytes || sha256Hex(readOwnedRegularFileSync(tempPath)) !== entry.sha256) continue;
+		} else {
+			const target = inspectWorktreeFile(root, entry.path);
+			if (stat.nlink !== 2 || !target.ok || target.stat?.dev !== stat.dev || target.stat.ino !== stat.ino) continue;
+		}
+		assertOwnership(input.worktree);
+		const current = lstatSync(tempPath);
+		if (current.dev !== stat.dev || current.ino !== stat.ino) continue;
+		io.unlinkSync(tempPath);
+		io.fsyncDirSync(dirname(tempPath));
+		removed.add(relTemp);
+	}
+	return removed;
+}
+
 function writeAtomicWorktreeFileSync(
 	worktreePath: string,
-	targetPath: string,
+	relPath: string,
+	tempId: string,
 	contents: Buffer,
 	mode: number,
 	io: HomeDeliveryIo,
 	fault?: DeliveryFaultHook,
-): void {
+): boolean {
+	const targetPath = join(worktreePath, relPath);
 	const dir = dirname(targetPath);
 	ensureWorktreeParentDirsSync(worktreePath, dir, io);
-	const base = basename(targetPath);
-	const tempPath = join(dir, `.${base}.tmp-${process.pid}-${randomBytes(6).toString("hex")}`);
+	const tempPath = join(worktreePath, outputTempPath(relPath, tempId));
 	const fileMode = mode !== 0 ? mode & 0o777 : 0o644;
-	let tempCreated = false;
+	const fd = io.openSync(
+		tempPath,
+		fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY | O_NOFOLLOW,
+		fileMode,
+	);
+	const created = fstatSync(fd);
 	try {
-		const fd = io.openSync(
-			tempPath,
-			fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY | O_NOFOLLOW,
-			fileMode,
-		);
-		tempCreated = true;
 		try {
 			fault?.("apply.file.write", { path: targetPath, bytes: contents.byteLength });
 			let offset = 0;
@@ -504,21 +572,22 @@ function writeAtomicWorktreeFileSync(
 		} finally {
 			io.closeSync(fd);
 		}
-		fault?.("apply.file.rename", { path: targetPath });
-		io.renameSync(tempPath, targetPath);
-		tempCreated = false;
-		io.fsyncDirSync(dir);
-		fault?.("apply.file.dirsync", { dir });
-	} catch (error) {
-		if (tempCreated) {
-			try {
-				io.unlinkSync(tempPath);
-			} catch {
-				// Best-effort temp cleanup.
-			}
+		fault?.("apply.file.rename", { path: targetPath, tempPath });
+		// A late local writer wins. Unlike rename, link creates the target atomically only if it is absent.
+		try {
+			linkSync(tempPath, targetPath);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+			throw error;
 		}
-		throw error;
+		fault?.("apply.file.linked", { path: targetPath, tempPath });
+	} finally {
+		const current = lstatSync(tempPath, { throwIfNoEntry: false });
+		if (current?.dev === created.dev && current.ino === created.ino) io.unlinkSync(tempPath);
+		io.fsyncDirSync(dir);
 	}
+	fault?.("apply.file.dirsync", { dir });
+	return true;
 }
 
 /** A live fetch and a staged bundle must both prove the whole history, not just the final diff. */
@@ -623,7 +692,15 @@ async function importStagedWorkBundle(input: StagedWorkInput): Promise<ImportSta
 	const allowedOutputPaths = new Set(
 		manifest.entries.filter((entry) => entry.source === "files").map((entry) => entry.path),
 	);
+	const fetchedRef = `refs/pancode/remote/${input.runId}`;
+	const plan =
+		allowedOutputPaths.size > 0 && localHead === expectedTip ? readApplyIntent(input.stateDir, input.runId) : null;
+	const removedTemps =
+		plan?.phase === "planned" && matchesApplyIntent(input, plan, base, expectedTip, fetchedRef)
+			? reconcileOutputTemps(input, plan, io)
+			: null;
 	for (const entry of parsePorcelainStatusZ(localPorcelain)) {
+		if (entry.code === "??" && removedTemps?.has(entry.path)) continue;
 		// A files-only delivery has no Git tip. After a crash its published files are beside the base.
 		const isAllowedReturnedOutput =
 			localHead === expectedTip && entry.code === "??" && allowedOutputPaths.has(entry.path);
@@ -633,7 +710,6 @@ async function importStagedWorkBundle(input: StagedWorkInput): Promise<ImportSta
 	}
 
 	const paths = homeDeliveryPaths(input.stateDir, input.runId);
-	const fetchedRef = `refs/pancode/remote/${input.runId}`;
 	let changedPaths: string[] = [];
 
 	if (manifest.tip !== null) {
@@ -810,17 +886,7 @@ async function applyOrReconcileStagedWork(
 	const policyDigest = sha256Hex(canonicalDeliveryJson(input.policy));
 
 	const existing = readApplyIntent(input.stateDir, input.runId);
-	if (
-		existing !== null &&
-		(existing.deliveryId !== input.deliveryId ||
-			existing.rootDigest !== input.rootDigest ||
-			existing.tip !== tip ||
-			existing.base !== base ||
-			existing.ref !== ref ||
-			existing.branch !== worktree.branch ||
-			existing.worktreePath !== worktree.path ||
-			existing.policyDigest !== policyDigest)
-	) {
+	if (existing !== null && !matchesApplyIntent(input, existing, base, tip, ref)) {
 		const reason = "conflicting existing apply-intent.json for a different delivery, worktree or policy";
 		return { phase: "held", intent: existing, alreadyApplied: false, reason };
 	}
@@ -846,6 +912,7 @@ async function applyOrReconcileStagedWork(
 	const inspectedFiles: Array<{
 		entry: WorkManifestEntry;
 		pathId: string;
+		tempId: string;
 		beforeHash: string | null;
 		actualHash: string | null;
 		afterHash: string;
@@ -859,6 +926,7 @@ async function applyOrReconcileStagedWork(
 		inspectedFiles.push({
 			entry,
 			pathId: stablePathId(entry.path),
+			tempId: randomBytes(16).toString("hex"),
 			beforeHash,
 			actualHash,
 			afterHash: entry.sha256,
@@ -915,6 +983,7 @@ async function applyOrReconcileStagedWork(
 			beforeHash: item.beforeHash,
 			afterHash: item.afterHash,
 			state: fileStateFor(item),
+			...(phase === "planned" ? { tempId: item.tempId } : {}),
 		})),
 		phase,
 		...(reason !== undefined ? { reason } : {}),
@@ -981,7 +1050,7 @@ async function applyOrReconcileStagedWork(
 
 	const normalizedProtected = normalizeProtectedBoundaries(worktree, input.protectedPaths);
 
-	const publishRemainingFiles = (): void => {
+	const publishRemainingFiles = (): string | null => {
 		for (const item of inspectedFiles) {
 			if (item.actualHash === item.afterHash) continue;
 			assertPathAllowedInWorktree({
@@ -1000,12 +1069,15 @@ async function applyOrReconcileStagedWork(
 				throw new Error(`SSH work return: payload hash mismatch before publishing '${item.entry.path}'`);
 			}
 			const current = hashWorktreeRegularFile(worktree.path, item.entry.path);
-			if (!current.ok || current.hash !== item.beforeHash)
-				throw new Error(`SSH work return: local target '${item.entry.path}' changed during apply; preserved`);
-			const targetAbs = join(worktree.path, item.entry.path);
+			const collision = `SSH work return: local target '${item.entry.path}' changed during apply; preserved`;
+			if (!current.ok || current.hash !== item.beforeHash) return collision;
 			input.fault?.("apply.file", { runId: input.runId, pathId: item.pathId, relPath: item.entry.path });
-			writeAtomicWorktreeFileSync(worktree.path, targetAbs, payload, item.entry.mode, io, input.fault);
+			if (
+				!writeAtomicWorktreeFileSync(worktree.path, item.entry.path, item.tempId, payload, item.entry.mode, io, input.fault)
+			)
+				return collision;
 		}
+		return null;
 	};
 
 	const verifyPostImage = async (): Promise<string | null> => {
@@ -1031,7 +1103,7 @@ async function applyOrReconcileStagedWork(
 		);
 
 	assertOwnership(worktree);
-	if (starting) {
+	if (starting || inspectedFiles.length > 0) {
 		writeApplyIntent(
 			input.stateDir,
 			makeIntent("planned", () => "pending"),
@@ -1039,12 +1111,13 @@ async function applyOrReconcileStagedWork(
 			input.fault,
 			"apply.intent",
 		);
-		if (tip !== base) {
+		if (starting && tip !== base) {
 			input.fault?.("apply.ff", { runId: input.runId, tip });
 			await fastForwardReturnedWork(worktree, tip, (cwd, args) => requireGit(runGit, cwd, args, "ff-only-merge"));
 		}
 	}
-	publishRemainingFiles();
+	const collision = publishRemainingFiles();
+	if (collision !== null) return hold(collision);
 	const postErr = await verifyPostImage();
 	if (postErr !== null) return hold(postErr);
 	const appliedIntent = writeApplyIntent(
