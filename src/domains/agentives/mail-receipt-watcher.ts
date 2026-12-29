@@ -15,7 +15,6 @@ import {
 	awaitReceipt,
 	listOutboxPairs,
 	localEnvelopePending,
-	mailRoute,
 	RETURN_ROUTE_HOST_ID,
 	readReceipt,
 	routedOutboxForPair,
@@ -188,18 +187,13 @@ export function createReceiptWatcher(deps: ReceiptWatcherDeps): ReceiptWatcher {
 					? outboxByPeerSide.get(`${peerId}\n${pinnedSide}`)?.has(id) === true
 					: outboxByPeerSide.get(`${peerId}\nlead`)?.has(id) === true ||
 						outboxByPeerSide.get(`${peerId}\nreturn`)?.has(id) === true;
-			const hasRoute =
-				isPinnedRouted ||
-				inOutbox ||
-				mailRoute(peerId, deps.sessionId, deps.mailRoot, "lead") !== null ||
-				mailRoute(peerId, deps.sessionId, deps.mailRoot, "return") !== null;
-			if (!hasRoute) continue;
-
 			const hostId = via !== undefined && via.hostId !== RETURN_ROUTE_HOST_ID ? via.hostId : deps.hostIdFor(id, to);
 
-			// Read receipts WITHOUT requiring a surviving route.
+			// A dead local receiver's unread mail or expiry receipt survives the sender's restart too.
+			const localPending = !isPinnedRouted && !inOutbox && localEnvelopePending(peerId, id, deps.mailRoot);
 			const receipt = readReceipt(peerId, id, deps.mailRoot);
 			if (receipt !== null) {
+				if (!isPinnedRouted && !inOutbox && receipt.status === "accepted") continue;
 				try {
 					if (receipt.status === "accepted") {
 						await deps.onAccepted(id);
@@ -212,7 +206,7 @@ export function createReceiptWatcher(deps: ReceiptWatcherDeps): ReceiptWatcher {
 				continue;
 			}
 
-			if (inOutbox) {
+			if (inOutbox || localPending) {
 				toWatch.push({ peerId, id, ...(hostId !== undefined ? { hostId } : {}) });
 				continue;
 			}
