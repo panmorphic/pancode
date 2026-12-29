@@ -7,7 +7,7 @@ import { stringify as stringifyYaml } from "yaml";
 import { readSettings, updateSettings } from "../../core/config.js";
 import { discoveryScore } from "../../core/harness-discovery.js";
 import { type LifecycleContext, recordLifecycleReceipt } from "../../core/hub-receipts.js";
-import { packRevokedMessage, revokedHubDigests } from "../../core/hub-revocations.js";
+import { hubRevokedMessage, revokedHubDigests } from "../../core/hub-revocations.js";
 import { gitVia } from "../../core/internal-git-run.js";
 import { INTEROP_REVIEW } from "../../core/interop-agents.js";
 import { publisherCollision } from "../../core/package-publisher.js";
@@ -19,12 +19,7 @@ import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { type HubDomain, type HubLineageKind, hubDomainLabel, hubLineageLabel } from "../../core/views/hub-words.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
-import {
-	installExtension,
-	loadManifestFromRoot,
-	readExtensionInstallRecord,
-	reviewExtensionEnvelope,
-} from "../extensions/index.js";
+import { reviewExtensionEnvelope } from "../extensions/index.js";
 import {
 	bundledHubIndexPath,
 	bundledPluginCatalog,
@@ -37,35 +32,37 @@ import {
 	pluginLocalPath,
 	readPluginCatalog,
 } from "../plugins/catalog.js";
-import type { HubComponentKind, HubPackEntry, HubRequirementRef } from "../plugins/hub-types.js";
+import type { HubCatalogEntry, HubComponentKind, HubRequirementRef } from "../plugins/hub-types.js";
 import {
 	installPlugin,
+	listInstalledPackages,
+	loadManifestFromRoot,
 	type PluginExpectedState,
 	type PluginInstallRecord,
 	type PluginMutationResult,
 	type PluginScope,
+	packageBaseDir,
 	pluginContentDigest,
 	readPluginInstallRecord,
+	readPluginInstallState,
 } from "../plugins/index.js";
 import { hubEnvelopeDigest, hubMcpDigest } from "./hub-digests.js";
-import { classifyHubOrigin, delistedHubCopyNotice, hubCopyState, hubQueryMatches } from "./hub-inventory.js";
 import {
-	extensionHubCopy,
-	hubPackBaseDir,
+	classifyHubOrigin,
+	delistedHubCopyNotice,
+	hubCopyState,
+	hubQueryMatches,
 	installedCopiesNamed,
-	listInstalledHubPacks as listInstalledPlugins,
 	listOperatorCopies,
 	type OperatorHubCopy,
-	readHubInstallLedgers,
-	readHubInstallRecord,
-} from "./hub-packs.js";
+} from "./hub-inventory.js";
 import { remoteIndexRows } from "./hub-trust.js";
-import { type HubPackValidationResult, validateHubPack } from "./hub-validation.js";
+import { type HubValidationResult, validateHubEntry } from "./hub-validation.js";
 import { bareSkillRemedy, isBareSkillDirectory } from "./skills/bare-skill.js";
 
-export type HubEntry = HubPackEntry;
+export type HubEntry = HubCatalogEntry;
 
-function validationReasons(candidate: HubPackValidationResult): string {
+function validationReasons(candidate: HubValidationResult): string {
 	return [
 		...new Set([
 			...candidate.diagnostics.map((item) => item.message),
@@ -245,7 +242,7 @@ export function discoverHub(
 	]) {
 		const revocation = entry.sha256 ? revoked.get(entry.sha256) : undefined;
 		if (revocation) {
-			const message = `${packRevokedMessage(entry.name, revocation)}; not offered`;
+			const message = `${hubRevokedMessage(entry.name, revocation)}; not offered`;
 			if (!diagnostics.includes(message)) diagnostics.push(message);
 			byRef.delete(hubEntryRef(entry));
 			continue;
@@ -254,20 +251,26 @@ export function discoverHub(
 	}
 	if (options.includeInstalled !== false) {
 		const cwd = options.cwd ?? process.cwd();
-		const installed = listInstalledPlugins(cwd, { all: true });
-		const ledgers = installed.length > 0 ? readHubInstallLedgers(cwd) : undefined;
-		for (const message of ledgers?.corrupt ?? []) if (!diagnostics.includes(message)) diagnostics.push(message);
+		const installed = listInstalledPackages(cwd, { all: true });
+		if (installed.length > 0) {
+			for (const s of ["user", "project"] as const) {
+				const r = readPluginInstallState(s, cwd);
+				if (r.status === "corrupt") {
+					const m = `${s} plugin install state unreadable: ${r.message}`;
+					if (!diagnostics.includes(m)) diagnostics.push(m);
+				}
+			}
+		}
 		for (const plugin of installed) {
 			const kind = plugin.kind ?? "plugin";
 			const ref = `${kind}:${plugin.id}`;
 			if (byRef.has(ref)) continue;
-			const record = ledgers?.record(plugin.scope, kind, plugin.id);
 			byRef.set(ref, {
 				kind,
 				name: plugin.id,
 				version: plugin.version,
 				description: plugin.description,
-				sourceUrl: record?.source ?? plugin.rootPath,
+				sourceUrl: plugin.record?.source ?? plugin.rootPath,
 				origin: "installed",
 				...(plugin.plugin ? { plugin: plugin.plugin } : {}),
 			});
@@ -341,7 +344,7 @@ export interface HubInstallPlan {
 	expectedEnvelopeDigest?: string | null;
 	/** The exact commit a remote source was fetched at. */
 	commit?: string;
-	/** The packs of the same install whose `requires` brought this one in; kept in its install record. */
+	/** The plugins of the same install whose `requires` brought this one in; kept in its install record. */
 	requiredBy?: HubRequirementRef[];
 }
 
@@ -356,11 +359,11 @@ export function resolveInstalledHubEntry(
 	options: HubScopeOptions = {},
 ): HubEntry & { scope: PluginScope } {
 	const item = installedCopiesNamed(
-		listInstalledPlugins(options.cwd ?? process.cwd(), { ...options, all: true }),
+		listInstalledPackages(options.cwd ?? process.cwd(), { ...options, all: true }),
 		ref,
 	)[0];
-	if (!item) throw new Error(`pack not installed: ${ref}`);
-	const saved = readHubInstallRecord(item.id, { ...options, scope: item.scope }, item.kind);
+	if (!item) throw new Error(`not installed: ${ref}`);
+	const saved = item.record;
 	return {
 		scope: item.scope,
 		kind: item.kind ?? "plugin",
@@ -374,11 +377,11 @@ export function resolveInstalledHubEntry(
 }
 
 /** Register verified bytes in one scoped index without installing or enabling them. */
-export function registerHubPack(source: string, options: HubScopeOptions & { force?: boolean } = {}): HubEntry {
+export function registerHubEntry(source: string, options: HubScopeOptions & { force?: boolean } = {}): HubEntry {
 	const local = pluginLocalPath(source, options.cwd);
-	if (!existsSync(local)) throw new Error(`no pack directory at ${local}`);
+	if (!existsSync(local)) throw new Error(`no plugin or extension directory at ${local}`);
 	if (isBareSkillDirectory(local)) throw new Error(bareSkillRemedy(local));
-	const candidate = validateHubPack(local);
+	const candidate = validateHubEntry(local);
 	if (!candidate.valid || !candidate.manifest || !candidate.contentDigest) throw new Error(validationReasons(candidate));
 	const manifest = candidate.manifest;
 	const receiptEnvelopeDigest =
@@ -402,8 +405,7 @@ export function registerHubPack(source: string, options: HubScopeOptions & { for
 		const entries = readPluginCatalog(file, diagnostics);
 		if (diagnostics.length) throw new Error(diagnostics.join("; "));
 		const previous = entries.find((item) => item.name === entry.name);
-		if (previous && !options.force)
-			throw new Error(`pack already registered: ${entry.name}; use --force to replace its pin`);
+		if (previous && !options.force) throw new Error(`already registered: ${entry.name}; use --force to replace its pin`);
 		const next = [...entries.filter((item) => item.name !== entry.name), entry].sort((a, b) =>
 			a.name.localeCompare(b.name),
 		);
@@ -442,7 +444,7 @@ export function classifyHubRequirements(
 	options: HubScopeOptions = {},
 ): HubRequirementStatus {
 	const ordered = resolveHubRequirements(entry, catalog).slice(0, -1);
-	const installed = listInstalledPlugins(options.cwd ?? process.cwd(), { ...options, all: true });
+	const installed = listInstalledPackages(options.cwd ?? process.cwd(), { ...options, all: true });
 	const inactive: HubEntry[] = [];
 	const untrusted: HubEntry[] = [];
 	const satisfied: HubEntry[] = [];
@@ -472,7 +474,7 @@ export function classifyHubRequirements(
 
 /**
  * Operator refusal message for inactive requirements. Distinguishes project
- * copies blocked by missing workspace trust from disabled or damaged packs so
+ * copies blocked by missing workspace trust from disabled or damaged plugins so
  * the operator gets the exact trust command instead of "enable or repair".
  */
 export function formatInactiveRequirementRefusal(
@@ -505,12 +507,8 @@ export function planHubInstall(
 		entry.name,
 		hubEntryPublisher(entry),
 		(["user", "project"] as const).flatMap((scope) => {
-			const copy =
-				entry.kind === "extension"
-					? readExtensionInstallRecord(entry.name, { cwd, scope })
-					: readPluginInstallRecord(entry.name, { cwd, scope });
-			const sameNamespace = entry.kind === "extension" || !copy || !("kind" in copy) || copy.kind !== "extension";
-			return copy && sameNamespace ? [{ scope, publisher: copy.publisher }] : [];
+			const copy = readPluginInstallRecord(entry.name, { cwd, scope, kind: entry.kind });
+			return copy ? [{ scope, publisher: copy.publisher }] : [];
 		}),
 	);
 	if (collision) throw new Error(collision);
@@ -518,10 +516,10 @@ export function planHubInstall(
 		? fetchPluginCommit(entry.source, entry.sha256 !== undefined ? { expectedSha256: entry.sha256 } : {})
 		: fetchPluginSource(entry.sourceUrl, options.cwd);
 	try {
-		const candidate = validateHubPack(fetched.root);
+		const candidate = validateHubEntry(fetched.root);
 		if (!candidate.valid || !candidate.manifest) throw new Error(`invalid plugin: ${validationReasons(candidate)}`);
 		if ((candidate.manifest.pancode.kind ?? "plugin") !== entry.kind)
-			throw new Error(`pack kind mismatch: expected ${entry.kind}`);
+			throw new Error(`hub kind mismatch: expected ${entry.kind}`);
 		if (candidate.manifest.name !== entry.name)
 			throw new Error(`plugin identity mismatch: expected ${entry.name}, found ${candidate.manifest.name}`);
 		if (entry.version && candidate.manifest.version !== entry.version)
@@ -532,7 +530,7 @@ export function planHubInstall(
 		const sha256 = pluginContentDigest(fetched.root);
 		if (entry.sha256 && sha256 !== entry.sha256) throw new Error(`plugin_pin_mismatch: ${entry.name}`);
 		const revocation = revokedHubDigests().get(sha256);
-		if (revocation) throw new Error(packRevokedMessage(entry.name, revocation));
+		if (revocation) throw new Error(hubRevokedMessage(entry.name, revocation));
 		// A row from PanCode's own indexes (it has a tier) pins both review digests, absent included.
 		const reviewed = entry.tier !== undefined;
 		if (
@@ -552,7 +550,7 @@ export function planHubInstall(
 		}
 		return {
 			entry: { ...entry, ...(candidate.manifest.version ? { version: candidate.manifest.version } : {}) },
-			path: path.join(hubPackBaseDir(entry.kind, options.scope ?? "user", options.cwd ?? process.cwd()), entry.name),
+			path: path.join(packageBaseDir(entry.kind, options.scope ?? "user", options.cwd ?? process.cwd()), entry.name),
 			sha256,
 			sourceRoot: fetched.root,
 			cleanup: fetched.cleanup,
@@ -583,16 +581,16 @@ interface HubInstallResult {
  */
 export function commitHubInstallPlan(plan: HubInstallPlan): PluginMutationResult {
 	const revocation = revokedHubDigests().get(plan.sha256);
-	if (revocation) throw new Error(packRevokedMessage(plan.entry.name, revocation));
+	if (revocation) throw new Error(hubRevokedMessage(plan.entry.name, revocation));
 	if (!plan.force && existsSync(plan.path)) {
 		let hasRecord = true;
 		try {
 			hasRecord =
-				readHubInstallRecord(
-					plan.entry.name,
-					{ ...(plan.cwd ? { cwd: plan.cwd } : {}), scope: plan.scope ?? "user" },
-					plan.entry.kind,
-				) !== undefined;
+				readPluginInstallRecord(plan.entry.name, {
+					...(plan.cwd ? { cwd: plan.cwd } : {}),
+					scope: plan.scope ?? "user",
+					kind: plan.entry.kind,
+				}) !== undefined;
 		} catch {
 			// Corrupt install state must still refuse unforced replacement; let the locked writer report it.
 		}
@@ -609,6 +607,7 @@ export function commitHubInstallPlan(plan: HubInstallPlan): PluginMutationResult
 						{
 							scope: plan.scope ?? "user",
 							id: plan.entry.name,
+							...(plan.entry.kind === "extension" ? { namespace: "extension" as const } : {}),
 							partial: true,
 							recorded: true,
 							tree: plan.expectedInstalledDigest,
@@ -617,23 +616,6 @@ export function commitHubInstallPlan(plan: HubInstallPlan): PluginMutationResult
 				}
 			: undefined);
 	const origin = hubPlanOrigin(plan);
-	if (plan.entry.kind === "extension") {
-		const result = installExtension(plan.sourceRoot, {
-			...(plan.cwd ? { cwd: plan.cwd } : {}),
-			...(plan.lifecycle ? { lifecycle: plan.lifecycle } : {}),
-			scope: plan.scope ?? "user",
-			force: plan.force ?? false,
-			expectedDigest: plan.sha256,
-			expectedId: plan.entry.name,
-			...(plan.entry.version ? { expectedVersion: plan.entry.version } : {}),
-			...(plan.expectedEnvelopeDigest !== undefined ? { expectedEnvelopeDigest: plan.expectedEnvelopeDigest } : {}),
-			// The staged root is a working copy; the record keeps the catalog ref or local source an update resolves.
-			source: origin.source,
-			origin,
-			publisher: hubEntryPublisher(plan.entry),
-		});
-		return { ...result, ...(result.extension ? { plugin: extensionHubCopy(result.extension) } : {}) };
-	}
 	return installPlugin(plan.sourceRoot, {
 		...(plan.cwd ? { cwd: plan.cwd } : {}),
 		...(plan.lifecycle ? { lifecycle: plan.lifecycle } : {}),
@@ -643,11 +625,15 @@ export function commitHubInstallPlan(plan: HubInstallPlan): PluginMutationResult
 		expectedId: plan.entry.name,
 		expectedKind: plan.entry.kind,
 		...(plan.entry.version ? { expectedVersion: plan.entry.version } : {}),
+		...(plan.expectedEnvelopeDigest !== undefined ? { expectedEnvelopeDigest: plan.expectedEnvelopeDigest } : {}),
 		...(expect ? { expect } : {}),
+		source: origin.source,
 		origin,
 		publisher: hubEntryPublisher(plan.entry),
 		// The tier is honoured only on rows from PanCode's own indexes; other rows keep the writer's default.
-		...(plan.entry.tier ? { trust: plan.entry.tier === "listed" ? ("foreign" as const) : ("trusted" as const) } : {}),
+		...(plan.entry.kind !== "extension" && plan.entry.tier
+			? { trust: plan.entry.tier === "listed" ? ("foreign" as const) : ("trusted" as const) }
+			: {}),
 		...(plan.requiredBy ? { requiredBy: plan.requiredBy } : {}),
 	});
 }
@@ -705,14 +691,14 @@ export function installHubPlan(plan: HubInstallPlan): HubInstallResult {
 }
 
 /** Existing paths beat catalog IDs, including a directory named like a curated plugin. */
-export function resolveHubPack(
+export function resolveHubEntry(
 	source: string,
 	options: { cwd?: string; catalog?: string; catalogOnly?: boolean; entries?: ReadonlyArray<HubEntry> } = {},
 ): PluginCatalogEntry {
 	const local = pluginLocalPath(source, options.cwd);
 	if (!options.catalogOnly && existsSync(local)) {
 		if (isBareSkillDirectory(local)) throw new Error(bareSkillRemedy(local));
-		const candidate = validateHubPack(local);
+		const candidate = validateHubEntry(local);
 		if (!candidate.valid || !candidate.manifest) throw new Error(`invalid plugin: ${validationReasons(candidate)}`);
 		const serves =
 			candidate.manifest.pancode.kind === "extension" ? loadManifestFromRoot(local).manifest?.plugin : undefined;
@@ -734,7 +720,7 @@ export function resolveHubPack(
 	);
 	if (matches.length > 1) {
 		const refs = [...new Set(matches.map(hubEntryRef))].sort();
-		throw new Error(`ambiguous pack: ${source}; use ${refs.join(" or ")}`);
+		throw new Error(`ambiguous hub entry: ${source}; use ${refs.join(" or ")}`);
 	}
 	const entry = matches[0];
 	if (entry) return entry;
@@ -750,12 +736,12 @@ export function planHubUpdate(
 	options: { cwd?: string; scope?: PluginScope; force?: boolean; catalog?: string } = {},
 ): HubInstallPlan {
 	const plugin = installedCopiesNamed(
-		listInstalledPlugins(options.cwd ?? process.cwd(), { ...options, all: true }),
+		listInstalledPackages(options.cwd ?? process.cwd(), { ...options, all: true }),
 		id,
 	)[0];
-	if (!plugin) throw new Error(`pack not installed: ${id}`);
+	if (!plugin) throw new Error(`not installed: ${id}`);
 	const kind = plugin.kind ?? "plugin";
-	const record = readHubInstallRecord(plugin.id, { ...options, scope: plugin.scope }, kind);
+	const record = plugin.record;
 	if (!options.force && record && pluginContentDigest(plugin.rootPath) !== record.contentDigest)
 		throw new Error(`plugin_local_changes: ${id}; use --force to replace local changes`);
 	if (record?.origin.kind === "interop")
@@ -776,10 +762,10 @@ export function planHubUpdate(
 				`plugin catalog source unavailable: ${id}; restore its pinned catalog entry or explicitly install a new source`,
 		);
 	}
-	const entry = catalog ?? (record?.source ? resolveHubPack(record.source, options) : undefined);
+	const entry = catalog ?? (record?.source ? resolveHubEntry(record.source, options) : undefined);
 	if (!entry) throw new Error(`plugin has no update source: ${id}`);
 	if (entry.name !== plugin.id || entry.kind !== kind)
-		throw new Error(`pack identity mismatch: expected ${id}, found ${hubEntryRef(entry)}`);
+		throw new Error(`hub identity mismatch: expected ${id}, found ${hubEntryRef(entry)}`);
 	const requirements = classifyHubRequirements(entry, discovery.entries, options);
 	if (requirements.inactive?.length) throw new Error(formatInactiveRequirementRefusal(requirements, plugin.scope));
 	if (requirements.unsatisfied.length)

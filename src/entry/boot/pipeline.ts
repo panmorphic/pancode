@@ -234,7 +234,7 @@ async function initBootPreamble(options: BootOptions, wrapText: typeof wrapTextW
 		process.env.PANCODE_INTERACTIVE === "1";
 	const heldTrustNotices: string[] = [...(options.trustCardNotices ?? [])];
 	if (options.trustCardNotices === undefined) {
-		for (const surface of ["safety", "settings", "extensions", "plugins"] as const) {
+		for (const surface of ["safety", "settings", "plugins"] as const) {
 			const snapshot = captureProjectSurface(process.cwd(), surface);
 			if (snapshot.verdict === "trusted") continue;
 			for (const file of snapshot.files) {

@@ -60,7 +60,6 @@ import { probeTerminalHost } from "../core/terminal-background.js";
 import { hostInterfaceValues, terminalHost, terminalRefreshMilliHertz } from "../core/terminal-host.js";
 import { detectTerminalKeyHost } from "../core/terminal-keys.js";
 import { withFrontmatterCacheReadOnly } from "../domains/agents/frontmatter-cache.js";
-import { reportInvalidInstallRecordsAsRows } from "../domains/extensions/index.js";
 import { runDoctorModelChecks, runDoctorRuntimeChecks } from "../domains/install/doctor/connections.js";
 import { runDoctorFleetChecks } from "../domains/install/doctor/fleet.js";
 import { runDoctorHarnessChecks } from "../domains/install/doctor/harness.js";
@@ -74,6 +73,7 @@ import {
 } from "../domains/install/doctor.js";
 import { describeMissing } from "../domains/install/setup-status.js";
 import { resolveOnPath } from "../domains/interop/detect.js";
+import { reportInvalidInstallRecordsAsRows } from "../domains/plugins/index.js";
 import { recordedRouteFacts } from "../domains/providers/connection-check-record.js";
 import { readConnectionModelSnapshot } from "../domains/providers/connection-model-cache.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";

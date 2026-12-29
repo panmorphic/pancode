@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Rows for `hub/index.yaml`: the shared row builder for first-party packs and
- * community packs, and the community row files under `hub/community/`.
+ * Rows for `hub/index.yaml`: the shared row builder for first-party hub entries and
+ * community hub entries, and the community row files under `hub/community/`.
  *
- * A community pack enters as `hub/community/<publisher>/<name>.yaml` holding
+ * A community hub entry enters as `hub/community/<publisher>/<name>.yaml` holding
  * one row, or a plugin row and the extension row that serves it. `hub:pin`
  * fetches each row's exact commit, requires the fetched tree to match the
  * row's `sha256`, and regenerates the index row from that tree. A row whose
@@ -15,9 +15,8 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { parse } from "yaml";
-import { loadManifestFromRoot } from "../../src/domains/extensions/index.js";
 import { hubEnvelopeDigest, hubMcpDigest } from "../../src/domains/hub/hub-digests.js";
-import { type HubPackValidationResult, validateHubPack } from "../../src/domains/hub/hub-validation.js";
+import { type HubValidationResult, validateHubEntry } from "../../src/domains/hub/hub-validation.js";
 import { skillMetadata, skillTriggers } from "../../src/domains/hub/skills/skill-metadata.js";
 import {
 	canonicalHubRepo,
@@ -39,6 +38,7 @@ import {
 	type HubTier,
 	isHubComponentKind,
 } from "../../src/domains/plugins/hub-types.js";
+import { loadManifestFromRoot } from "../../src/domains/plugins/index.js";
 
 export type RegistryRow = Record<string, unknown> & { kind: string; name: string };
 
@@ -49,7 +49,7 @@ type RowLocation = { sourceUrl: string } | { source: HubRowSource };
 interface RowTrust {
 	publisher: string;
 	tier: HubTier;
-	/** The row's licence; a first-party row reads it from the pack manifest instead. */
+	/** The row's licence; a first-party row reads it from the hub entry manifest instead. */
 	license?: string;
 }
 
@@ -94,7 +94,7 @@ function matchedFlag(arg: string, flags: readonly string[]): { flag: string; inl
 }
 
 /**
- * Every `uvx` or `npx` launch in a pack's `mcp.json` that uses a disallowed
+ * Every `uvx` or `npx` launch in a hub entry's `mcp.json` that uses a disallowed
  * index/registry/requirements flag or does not name an exact version:
  * `pkg==x.y.z`, `--from pkg==x.y.z`, `--with pkg==x.y.z`, or `pkg@x.y.z`.
  * Shared by `hub:pin`, `refreshCommunityRow`, and `hub-review`.
@@ -236,7 +236,7 @@ export function unpinnedLaunches(root: string): string[] {
 export function requiredDigestProblems(root: string, row: RegistryRow): string[] {
 	const problems: string[] = [];
 	if (existsSync(path.join(root, "mcp.json")) && typeof row.mcpDigest !== "string")
-		problems.push("pack ships mcp.json without a computed mcpDigest");
+		problems.push("hub entry ships mcp.json without a computed mcpDigest");
 	if (
 		row.kind === "extension" &&
 		loadManifestFromRoot(root).manifest?.runtimeV2 &&
@@ -349,13 +349,13 @@ export function authorizePublisherSource(
 	return { ok: true, signer: { publisher, allowedSigners: enrolled.allowedSigners } };
 }
 
-/** The licence a pack declares in its own manifest, if any. */
-export function packLicense(root: string, result: Pick<HubPackValidationResult, "manifest">): string | undefined {
+/** The licence a hub entry declares in its own manifest, if any. */
+export function hubEntryLicense(root: string, result: Pick<HubValidationResult, "manifest">): string | undefined {
 	if (result.manifest?.pancode.kind === "extension") return loadManifestFromRoot(root).manifest?.license;
 	return result.manifest?.license;
 }
 
-/** Declared MCP server ids in a pack's `mcp.json`, sorted. */
+/** Declared MCP server ids in a hub entry's `mcp.json`, sorted. */
 function declaredMcpServers(root: string): string[] {
 	const file = path.join(root, "mcp.json");
 	if (!existsSync(file)) return [];
@@ -370,7 +370,7 @@ function declaredMcpServers(root: string): string[] {
 
 /**
  * Build one registry row from a validated package root. First-party and
- * community packs derive their rows from the same evidence (manifest, content
+ * community hub entries derive their rows from the same evidence (manifest, content
  * digest, parsed resource hints including MCP servers, envelope and MCP
  * digests); only the location, domain/lineage assignment, and review trust
  * fields differ. `category` carries the primary browse domain across all
@@ -378,7 +378,7 @@ function declaredMcpServers(root: string): string[] {
  */
 export function buildRegistryRow(
 	root: string,
-	result: Pick<HubPackValidationResult, "manifest" | "contentDigest" | "validation">,
+	result: Pick<HubValidationResult, "manifest" | "contentDigest" | "validation">,
 	location: RowLocation,
 	editorial: { category: HubDomain; lineage: HubLineage },
 	trust: RowTrust = { publisher: "pancode", tier: "core" },
@@ -438,7 +438,7 @@ export function buildRegistryRow(
 	// An extension row names the plugin it serves, so a plugin and its extension pair without reading package trees.
 	const extension = kind === "extension" ? loadManifestFromRoot(root).manifest : undefined;
 	const serves = extension?.plugin;
-	const license = trust.license ?? packLicense(root, result);
+	const license = trust.license ?? hubEntryLicense(root, result);
 	const envelopeDigest = kind === "extension" ? hubEnvelopeDigest(root) : undefined;
 	const mcpDigest = hubMcpDigest(root, result.contentDigest);
 	return {
@@ -570,10 +570,10 @@ export function readRevokedList(root: string): { revoked: Array<Record<string, u
 
 export interface CommunityFetchDeps {
 	fetchPluginCommit: (source: HubRowSource, options?: FetchPluginCommitOptions) => PluginSource;
-	validateHubPack: (root: string) => HubPackValidationResult;
+	validateHubEntry: (root: string) => HubValidationResult;
 }
 
-const defaultDeps: CommunityFetchDeps = { fetchPluginCommit, validateHubPack };
+const defaultDeps: CommunityFetchDeps = { fetchPluginCommit, validateHubEntry };
 
 type CommunityRowResult = { ok: true; row: RegistryRow } | { ok: false; error: string };
 
@@ -602,7 +602,7 @@ function refreshCommunityRow(
 			expectedSha256: row.sha256 as string,
 			verifySigner: auth.signer,
 		});
-		const result = deps.validateHubPack(fetched.root);
+		const result = deps.validateHubEntry(fetched.root);
 		if (!result.valid || !result.manifest) {
 			const messages = [
 				...result.diagnostics.map((d) => d.message),
@@ -612,9 +612,9 @@ function refreshCommunityRow(
 		}
 		const launcherErrors = unpinnedLaunches(fetched.root);
 		if (launcherErrors.length > 0) throw new Error(launcherErrors.join("; "));
-		const manifestLicense = packLicense(fetched.root, result);
+		const manifestLicense = hubEntryLicense(fetched.root, result);
 		if (manifestLicense !== undefined && manifestLicense !== row.license)
-			throw new Error(`the pack declares license ${manifestLicense}, the row states ${String(row.license)}`);
+			throw new Error(`the hub entry declares license ${manifestLicense}, the row states ${String(row.license)}`);
 		const regenerated = buildRegistryRow(
 			fetched.root,
 			result,
@@ -703,7 +703,7 @@ export function mergeCommunityRows(
 		for (const row of file.rows) {
 			const identity = `${row.kind === "extension" ? "extension" : "plugin"}:${row.name}`;
 			if (options.identities.has(identity)) {
-				result.errors.push(`${file.file}: duplicate hub pack identity: ${identity}`);
+				result.errors.push(`${file.file}: duplicate hub entry identity: ${identity}`);
 				continue;
 			}
 			options.identities.add(identity);

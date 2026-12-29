@@ -12,6 +12,7 @@ import {
 	recordProjectSurfaceTrust,
 	revokeProjectSurfaceTrust,
 } from "../core/workspace-trust.js";
+import { type PackageHoldKind, projectPackageHolds } from "../domains/plugins/index.js";
 import { forgetApprovedFlowPolicy } from "../domains/safety/flow-policy-snapshot.js";
 import { readCommand } from "./lib/flags.js";
 import { leafSpec } from "./lib/help.js";
@@ -26,8 +27,7 @@ function fail(slug: ErrorSlug, message: string, json: boolean): void {
 }
 
 const PACKAGE_RELOAD: Partial<Record<ProjectTrustSurface, string>> = {
-	extensions: "Reload extensions (/reload extensions) to apply it.",
-	plugins: "Reload the hub (/reload hub) to apply it.",
+	plugins: "Reload the hub (/reload hub, or /reload for extensions) to apply it.",
 	handbook: "Runs from another repository's session receive this handbook in full from their next dispatch.",
 };
 
@@ -41,12 +41,18 @@ function printable(text: string): string {
 	return escapeC1(JSON.stringify(text).slice(1, -1));
 }
 
-function packageLines(surface: ProjectTrustSurface, packages: ReadonlyArray<ProjectPackageEntry>): string {
+type ReviewedPackageEntry = ProjectPackageEntry & { holds: PackageHoldKind[] | null };
+
+function holdsLabel(holds: ReadonlyArray<PackageHoldKind> | null): string {
+	return holds === null ? "(unreadable)" : holds.length > 0 ? holds.join(", ") : "none";
+}
+
+function packageLines(surface: ProjectTrustSurface, packages: ReadonlyArray<ReviewedPackageEntry>): string {
 	if (packages.length === 0) return `No project ${surface} are installed.\n`;
 	const text = (value: string | null): string => (value === null ? "(none)" : printable(value));
 	const lines = packages.map(
 		(item) =>
-			`  ${item.enabled ? "enabled " : "disabled"}  ${printable(item.id)}  source ${text(item.source)}  origin ${item.origin === null ? "(none)" : escapeC1(item.origin)}  trust ${text(item.trust)}${surface === "plugins" ? `  kind ${text(item.kind)}` : ""}  content ${item.contentDigest?.slice(0, 12) ?? "(unpinned)"}  envelope ${item.envelopeDigest?.slice(0, 12) ?? "(none)"}${item.requiredBy.length > 0 ? `  required by ${printable(item.requiredBy.join(", "))}` : ""}`,
+			`  ${item.enabled ? "enabled " : "disabled"}  ${printable(item.id)}  kind ${text(item.kind)}  holds ${holdsLabel(item.holds)}  source ${text(item.source)}  origin ${item.origin === null ? "(none)" : escapeC1(item.origin)}  trust ${text(item.trust)}  content ${item.contentDigest?.slice(0, 12) ?? "(unpinned)"}  envelope ${item.envelopeDigest?.slice(0, 12) ?? "(none)"}${item.requiredBy.length > 0 ? `  required by ${printable(item.requiredBy.join(", "))}` : ""}`,
 	);
 	// A disabled record can still shadow a user copy of its id, so approval covers it too.
 	return `Project ${surface} to approve. Approval covers every package listed, the disabled ones included:\n${lines.join("\n")}\n`;
@@ -84,7 +90,11 @@ export function runConfigTrustCommand(args: ReadonlyArray<string>, cwd = process
 		}
 		const snapshot = captureProjectSurface(cwd, surface);
 		if (preview) {
-			const packages = projectPackageEntries(snapshot);
+			const rawPackages = projectPackageEntries(snapshot);
+			const packages =
+				rawPackages === null
+					? null
+					: rawPackages.map((item) => ({ ...item, holds: projectPackageHolds(snapshot.workspaceRoot, item) }));
 			// JSON escapes terminal control sequences in repository-controlled text.
 			if (json || packages === null)
 				process.stdout.write(`${JSON.stringify(packages === null ? snapshot : { ...snapshot, packages }, null, 2)}\n`);
@@ -93,7 +103,7 @@ export function runConfigTrustCommand(args: ReadonlyArray<string>, cwd = process
 				process.stdout.write(
 					packages !== null
 						? `Review the packages above. Approve these package identities with:\npancode config trust ${surface} --hash ${snapshot.contentHash}\n`
-						: surface === "extensions" || surface === "plugins"
+						: surface === "plugins"
 							? `Project ${surface} install state cannot be parsed, so it cannot be approved.\n`
 							: `Review the captured files above. Approve exactly these bytes with:\npancode config trust ${surface} --hash ${snapshot.contentHash}\n`,
 				);
@@ -108,7 +118,7 @@ export function runConfigTrustCommand(args: ReadonlyArray<string>, cwd = process
 			fail("io", `project ${surface} changed since review; inspect it again before approving`, false);
 			return 1;
 		}
-		if (surface === "extensions" || surface === "plugins") recordProjectPackageTrust(snapshot);
+		if (surface === "plugins") recordProjectPackageTrust(snapshot);
 		else recordProjectSurfaceTrust(snapshot.workspaceRoot, surface, snapshot.contentHash);
 		process.stdout.write(
 			`Project ${surface} approved for ${snapshot.workspaceRoot} at ${snapshot.contentHash}. ${PACKAGE_RELOAD[surface] ?? "Restart to reload settings and safety; reload extensions to register newly approved hooks."}\n`,

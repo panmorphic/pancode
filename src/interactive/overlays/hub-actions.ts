@@ -28,7 +28,7 @@ import {
 	planHubAction,
 	releaseHubAction,
 	retryHubRefresh,
-	syncHubPackBinaries,
+	syncHubExtensionBinaries,
 } from "../../domains/hub/index.js";
 
 /** What the browser needs from the lifecycle domain, and nothing more. */
@@ -66,7 +66,7 @@ export function createHubActions(
 		apply: (plan, options) => {
 			const result = applyHubAction(plan, { refresh, ...(options?.egress ? { egress: options.egress } : {}) });
 			touched = hubRefreshTouch(result.outcomes);
-			void syncHubPackBinaries(result, plan.cwd).then((failures) => {
+			void syncHubExtensionBinaries(result, plan.cwd).then((failures) => {
 				for (const failure of failures) onBinaryFailure?.(failure.message);
 			});
 			return result;

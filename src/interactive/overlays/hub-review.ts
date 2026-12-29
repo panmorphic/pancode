@@ -266,7 +266,7 @@ function reviewChoices(
 
 function keptPresetLine(entry: HubKeptEgressPreset): string {
 	const base = `${entry.preset} (${entry.origins.join(", ")})`;
-	if (entry.reason === "declared-by-pack" && entry.by?.length)
+	if (entry.reason === "declared-by-plugin" && entry.by?.length)
 		return `${base}: still declared by ${entry.by.map(refWords).join(", ")}`;
 	if (entry.reason === "operator-set") return `${base}: set by operator before install`;
 	return `${base}: already in safety.egress.main.presets`;

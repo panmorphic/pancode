@@ -14,14 +14,14 @@ import { pancodeConfigPath } from "../../core/xdg.js";
 import { sanitizeMultilineDisplayText } from "../../lib/call-target/call-target.js";
 import { isSecretArgKey, redactSecretString, redactUrlCredentials } from "../../lib/secrets/redaction.js";
 import { withFrontmatterCache } from "../agents/index.js";
-import { validateHubPack } from "../hub/hub-validation.js";
+import { validateHubEntry } from "../hub/hub-validation.js";
 import { loadPromptTemplates } from "../hub/prompts/loader.js";
 import { bareSkillIdentity, bareSkillManifest } from "../hub/skills/bare-skill.js";
 import { normalizedSkillHash } from "../hub/skills/content-hash.js";
 import { loadSkills } from "../hub/skills/loader.js";
 import { mcpOriginOf } from "../mcp/index.js";
 import {
-	installHubPack,
+	installPlugin,
 	listInstalledPlugins,
 	observePluginCopy,
 	PLUGIN_EXTENSION_KEY,
@@ -30,7 +30,7 @@ import {
 	pluginBaseDir,
 	readPluginManifest,
 } from "../plugins/index.js";
-import type { ForeignPackFormat, InstalledPlugin, PluginExpectedCopy, PluginOrigin } from "../plugins/types.js";
+import type { ForeignPluginFormat, InstalledPlugin, PluginExpectedCopy, PluginOrigin } from "../plugins/types.js";
 import {
 	convertedResource,
 	detectForeignPlugin,
@@ -106,7 +106,7 @@ export interface PreparedAdoption {
 	note: string;
 	omitted: string[];
 	requirements: string[];
-	format?: ForeignPackFormat;
+	format?: ForeignPluginFormat;
 	outcomes?: ForeignResourceOutcome[];
 	unsupported?: string[];
 }
@@ -143,7 +143,7 @@ function preparePortablePackage(root: string): PreparedAdoption {
 	// The portable skills/ convention needs no PanCode component graph. Enumerate
 	// through the shared readers so implicit components and actual runtime names
 	// get the same checks as explicitly declared components.
-	const validation = withFrontmatterCache(() => validateHubPack(root), true);
+	const validation = withFrontmatterCache(() => validateHubEntry(root), true);
 	if (!validation.valid)
 		throw new Error(
 			`Not adoptable: invalid component content (${validation.validation.diagnostics
@@ -419,12 +419,12 @@ function installedResources(cwd: string) {
 			return dir ? [{ path: path.join(pkg.rootPath, dir), rootPath: pkg.rootPath, scope: "package" as const }] : [];
 		}),
 	];
-	const packs = path.join(resolvePackageRoot(), "hub", "packs");
+	const hubRoot = path.join(resolvePackageRoot(), "hub", "packs");
 	const [skills, bundled] = withFrontmatterCache(
 		() =>
 			[
 				loadSkills({ cwd, roots: roots("skills") }).items,
-				loadSkills({ cwd, roots: [{ path: packs, scope: "package" }] }).items,
+				loadSkills({ cwd, roots: [{ path: hubRoot, scope: "package" }] }).items,
 			] as const,
 		true,
 	);
@@ -444,7 +444,7 @@ function installedResources(cwd: string) {
 			installedContent.add(hash);
 			if (pkg.origin?.kind === "interop") bySource.set(pkg.origin.source, { pkg, hash });
 		} catch {
-			// A native pack may contain executables and have no comparable text tree.
+			// A native plugin may contain executables and have no comparable text tree.
 		}
 	}
 	return {
@@ -880,7 +880,7 @@ export function recheckAndPublishPackage(
 		origin: PluginOrigin;
 		lifecycle?: { operation: "import"; source: string };
 	},
-): ReturnType<typeof installHubPack> {
+): ReturnType<typeof installPlugin> {
 	if (!reviewed.files || !reviewed.id || !reviewed.digest) throw new Error("Missing reviewed package.");
 	if (reviewFingerprint(sourcePath) !== reviewed.reviewFingerprint)
 		throw new Error("Source changed after review; inspect a new plan.");
@@ -902,11 +902,10 @@ export function recheckAndPublishPackage(
 		const candidate = readPluginManifest(staging);
 		if (!candidate.valid || !candidate.contentDigest)
 			throw new Error(candidate.diagnostics.map((d) => d.message).join("; "));
-		return installHubPack({
+		return installPlugin(staging, {
 			...input,
 			...(reviewed.replacement ? { force: true, expect: { copies: [reviewed.replacement.copy] } } : {}),
-			sourcePath: staging,
-			kind: candidate.manifest?.pancode.kind ?? "plugin",
+			expectedKind: candidate.manifest?.pancode.kind ?? "plugin",
 			expectedId: reviewed.id,
 			expectedDigest: candidate.contentDigest,
 		});

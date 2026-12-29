@@ -31,7 +31,7 @@ import type { StatusTone } from "../design/status.js";
 
 export { buildHubDiscovery, hubCompanionNotes, hubOfferCopies };
 
-export type HubPack = Static<typeof HubInventory>["packages"][number];
+export type HubItem = Static<typeof HubInventory>["packages"][number];
 export type HubCopy = Static<typeof HubInventory>["copies"][number];
 export type Plan = Static<typeof HubPlan>;
 export type PlanStep = Plan["steps"][number];
@@ -40,8 +40,8 @@ export type Outcome = Applied["outcomes"][number];
 export type Operation = Plan["operation"];
 export type Scope = "user" | "project";
 export type InstalledFilter = "all" | "user" | "project" | "issues";
-export type BrowseResult = HubDiscoveryEntry<HubPack>;
-export type CompanionIndex = HubDiscoveryIndex<HubPack>;
+export type BrowseResult = HubDiscoveryEntry<HubItem>;
+export type CompanionIndex = HubDiscoveryIndex<HubItem>;
 
 export interface TerminalStep {
 	label: string;
@@ -64,8 +64,8 @@ export interface DomainGroup {
 
 export interface InstalledCopyEntry {
 	copy: HubCopy;
-	verified: HubPack | undefined;
-	catalogAlternative: HubPack | undefined;
+	verified: HubItem | undefined;
+	catalogAlternative: HubItem | undefined;
 }
 
 export const PACKAGE_KINDS = ["skill", "plugin"] as const;
@@ -102,7 +102,7 @@ export const verb = (operation: Operation) => VERB[operation];
 const scopeHub = (scope: Scope) => (scope === "user" ? "your user packages" : "this project's packages");
 export const scopeCopy = (scope: Scope) => (scope === "user" ? "User copy" : "Project copy");
 export const copyKey = (copy: Pick<HubCopy, "ref" | "scope">): string => `${copy.ref}@${copy.scope}`;
-export const desktopManaged = (pkg: Pick<HubPack, "kind">): boolean =>
+export const desktopManaged = (pkg: Pick<HubItem, "kind">): boolean =>
 	(PACKAGE_KINDS as readonly string[]).includes(pkg.kind);
 export const applyLabel = (steps: number, pending: boolean): string =>
 	pending ? "Applying…" : `Apply ${steps === 1 ? "this change" : `${steps} changes`}`;
@@ -121,7 +121,7 @@ export function copyOperations(state: string): Operation[] {
 	return ["update", "remove"];
 }
 
-export function missingScopes(pkg: HubPack, workspace = true): Scope[] {
+export function missingScopes(pkg: HubItem, workspace = true): Scope[] {
 	return (workspace ? (["user", "project"] as const) : (["user"] as const)).filter(
 		(scope) => !pkg.copies.some((copy) => copy.scope === scope),
 	);
@@ -129,12 +129,12 @@ export function missingScopes(pkg: HubPack, workspace = true): Scope[] {
 
 /** Editorial provenance badge derived strictly from official `lineage`; absent for unclassified or local rows. */
 export function lineageBadge(
-	pkg: Pick<HubPack, "lineage"> | undefined,
+	pkg: Pick<HubItem, "lineage"> | undefined,
 ): { kind: HubLineageKind; label: string } | null {
 	return pkg?.lineage ? { kind: pkg.lineage.kind, label: hubLineageLabel(pkg.lineage) } : null;
 }
 
-export function packageDetailFacts(pkg: HubPack, index: CompanionIndex): PackageFact[] {
+export function packageDetailFacts(pkg: HubItem, index: CompanionIndex): PackageFact[] {
 	return [
 		{ label: "Reference", value: pkg.ref, code: true },
 		...(pkg.category ? [{ label: "Domain", value: hubDomainLabel(pkg.category) }] : []),
@@ -198,7 +198,7 @@ export function copyTerminalSteps(copy: Pick<HubCopy, "ref" | "scope" | "state">
 	}));
 }
 
-export function terminalSteps(pkg: HubPack, workspace = true): TerminalStep[] {
+export function terminalSteps(pkg: HubItem, workspace = true): TerminalStep[] {
 	return [
 		...pkg.copies.flatMap((c) => copyTerminalSteps({ ref: pkg.ref, scope: c.scope as Scope, state: String(c.state) })),
 		...missingScopes(pkg, workspace).map((scope) => ({
@@ -278,7 +278,7 @@ export function planStepFacts(step: PlanStep): PackageFact[] {
 	];
 }
 
-function packSearchText(pkg: HubPack): string {
+function hubSearchText(pkg: HubItem): string {
 	return [
 		pkg.ref,
 		pkg.kind,
@@ -395,7 +395,7 @@ export function browseCatalogView(
 			(view.kind === "all" || entry.pkg.kind === view.kind) &&
 			(view.lineage === "all" || hasLineage(entry, view.lineage)) &&
 			(!needle ||
-				[packSearchText(entry.pkg), ...entry.companions.map(packSearchText)]
+				[hubSearchText(entry.pkg), ...entry.companions.map(hubSearchText)]
 					.join(" ")
 					.toLocaleLowerCase("en-US")
 					.includes(needle)),

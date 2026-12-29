@@ -41,8 +41,8 @@ export async function runAgentsCommand(args: ReadonlyArray<string>): Promise<num
 	const result = await loadDomains([
 		ConfigDomainModule,
 		SafetyDomainModule,
-		createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
 		PluginsDomainModule,
+		createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
 		createAgentsDomainModule({ loadSkills }),
 	]);
 	const agents = result.getContract("agents");

@@ -11,7 +11,6 @@ export const PROJECT_TRUST_CARD_SURFACES: ReadonlyArray<ProjectTrustSurface> = [
 	"settings",
 	"safety",
 	"hooks",
-	"extensions",
 	"plugins",
 ];
 

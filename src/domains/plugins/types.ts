@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import type { HubIdentity } from "../../core/hub-identity.js";
 import type { LifecycleContext } from "../../core/hub-receipts.js";
-import type { PackIdentity } from "../../core/pack-identity.js";
 import type { EgressPresetName } from "../../core/sandbox/types.js";
 
 export type PluginScope = "user" | "project";
@@ -27,6 +28,8 @@ export type PluginDiagnosticCode = "stale_plan" | "locked" | "dependents";
 export interface PluginExpectedCopy {
 	scope: PluginScope;
 	id: string;
+	/** Set to `"extension"` for extension copies so absent copies observe `extensions/<id>` and `extension:<id>`. */
+	namespace?: "plugin" | "extension";
 	/**
 	 * A full snapshot (default) also fails when a fact appears or disappears.
 	 * `partial` checks only the facts listed; reserved for the digest-only
@@ -40,7 +43,7 @@ export interface PluginExpectedCopy {
 	enabled?: boolean;
 	recordedDigest?: string;
 	kind?: HubEntryKind;
-	trust?: PackTrust;
+	trust?: PluginTrust;
 	/** Compared JSON-equal, so identical bytes with a different origin still stale a plan. */
 	origin?: PluginOrigin;
 }
@@ -60,7 +63,7 @@ export interface PancodePluginConfiguration {
 	/** Absent in portable bundles means plugin. All kinds share the package lifecycle. */
 	kind?: HubEntryKind;
 	requires?: HubRequirementRef[];
-	/** Built-in egress preset names this pack requests for `safety.egress.main.presets`. */
+	/** Built-in egress preset names this plugin requests for `safety.egress.main.presets`. */
 	egressPresets?: EgressPresetName[];
 	/** Up to three short first prompts, one plain line each, that the home screens offer. */
 	starters?: string[];
@@ -96,7 +99,7 @@ export interface PluginCandidate {
 
 /** Format of a foreign package as it was found on disk; author labels never set this. */
 export const FOREIGN_PACKAGE_FORMATS = ["portable", "claude-code", "codex", "agent-skill"] as const;
-export type ForeignPackFormat = (typeof FOREIGN_PACKAGE_FORMATS)[number];
+export type ForeignPluginFormat = (typeof FOREIGN_PACKAGE_FORMATS)[number];
 /**
  * `interop` is a package imported from an installed local agent; `import` is an
  * explicit source path or GitHub tree. Both always carry foreign trust.
@@ -104,12 +107,12 @@ export type ForeignPackFormat = (typeof FOREIGN_PACKAGE_FORMATS)[number];
 export type PluginOrigin =
 	| { kind: "local" | "github"; source: string; commit?: string }
 	| { kind: "catalog"; source: string; commit?: string; index: "bundled" | "remote" | "operator" }
-	| { kind: "interop"; host: string; source: string; format?: ForeignPackFormat; marketplace?: string }
+	| { kind: "interop"; host: string; source: string; format?: ForeignPluginFormat; marketplace?: string }
 	| {
 			kind: "import";
 			source: string;
 			transport: "local" | "github";
-			format: ForeignPackFormat;
+			format: ForeignPluginFormat;
 			/** The exact commit a GitHub import was fetched at. */
 			commit?: string;
 			host?: string;
@@ -118,14 +121,18 @@ export type PluginOrigin =
 export function isForeignPluginOrigin(origin: PluginOrigin | undefined): boolean {
 	return origin !== undefined && (origin.kind === "interop" || origin.kind === "import");
 }
-export type PackTrust = "trusted" | "foreign";
+export type PluginTrust = "trusted" | "foreign";
 
 export interface PluginProvenance {
 	id: string;
 	scope: PluginScope;
+	/** Path recorded in install state, when known. */
 	sourcePath?: string;
+	/** Canonical filesystem identity of the installed package root. */
 	canonicalRoot: string;
+	/** SHA-256 of the manifest bytes covered by the installed-tree digest. */
 	manifestDigest: string;
+	/** Installed-tree digest recorded at install and reverified on this load. */
 	contentDigest: string;
 	/** When this content was installed; installing the same content over itself keeps it. Absent on an extension's copy. */
 	installedAt?: string;
@@ -134,9 +141,15 @@ export interface PluginProvenance {
 export interface InstalledPlugin {
 	id: string;
 	kind?: HubEntryKind;
-	trust?: PackTrust;
+	/** Extension copy only: the plugin name this extension serves. */
+	plugin?: string;
+	trust?: PluginTrust;
 	/** Where the install record says the package came from. */
 	origin?: PluginOrigin;
+	/** The validated install record from `plugins/state.json`, when present. */
+	record?: PluginInstallRecord;
+	/** Extension copy only: the full extension listing entry. */
+	extension?: import("../extensions/types.js").InstalledExtension;
 	name: string;
 	version: string;
 	description: string;
@@ -159,7 +172,7 @@ export interface InstalledPlugin {
 }
 
 export interface PluginResourceRoot {
-	owner?: PackIdentity;
+	owner?: HubIdentity;
 	id: string;
 	scope: PluginScope;
 	path: string;
@@ -167,13 +180,14 @@ export interface PluginResourceRoot {
 	source: string;
 	provenance: PluginProvenance;
 	generation: number;
-	trust?: PackTrust;
+	trust?: PluginTrust;
 }
 
 export interface PluginListOptions {
 	cwd?: string;
 	scope?: PluginScope;
 	all?: boolean;
+	kind?: HubEntryKind | undefined;
 }
 
 export interface PluginMutationOptions extends PluginListOptions {
@@ -183,25 +197,25 @@ export interface PluginMutationOptions extends PluginListOptions {
 
 export interface PluginInstallOptions extends PluginMutationOptions {
 	force?: boolean;
+	/** Optional hub pin, rechecked against the staged tree by the canonical writer. */
 	expectedDigest?: string;
 	expectedId?: string;
 	expectedVersion?: string;
+	/**
+	 * A digest binds the install to exactly the extension capability envelope
+	 * the operator reviewed. `null` says the reviewed package declared none;
+	 * absent means the caller reviewed nothing to bind.
+	 */
+	expectedEnvelopeDigest?: string | null;
+	/** Keep the durable source so a later update never resolves a discarded staging path. */
+	source?: string;
 	origin?: PluginOrigin;
-	trust?: PackTrust;
+	trust?: PluginTrust;
 	expectedKind?: HubEntryKind;
 	/** Who answers for the package; defaults to the GitHub owner of the origin, else local. */
 	publisher?: string;
-	/** The packs whose `requires` brought this one into the same install. */
+	/** The plugins whose `requires` brought this one into the same install. */
 	requiredBy?: HubRequirementRef[];
-}
-
-/** One kind-aware publication seam for the hub and interop adapters. */
-export interface HubPackInstallInput extends Omit<PluginInstallOptions, "expectedKind"> {
-	kind: HubEntryKind;
-	sourcePath: string;
-	scope: PluginScope;
-	origin: PluginOrigin;
-	trust: PackTrust;
 }
 
 export interface PluginMutationResult {
@@ -219,11 +233,15 @@ export interface PluginInstallRecord {
 	source: string;
 	origin: PluginOrigin;
 	contentDigest: string;
-	trust: PackTrust;
+	trust: PluginTrust;
 	publisher: string;
-	/** The packs whose `requires` brought this copy in; descriptive, outside the workspace-trust identity. */
+	/** Extension only: digest of the capability envelope reviewed at install; absent without an api 2 runtime. */
+	envelopeDigest?: string;
+	/** Extension only: the operator's choices for the host services the envelope declares. */
+	services?: { model?: import("../extensions/types.js").ExtensionModelAssignment };
+	/** The plugins whose `requires` brought this copy in; descriptive, outside the workspace-trust identity. */
 	requiredBy?: HubRequirementRef[];
-	/** Egress presets added to user settings when this pack was approved; absent when none were added. */
+	/** Egress presets added to user settings when this plugin was approved; absent when none were added. */
 	egressPresetsAdded?: EgressPresetName[];
 }
 

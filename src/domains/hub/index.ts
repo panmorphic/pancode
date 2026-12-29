@@ -32,7 +32,7 @@ export {
 	planHubAction,
 	releaseHubAction,
 	retryHubRefresh,
-	syncHubPackBinaries,
+	syncHubExtensionBinaries,
 } from "./hub-actions.js";
 export {
 	formatEgressPresetList,
@@ -42,15 +42,15 @@ export {
 	type HubKeptEgressPreset,
 } from "./hub-egress.js";
 export {
-	bundledPackBehindNotice,
+	bundledPluginBehindNotice,
 	delistedHubCopyNotice,
+	type HubCatalogRecord,
 	type HubComponent,
 	type HubCopy,
 	type HubCopyInspection,
 	type HubCopyUpdate,
 	type HubInventory,
 	type HubOrigin,
-	type HubPackRecord,
 	inactiveCopyRemedy,
 	inspectHubCopy,
 	readHubInventory,
@@ -66,7 +66,7 @@ export {
 	skillAuthoringDiagnostics,
 	skillVerification,
 } from "./skills/authoring-check.js";
-export { installedSkillNames, installedSkillPacks } from "./skills/availability.js";
+export { installedSkillNames, installedSkillPlugins } from "./skills/availability.js";
 export {
 	buildSkillCatalogView,
 	type SkillCatalogRowKind,

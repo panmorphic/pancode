@@ -5,17 +5,15 @@ import path from "node:path";
 import { instructionFindings } from "../../core/instruction-lint.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { parseFrontmatter } from "../agents/frontmatter.js";
-import { resolvePackReferences } from "../agents/index.js";
+import { resolvePluginReferences } from "../agents/index.js";
 import { parsePlaybook, resolvePlaybookReferences } from "../agents/playbook.js";
 import { recipeIdFromPath } from "../agents/recipe.js";
 import { parseAgentRecipeSchema } from "../agents/recipe-schema.js";
 import { assertAgentSpecPolicy, normalizeAgentSpec } from "../agents/spec.js";
-import { loadManifestFromRoot } from "../extensions/index.js";
 import { loadPluginMcpFile } from "../mcp/config.js";
 import { pluginResourcePath } from "../plugins/discovery.js";
-import { isHubComponentKind } from "../plugins/index.js";
+import { isHubComponentKind, loadManifestFromRoot, readPackageManifest } from "../plugins/index.js";
 import type { PluginCandidate, PluginManifest } from "../plugins/types.js";
-import { readHubManifest } from "./hub-packs.js";
 import { loadPromptTemplates, type PromptTemplateRoot } from "./prompts/loader.js";
 import { skillAuthoringDiagnostics } from "./skills/authoring-check.js";
 import { loadSkills, type Skill, type SkillRoot, skillCatalogValidity } from "./skills/loader.js";
@@ -49,16 +47,16 @@ export interface HubValidationPrerequisite {
 	sourcePath?: string | undefined;
 }
 
-export interface HubPackValidation {
+export interface HubValidation {
 	contentValid: boolean;
 	resources: HubComponentValidationRecord[];
 	diagnostics: HubValidationDiagnostic[];
 	prerequisites: HubValidationPrerequisite[];
 }
 
-export interface HubPackValidationResult extends PluginCandidate {
+export interface HubValidationResult extends PluginCandidate {
 	manifestValid: boolean;
-	validation: HubPackValidation;
+	validation: HubValidation;
 }
 
 function normalizePathRel(root: string, targetPath: string): string {
@@ -83,7 +81,7 @@ interface HubValidationOptions {
 }
 
 /** Validate a plugin's `mcp.json` using the same loader that declares it at runtime. */
-function validatePackServers(
+function validatePluginServers(
 	root: string,
 	manifest: PluginManifest,
 	contentDiagnostics: HubValidationDiagnostic[],
@@ -112,10 +110,10 @@ function validatePackServers(
 		resources.push({ kind: "mcp", name: server.id, path: "mcp.json", valid: true, diagnostics: [] });
 }
 
-type DeclaredPackResources = NonNullable<PluginManifest["pancode"]["resources"]>;
-type DeclaredPackComponents = NonNullable<PluginManifest["pancode"]["components"]>;
+type DeclaredHubResources = NonNullable<PluginManifest["pancode"]["resources"]>;
+type DeclaredHubComponents = NonNullable<PluginManifest["pancode"]["components"]>;
 
-function validatePackExtension(
+function validateExtensionEntry(
 	resolved: string,
 	packageKind: string,
 	contentDiagnostics: HubValidationDiagnostic[],
@@ -143,10 +141,10 @@ function validatePackExtension(
 	}
 }
 
-function validatePackSkills(
+function validatePluginSkills(
 	resolved: string,
 	packageKind: string,
-	declaredResources: DeclaredPackResources,
+	declaredResources: DeclaredHubResources,
 	options: HubValidationOptions,
 	contentDiagnostics: HubValidationDiagnostic[],
 	resources: HubComponentValidationRecord[],
@@ -235,9 +233,9 @@ function validatePackSkills(
 	return { loadedSkills, skillRootDir };
 }
 
-function validatePackPrompts(
+function validatePluginPrompts(
 	resolved: string,
-	declaredResources: DeclaredPackResources,
+	declaredResources: DeclaredHubResources,
 	contentDiagnostics: HubValidationDiagnostic[],
 	resources: HubComponentValidationRecord[],
 ): void {
@@ -305,9 +303,9 @@ function validatePackPrompts(
 	}
 }
 
-function validatePackAgents(
+function validatePluginAgents(
 	resolved: string,
-	declaredResources: DeclaredPackResources,
+	declaredResources: DeclaredHubResources,
 	options: HubValidationOptions,
 	loadedSkills: ReadonlyMap<string, Skill>,
 	skillRootDir: string | undefined,
@@ -346,7 +344,7 @@ function validatePackAgents(
 						for (const message of instructionFindings(raw))
 							agentDiags.push({ severity: "warning", code: "WARN_AGENT", message, path: filepath, kind: "agent" });
 					const { frontmatter, body: rawBody } = parseFrontmatter(raw, filepath);
-					const body = resolvePackReferences(rawBody, { rootPath: resolved, plugin: true });
+					const body = resolvePluginReferences(rawBody, { rootPath: resolved, plugin: true });
 					const recipe = parseAgentRecipeSchema({ id, source: "plugin", filepath, body, frontmatter });
 					recipeDescription = recipe.description;
 
@@ -423,9 +421,9 @@ function validatePackAgents(
 	}
 }
 
-function validatePackPlaybooks(
+function validatePluginPlaybooks(
 	resolved: string,
-	declaredResources: DeclaredPackResources,
+	declaredResources: DeclaredHubResources,
 	contentDiagnostics: HubValidationDiagnostic[],
 	resources: HubComponentValidationRecord[],
 	prerequisites: HubValidationPrerequisite[],
@@ -577,8 +575,8 @@ function validatePackPlaybooks(
 
 function validateDeclaredComponents(
 	resolved: string,
-	declaredResources: DeclaredPackResources,
-	declaredComponents: DeclaredPackComponents,
+	declaredResources: DeclaredHubResources,
+	declaredComponents: DeclaredHubComponents,
 	contentDiagnostics: HubValidationDiagnostic[],
 	resources: HubComponentValidationRecord[],
 ): void {
@@ -668,9 +666,9 @@ function validateDeclaredComponents(
 	}
 }
 
-export function validateHubPack(packageRoot: string, options: HubValidationOptions = {}): HubPackValidationResult {
+export function validateHubEntry(packageRoot: string, options: HubValidationOptions = {}): HubValidationResult {
 	const resolved = path.resolve(packageRoot);
-	const candidate = readHubManifest(resolved);
+	const { candidate } = readPackageManifest(resolved);
 
 	if (!candidate.valid || !candidate.manifest) {
 		const manifestErrors: HubValidationDiagnostic[] = candidate.diagnostics.map((diag) => ({
@@ -701,9 +699,9 @@ export function validateHubPack(packageRoot: string, options: HubValidationOptio
 	const resources: HubComponentValidationRecord[] = [];
 	const prerequisites: HubValidationPrerequisite[] = [];
 
-	validatePackExtension(resolved, packageKind, contentDiagnostics, resources);
-	validatePackServers(resolved, manifest, contentDiagnostics, resources);
-	const { loadedSkills, skillRootDir } = validatePackSkills(
+	validateExtensionEntry(resolved, packageKind, contentDiagnostics, resources);
+	validatePluginServers(resolved, manifest, contentDiagnostics, resources);
+	const { loadedSkills, skillRootDir } = validatePluginSkills(
 		resolved,
 		packageKind,
 		declaredResources,
@@ -711,9 +709,9 @@ export function validateHubPack(packageRoot: string, options: HubValidationOptio
 		contentDiagnostics,
 		resources,
 	);
-	validatePackPrompts(resolved, declaredResources, contentDiagnostics, resources);
-	validatePackAgents(resolved, declaredResources, options, loadedSkills, skillRootDir, contentDiagnostics, resources);
-	validatePackPlaybooks(resolved, declaredResources, contentDiagnostics, resources, prerequisites);
+	validatePluginPrompts(resolved, declaredResources, contentDiagnostics, resources);
+	validatePluginAgents(resolved, declaredResources, options, loadedSkills, skillRootDir, contentDiagnostics, resources);
+	validatePluginPlaybooks(resolved, declaredResources, contentDiagnostics, resources, prerequisites);
 	validateDeclaredComponents(resolved, declaredResources, declaredComponents, contentDiagnostics, resources);
 
 	const contentValid = !contentDiagnostics.some((d) => d.severity === "error");

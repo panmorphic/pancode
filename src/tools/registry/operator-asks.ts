@@ -2,12 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { HEADLESS_PERMISSION_DENIED_MARKER } from "../../core/headless-permission.js";
-import type { EgressOrigin, EgressPresetPacks } from "../../core/sandbox/egress/policy.js";
+import type { EgressOrigin, EgressPresetPlugins } from "../../core/sandbox/egress/policy.js";
 import {
 	egressGrants,
 	egressPresetForOrigin,
 	egressPresetOrigins,
-	installedEgressPresetPacks,
+	installedEgressPresetPlugins,
 	originKey,
 } from "../../core/sandbox/egress/policy.js";
 import type { EgressAskDenial } from "../../core/sandbox/egress/proxy.js";
@@ -111,7 +111,7 @@ export function createShellEgress(
 		key: string,
 		alreadyGranted: ReadonlySet<string>,
 		options: ToolInvokeOptions | undefined,
-		presetPacks?: EgressPresetPacks,
+		presetPlugins?: EgressPresetPlugins,
 		sourceCall?: ClassifierCall,
 	): Promise<{ outcome: EgressParkOutcome; grantedKeys: string[] }> => {
 		const url = originUrl(origin.host, origin.port);
@@ -136,7 +136,7 @@ export function createShellEgress(
 		const preset = egressPresetForOrigin(origin);
 		const candidateKeys = preset !== null ? egressPresetOrigins(preset) : [key];
 		const how = "Settings -> Safety -> Sandbox, pancode configure --settings, or user settings.yaml";
-		const packs = preset !== null ? presetPacks?.[preset] : undefined;
+		const plugins = preset !== null ? presetPlugins?.[preset] : undefined;
 		const admission = evaluateAdmission({
 			principal: "main",
 			effects: [probe],
@@ -174,7 +174,7 @@ export function createShellEgress(
 			preset !== null && plural ? `${admittedKeys.join(", ")} (preset ${preset})` : (admittedKeys[0] ?? key);
 		const grantNote =
 			preset !== null
-				? `safety.egress.main.presets (${preset})${packs?.length ? ` (declared by ${packs.join(", ")})` : ""} or safety.egress.main.allow grants ${plural ? "them" : "it"} for good (${how}).`
+				? `safety.egress.main.presets (${preset})${plugins?.length ? ` (declared by ${plugins.join(", ")})` : ""} or safety.egress.main.allow grants ${plural ? "them" : "it"} for good (${how}).`
 				: `safety.egress.main.allow grants it for good (${how}).`;
 		const detail = `Allow your session's sandboxed commands to connect to ${targetLabel}? Approving lasts until this session ends or restarts; ${grantNote}`;
 		const decision: SafetyDecision = {
@@ -255,7 +255,7 @@ export function createShellEgress(
 		origin: EgressOrigin,
 		options: ToolInvokeOptions | undefined,
 		staticGranted: ReadonlySet<string>,
-		presetPacks?: EgressPresetPacks,
+		presetPlugins?: EgressPresetPlugins,
 		sourceCall?: ClassifierCall,
 	): Promise<true | "session" | "unasked" | EgressAskDenial> => {
 		const key = originKey(origin);
@@ -286,7 +286,7 @@ export function createShellEgress(
 		const askKey = presetAskKey !== null && pending === undefined ? presetAskKey : keyAskKey;
 		const alreadyGranted = new Set([...state.granted, ...staticGranted]);
 		const asked = withRegistryScope(options, () =>
-			park(origin, key, alreadyGranted, options, presetPacks, sourceCall),
+			park(origin, key, alreadyGranted, options, presetPlugins, sourceCall),
 		).then(({ outcome, grantedKeys }) => {
 			if (outcome === true) for (const entry of grantedKeys) state.granted.add(entry);
 			else if (outcome === "operator-denied" || outcome === "timed-out" || outcome === "policy") {
@@ -318,16 +318,16 @@ export function createShellEgress(
 			if (settings === undefined || settings.main.mode === "open") return policy;
 			if (settings.main.mode === "off") return { ...policy, network: false };
 			const workspace = policy.readOnly === true ? process.cwd() : (policy.writableRoots[0] ?? process.cwd());
-			const presetPacks = installedEgressPresetPacks(workspace);
+			const presetPlugins = installedEgressPresetPlugins(workspace);
 			const grants = egressGrants(settings.main.allow, settings.main.presets, session(options).granted);
 			return {
 				...policy,
 				egress: {
 					grants,
-					ask: (origin) => requestApproval(origin, options, grants.origins, presetPacks, sourceCall),
+					ask: (origin) => requestApproval(origin, options, grants.origins, presetPlugins, sourceCall),
 					denyHint:
 						"the operator can allow it when asked, or add it to safety.egress.main.presets or safety.egress.main.allow in Settings (Safety -> Sandbox), pancode configure --settings, or user settings.yaml",
-					...(presetPacks !== undefined ? { presetPacks } : {}),
+					...(presetPlugins !== undefined ? { presetPlugins } : {}),
 					...(settings.upstreamProxy !== null ? { upstreamProxy: settings.upstreamProxy } : {}),
 				},
 			};

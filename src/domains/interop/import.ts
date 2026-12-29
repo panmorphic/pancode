@@ -8,10 +8,10 @@
  * admission as three separate facts.
  */
 import path from "node:path";
-import { type HubPackValidationResult, validateHubPack } from "../hub/hub-validation.js";
+import { type HubValidationResult, validateHubEntry } from "../hub/hub-validation.js";
 import { fetchPluginSource, parsePluginGithubSource, pluginLocalPath } from "../plugins/catalog.js";
 import { listInstalledPlugins, pluginBaseDir } from "../plugins/index.js";
-import type { ForeignPackFormat, PluginOrigin } from "../plugins/types.js";
+import type { ForeignPluginFormat, PluginOrigin } from "../plugins/types.js";
 import {
 	type PreparedAdoption,
 	preparePackage,
@@ -36,7 +36,7 @@ export interface HubImportSource {
 export interface HubImportPlan {
 	source: HubImportSource;
 	detection: ForeignPluginDetection;
-	format?: ForeignPackFormat;
+	format?: ForeignPluginFormat;
 	action: "install" | "blocked";
 	/** Why the plan is blocked, or review notes for an installable plan. */
 	reasons: string[];
@@ -68,7 +68,7 @@ export interface HubImportApplyResult {
 	installed?: string;
 	destination?: string;
 	/** Native validation of the installed component files; absent when nothing was published. */
-	validation?: HubPackValidationResult;
+	validation?: HubValidationResult;
 	/**
 	 * Trust admission is a separate fact from publication and validity. This is
 	 * only the gate setting the caller supplied; actual component availability is
@@ -142,11 +142,11 @@ export function planHubImport(
 		const missing = unmetRequirements(value.requirements, cwd, scope, vendorOf(value.format));
 		if (missing.length)
 			reasons.push(
-				`Unsatisfied pack requirements: ${missing.join(", ")}. Install or import those packs first; no extra resources are imported.`,
+				`Unsatisfied plugin requirements: ${missing.join(", ")}. Install or import those plugins first; no extra resources are imported.`,
 			);
 		const installed = listInstalledPlugins(cwd, { all: true, scope, id: value.id }).length > 0;
 		if (installed)
-			reasons.push(`Pack ${value.id} is already installed in ${scope} scope; remove it before importing again.`);
+			reasons.push(`Plugin ${value.id} is already installed in ${scope} scope; remove it before importing again.`);
 		return {
 			...base,
 			action: missing.length || installed ? "blocked" : "install",
@@ -207,7 +207,7 @@ export function applyHubImport(
 			result.published = true;
 			result.installed = installed.plugin.id;
 			result.destination = installed.plugin.rootPath;
-			result.validation = validateHubPack(installed.plugin.rootPath, { cwd: plan.cwd });
+			result.validation = validateHubEntry(installed.plugin.rootPath, { cwd: plan.cwd });
 		}
 		return result;
 	} catch (error) {
@@ -229,10 +229,10 @@ export function renderHubImportPlan(plan: HubImportPlan): string {
 		`Import ${plan.source.transport === "github" ? plan.source.url : plan.source.path} into PanCode (${plan.scope})?`,
 		`  Format: ${plan.format ?? "unknown"}${plan.detection.manifestPath ? ` (${plan.detection.manifestPath})` : ""}`,
 		...(plan.action === "install"
-			? [`  Pack: ${plan.id} ${plan.version}`, `  Destination: ${plan.destination}`, `  SHA-256: ${plan.digest}`]
+			? [`  Plugin: ${plan.id} ${plan.version}`, `  Destination: ${plan.destination}`, `  SHA-256: ${plan.digest}`]
 			: ["  BLOCKED"]),
 		...plan.reasons.map((reason) => `  ${reason}`),
-		...(plan.requirements.length ? [`  Requires installed packs: ${plan.requirements.join(", ")}`] : []),
+		...(plan.requirements.length ? [`  Requires installed plugins: ${plan.requirements.join(", ")}`] : []),
 		...renderOutcomes(plan.outcomes),
 		...plan.unsupported.map((feature) => `  UNSUPPORTED ${feature}`),
 		...plan.omitted.map((file) => `  SKIP ${file}: executable, host-specific, or non-text data.`),

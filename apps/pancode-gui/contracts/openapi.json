@@ -14050,7 +14050,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_issues_keyboard_layers_5352217a"
+									"$ref": "#/components/schemas/Object_issues_keyboard_layers_1cb279e6"
 								}
 							}
 						},
@@ -31191,7 +31191,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Union_e18d5df3"
+									"$ref": "#/components/schemas/Union_40431251"
 								}
 							}
 						},
@@ -31286,7 +31286,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Union_e18d5df3"
+									"$ref": "#/components/schemas/Union_40431251"
 								}
 							}
 						},
@@ -31963,7 +31963,7 @@
 						"in": "path",
 						"required": true,
 						"schema": {
-							"$ref": "#/components/schemas/Union_2b85be37"
+							"$ref": "#/components/schemas/Union_878068f7"
 						}
 					}
 				],
@@ -31981,7 +31981,7 @@
 											"maxLength": 4096
 										},
 										"surface": {
-											"$ref": "#/components/schemas/Union_2b85be37"
+											"$ref": "#/components/schemas/Union_878068f7"
 										},
 										"files": {
 											"type": "array",
@@ -32187,7 +32187,7 @@
 						"in": "path",
 						"required": true,
 						"schema": {
-							"$ref": "#/components/schemas/Union_2b85be37"
+							"$ref": "#/components/schemas/Union_878068f7"
 						}
 					},
 					{
@@ -32887,6 +32887,12 @@
 					"$ref": "#/components/schemas/Object_amount_currency_display_7ee5b05a"
 				}
 			},
+			"Array_796f1145": {
+				"type": "array",
+				"items": {
+					"$ref": "#/components/schemas/Object_kind_message_origin_f0057160"
+				}
+			},
 			"Array_7aa99c38": {
 				"type": "array",
 				"items": {
@@ -33035,12 +33041,6 @@
 					"const": "duck"
 				},
 				"maxItems": 1
-			},
-			"Array_a00909c9": {
-				"type": "array",
-				"items": {
-					"$ref": "#/components/schemas/Object_kind_message_origin_80f0c9b2"
-				}
 			},
 			"Array_a1eda968": {
 				"type": "array",
@@ -36028,7 +36028,7 @@
 										"type": "string"
 									},
 									"operation": {
-										"$ref": "#/components/schemas/Union_e18d5df3"
+										"$ref": "#/components/schemas/Union_40431251"
 									}
 								}
 							}
@@ -41243,41 +41243,7 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_cancellable_finishedAt_id_7631365d": {
-				"type": "object",
-				"required": ["id", "kind", "revision", "cancellable", "startedAt", "progress", "status", "finishedAt"],
-				"properties": {
-					"id": {
-						"type": "string",
-						"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
-					},
-					"kind": {
-						"type": "string"
-					},
-					"revision": {
-						"type": "integer",
-						"minimum": 1
-					},
-					"cancellable": {
-						"type": "boolean"
-					},
-					"startedAt": {
-						"type": "string"
-					},
-					"progress": {
-						"$ref": "#/components/schemas/Array_62d9e6ab"
-					},
-					"status": {
-						"type": "string",
-						"const": "cancelled"
-					},
-					"finishedAt": {
-						"type": "string"
-					}
-				},
-				"additionalProperties": false
-			},
-			"Object_cancellable_finishedAt_id_b6f068f8": {
+			"Object_cancellable_finishedAt_id_1d848fbe": {
 				"type": "object",
 				"required": ["id", "kind", "revision", "cancellable", "startedAt", "progress", "status", "finishedAt", "result"],
 				"properties": {
@@ -41309,7 +41275,41 @@
 						"type": "string"
 					},
 					"result": {
-						"$ref": "#/components/schemas/Union_76b85088"
+						"$ref": "#/components/schemas/Union_32a5503c"
+					}
+				},
+				"additionalProperties": false
+			},
+			"Object_cancellable_finishedAt_id_7631365d": {
+				"type": "object",
+				"required": ["id", "kind", "revision", "cancellable", "startedAt", "progress", "status", "finishedAt"],
+				"properties": {
+					"id": {
+						"type": "string",
+						"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+					},
+					"kind": {
+						"type": "string"
+					},
+					"revision": {
+						"type": "integer",
+						"minimum": 1
+					},
+					"cancellable": {
+						"type": "boolean"
+					},
+					"startedAt": {
+						"type": "string"
+					},
+					"progress": {
+						"$ref": "#/components/schemas/Array_62d9e6ab"
+					},
+					"status": {
+						"type": "string",
+						"const": "cancelled"
+					},
+					"finishedAt": {
+						"type": "string"
 					}
 				},
 				"additionalProperties": false
@@ -42752,7 +42752,7 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_connections_exitCode_id_979d2ec3": {
+			"Object_connections_exitCode_id_6556417d": {
 				"type": "object",
 				"required": ["kind", "id", "message", "exitCode", "connections"],
 				"properties": {
@@ -42778,7 +42778,7 @@
 						"$ref": "#/components/schemas/Object_component_connectionId_healthy_680b3dda"
 					},
 					"settings": {
-						"$ref": "#/components/schemas/Object_issues_keyboard_layers_5352217a"
+						"$ref": "#/components/schemas/Object_issues_keyboard_layers_1cb279e6"
 					}
 				},
 				"additionalProperties": false
@@ -45002,7 +45002,7 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_issues_keyboard_layers_5352217a": {
+			"Object_issues_keyboard_layers_1cb279e6": {
 				"type": "object",
 				"required": ["rows", "layers", "issues"],
 				"properties": {
@@ -45016,7 +45016,7 @@
 						"$ref": "#/components/schemas/Array_ed09336c"
 					},
 					"issues": {
-						"$ref": "#/components/schemas/Array_a00909c9"
+						"$ref": "#/components/schemas/Array_796f1145"
 					}
 				},
 				"additionalProperties": false
@@ -45225,7 +45225,7 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_kind_message_origin_80f0c9b2": {
+			"Object_kind_message_origin_f0057160": {
 				"type": "object",
 				"required": ["origin", "path", "kind", "message"],
 				"properties": {
@@ -45242,7 +45242,7 @@
 						"type": "string"
 					},
 					"surface": {
-						"$ref": "#/components/schemas/Union_2b85be37"
+						"$ref": "#/components/schemas/Union_878068f7"
 					}
 				},
 				"additionalProperties": false
@@ -49230,34 +49230,6 @@
 					}
 				]
 			},
-			"Union_2b85be37": {
-				"anyOf": [
-					{
-						"type": "string",
-						"const": "safety"
-					},
-					{
-						"type": "string",
-						"const": "hooks"
-					},
-					{
-						"type": "string",
-						"const": "settings"
-					},
-					{
-						"type": "string",
-						"const": "extensions"
-					},
-					{
-						"type": "string",
-						"const": "plugins"
-					},
-					{
-						"type": "string",
-						"const": "handbook"
-					}
-				]
-			},
 			"Union_2c0a1e0b": {
 				"anyOf": [
 					{
@@ -49334,6 +49306,19 @@
 					},
 					{
 						"type": "null"
+					}
+				]
+			},
+			"Union_32a5503c": {
+				"anyOf": [
+					{
+						"$ref": "#/components/schemas/Object_id_message_304430bd"
+					},
+					{
+						"$ref": "#/components/schemas/Object_connections_exitCode_id_6556417d"
+					},
+					{
+						"$ref": "#/components/schemas/Object_exitCode_id_kind_9f278733"
 					}
 				]
 			},
@@ -49487,6 +49472,22 @@
 					},
 					{
 						"type": "null"
+					}
+				]
+			},
+			"Union_40431251": {
+				"anyOf": [
+					{
+						"$ref": "#/components/schemas/Object_cancellable_id_kind_c46729e0"
+					},
+					{
+						"$ref": "#/components/schemas/Object_cancellable_finishedAt_id_1d848fbe"
+					},
+					{
+						"$ref": "#/components/schemas/Object_cancellable_finishedAt_id_c4db359e"
+					},
+					{
+						"$ref": "#/components/schemas/Object_cancellable_finishedAt_id_7631365d"
 					}
 				]
 			},
@@ -50202,19 +50203,6 @@
 					}
 				]
 			},
-			"Union_76b85088": {
-				"anyOf": [
-					{
-						"$ref": "#/components/schemas/Object_id_message_304430bd"
-					},
-					{
-						"$ref": "#/components/schemas/Object_connections_exitCode_id_979d2ec3"
-					},
-					{
-						"$ref": "#/components/schemas/Object_exitCode_id_kind_9f278733"
-					}
-				]
-			},
 			"Union_7730c466": {
 				"anyOf": [
 					{
@@ -50477,6 +50465,30 @@
 					},
 					{
 						"type": "null"
+					}
+				]
+			},
+			"Union_878068f7": {
+				"anyOf": [
+					{
+						"type": "string",
+						"const": "safety"
+					},
+					{
+						"type": "string",
+						"const": "hooks"
+					},
+					{
+						"type": "string",
+						"const": "settings"
+					},
+					{
+						"type": "string",
+						"const": "plugins"
+					},
+					{
+						"type": "string",
+						"const": "handbook"
 					}
 				]
 			},
@@ -51557,22 +51569,6 @@
 					{
 						"type": "string",
 						"const": "failed"
-					}
-				]
-			},
-			"Union_e18d5df3": {
-				"anyOf": [
-					{
-						"$ref": "#/components/schemas/Object_cancellable_id_kind_c46729e0"
-					},
-					{
-						"$ref": "#/components/schemas/Object_cancellable_finishedAt_id_b6f068f8"
-					},
-					{
-						"$ref": "#/components/schemas/Object_cancellable_finishedAt_id_c4db359e"
-					},
-					{
-						"$ref": "#/components/schemas/Object_cancellable_finishedAt_id_7631365d"
 					}
 				]
 			},

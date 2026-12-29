@@ -6,17 +6,21 @@ import type { ExtensionCapabilityEnvelope, ExtensionDiagnostic } from "@pancode/
 import { capabilityEnvelope, envelopeDigest, envelopeGrowth } from "@pancode/sdk/pack";
 import { registerDevRoot, releaseDevRoots } from "../../core/dev-roots.js";
 import { sha256Hex } from "../../core/hash.js";
+import { recordHubActivity } from "../../core/hub-activity.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
-import { recordPackActivity } from "../../core/pack-activity.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
-import { projectPackagesTrusted } from "../../core/workspace-trust.js";
+import { projectPackageTrust } from "../../core/workspace-trust.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
+import {
+	type ExtensionSessionOverlay,
+	evaluatePancodeCompatibility,
+	pluginContentDigestWithCapture as extensionContentDigestWithCapture,
+	findExtensionManifestPath,
+	type InstalledExtensionRecord,
+	listExtensionEntries,
+	loadManifestFromRoot,
+} from "../plugins/index.js";
 import { extensionIdentity } from "./activity.js";
-import { evaluatePancodeCompatibility } from "./compatibility.js";
-import { findExtensionManifestPath, loadManifestFromRoot } from "./discovery.js";
-import { extensionContentDigestWithCapture } from "./integrity.js";
-import type { ExtensionSessionOverlay, InstalledExtensionRecord } from "./listing.js";
-import { listExtensionEntries } from "./listing.js";
 import type { InstalledExtension } from "./types.js";
 
 /** Where PanCode looks for packages under development, relative to the workspace. */
@@ -113,13 +117,19 @@ export class ExtensionDevScope implements ExtensionSessionOverlay {
 
 	constructor(private readonly cwd: () => string) {}
 
+	/** An approval given for plugins alone never covers extensions. */
+	private extensionsApproved(): boolean {
+		const trust = projectPackageTrust(this.cwd());
+		return trust.verdict === "trusted" && [...trust.approvedIds].some((id) => id.startsWith("extension:"));
+	}
+
 	/**
 	 * Folders under the workspace's dev directory that hold a manifest. A cloned
 	 * repository can ship one, so they are claimed only in a workspace whose
 	 * project extensions the operator approved; `add` stays the explicit path.
 	 */
 	discover(): string[] {
-		if (!projectPackagesTrusted(this.cwd(), "extensions")) return [];
+		if (!this.extensionsApproved()) return [];
 		const found: string[] = [];
 		for (const root of this.devFolders()) {
 			if (this.roots.has(root)) continue;
@@ -131,9 +141,7 @@ export class ExtensionDevScope implements ExtensionSessionOverlay {
 
 	/** Dev folders `discover` skips because the workspace's project extensions are not approved. */
 	withheld(): string[] {
-		return projectPackagesTrusted(this.cwd(), "extensions")
-			? []
-			: this.devFolders().filter((root) => !this.roots.has(root));
+		return this.extensionsApproved() ? [] : this.devFolders().filter((root) => !this.roots.has(root));
 	}
 
 	private devFolders(): string[] {
@@ -444,7 +452,7 @@ export class ExtensionDevScope implements ExtensionSessionOverlay {
 			const entry =
 				[...this.copies.values()].find((copy) => copy.record.entry.id === id)?.record.entry ??
 				listExtensionEntries(this.cwd(), { all: true }).find((entry) => entry.id === id);
-			if (entry) recordPackActivity({ kind, owner: extensionIdentity(entry), outcome: "operator" });
+			if (entry) recordHubActivity({ kind, owner: extensionIdentity(entry), outcome: "operator" });
 		} catch {
 			// Activity cannot change the operator's session-only consent or mute decision.
 		}

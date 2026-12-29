@@ -3,7 +3,7 @@
 export type ResourceScope = "package" | "user" | "project" | "cli";
 
 export interface ResourceSourceInfo {
-	owner?: import("../../core/pack-identity.js").PackIdentity;
+	owner?: import("../../core/hub-identity.js").HubIdentity;
 	path: string;
 	scope: ResourceScope;
 	source?: string;

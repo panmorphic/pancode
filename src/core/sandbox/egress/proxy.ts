@@ -9,7 +9,7 @@ import type { EgressDecision, EgressReason, EgressSource } from "../types.js";
 import {
 	type EgressGrants,
 	type EgressOrigin,
-	type EgressPresetPacks,
+	type EgressPresetPlugins,
 	egressOrigin,
 	egressRefusalHint,
 	isDeniedEgressAddress,
@@ -55,8 +55,8 @@ interface EgressProxyOptions {
 	ask?: EgressAsk;
 	/** What a denial tells the caller to change, appended to the denial reason. */
 	denyHint?: string;
-	/** Installed packs that declare each preset, named in ungranted package index refusals. */
-	presetPacks?: EgressPresetPacks;
+	/** Installed plugins that declare each preset, named in ungranted package index refusals. */
+	presetPlugins?: EgressPresetPlugins;
 	/**
 	 * `safety.egress.upstreamProxy`: allowed traffic leaves through this http(s)
 	 * proxy, tunnels by CONNECT and plain requests in absolute form. Credentials
@@ -319,7 +319,7 @@ export function createEgressProxy(options: EgressProxyOptions): EgressProxy {
 		record(origin, "denied", { reason, code });
 		const hintText = grantable
 			? reason === EGRESS_UNGRANTED
-				? egressRefusalHint([origin], options.denyHint, options.presetPacks)
+				? egressRefusalHint([origin], options.denyHint, options.presetPlugins)
 				: (options.denyHint ?? "")
 			: "";
 		const hint = hintText !== "" ? `; ${hintText}` : "";

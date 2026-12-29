@@ -2,16 +2,16 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
 import { writeDiagnostic } from "./diagnostics.js";
-import type { PackIdentity } from "./pack-identity.js";
+import type { HubIdentity } from "./hub-identity.js";
 
 export const EXTENSION_ACTIVITY = "pancode_extension_activity";
 export const PLUGIN_RESOURCE_USE = "pancode_plugin_resource_use";
-export interface PackActivity {
+export interface HubActivity {
 	eventId: string;
 	at: string;
 	type: typeof EXTENSION_ACTIVITY | typeof PLUGIN_RESOURCE_USE;
 	kind: string;
-	owner: PackIdentity;
+	owner: HubIdentity;
 	outcome?: string;
 	sessionId?: string;
 	turnId?: string;
@@ -19,18 +19,18 @@ export interface PackActivity {
 	captureDroppedBefore?: number;
 	details?: Readonly<Record<string, unknown>>;
 }
-type ActivityInput = Omit<PackActivity, "eventId" | "at" | "type" | "captureDroppedBefore"> & {
-	type?: PackActivity["type"];
+type ActivityInput = Omit<HubActivity, "eventId" | "at" | "type" | "captureDroppedBefore"> & {
+	type?: HubActivity["type"];
 	at?: string;
 };
 const LIMIT = 200;
-let sink: ((activity: PackActivity) => boolean) | undefined;
-const pending: PackActivity[] = [];
-const recent: PackActivity[] = [];
+let sink: ((activity: HubActivity) => boolean) | undefined;
+const pending: HubActivity[] = [];
+const recent: HubActivity[] = [];
 let dropped = 0;
-export function bindPackActivitySink(next: (activity: PackActivity) => boolean): () => void {
+export function bindHubActivitySink(next: (activity: HubActivity) => boolean): () => void {
 	sink = next;
-	flushPackActivities();
+	flushHubActivities();
 	return () => {
 		if (sink !== next) return;
 		sink = undefined;
@@ -39,7 +39,7 @@ export function bindPackActivitySink(next: (activity: PackActivity) => boolean):
 		recent.length = 0;
 	};
 }
-export function flushPackActivities(): void {
+export function flushHubActivities(): void {
 	if (!sink) return;
 	while (pending.length > 0) {
 		try {
@@ -56,8 +56,8 @@ export function flushPackActivities(): void {
 		}
 	}
 }
-export function recordPackActivity(input: ActivityInput): void {
-	const activity: PackActivity = {
+export function recordHubActivity(input: ActivityInput): void {
+	const activity: HubActivity = {
 		...input,
 		type: input.type ?? EXTENSION_ACTIVITY,
 		eventId: randomUUID(),
@@ -70,11 +70,11 @@ export function recordPackActivity(input: ActivityInput): void {
 		pending.shift();
 		dropped += 1;
 	}
-	flushPackActivities();
+	flushHubActivities();
 }
-export function recentPackActivity(id: string): ReadonlyArray<PackActivity> {
+export function recentHubActivity(id: string): ReadonlyArray<HubActivity> {
 	return recent.filter((row) => row.owner.id === id).slice(-8);
 }
-export function packageActivityText(activity: PackActivity): string {
+export function packageActivityText(activity: HubActivity): string {
 	return `${activity.owner.id}@${activity.owner.version} ${activity.kind}${activity.outcome ? `: ${activity.outcome}` : ""} (${activity.owner.digest.slice(0, 12)})`;
 }
