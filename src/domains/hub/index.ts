@@ -14,11 +14,14 @@ export type { ResourceDiagnostic } from "./collision.js";
 export type { HubContract, ResourceList } from "./contract.js";
 export { discoverHub } from "./hub.js";
 export {
+	allowHubLines,
 	applyHubAction,
 	type HubActionPlan,
 	type HubActionRequest,
+	type HubAllowResult,
 	type HubApplyResult,
 	type HubExtensionRefresh,
+	type HubOffEntry,
 	type HubOperation,
 	type HubPlanStep,
 	type HubRefreshHost,
@@ -29,18 +32,14 @@ export {
 	type HubStepVerification,
 	hubImportOutcome,
 	hubRefreshTouch,
+	inspectInstalledHubCard,
+	installedCopyOffLines,
 	planHubAction,
 	releaseHubAction,
 	retryHubRefresh,
 	syncHubExtensionBinaries,
 } from "./hub-actions.js";
-export {
-	formatEgressPresetList,
-	type HubEgressApproval,
-	type HubEgressOutcome,
-	type HubEgressPlan,
-	type HubKeptEgressPreset,
-} from "./hub-egress.js";
+export type { HubEgressOutcome, HubEgressPlan, HubKeptEgressPreset } from "./hub-egress.js";
 export {
 	bundledPluginBehindNotice,
 	delistedHubCopyNotice,

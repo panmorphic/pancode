@@ -342,6 +342,8 @@ export interface HubInstallPlan {
 	 * when the reviewed package declared none. The writer refuses any other envelope.
 	 */
 	expectedEnvelopeDigest?: string | null;
+	/** Per-line approvals from the hub card; omitted means low-level default. */
+	approvals?: { program?: boolean; network?: boolean; model?: boolean; credentials?: boolean };
 	/** The exact commit a remote source was fetched at. */
 	commit?: string;
 	/** The plugins of the same install whose `requires` brought this one in; kept in its install record. */
@@ -626,6 +628,7 @@ export function commitHubInstallPlan(plan: HubInstallPlan): PluginMutationResult
 		expectedKind: plan.entry.kind,
 		...(plan.entry.version ? { expectedVersion: plan.entry.version } : {}),
 		...(plan.expectedEnvelopeDigest !== undefined ? { expectedEnvelopeDigest: plan.expectedEnvelopeDigest } : {}),
+		...(plan.approvals !== undefined ? { approvals: plan.approvals } : {}),
 		...(expect ? { expect } : {}),
 		source: origin.source,
 		origin,

@@ -207,6 +207,12 @@ export interface PluginInstallOptions extends PluginMutationOptions {
 	 * absent means the caller reviewed nothing to bind.
 	 */
 	expectedEnvelopeDigest?: string | null;
+	/**
+	 * Per-line approvals from the hub install card. When present, only approved
+	 * lines are recorded (refused lines stay off); when omitted, low-level callers
+	 * keep their direct-install default.
+	 */
+	approvals?: { program?: boolean; network?: boolean; model?: boolean; credentials?: boolean };
 	/** Keep the durable source so a later update never resolves a discarded staging path. */
 	source?: string;
 	origin?: PluginOrigin;
@@ -216,6 +222,18 @@ export interface PluginInstallOptions extends PluginMutationOptions {
 	publisher?: string;
 	/** The plugins whose `requires` brought this one into the same install. */
 	requiredBy?: HubRequirementRef[];
+}
+
+/** Per-line approvals recorded from the hub card; absent entries stay off. */
+export interface PackageLineApprovals {
+	/** SHA-256 of the extension's program files and runtime declarations. */
+	program?: string;
+	/** Extension `runtime.permissions.net` allowed. */
+	network?: true;
+	/** Extension `runtime.services.model` / `embedding` allowed. */
+	model?: true;
+	/** Plugin remote MCP server credential headers allowed. */
+	credentials?: true;
 }
 
 export interface PluginMutationResult {
@@ -235,8 +253,10 @@ export interface PluginInstallRecord {
 	contentDigest: string;
 	trust: PluginTrust;
 	publisher: string;
-	/** Extension only: digest of the capability envelope reviewed at install; absent without an api 2 runtime. */
+	/** Extension only: digest of the approved capability envelope; absent when program is refused or no api 2 runtime exists. */
 	envelopeDigest?: string;
+	/** Per-line capability approvals granted by the operator on the install/allow card. */
+	allow?: PackageLineApprovals;
 	/** Extension only: the operator's choices for the host services the envelope declares. */
 	services?: { model?: import("../extensions/types.js").ExtensionModelAssignment };
 	/** The plugins whose `requires` brought this copy in; descriptive, outside the workspace-trust identity. */

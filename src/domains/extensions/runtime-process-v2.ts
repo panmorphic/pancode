@@ -97,6 +97,8 @@ interface RuntimeProcessV2Options {
 	sandboxMode?: SandboxMode;
 	/** The session is read-only: the runtime may write its store but no user path (readOnlyRuntimeDeclaration). */
 	readOnly?: boolean;
+	/** The operator refused the extension's `network` card line: confine the OS sandbox to no network. */
+	networkDenied?: boolean;
 	/** Create absent declared workspace write roots before binding (only set on demand for a write call). */
 	prepareWriteRoots?: boolean;
 }
@@ -273,6 +275,8 @@ export class ExtensionRuntimeProcessV2 {
 		let boundRoots: ReadonlySet<string> = new Set();
 		try {
 			if (options.readOnly === true) confined = readOnlyRuntimeDeclaration(this.declaration);
+			if (options.networkDenied === true && confined.permissions.net)
+				confined = { ...confined, permissions: { ...confined.permissions, net: false } };
 			// Validate every declared write root without creating absent directories on boot;
 			// only an on-demand write invocation sets `prepareWriteRoots: true` to materialize them.
 			if (options.prepareWriteRoots === true) {
