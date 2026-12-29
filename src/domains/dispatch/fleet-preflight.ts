@@ -166,20 +166,57 @@ export function readFleetPreflightRecords(): FleetPreflightRecord[] {
 	}
 }
 
-/**
- * Upsert records keyed by (hostId, projectRoot). `hosts test --record` and `doctor --fix`
- * write: plain doctor stays observation-only, and dispatch admission fails
- * closed on a host that has no stored passing record.
- */
-export function recordFleetPreflight(records: ReadonlyArray<FleetPreflightRecord>): void {
-	withStateFileLockSync(storePath(), () => {
+/** One holder per machine, even across projects. Existing registrations win, then the first passing probe in a batch. */
+export function fleetMachineClaims(
+	hosts: ReadonlyArray<SshHostEndpoint>,
+	previous: ReadonlyArray<FleetPreflightRecord> = readFleetPreflightRecords(),
+) {
+	const registered = new Set(hosts.map((host) => host.id));
+	const holders = new Map<string, string>();
+	for (const record of previous) {
+		if (record.ok && record.machine && registered.has(record.hostId) && !holders.has(record.machine))
+			holders.set(record.machine, record.hostId);
+	}
+	return (id: string, machine: string | null) => {
+		if (!machine) return null;
+		const twin = holders.get(machine);
+		if (twin === undefined || twin === id) {
+			holders.set(machine, id);
+			return null;
+		}
+		return {
+			twin,
+			detail: `host '${id}' is the same machine as host '${twin}', and two entries for one machine double its worker capacity; remove one of them`,
+		};
+	};
+}
+
+/** Check machine ownership against the same snapshot we update: concurrent --record calls must not both win. */
+export function assessFleetPreflight(
+	records: ReadonlyArray<FleetPreflightRecord>,
+	hosts: ReadonlyArray<SshHostEndpoint>,
+	recordResults: boolean,
+) {
+	const assess = () => {
+		const previous = readFleetPreflightRecords();
+		const claim = fleetMachineClaims(hosts, previous);
+		for (const record of records) {
+			if (!record.ok) continue;
+			const conflict = claim(record.hostId, record.machine);
+			if (!conflict) continue;
+			record.ok = false;
+			record.detail = conflict.detail;
+		}
+		if (!recordResults) return { previous, current: previous };
 		const merged = new Map<string, FleetPreflightRecord>();
-		for (const record of [...readFleetPreflightRecords(), ...records]) {
+		for (const record of [...previous, ...records]) {
 			merged.set(`${record.hostId}\0${record.projectRoot}`, record);
 		}
 		const file: FleetPreflightStoreFile = { version: 6, records: [...merged.values()] };
 		safeResourceWrite(storePath(), JSON.stringify(file, null, 2), { mode: 0o600 });
-	});
+		return { previous, current: file.records };
+	};
+	return recordResults ? withStateFileLockSync(storePath(), assess) : assess();
 }
 
 /** A day bounds stale access/runtime evidence while keeping explicit checks practical. */

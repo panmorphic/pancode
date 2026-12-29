@@ -14,9 +14,9 @@ import { loadLocalFleetHostStateRecords } from "../telemetry/index.js";
 import { capacityLeaseUsage } from "./capacity-lease.js";
 import type { FleetPreflightConnection, FleetPreflightRecord, FleetPreflightRunOptions } from "./fleet-preflight.js";
 import {
+	assessFleetPreflight,
 	fleetPreflightVerdict,
 	readFleetPreflightRecords,
-	recordFleetPreflight,
 	runFleetHostPreflight,
 } from "./fleet-preflight.js";
 import { verifyFleetProject } from "./fleet-project-verification.js";
@@ -116,10 +116,14 @@ export function inspectFleetHosts(
 	});
 }
 
-export function fleetHost(id: string, projectRoot = process.cwd()): FleetHostSettings {
-	const host = effectiveSettings(undefined, projectRoot).fleet.hosts.find((item) => item.id === id);
+function requireHost(id: string, hosts: ReadonlyArray<FleetHostSettings>): FleetHostSettings {
+	const host = hosts.find((item) => item.id === id);
 	if (!host) throw new Error(`unknown fleet host '${id}'; use 'pancode fleet hosts list'`);
 	return host;
+}
+
+export function fleetHost(id: string, projectRoot = process.cwd()): FleetHostSettings {
+	return requireHost(id, effectiveSettings(undefined, projectRoot).fleet.hosts);
 }
 
 export function addFleetHost(host: FleetHostSettings): void {
@@ -162,23 +166,18 @@ export function removeFleetHost(id: string): void {
  * holds. Other connections, and connections that need no credential, get an anonymous probe.
  */
 async function fleetPreflightConnections(
-	hostId: string,
-	projectRoot = process.cwd(),
+	settings: ReturnType<typeof effectiveSettings>,
+	pinned: string | null,
 ): Promise<FleetPreflightConnection[]> {
 	const registry = getRuntimeRegistry();
 	registerBuiltinRuntimes(registry);
-	const auth = openAuthStorage();
-	const settings = effectiveSettings(undefined, projectRoot);
-	const agents = agentsRoute(settings);
-	const pinned = new Set<string | null>();
-	if (agents.hosts.includes(hostId)) pinned.add(agents.target?.connection ?? null);
 	const connections: FleetPreflightConnection[] = [];
 	for (const connection of settings.connections) {
 		const runtime = registry.get(connection.runtime);
-		const credentialed = pinned.has(connection.id);
+		const credentialed = pinned === connection.id;
 		const headers: Record<string, string> = credentialed ? { ...connection.auth?.headers } : {};
 		if (runtime && credentialed && connectionRequiresAuth(connection, runtime)) {
-			const resolution = await auth.resolveForConnection(resolveAuthConnection(connection, runtime), {
+			const resolution = await openAuthStorage().resolveForConnection(resolveAuthConnection(connection, runtime), {
 				includeFallback: false,
 				refresh: false,
 			});
@@ -204,72 +203,59 @@ async function fleetPreflightConnections(
 	return connections;
 }
 
+/** A sweep resolves settings and each distinct credential scope once, never sharing a pinned key with other hosts. */
+export async function testFleetHosts(
+	ids: ReadonlyArray<string>,
+	projectRoot: string,
+	options: FleetPreflightRunOptions & { record?: boolean | "best-effort" },
+) {
+	const root = resolve(projectRoot);
+	const settings = effectiveSettings(undefined, root);
+	const hosts = settings.fleet.hosts;
+	const agents = agentsRoute(settings);
+	const scopes = new Map<string | null, Promise<FleetPreflightConnection[]>>();
+	const connectionsFor = (id: string) => {
+		const pinned = agents.hosts.includes(id) ? (agents.target?.connection ?? null) : null;
+		let connections = scopes.get(pinned);
+		if (!connections) {
+			connections = fleetPreflightConnections(settings, pinned);
+			scopes.set(pinned, connections);
+		}
+		return connections;
+	};
+	const records = await Promise.all(
+		ids.map(async (id) => {
+			const host = requireHost(id, hosts);
+			const result = await runFleetHostPreflight(host, root, {
+				...options,
+				connections: options.connections ?? (await connectionsFor(id)),
+			});
+			if (result.ok) {
+				result.project = await verifyFleetProject(host, root, !!options.record, false, options.sshBinary);
+				if (result.project.kind === "unverified") {
+					result.ok = false;
+					result.detail = result.project.reason;
+				}
+			}
+			return result;
+		}),
+	);
+	if (options.record) {
+		try {
+			return { records, recorded: true, ...assessFleetPreflight(records, hosts, true) };
+		} catch (error) {
+			// Doctor still reports observations when --fix cannot persist eligibility.
+			if (options.record !== "best-effort") throw error;
+		}
+	}
+	return { records, recorded: false, ...assessFleetPreflight(records, hosts, false) };
+}
+
 export async function testFleetHost(
 	id: string,
 	projectRoot = process.cwd(),
-	options: FleetPreflightRunOptions & { record?: boolean; verifyProject?: boolean; sharedProbe?: boolean } = {},
+	options: FleetPreflightRunOptions & { record?: boolean } = {},
 ): Promise<FleetPreflightRecord> {
-	const host = fleetHost(id, projectRoot);
-	const result = await runFleetHostPreflight(host, resolve(projectRoot), {
-		...options,
-		connections: options.connections ?? (await fleetPreflightConnections(id, projectRoot)),
-	});
-	if (result.ok && options.verifyProject !== false) {
-		result.project = await verifyFleetProject(
-			host,
-			resolve(projectRoot),
-			options.record === true || options.sharedProbe === true,
-			false,
-			options.sshBinary,
-		);
-		if (result.project.kind === "unverified") {
-			result.ok = false;
-			result.detail = result.project.reason;
-		}
-	}
-	rejectSameMachineHosts([result]);
-	if (options.record) recordFleetPreflight([result]);
-	return result;
-}
-
-function machineHolders(excluded: ReadonlySet<string>): FleetPreflightRecord[] {
-	const registered = new Set(effectiveSettings().fleet.hosts.map((host) => host.id));
-	return readFleetPreflightRecords().filter(
-		(record) => record.ok && record.machine && registered.has(record.hostId) && !excluded.has(record.hostId),
-	);
-}
-
-function sameMachineDetail(id: string, twin: string): string {
-	return `host '${id}' is the same machine as host '${twin}', and two entries for one machine double its worker capacity; remove one of them`;
-}
-
-/** The other registered host with a passing record that already holds this machine, or null. */
-export function sameMachineHolder(id: string, machine: string | null | undefined): string | null {
-	if (!machine) return null;
-	return machineHolders(new Set([id])).find((record) => record.machine === machine)?.hostId ?? null;
-}
-
-/** Why another registered host with a passing record already holds this machine, or null. */
-export function sameMachineConflict(id: string, machine: string | null | undefined): string | null {
-	const twin = sameMachineHolder(id, machine);
-	return twin === null ? null : sameMachineDetail(id, twin);
-}
-
-/**
- * Fails a passing check for a host whose machine another registered host already holds, because
- * two entries for one machine double its worker capacity. A host recorded earlier keeps the
- * machine; within one batch, such as a doctor sweep, the first host listed keeps it.
- */
-export function rejectSameMachineHosts(records: FleetPreflightRecord[]): void {
-	const holders = machineHolders(new Set(records.map((record) => record.hostId)));
-	for (const result of records) {
-		if (!result.ok || !result.machine) continue;
-		const twin = holders.find((record) => record.hostId !== result.hostId && record.machine === result.machine);
-		if (twin === undefined) {
-			holders.push(result);
-			continue;
-		}
-		result.ok = false;
-		result.detail = sameMachineDetail(result.hostId, twin.hostId);
-	}
+	const { records } = await testFleetHosts([id], projectRoot, options);
+	return records[0];
 }

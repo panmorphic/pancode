@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { resolve } from "node:path";
 import type { FleetHostSettings } from "../../core/defaults.js";
+import { effectiveSettings } from "../../core/settings-layers.js";
 import {
 	describeFleetHostCheckout,
 	describeFleetHostSync,
@@ -11,8 +12,8 @@ import {
 	prepareFleetHostSync,
 } from "./fleet-host-checkout.js";
 import { describeFleetHostInstall, executeFleetHostInstall, prepareFleetHostInstall } from "./fleet-host-install.js";
-import { fleetHost, removeFleetHost, sameMachineConflict, sameMachineHolder, testFleetHost } from "./fleet-hosts.js";
-import { type FleetPreflightRecord, runFleetHostPreflight, setupManagesEntry } from "./fleet-preflight.js";
+import { fleetHost, removeFleetHost, testFleetHost } from "./fleet-hosts.js";
+import { fleetMachineClaims, type FleetPreflightRecord, runFleetHostPreflight, setupManagesEntry } from "./fleet-preflight.js";
 
 type FleetHostSetupOutcome = "ready" | "previewed" | "needs-attention" | "unreachable";
 
@@ -84,10 +85,11 @@ export async function setupFleetHost(id: string, options: FleetHostSetupOptions)
 		return { outcome: "unreachable", record: probe, recorded: false };
 	}
 	// Installing on a machine another host holds would only end in a failed check.
-	const twin = sameMachineHolder(id, probe.machine);
-	if (twin !== null) {
+	const conflict = fleetMachineClaims(effectiveSettings(undefined, projectRoot).fleet.hosts)(id, probe.machine);
+	if (conflict !== null) {
+		const { twin } = conflict;
 		probe.ok = false;
-		probe.detail = sameMachineConflict(id, probe.machine);
+		probe.detail = conflict.detail;
 		if (options.added === true) {
 			removeFleetHost(id);
 			write(`  host '${id}' is the same machine as host '${twin}', so setup did not keep the '${id}' entry it added.`);

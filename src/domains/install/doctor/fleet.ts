@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { resolve } from "node:path";
 import { readSettings } from "../../../core/config.js";
 import type { DoctorFinding } from "../doctor.js";
 
@@ -20,31 +21,20 @@ export async function runDoctorFleetChecks(
 	}
 	const hosts = settings.fleet?.hosts ?? [];
 	if (hosts.length === 0) return [];
-	const { recordFleetPreflight, fleetPreflightVerdict, fleetHostSandboxSummary } = await import(
+	const { fleetPreflightVerdict, fleetHostSandboxSummary } = await import(
 		"../../dispatch/fleet-preflight.js"
 	);
-	const { rejectSameMachineHosts, testFleetHost } = await import("../../dispatch/fleet-hosts.js");
-	const records = await Promise.all(
-		hosts.map((host) => testFleetHost(host.id, projectRoot, { sharedProbe: options.fix === true })),
+	const { testFleetHosts } = await import("../../dispatch/fleet-hosts.js");
+	const root = resolve(projectRoot);
+	const { records, recorded, previous, current } = await testFleetHosts(
+		hosts.map((host) => host.id),
+		root,
+		{ record: options.fix === true ? "best-effort" : false },
 	);
-	// Each probe saw only earlier records, so two entries for one machine checked together both passed.
-	rejectSameMachineHosts(records);
-	const eligibleBefore =
-		options.fix === true ? new Map(hosts.map((host) => [host.id, fleetPreflightVerdict(host, projectRoot).ok])) : null;
-	// Placement admits a host only from a stored record. Plain doctor observes;
-	// --fix is the run that may write state, so it is the one that records.
-	let recorded = options.fix === true;
-	if (recorded) {
-		try {
-			recordFleetPreflight(records);
-		} catch {
-			recorded = false;
-		}
-	}
 	return records.map((record, index) => {
 		const host = hosts[index];
-		const eligible = host !== undefined && fleetPreflightVerdict(host, projectRoot).ok;
-		const repaired = recorded && record.ok && eligible && eligibleBefore?.get(record.hostId) !== true;
+		const eligible = host !== undefined && fleetPreflightVerdict(host, root, current).ok;
+		const repaired = recorded && record.ok && eligible && !fleetPreflightVerdict(host, root, previous).ok;
 		const connections = record.connections
 			.map(
 				(fact) =>
