@@ -130,6 +130,7 @@ import {
 	coordinatorDispatchParameters,
 } from "../../src/tools/dispatch-schema.js";
 import type { DispatchToolDeps } from "../../src/tools/dispatch-types.js";
+import { createGatewayTool } from "../../src/tools/gateway/index.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { isolateDispatchState, makeDispatchBundle, restoreDispatchState } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
@@ -696,6 +697,56 @@ describe("dispatch admission boundary", () => {
 			match(refusalOf(admission, admission.prepareAdmissionArguments(input)) ?? "", /tasks\[.+\]\.apply.*on the call/u);
 	});
 
+	it("describes live council rosters only on demand without changing the attached dispatch schema", async () => {
+		let reads = 0;
+		let rosters: ReturnType<NonNullable<DispatchToolDeps["getWorkerRosters"]>> = {};
+		const registry = createRegistry({ safety: createWorkerSafety({ cwd: process.cwd() }) });
+		const tool = builtin(
+			createDispatchTool({
+				dispatch: {} as DispatchToolDeps["dispatch"],
+				getAgentSpecs: () => CAP_SPECS,
+				getWorkerRosters() {
+					reads++;
+					return rosters;
+				},
+			}),
+			{ path: "src/tools/dispatch.ts", scope: "core" },
+		);
+		const modelParameters = coordinatorDispatchParameters();
+		registry.register({ ...tool, modelParameters, modelArguments: COORDINATOR_DISPATCH_ARGUMENTS });
+		const gateway = createGatewayTool({ registry });
+		const attached = () =>
+			JSON.stringify([tool.description, wireParameterSchema(modelParameters), tool.metadata?.promptHint]);
+		const before = attached();
+		strictEqual(reads, 0);
+		const describe = async () => {
+			const result = await gateway.run({ op: "describe", capability: "dispatch" });
+			ok(result.kind === "ok");
+			return JSON.parse(result.output) as { rosters?: string[] };
+		};
+		strictEqual(Object.hasOwn(await describe(), "rosters"), false);
+		rosters = {
+			remote: {
+				members: [
+					{ label: "east", agent: "oracle", host: "mini", route: ["lab/small", "lab/backup"] },
+					{ label: "west", route: "cloud/main" },
+				],
+			},
+			local: {
+				members: [
+					{ label: "one", route: "dev/a" },
+					{ label: "two", route: "dev/b" },
+				],
+			},
+		};
+		deepStrictEqual((await describe()).rosters, [
+			"remote: east=oracle@mini via lab/small -> lab/backup; west=scout via cloud/main",
+			"local: one=scout via dev/a; two=scout via dev/b",
+		]);
+		strictEqual(reads, 2);
+		strictEqual(attached(), before);
+	});
+
 	it("carries council, review and compete routes under the route key from the call and the settings roster", () => {
 		const deps = {
 			getAgentSpecs: () => [],
@@ -773,6 +824,33 @@ describe("dispatch admission boundary", () => {
 			getWorkerRosters: () => settings.fleet.rosters,
 		};
 		const admission = createDispatchAdmissionController(deps);
+		const operator = {
+			message: { text: "Council, roster pair: compare the options." },
+			knownHost: () => false,
+			knownRoute: () => false,
+		};
+		const question = { mode: "council", task: "Compare the two options." };
+		for (const fields of [{}, { members: [] }, { roster: "missing" }, { roster: "constructor" }]) {
+			const prepared = admission.prepareAdmissionArguments({ ...question, ...fields }, operator);
+			match(refusalOf(admission, prepared) ?? "", /roster.*pair/u);
+		}
+		const explicit = admission.prepareAdmissionArguments(
+			{
+				...question,
+				rounds: 2,
+				members: [
+					{ label: "north", agent: "verifier", host: "mini" },
+					{ label: "south", agent: "scout" },
+				],
+			},
+			operator,
+		);
+		strictEqual(refusalOf(admission, explicit), undefined);
+		const header = admission.describeDispatchPlan(explicit).text.split("\n")[0];
+		strictEqual(
+			header,
+			"dispatch plan: topology=council tasks=4 seats: north=verifier@mini via stub/stub; south=scout@blade via stub/stub",
+		);
 		const plan = (args: Record<string, unknown>) => {
 			const prepared = admission.prepareAdmissionArguments(args);
 			strictEqual(refusalOf(admission, prepared), undefined);
