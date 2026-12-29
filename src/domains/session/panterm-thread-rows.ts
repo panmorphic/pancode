@@ -19,13 +19,12 @@ let reader: SessionReader | undefined;
 
 // Named headers need neither a ledger reader nor the projection's message-redaction code.
 async function loadSessionReader() {
-	const [{ readSessionMetaFile }, { liveSessionOwner }, { projectThread }, { relative }] = await Promise.all([
+	const [{ readSessionMetaFile }, { liveSessionOwner }, { projectThread }] = await Promise.all([
 		import("../../engine/session.js"),
 		import("../../lib/heartbeat/live-owner.js"),
 		import("./thread-projection.js"),
-		import("../../core/format-time.js"),
 	]);
-	return { readSessionMetaFile, liveSessionOwner, projectThread, relative };
+	return { readSessionMetaFile, liveSessionOwner, projectThread };
 }
 
 const clean = (text: string) =>
@@ -88,7 +87,7 @@ function project(id: string) {
 				icon: "session",
 				title: clean(member.name || basename(member.cwd) || "Session"),
 				note: id,
-				right: reader.relative(time, now, { compact: true, fallback: "" }),
+				right: Number.isFinite(time) ? String(time) : "",
 				state: reader.liveSessionOwner(member) ? "live" : now - time < 7 * 86400000 ? "recent" : "older",
 				inside: false,
 			});

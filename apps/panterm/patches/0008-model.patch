@@ -5218,7 +5218,7 @@ index 0000000000000000000000000000000000000000..e4a6cccdebc7f99be5790ba416d44ff7
 +}
 diff --git a/frontends/rioterm/src/sidebar_tree.rs b/frontends/rioterm/src/sidebar_tree.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..64e81137637f6b4a52d4048b18aef3b9a5064c19
+index 0000000000000000000000000000000000000000..5ef54bb5e5b1a4aa2798193510e3829e19808888
 --- /dev/null
 +++ b/frontends/rioterm/src/sidebar_tree.rs
 @@ -0,0 +1,1284 @@
@@ -5277,7 +5277,7 @@ index 0000000000000000000000000000000000000000..64e81137637f6b4a52d4048b18aef3b9
 +    Session {
 +        id: String,
 +        title: String,
-+        age: String,
++        activity_ms: Option<u64>,
 +    },
 +    Loose(usize),
 +    Parked(usize, bool),
