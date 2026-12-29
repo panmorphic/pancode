@@ -78,7 +78,7 @@ try {
   ownership();
   if(input.op==='commit'){
    if(git(w.path,'merge-base',start,'HEAD')!==start)throw Error('remote branch lost its approved baseline');
-   git(w.path,'add','-u','--','.');
+   git(w.path,'add','-u');
    const authored=authoredSet(),take=untracked().filter((p)=>authored===null||authored.has(p));
    for(let i=0;i<take.length;i+=256)git(w.path,'add','--',...take.slice(i,i+256).map((p)=>':(top,literal)'+p));
    const id=input.identity;if(git(w.path,'diff','--cached','--name-only'))run({...process.env,GIT_AUTHOR_NAME:id.author.name,GIT_AUTHOR_EMAIL:id.author.email,GIT_COMMITTER_NAME:id.committer.name,GIT_COMMITTER_EMAIL:id.committer.email},w.path,['commit','-m',input.message]);

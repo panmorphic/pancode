@@ -185,7 +185,7 @@ export function snapshotTree(path: string, tip: string, untracked: ReadonlyArray
 		const index = gitPath("index");
 		if (existsSync(index)) copyGitIndex(index, env.GIT_INDEX_FILE);
 		else git(path, ["read-tree", tip], env);
-		git(path, ["add", "-u", "--", "."], env);
+		git(path, ["add", "-u"], env);
 		for (let index = 0; index < untracked.length; index += PATHSPEC_BATCH) {
 			const batch = untracked.slice(index, index + PATHSPEC_BATCH);
 			git(path, ["add", "--", ...batch.map((entry) => `:(top,literal)${relative(path, entry)}`)], env);

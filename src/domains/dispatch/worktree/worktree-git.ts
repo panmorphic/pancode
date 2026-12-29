@@ -35,7 +35,7 @@ export function git(root: string, args: string[], options: GitOptions = {}): str
 export function gitBytesAsync(
 	root: string,
 	args: string[],
-	options: GitOptions & { input?: string } = {},
+	options: GitOptions & { input?: string | Buffer } = {},
 ): Promise<Buffer> {
 	const maxBuffer = options.maxBuffer ?? 1024 * 1024;
 	return new Promise((resolve, reject) => {

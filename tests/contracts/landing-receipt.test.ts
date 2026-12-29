@@ -159,6 +159,44 @@ test("a kept landing refuses to autostash an operator edit and report a conflict
 	strictEqual(git(worktree.path, "rev-parse", "HEAD"), plan.tip);
 });
 
+test("settling a new-file write root does not require a tracked match or stage a sibling edit", async () => {
+	const root = repository();
+	const worktree = await createTaskWorktree(root, "run-new-only");
+	const output = join(worktree.path, "output.txt");
+	writeFileSync(output, "new\n");
+	writeFileSync(join(worktree.path, "a.txt"), "outside\n");
+	const receipt = await applyTaskWorktree({
+		worktree,
+		apply: "merge",
+		authoredPaths: [output],
+		mergeRoots: [output],
+	});
+	strictEqual(receipt.applied, true, receipt.detail ?? receipt.reason);
+	deepStrictEqual(receipt.changedPaths, ["output.txt"]);
+	deepStrictEqual(receipt.outsideRoots?.paths, ["a.txt"]);
+	strictEqual(readFileSync(join(root, "a.txt"), "utf8"), "one\n");
+	strictEqual(readFileSync(join(root, "output.txt"), "utf8"), "new\n");
+});
+
+test("mixed roots stage tracked edits and deletions even when a declared path is absent", async () => {
+	const root = repository();
+	writeFileSync(join(root, "old.txt"), "old\n");
+	git(root, "add", "old.txt");
+	git(root, "commit", "-qm", "old file");
+	const worktree = await createTaskWorktree(root, "run-mixed-roots");
+	writeFileSync(join(worktree.path, "a.txt"), "changed\n");
+	unlinkSync(join(worktree.path, "old.txt"));
+	const receipt = await applyTaskWorktree({
+		worktree,
+		apply: "merge",
+		authoredPaths: [],
+		mergeRoots: ["a.txt", "old.txt", "missing.txt"].map((file) => join(worktree.path, file)),
+	});
+	strictEqual(receipt.applied, true, receipt.detail ?? receipt.reason);
+	deepStrictEqual(receipt.changedPaths, ["a.txt", "old.txt"]);
+	deepStrictEqual(receipt.deletedPaths, ["old.txt"]);
+});
+
 test("a nonempty write permit outside the worktree never widens to the whole checkout", async () => {
 	const root = repository();
 	const worktree = await createTaskWorktree(root, "run-outside");

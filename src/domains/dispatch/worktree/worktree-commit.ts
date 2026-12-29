@@ -241,14 +241,25 @@ export async function commitWorktreePath(
 		// A worker may have staged a path outside its roots; only the roots merge back, so it leaves the index.
 		if (roots !== null)
 			await gitAsync(path, ["reset", "-q", "HEAD", "--", ".", ...roots.map((root) => `:(top,exclude,literal)${root}`)]);
-		const addSpecs = roots === null ? ["."] : roots.map((root) => `:(top,literal)${root}`);
-		await gitAsync(path, [
-			"add",
-			"-u",
+		// Git 2.53 rejects unmatched `add -u` pathspecs, including "." in a new-files-only tree.
+		// No pathspec updates the whole index. For bounded writes select actual tracked edits first:
+		// an empty selection must never turn into an unrestricted add.
+		if (roots === null && excludedPaths.length === 0) {
+			await gitAsync(path, ["add", "-u"]);
+			return;
+		}
+		const modified = await gitBytesAsync(path, [
+			"ls-files",
+			"--modified",
+			"-z",
 			"--",
-			...addSpecs,
+			...(roots ?? []).map((root) => `:(top,literal)${root}`),
 			...excludedPaths.map((entry) => `:(top,exclude,literal)${entry}`),
 		]);
+		if (modified.length > 0)
+			await gitBytesAsync(path, ["--literal-pathspecs", "add", "-u", "--pathspec-from-file=-", "--pathspec-file-nul"], {
+				input: modified,
+			});
 	});
 	const excluded = new Set(excludedPaths);
 	const untracked = untrackedPaths(path).filter((entry) => !excluded.has(entry));

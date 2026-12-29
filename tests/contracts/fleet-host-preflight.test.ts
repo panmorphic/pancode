@@ -219,13 +219,15 @@ test("a later independent worktree verifies at batch admission, not a sibling's 
 	const verify = () => verifyFleetProject(host, root, true, false, ssh, base);
 	const first = await createTaskWorktree(root, "first", base);
 	writeFileSync(join(first.path, "first.txt"), "one");
-	strictEqual((await applyTaskWorktree({ worktree: first, apply: "merge", authoredPaths: null })).applied, true);
+	const firstReceipt = await applyTaskWorktree({ worktree: first, apply: "merge", authoredPaths: null });
+	strictEqual(firstReceipt.applied, true, firstReceipt.detail ?? firstReceipt.reason);
 	strictEqual((await verifyFleetProject(host, root, true, false, ssh)).kind, "unverified");
 	strictEqual((await verify()).kind, "independent");
 	const later = await createTaskWorktree(root, "later", base);
 	strictEqual(existsSync(join(later.path, "first.txt")), false);
 	writeFileSync(join(later.path, "later.txt"), "two");
-	strictEqual((await applyTaskWorktree({ worktree: later, apply: "merge", authoredPaths: null })).applied, true);
+	const laterReceipt = await applyTaskWorktree({ worktree: later, apply: "merge", authoredPaths: null });
+	strictEqual(laterReceipt.applied, true, laterReceipt.detail ?? laterReceipt.reason);
 	strictEqual(readFileSync(join(root, "first.txt"), "utf8"), "one");
 	strictEqual(readFileSync(join(root, "later.txt"), "utf8"), "two");
 	writeFileSync(join(root, "dirty"), "local");
