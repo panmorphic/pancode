@@ -369,13 +369,15 @@ export async function acquireAttemptLaunch(rt: DispatchRuntime, attempt: OpenedA
 			}
 		: undefined;
 	const callUsage = telemetryContext ? createRunCallUsage(telemetryContext) : undefined;
-	const closeRunJournal = async () => {
+	let closing: Promise<void> | undefined;
+	const close = async () => {
 		try {
 			await attempt.runJournal?.close();
 		} finally {
 			await attempt.parentJournal?.release();
 		}
 	};
+	const closeRunJournal = () => (closing ??= close());
 	if (telemetryContext) {
 		try {
 			attempt.runJournal = await openRunTelemetry(

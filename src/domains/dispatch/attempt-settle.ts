@@ -54,14 +54,18 @@ export async function startAttemptSettlement<TState>(
 			moveActiveRun(activeRun, { type: "seal" });
 			return await sealAttemptReceipt(rt, attempt, finalizing, exited, settlement);
 		} catch (error) {
-			await rt.runs.failFinalization(finalizing, attempt, error);
+			try {
+				await rt.runs.failFinalization(finalizing, attempt, error);
+			} finally {
+				// The normal path closes with the feed before publishing. A failure before that point still
+				// needs to seal the recovery settlement, and a close in progress must finish before release.
+				await closeRunJournal();
+			}
 			throw error;
 		} finally {
-			// A terminal seal that did not land fails the run, after its slot is released (#434).
 			try {
-				await closeRunJournal();
-			} finally {
 				attempt.unsubscribeAgentLedger?.();
+			} finally {
 				launch.release();
 			}
 		}
