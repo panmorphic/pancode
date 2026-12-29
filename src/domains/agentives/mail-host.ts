@@ -50,16 +50,13 @@ import {
 } from "../../lib/mailbox/registered.js";
 import {
 	type ClaimedMail,
-	enqueueRoutedEnvelope,
 	forgetLaunch,
 	launchedSession,
-	type MailRoute,
 	mailboxRoot,
 	mailRoute,
 	newLaunchToken,
 	type OpenMailbox,
 	openMailbox,
-	postLocalEnvelope,
 	publishLaunchClaim,
 	RETURN_ROUTE_HOST_ID,
 	returnRouteHash,
@@ -70,8 +67,13 @@ import {
 } from "../../lib/mailbox/store.js";
 import { parseActiveToolSnapshot } from "../../lib/mailbox/watch.js";
 import { normalizeLedgerId } from "./contests.js";
-import type { AgentLedger } from "./ledger.js";
-import { createMailOps, type MailOpsPost, reachOp, resolveProvenanceTarget } from "./mail-host-ops.js";
+import {
+	createMailOps,
+	type MailOpsPost,
+	type MailOpsResult,
+	reachOp,
+	resolveProvenanceTarget,
+} from "./mail-host-ops.js";
 import {
 	applyMailLine,
 	assignedTaskIdInUse,
@@ -738,82 +740,6 @@ async function claimOwnLaunchNow(ctx: {
 	}
 }
 
-/** Fail unfinished held tasks on session shutdown and return envelopes to post/enqueue after ledger flush. */
-async function collectShutdownReceipts(ctx: {
-	state: MailState;
-	me: SessionAddress;
-	sessionId: string;
-	mailRoot: string;
-	explicitCwd: string | undefined;
-	peerLeases: Map<SessionAddress, VerifiedPeerLease>;
-	record(rec: MailRecord): Promise<void>;
-	treeOf(): CreationTree;
-	sendRefusal(tree: CreationTree, to: SessionAddress, op: ReachOp): string | null;
-}): Promise<Array<{ env: Envelope; route: MailRoute | null }>> {
-	const { state, me, sessionId, mailRoot, explicitCwd, peerLeases } = ctx;
-	const receipts: Array<{ env: Envelope; route: MailRoute | null }> = [];
-	for (const task of state.held.values()) {
-		if (TASK_TERMINAL_STATES.has(task.state)) continue;
-		const note = "the assignee session closed before the task finished";
-		await ctx.record({ kind: "task", assigner: task.assigner, taskId: task.taskId, state: "failed", note });
-		const reportTo = task.def.reportTo as SessionAddress;
-		if (!task.def.notifyOn.includes("failed") || reportTo !== task.assigner || reportTo === me) continue;
-		const via =
-			state.inDecisions.get(task.envelope)?.via ??
-			(task.routed === true && state.creator === reportTo ? (state.creatorVia ?? undefined) : undefined);
-
-		let route: MailRoute | null = null;
-		if (via !== undefined) {
-			const side = via.hostId === RETURN_ROUTE_HOST_ID ? "return" : "lead";
-			const candidate = mailRoute(addressedSession(reportTo), sessionId, mailRoot, side);
-			if (candidate === null || candidate.hostId !== via.hostId || candidate.endpointHash !== via.endpointHash) {
-				continue;
-			}
-			if (candidate.side === "lead") {
-				const reg = registeredEndpoint(candidate.hostId);
-				if (!reg.ok || reg.value.pin.endpointHash !== candidate.endpointHash) continue;
-			}
-			const routedTree = createRoutedCreationTree({
-				me,
-				other: reportTo,
-				state,
-				route: candidate,
-				myCwd: resolveSessionCwd(sessionId, explicitCwd),
-				peerLease: peerLeases.get(reportTo),
-			});
-			if (
-				reachRefusal(
-					me,
-					reportTo,
-					kinOf(routedTree, reportTo),
-					"receipt",
-					routedTree.creatorOf(reportTo),
-					state.creator,
-				) !== null
-			) {
-				continue;
-			}
-			route = candidate;
-		} else if (ctx.sendRefusal(ctx.treeOf(), reportTo, "receipt") !== null) {
-			continue;
-		}
-
-		const parsed = parseEnvelope({
-			v: 1,
-			id: randomUUID(),
-			from: me,
-			to: reportTo,
-			kind: "task.status",
-			body: { assigner: task.assigner, taskId: task.taskId, state: "failed", note },
-			createdAt: new Date().toISOString(),
-		});
-		if (!parsed.ok) continue;
-		await ctx.record({ kind: "out", env: parsed.value, ...(via !== undefined ? { via } : {}) });
-		receipts.push({ env: parsed.value, route });
-	}
-	return receipts;
-}
-
 /**
  * Settle crashed claimed tasks and recover ready held tasks at boot.
  * Routed ready tasks already marked `handedOff` fail as interrupted rather than being injected twice.
@@ -963,9 +889,7 @@ function createRemoteFirstManager(deps: RemoteFirstManagerDeps) {
 			const result = await postRef(target, draft, {
 				preserveEnvelope: { id: entry.first.id, createdAt: entry.first.createdAt },
 			});
-			if (result.status !== "refused" && entry.first.kind === "task.assign") {
-				forwardSettledDeps(entry.child, entry.first.body.dependsOn, entry.via);
-			} else if (result.status === "refused") {
+			if (result.status === "refused") {
 				await serial(async () => {
 					if (isClosed() || state.outDecisions.has(id)) return;
 					await record({ kind: "refused", id, reason: result.reason.slice(0, 400) });
@@ -1064,7 +988,7 @@ interface HeldTaskManagerDeps {
 	record(rec: MailRecord): Promise<void>;
 	flushWriter(): Promise<void>;
 	deliver(envelope: ReadableMail, task?: string, relayedKind?: "launch" | "peer"): void;
-	getPost(): MailOpsPost | null;
+	postReceipt: MailOpsResult["postReceipt"];
 	interruptTask?: (task: string, notice: string) => Promise<string>;
 	turnAuthoredCheckLine?: () => string | null;
 }
@@ -1091,7 +1015,7 @@ function taskSettlement(key: string, end: TurnEnd | null, failure: string | null
 }
 
 function createHeldTaskManager(deps: HeldTaskManagerDeps) {
-	const { state, timers, isClosed, serial, record, flushWriter, deliver, getPost, interruptTask } = deps;
+	const { state, timers, isClosed, serial, record, flushWriter, deliver, interruptTask } = deps;
 
 	const move = async (
 		task: HeldTask,
@@ -1114,15 +1038,14 @@ function createHeldTaskManager(deps: HeldTaskManagerDeps) {
 			clearTimeout(timers.get(key));
 			timers.delete(key);
 		}
-		const postRef = getPost();
 		if (
 			!(TASK_RECEIPT_STATES as readonly string[]).includes(next) ||
 			!task.def.notifyOn.includes(next as TaskReceiptState) ||
-			postRef === null
+			task.def.reportTo !== task.assigner
 		) {
 			return null;
 		}
-		const reportTo = task.def.reportTo as SessionAddress;
+		const reportTo = task.assigner;
 		const via =
 			state.inDecisions.get(task.envelope)?.via ??
 			(task.routed === true && state.creator === reportTo ? (state.creatorVia ?? undefined) : undefined);
@@ -1137,9 +1060,7 @@ function createHeldTaskManager(deps: HeldTaskManagerDeps) {
 				...(trimmed === undefined || trimmed.length === 0 ? {} : { note: trimmed }),
 			},
 		};
-		const sent = postRef(target, draft);
-		void sent.catch(() => undefined);
-		return { sent };
+		return deps.postReceipt(target, draft);
 	};
 
 	const armDeadline = (task: HeldTask): void => {
@@ -1316,7 +1237,8 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 	const me = sessionAddress(options.sessionId);
 	const ledgerId = normalizeLedgerId(options.sessionId);
 	const mailRoot = options.root?.mailbox ?? mailboxRoot();
-	const writer = (): Promise<AgentLedger> => hostLedger(ledgerId, options.root?.ledger, options.cwd);
+	const writer = () =>
+		heldLedger(ledgerId, options.root?.ledger) ?? hostLedger(ledgerId, options.root?.ledger, options.cwd);
 	const initialMail =
 		heldLedger(ledgerId, options.root?.ledger)?.mail ?? readAgentLedgerFiles(ledgerId, options.root?.ledger).mail;
 	const state: MailState = foldMail(initialMail);
@@ -1353,12 +1275,9 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		const line = ledger.recordMail(rec);
 		applyMailLine(state, line);
 	};
-	const flushHeldLedger = async (): Promise<void> => {
+	const flushWriter = async (): Promise<void> => {
 		const held = heldLedger(ledgerId, options.root?.ledger);
 		if (held !== undefined) await held.flush();
-	};
-	const flushWriter = async (): Promise<void> => {
-		await (await writer()).flush();
 	};
 	const { allLive, live, treeOf, sendRefusal } = createMailTree(me, options.sessionId, state, options.cwd);
 	const nameOf = (address: SessionAddress): string | undefined =>
@@ -1492,7 +1411,7 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		record,
 		flushWriter,
 		deliver,
-		getPost: () => postRef,
+		postReceipt: (target, draft) => ops.postReceipt(target, draft),
 		...(options.interruptTask !== undefined ? { interruptTask: options.interruptTask } : {}),
 		...(options.turnAuthoredCheckLine !== undefined ? { turnAuthoredCheckLine: options.turnAuthoredCheckLine } : {}),
 	});
@@ -1592,7 +1511,7 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		peekClaimedLaunches: () => readClaimedLaunches(state.launches, options.sessionId, mailRoot),
 		serial,
 		record,
-		writer,
+		flushWriter,
 		resolveLaunches,
 		move,
 		holdDone: (task, note) => options.holdTaskDone?.(taskKey(task.assigner, task.taskId), note) ?? false,
@@ -1719,23 +1638,13 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 				timers.clear();
 				receipts.cancel();
 				cancelLaunchWaiters();
-				const shutdownReceipts = await collectShutdownReceipts({
-					state,
-					me,
-					sessionId: options.sessionId,
-					mailRoot,
-					explicitCwd: options.cwd,
-					peerLeases,
-					record,
-					treeOf,
-					sendRefusal,
-				});
+				for (const task of state.held.values()) {
+					if (!TASK_TERMINAL_STATES.has(task.state))
+						await move(task, "failed", "the assignee session closed before the task finished");
+				}
 				const held = heldLedger(ledgerId, options.root?.ledger);
 				if (held !== undefined) await held.flush();
-				for (const item of shutdownReceipts) {
-					if (item.route !== null) enqueueRoutedEnvelope(item.env, item.route, mailRoot);
-					else postLocalEnvelope(item.env, mailRoot);
-				}
+				ops.publishShutdownReceipts();
 				activeToolWriter?.close();
 				mailbox?.close(true);
 				if (held !== undefined) await releaseHostLedger(ledgerId, options.root?.ledger);
@@ -1787,7 +1696,7 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		if (state.creator !== null) setSessionLiveCreator(options.sessionId, state.creator);
 		for (const task of state.held.values()) armDeadline(task);
 		await openGates();
-		await flushHeldLedger();
+		await flushWriter();
 	});
 	mailbox = openMailbox(options.sessionId, wake, options.wake ?? {}, mailRoot);
 	activeToolWriter = createActiveToolSidecarWriter(options.sessionId, mailRoot);

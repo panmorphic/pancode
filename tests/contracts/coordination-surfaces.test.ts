@@ -151,6 +151,23 @@ describe("mailed task settlement", () => {
 		strictEqual(ended?.reachable, false);
 	});
 
+	it("flushes a turn settling concurrently with close and fails only the unfinished task", async (t) => {
+		for (const taskId of ["finished", "unfinished"]) {
+			const assigned = await lead.assign({ to: "session:child", taskId, title: taskId, note: "work" });
+			strictEqual(assigned.status, "accepted");
+		}
+		const key = "session:lead\nfinished";
+		child.settled(key, evidence(key, "passed"), null);
+		await child.close();
+		await t.waitFor(() => lead.tasks().assigned.every((task) => task.state !== "waiting"));
+		deepStrictEqual(
+			lead.tasks().assigned.map((task) => task.state),
+			["done", "failed"],
+		);
+		const receipts = heldLedger("lead")?.mail.filter(({ rec }) => rec.kind === "in" && rec.env.kind === "task.status");
+		strictEqual(receipts?.length, 2);
+	});
+
 	it("notices a dead mailbox with unread mail, but never overturns a durable answer", async () => {
 		const box = openMailbox("lost", () => undefined, { nudge: false, watch: false });
 		try {
