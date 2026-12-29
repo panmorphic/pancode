@@ -5,10 +5,10 @@ Subject: [PATCH] panterm: local control socket/pipe, window api verbs and watch-
 
 diff --git a/frontends/rioterm/src/panterm_control.rs b/frontends/rioterm/src/panterm_control.rs
 new file mode 100644
-index 0000000..6090ef5
+index 0000000..93a9759
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_control.rs
-@@ -0,0 +1,2220 @@
+@@ -0,0 +1,2233 @@
 +//! Local control channel: the PanTerm instance that owns `--config-dir` listens on
 +//! `<base>/pancode/control-<hash>.sock` (a 0600 unix socket inside a private user-owned directory
 +//! under `$XDG_RUNTIME_DIR`, or the macOS per-user temp dir, when it fits `sun_path`, falling
@@ -1324,15 +1324,28 @@ index 0000000..6090ef5
 +    }
 +    retire_views(router);
 +    let mut dirty = BTreeSet::new();
++    #[cfg(windows)]
++    let mut waiting = 0;
 +    for route in router.routes.values_mut() {
 +        let screen = &mut route.window.screen;
 +        screen.context_manager.mark_seen(route.window.is_focused);
 +        screen.context_manager.prune_folded_groups();
++        let mut attention = 0;
 +        for grid in screen.context_manager.all_grids_mut() {
++            attention += grid.attention_changes();
 +            grid.settle_zoom(&mut screen.sugarloaf);
 +        }
 +        screen.context_manager.flush_parked(&mut dirty);
++        #[cfg(windows)]
++        {
++            waiting += screen.context_manager.waiting_count();
++        }
++        for _ in 0..attention {
++            route.window.request_attention();
++        }
 +    }
++    #[cfg(windows)]
++    crate::panterm_tray::set_waiting(waiting);
 +    Workspace::mark_dirty(router);
 +    let mut hub = lock(&HUB);
 +    if hub.subscribers.is_empty() {

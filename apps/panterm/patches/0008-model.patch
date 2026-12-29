@@ -455,10 +455,10 @@ index 0000000..6ea15bd
 +}
 diff --git a/frontends/rioterm/src/context/panterm.rs b/frontends/rioterm/src/context/panterm.rs
 new file mode 100644
-index 0000000..5fea2ab
+index 0000000..008d6ca
 --- /dev/null
 +++ b/frontends/rioterm/src/context/panterm.rs
-@@ -0,0 +1,978 @@
+@@ -0,0 +1,991 @@
 +use super::*;
 +use crate::panterm_tab::{TabStatus, TabStyle};
 +use crate::screen::Screen;
@@ -479,6 +479,19 @@ index 0000000..5fea2ab
 +
 +pub type TabId = usize;
 +pub type PaneId = usize;
++
++impl<T: EventListener> ContextGrid<T> {
++    // Observe the tab's own state, not status(): a pane must not count twice,
++    // or mask a transition in another pane behind a more urgent status.
++    pub fn attention_changes(&mut self) -> usize {
++        let mut changes = usize::from(self.style.status.entered_attention(&mut self.attention_status));
++        for item in self.contexts_mut().values_mut() {
++            let pane = item.context_mut();
++            changes += usize::from(pane.status.entered_attention(&mut pane.attention_status));
++        }
++        changes
++    }
++}
 +
 +pub fn may_park_launch(tag: &str, explicit: bool) -> bool {
 +    explicit
@@ -2406,10 +2419,10 @@ index 0000000000000000000000000000000000000000..e5bb0987c40934e1b4f998e20f40b1b6
 +}
 diff --git a/frontends/rioterm/src/context/tabs.rs b/frontends/rioterm/src/context/tabs.rs
 new file mode 100644
-index 0000000..b4320ee
+index 0000000..2755228
 --- /dev/null
 +++ b/frontends/rioterm/src/context/tabs.rs
-@@ -0,0 +1,904 @@
+@@ -0,0 +1,906 @@
 +use super::*;
 +
 +/// One equal-width place in the tab strip: a tab, or a folded group's tabs
@@ -3125,6 +3138,8 @@ index 0000000..b4320ee
 +            Some(pane) if !pane.exited => {
 +                let changed = std::mem::replace(&mut pane.status, status) != status;
 +                if changed {
++                    // OSC reports are handled immediately, even within one event batch.
++                    pane.attention_status = status;
 +                    pane.waiting_on = None;
 +                    crate::panterm_control::changed();
 +                }

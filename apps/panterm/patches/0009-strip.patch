@@ -5,10 +5,10 @@ Subject: [PATCH] panterm: unified top bar, vertical sidebar, strip marks, menus 
 
 diff --git a/frontends/rioterm/src/panterm_tab.rs b/frontends/rioterm/src/panterm_tab.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..9ce0d139a4662787c3b086405c8fef9fec8a8a50
+index 0000000000000000000000000000000000000000..c4447e2704172c00846895003981744370ed5749
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_tab.rs
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,134 @@
 +//! Tab decorations shared by the picker and control channel, separate from the title.
 +
 +pub const SWATCHES: [(&str, [f32; 4]); 6] = [
@@ -31,6 +31,14 @@ index 0000000000000000000000000000000000000000..9ce0d139a4662787c3b086405c8fef9f
 +}
 +
 +impl TabStatus {
++    pub fn needs_attention(self) -> bool {
++        matches!(self, Self::Waiting | Self::Failed)
++    }
++
++    pub fn entered_attention(self, previous: &mut Self) -> bool {
++        std::mem::replace(previous, self) != self && self.needs_attention()
++    }
++
 +    /// The state that most needs the person: waiting, then failed, working,
 +    /// done. A tab shows this over its panes, a stack over its tabs.
 +    pub fn most_urgent(states: impl IntoIterator<Item = TabStatus>) -> TabStatus {
