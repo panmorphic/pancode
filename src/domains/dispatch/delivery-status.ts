@@ -37,9 +37,13 @@ function hostStillNeededFor(delivery: HomeDeliveryRecord): string | null {
 	}
 	const files = work.unreturnedCount;
 	if (files !== null && files > 0) return `${files} changed ${files === 1 ? "file is" : "files are"} still only there`;
+	// The receipt confirms deletion of the spool, not that the worktree was imported successfully (#41).
+	if (work.state === "held") return "worktree return is on hold; keep the remote checkout for recovery";
 	// A job that may write has to prove that nothing stayed behind; a missing fact is not a proof.
 	const unproven = work.policyRef !== null && (work.unaccountedWork !== false || files === null);
 	if (work.state === "awaiting" || work.unaccountedWork === true || unproven) return "changed files may be only there";
+	const noReturn = work.state === "none" && work.policyRef === null && work.intentRef === null;
+	if (!noReturn && work.state !== "applied") return "waiting for PanCode to apply the returned work here";
 	if (phase !== "sealed" && phase !== "receipt-pending" && phase !== "confirmed")
 		return "waiting for PanCode to check and save the result here";
 	const confirmed = phase === "confirmed" && receipt.state === "confirmed" && receipt.root === rootDigest;

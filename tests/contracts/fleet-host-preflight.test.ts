@@ -2,18 +2,95 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { doesNotMatch, match, strictEqual } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { runFleetHosts } from "../../src/cli/fleet-hosts.js";
 import { readPancodeVersion } from "../../src/core/package-root.js";
 import { installedBuildId } from "../../src/core/running-build.js";
+import { type HomeDeliveryRecord, homeDeliveryPaths } from "../../src/domains/dispatch/delivery-state.js";
+import { freeHostNotice, remoteJobsByHost } from "../../src/domains/dispatch/delivery-status.js";
 import { addFleetHost } from "../../src/domains/dispatch/fleet-hosts.js";
 import { readFleetPreflightRecords, runFleetHostPreflight } from "../../src/domains/dispatch/fleet-preflight.js";
 import { verifyFleetProject } from "../../src/domains/dispatch/fleet-project-verification.js";
 import { runDoctorFleetChecks } from "../../src/domains/install/doctor/fleet.js";
+import { generateReceiptKeyPair } from "../../src/lib/worker-wire/delivery-codec.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
+
+test("a confirmed spool receipt does not release the host of a held worktree", async () => {
+	const stateDir = mkdtempSync(join(tmpdir(), "fleet-held-"));
+	const runId = "held-worktree";
+	const paths = homeDeliveryPaths(stateDir, runId);
+	mkdirSync(paths.runDir, { recursive: true, mode: 0o700 });
+	const rootDigest = "a".repeat(64);
+	const delivery: HomeDeliveryRecord = {
+		version: 1,
+		runId,
+		deliveryId: "b".repeat(32),
+		attempt: 0,
+		sessionId: null,
+		project: { id: runId, root: stateDir, kind: "git-worktree", baseline: null },
+		host: {
+			id: "mini",
+			address: "mini.invalid",
+			port: null,
+			user: null,
+			identityFile: null,
+			pancodeEntry: "pancode worker",
+			hostKeyFingerprint: null,
+			machineFingerprint: null,
+			workerCommandId: "pancode worker",
+		},
+		attestation: null,
+		specDigest: "c".repeat(64),
+		limits: {
+			version: 1,
+			context: { workShare: 0.75, noteShare: 0.65 },
+			time: { wallMs: 0, deadlineAt: 0, handbackAt: 0, responseMs: 0 },
+			tools: { ceiling: 0 },
+			retries: { max: 0 },
+			refusals: 0,
+			depth: 1,
+		},
+		deadlineMs: null,
+		cancelRequested: false,
+		tokenRef: "token.enc",
+		keyRef: "receipt-key.pem",
+		receiptPublicKey: generateReceiptKeyPair().publicKeyBase64,
+		stageDir: "stage",
+		bulkSeq: 1,
+		controlSeq: 0,
+		inboxSeq: 0,
+		workSeq: 1,
+		seedRef: "stage/seed.enc",
+		finalMetaRef: "stage/meta.json",
+		rootDigest,
+		work: {
+			policyRef: "stage/return.enc",
+			intentRef: "apply-intent.json",
+			state: "held",
+			unaccountedWork: false,
+			unreturnedCount: 0,
+		},
+		phase: "confirmed",
+		settlementDigest: "d".repeat(64),
+		sealDigest: "e".repeat(64),
+		receipt: { state: "confirmed", root: rootDigest, confirmedAtMs: 1000 },
+		reasonCode: null,
+		revision: 7,
+	};
+	const save = () => writeFileSync(paths.deliveryPath, JSON.stringify(delivery), { mode: 0o600 });
+	save();
+	strictEqual(freeHostNotice(runId, stateDir), null);
+	const job = (await remoteJobsByHost(stateDir)).jobs.get("mini")?.[0];
+	strictEqual(job?.safeToStop, false);
+	match(job?.status ?? "", /keep the remote checkout for recovery/);
+	delivery.work.state = "applied";
+	save();
+	strictEqual(freeHostNotice(runId, stateDir), "This job no longer needs mini");
+	strictEqual((await remoteJobsByHost(stateDir)).jobs.get("mini")?.[0]?.safeToStop, true);
+});
 
 test("one SSH preflight keeps connection credentials out of the version command, argv and record", {
 	skip: process.platform === "win32",
