@@ -658,7 +658,6 @@ export function createNativeAttemptStream(rt: DispatchRuntime, attempt: SpawnedA
 				source === "operator" && typeof event.payload.requestId === "string"
 					? rt.grants.answeredElsewhere.get(event.payload.requestId)
 					: undefined;
-			if (elsewhere !== undefined) rt.grants.answeredElsewhere.delete(event.payload.requestId as string);
 			const decidedBy =
 				elsewhere !== undefined
 					? "operator:another-process"

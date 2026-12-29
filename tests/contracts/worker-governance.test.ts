@@ -839,6 +839,7 @@ describe("worker grant broker", () => {
 				resolve: (runId, requestId, decision, answeredBy) => {
 					if (state.refuse !== null) throw new Error(state.refuse);
 					applied.push({ runId, requestId, decision, answeredBy });
+					if (requestId === "unconfirmed") return;
 					ownerBus.emit("approval.resolved", {
 						status: "granted",
 						requestId,
@@ -968,6 +969,23 @@ describe("worker grant broker", () => {
 					pair.applied.map((entry) => [entry.decision, entry.answeredBy]),
 					[["deny", { pid: viewerSelf.pid, host }]],
 				);
+				pair.ask("unconfirmed");
+				pair.viewer.poll();
+				ok(pair.viewer.answerForeign("run-x", "unconfirmed", "approve"));
+				pair.owner.poll();
+				ok(pair.owner.answeredElsewhere.has("unconfirmed"));
+				pair.ownerBus.emit("run.failed", {
+					agentId: "coder",
+					connectionId: "t",
+					wireModelId: "m",
+					runtimeId: "r",
+					runtimeKind: "subprocess",
+					runId: "run-x",
+					outcome: "failed",
+					reason: "failed",
+					outcomeDetail: "SSH link lost",
+				});
+				strictEqual(pair.owner.answeredElsewhere.size, 0);
 			} finally {
 				pair.dispose();
 			}
