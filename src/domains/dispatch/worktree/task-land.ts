@@ -283,7 +283,6 @@ export function planTaskLand(input: {
 	if (!gitDir || !destinationHead || !headTree || !tipTree || !ref || extra !== undefined)
 		throw new Error("ambiguous landing destination");
 	const destination = ref === "HEAD" ? "detached HEAD" : ref.replace(/^refs\/heads\//u, "");
-	const base = worktree?.base ?? configuredBranchBase(root, branch) ?? git(root, ["merge-base", destinationHead, tip]);
 	const sourceBranch =
 		worktree?.sourceBranch ?? configuredGitValue(root, `branch.${branch}.pancode-source`) ?? undefined;
 	const refusals: string[] = [];
@@ -309,6 +308,15 @@ export function planTaskLand(input: {
 			? git(root, [...hostCommitIdentity(root, COMMIT_IDENTITY), "commit-tree", sourceTree, "-p", tip, "-m", "snapshot"])
 			: tip;
 
+	// Exit 1 with no output means unrelated histories. Keep the destination refusal and its switch-back advice.
+	const ancestry = run(root, ["merge-base", destinationHead, source]);
+	const common = ancestry.status === 0 ? ancestry.stdout.trim() || null : null;
+	const ancestryRefusal =
+		ancestry.status === 1
+			? `${branch} and ${destination} have no common ancestor; switch to the checkout branch the task was dispatched from and plan again`
+			: firstErrorLine(ancestry.stderr) || `Git could not verify the history of ${branch} and ${destination}`;
+	const base = worktree?.base ?? configuredBranchBase(root, branch) ?? common;
+	if (!base) throw new Error(ancestryRefusal);
 	const operation = gitOperationInProgress(gitDir);
 	if (operation !== null) refusals.push(`a ${operation} is in progress in ${root}; finish or abort it first`);
 	const stranded = destinationRefusal(
@@ -317,12 +325,13 @@ export function planTaskLand(input: {
 	);
 	if (stranded !== null) refusals.push(stranded);
 
-	const common = git(root, ["merge-base", destinationHead, source]);
 	let alreadyLanded = common === source;
 	const fastForward = !alreadyLanded && common === destinationHead;
 	let tree = headTree;
 	let conflicted = false;
-	if (fastForward) tree = sourceTree;
+	if (common === null) {
+		if (stranded === null) refusals.push(ancestryRefusal);
+	} else if (fastForward) tree = sourceTree;
 	else if (!alreadyLanded) {
 		const merged = run(root, ["merge-tree", "--write-tree", "--name-only", "--no-messages", destinationHead, source]);
 		const lines = merged.stdout.split("\n").filter((line) => line.length > 0);
@@ -348,9 +357,11 @@ export function planTaskLand(input: {
 	// A conflicted tree holds conflict markers, so its diff would overstate the task.
 	const changed = alreadyLanded
 		? "no changes"
-		: conflicted
-			? "unknown until the conflict is resolved"
-			: git(root, ["diff", "--shortstat", destinationHead, tree]) || "no changes";
+		: common === null
+			? "unknown without a common ancestor"
+			: conflicted
+				? "unknown until the conflict is resolved"
+				: git(root, ["diff", "--shortstat", destinationHead, tree]) || "no changes";
 	const commits = git(root, ["log", "--format=%h %s", "-n", "21", `${base}..${tip}`])
 		.split("\n")
 		.filter((line) => line.length > 0);

@@ -144,6 +144,23 @@ test("a kept landing refuses a switched task or destination even at the planned 
 	strictEqual(git(root, "rev-parse", worktree.branch), committed.tip);
 });
 
+test("landing onto an orphan branch preserves the task and advises switching back", async () => {
+	const root = repository();
+	const worktree = await createTaskWorktree(root, "run-orphan");
+	writeFileSync(join(worktree.path, "a.txt"), "worker\n");
+	const kept = await applyTaskWorktree({ worktree, apply: "preserve", authoredPaths: null });
+	settleTaskWorktree(worktree);
+	git(root, "switch", "--orphan", "unrelated");
+	git(root, "commit", "--allow-empty", "-qm", "other history");
+	const head = git(root, "rev-parse", "HEAD");
+	const plan = planTaskLand({ root, ref: worktree.runId, mode: "merge" });
+	strictEqual(plan.alreadyLanded, false);
+	strictEqual(plan.fastForward, false);
+	await rejects(executeTaskLand(plan), /checkout is now on unrelated.*Switch back to main/u);
+	strictEqual(git(root, "rev-parse", "HEAD"), head);
+	strictEqual(git(root, "rev-parse", worktree.branch), kept.commit);
+});
+
 test("a kept landing refuses to autostash an operator edit and report a conflicted restore as landed", async () => {
 	const root = repository();
 	const worktree = await createTaskWorktree(root, "run-autostash");
