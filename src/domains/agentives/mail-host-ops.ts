@@ -23,11 +23,13 @@ import { type HostPin, listRegisteredHostIds, registeredEndpoint, sameHostPin } 
 import {
 	awaitReceipt,
 	enqueueRoutedEnvelope,
+	isMailboxOwnerAlive,
 	type MailRoute,
 	mailRoute,
 	mailRoutes,
 	postLocalEnvelope,
 	RETURN_ROUTE_HOST_ID,
+	readMailboxOwner,
 } from "../../lib/mailbox/store.js";
 import type { AgentLedger } from "./ledger.js";
 import type { MailHost } from "./mail-host.js";
@@ -669,6 +671,12 @@ function buildListings(core: MailOpsCore): AgentListing[] {
 		const route = routesByPeer.get(address) ?? null;
 		const isKnownRemote = childPin !== undefined || creatorPin !== null || route !== null;
 		const view = isKnownRemote ? undefined : byAddress.get(address);
+		const localId = addressedSession(address);
+		const owner = isKnownRemote || view !== undefined ? null : readMailboxOwner(localId, mailRoot);
+		const ended =
+			!isKnownRemote &&
+			view === undefined &&
+			(owner === null || owner.sessionId !== localId || !isMailboxOwnerAlive(owner));
 		const remoteHostId =
 			childPin !== undefined && childPin.hostId !== RETURN_ROUTE_HOST_ID
 				? childPin.hostId
@@ -703,17 +711,15 @@ function buildListings(core: MailOpsCore): AgentListing[] {
 		const orphaned = view !== undefined && createdBy !== null && createdBy !== me && !byAddress.has(createdBy);
 		const activeTool =
 			!isKnownRemote && relation === "child" && view !== undefined && !view.stale && ownerOnThisHost(view) === "alive"
-				? readActiveToolSidecar(addressedSession(address), view.record, mailRoot)
+				? readActiveToolSidecar(localId, view.record, mailRoot)
 				: null;
 		const teamRoutes = relation === "child" ? teamRoutesOf(core, address, view?.record) : undefined;
 		const heartbeatState = view?.record.activity?.state;
 		const listingState: AgentListing["state"] =
 			view === undefined
-				? route === null && !isKnownRemote
+				? ended
 					? "ended"
-					: route === null && childPin === undefined && creatorPin === null
-						? "ended"
-						: undefined
+					: undefined
 				: activeTool !== null && (heartbeatState === undefined || heartbeatState === "idle")
 					? "working"
 					: heartbeatState;
@@ -729,7 +735,7 @@ function buildListings(core: MailOpsCore): AgentListing[] {
 		return {
 			address,
 			relation,
-			reachable: relation !== "foreign",
+			reachable: relation !== "foreign" && !ended,
 			...(createdBy !== null ? { createdBy } : {}),
 			...(orphaned ? { orphaned: true as const } : {}),
 			...(view?.record.name !== undefined ? { name: view.record.name } : {}),

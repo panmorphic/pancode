@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, doesNotMatch, match, rejects, strictEqual } from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { pricedUsd, sumPricing } from "../../src/core/telemetry/pricing.js";
 import { ToolNames } from "../../src/core/tool-names.js";
@@ -12,6 +15,13 @@ import { writeFleetResult, writeFleetRootRecord } from "../../src/domains/dispat
 import { BATCH_RESULT_BYTES } from "../../src/domains/dispatch/handback.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispatch/worker-spawn.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
+import {
+	awaitReceipt,
+	mailboxRoot,
+	openMailbox,
+	postLocalEnvelope,
+	readMailboxOwner,
+} from "../../src/lib/mailbox/store.js";
 import { registerAllTools } from "../../src/tools/bootstrap.js";
 import { fleetEndAnswer } from "../../src/tools/monitor-fleet.js";
 import { createRegistry } from "../../src/tools/registry.js";
@@ -130,6 +140,45 @@ describe("mailed task settlement", () => {
 		strictEqual((await lead.assign({ ...input, taskId: "t1" })).status, "refused");
 		strictEqual((await lead.assign(input)).status, "accepted");
 		deepStrictEqual(delivered, ["session:lead\nt2"]);
+	});
+
+	it("stops advertising a closed child as reachable", async () => {
+		await assign("check");
+		strictEqual(lead.list().find((agent) => agent.address === "session:child")?.reachable, true);
+		await child.close();
+		const ended = lead.list().find((agent) => agent.address === "session:child");
+		strictEqual(ended?.state, "ended");
+		strictEqual(ended?.reachable, false);
+	});
+
+	it("notices a dead mailbox with unread mail, but never overturns a durable answer", async () => {
+		const box = openMailbox("lost", () => undefined, { nudge: false, watch: false });
+		try {
+			const id = randomUUID();
+			const at = new Date().toISOString();
+			strictEqual(
+				postLocalEnvelope({
+					v: 1,
+					id,
+					kind: "message",
+					from: "session:lead",
+					to: "session:lost",
+					createdAt: at,
+					body: { text: "hello" },
+				}),
+				null,
+			);
+			const answered = randomUUID();
+			strictEqual(box.answer({ v: 1, id: answered, status: "accepted", at }), true);
+			const owner = readMailboxOwner("lost");
+			writeFileSync(join(mailboxRoot(), "lost", "owner.json"), JSON.stringify({ ...owner, pid: 2147483647 }));
+			const receipt = await awaitReceipt("lost", id, 0);
+			strictEqual(receipt?.status, "refused");
+			match(receipt?.reason ?? "", /owner exited/);
+			strictEqual((await awaitReceipt("lost", answered, 0))?.status, "accepted");
+		} finally {
+			box.close(false);
+		}
 	});
 });
 

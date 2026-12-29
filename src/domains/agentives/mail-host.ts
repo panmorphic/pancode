@@ -1556,7 +1556,7 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 				...(options.withdraw !== undefined ? { withdraw: options.withdraw } : {}),
 			});
 			if (decision.needsFlush) await flushWriter();
-			mailbox.answer({
+			const answered = mailbox.answer({
 				v: 1,
 				id: claim.id,
 				status: decision.refusal === null ? "accepted" : "refused",
@@ -1565,7 +1565,8 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 				at: new Date().toISOString(),
 			});
 			if (decision.added && decision.envelope !== null) await after(decision.envelope, claim.relayed?.kind);
-			mailbox.release(claim.id);
+			// Keep the claim until the answer is durable. Replay reuses the decision without another delivery.
+			if (answered) mailbox.release(claim.id);
 		}
 		await openGates();
 		ops.sendTeamRoutes();
@@ -1798,7 +1799,7 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 	resumeRelaysAtBoot(options.sessionId, mailRoot);
 	if (state.pendingRemoteFirsts.size > 0) void recoverPendingRemoteFirsts().catch(() => undefined);
 	try {
-		await receipts.reconcileAtBoot(heldLedger(ledgerId, options.root?.ledger)?.mail ?? initialMail);
+		await receipts.reconcileAtBoot(state);
 	} catch {
 		// Retried at next boot or via pending watchers.
 	}
