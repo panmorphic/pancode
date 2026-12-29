@@ -492,7 +492,13 @@ export function createAppProjection(scope: ApplicationScope) {
 		operatorWaits.set(controller, kind);
 		return { signal: controller.signal, end: () => void operatorWaits.delete(controller) };
 	};
-	const beginStoppable = () => beginWait("command");
+	const beginStoppable = (kind?: "worker") => {
+		if (kind !== "worker") return beginWait("command");
+		const controller = new AbortController();
+		const sessionId = deps.session?.current()?.id ?? deps.chat.getSessionId();
+		const release = deps.backgroundWork?.trackWorkerStop?.(sessionId, () => controller.abort());
+		return { signal: controller.signal, end: () => release?.() };
+	};
 	const hasOperatorWaits = () => operatorWaits.size > 0;
 	const cancelOperatorWaits = (): boolean => {
 		const waits = [...operatorWaits.keys()];

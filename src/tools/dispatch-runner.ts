@@ -650,6 +650,7 @@ export async function runDispatchTool(
 	// label names the topology they actually asked for.
 	const backgroundLabel = resolvedPlan?.topology === "fleet" ? "fleet" : review !== undefined ? "review" : mode;
 	const releaseBackground = registerBackgroundControl(deps, options?.toolCallId, {
+		sessionId: sessionId ?? deps.dispatch.owner?.().sessionId ?? null,
 		label: `dispatch (${backgroundLabel})`,
 		refusal: backgroundRefusal,
 		fire: () => background.fire(),

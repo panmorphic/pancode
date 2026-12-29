@@ -343,6 +343,7 @@ export type DispatchAdmission = "started" | "queued" | "refused";
 
 export interface HandleRunDeps {
 	dispatch: DispatchContract;
+	beginStoppable?: SlashCommandContext["beginStoppable"];
 	/**
 	 * Told once, at admission, whether the run started, was queued or never started, so a surface that answers
 	 * before the run ends (ACP) says "started" only for a run that did.
@@ -582,10 +583,10 @@ interface SessionCommandContext {
 		signal?: AbortSignal,
 	) => Promise<CouncilDispatchOutcome>;
 	/**
-	 * Open a command's wait on its workers to the operator's stop: Esc aborts `signal` until `end` runs. Absent on a
-	 * host whose stop does not reach a command.
+	 * Open a command's wait to the operator's stop. An independent worker uses the two-press Esc gesture;
+	 * a foreground command stops immediately. Absent on a host whose stop does not reach a command.
 	 */
-	beginStoppable?: () => { signal: AbortSignal; end(): void };
+	beginStoppable?: (kind?: "worker") => { signal: AbortSignal; end(): void };
 	/**
 	 * What keeps the session busy, in the words a refusal opens with, or false.
 	 * `/oracle` is refused then, never queued: the digest describes the record as

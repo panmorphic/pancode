@@ -113,6 +113,13 @@ export function admissionSignal(): {
 /** Longer than an admission that finds a free slot takes, so a run that was never held up says nothing. */
 const QUEUED_RUN_NOTICE_MS = 600;
 
+/** Cancellation can land during admission, before the run id is available to abort. */
+function stopOnAbort(dispatch: HandleRunDeps["dispatch"], runId: string, signal?: AbortSignal): void {
+	const abort = (): void => void dispatch.abort(runId);
+	if (signal?.aborted) abort();
+	else signal?.addEventListener("abort", abort, { once: true });
+}
+
 /**
  * The attributed half every operator-started run shares, whether `/run` or
  * `/delegate` built the request. Dispatch it, forward its events for surfaces
@@ -138,6 +145,7 @@ async function runAttributed(
 	};
 	let runId: string | null = null;
 	let stopQueueWatch = (): void => {};
+	const stop = deps.beginStoppable?.("worker");
 	try {
 		const progressBus = dispatch.ownsProgressBus?.(bus) === true ? undefined : bus;
 		if (deps.turnConstraints !== undefined) request = { ...request, turnConstraints: deps.turnConstraints };
@@ -161,8 +169,9 @@ async function runAttributed(
 			clearTimeout(queuedNotice);
 			stopWatchingQueue?.();
 		};
-		const handle = await dispatch.dispatch(request);
+		const handle = await dispatch.dispatch(request, undefined, stop && { signal: stop.signal });
 		runId = handle.runId;
+		stopOnAbort(dispatch, runId, stop?.signal);
 		admit("started");
 		stopQueueWatch();
 		for await (const event of handle.events) {
@@ -195,20 +204,21 @@ async function runAttributed(
 			const ended = receipt.outcome === "timed_out" ? "timed out" : "failed";
 			notice("error", `${request.agentId} ${ended}: ${why} · ${view}`);
 		}
-		if (share) shareReceipt(request.agentId, receipt, deps);
+		if (share && !stop?.signal.aborted) shareReceipt(request.agentId, receipt, deps);
 	} catch (err) {
 		stopQueueWatch();
 		const msg = err instanceof Error ? err.message : String(err);
 		if (admission === "started" && runId !== null) {
 			// The run began, so it has a record to inspect; this is its failure, not a refusal to start.
 			notice("error", `${request.agentId} failed: ${msg} · /views dispatch:${runId}`);
-		} else if (err instanceof AdmissionCanceledError) {
+		} else if (err instanceof AdmissionCanceledError || stop?.signal.aborted) {
 			notice("info", `${request.agentId} canceled before it started, so nothing ran`, { cancelled: true });
 		} else {
 			// Nothing started, so this is a refusal to start and has no run to inspect.
 			notice("error", `${command} refused: ${msg.replace(/^dispatch:\s*/u, "")}`);
 		}
 	} finally {
+		stop?.end();
 		// Whatever ended the attempt before admission, it did not start.
 		admit("refused");
 	}
@@ -310,6 +320,7 @@ export function startDelegate(command: DelegateRequest, ctx: SlashCommandContext
 				{
 					onAdmission: start.resolve,
 					dispatch: ctx.dispatch,
+					beginStoppable: ctx.beginStoppable,
 					io: ctx.io,
 					notice: ctx.notice,
 					bus: ctx.bus,
@@ -437,9 +448,7 @@ export async function handleOracle(question: string, ctx: SlashCommandContext): 
 			const { route: _route, ...unpinned } = request;
 			handle = await ctx.dispatch.dispatch(unpinned, undefined, preparation);
 		}
-		const abortRun = (): void => void ctx.dispatch.abort(handle.runId);
-		if (stop?.signal.aborted) abortRun();
-		else stop?.signal.addEventListener("abort", abortRun, { once: true });
+		stopOnAbort(ctx.dispatch, handle.runId, stop?.signal);
 		for await (const event of handle.events) {
 			const typed = event as { type?: string };
 			if (!typed.type || typed.type === "heartbeat") continue;
