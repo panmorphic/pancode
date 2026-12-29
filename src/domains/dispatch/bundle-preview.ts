@@ -464,6 +464,8 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		}
 		const resolution: DispatchPlanTaskResolution = {
 			agentId: req.agentId,
+			writeNone: stage.readOnly,
+			...(admission.mcp?.tools.some((tool) => tool.network) ? { mcpNetworkGranted: true } : {}),
 			specFingerprint: agentSpecFingerprint(agentSpec),
 			connectionId: connection.connection.id,
 			wireModelId: connection.wireModelId,

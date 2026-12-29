@@ -310,7 +310,7 @@ export function workerMcpNoNetworkNotice(
 	// A grant the run's write roots voided is not restored by granting it again.
 	for (const entry of withheld) {
 		parts.push(
-			`MCP server '${entry.serverId}' starts without its network grant because ${entry.reason}. A project server runs from the worker's own tree, so it needs a read-only dispatch in a tree no earlier step could write; a user or plugin server keeps its grant under write roots that exclude its code.`,
+			`MCP server '${entry.serverId}' starts without its network grant because ${entry.reason}. A project server runs from the worker's own tree, so it needs a read-only dispatch in a tree no other step could write; a user or plugin server keeps its grant under write roots that exclude its code.`,
 		);
 	}
 	return `[dispatch sandbox] ${parts.join(" ")}`;

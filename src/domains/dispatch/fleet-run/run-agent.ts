@@ -124,6 +124,7 @@ export async function prepareFleetAgent(
 					const proposal = await dispatch.dispatch(
 						{
 							...proposalRequest,
+							...(request.checkoutExposure ? { checkoutExposure: request.checkoutExposure } : {}),
 							lineage: {
 								parentRunId: fleetRootId,
 								rootRunId: `${reservation.ownerId}:${memberId}`,

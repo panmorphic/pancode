@@ -201,6 +201,8 @@ export interface ExecutionSchedulerAdapter {
 	decideLoop?(input: ExecutionLoopDecisionInput): Promise<ExecutionLoopDecision>;
 	/** The writing steps about to start side by side, before any of them does. */
 	beforeWriters?(stepIds: ReadonlyArray<string>): void;
+	/** An edit can introduce a writer after a peer already received a non-revocable permit. */
+	canLaunch?(step: ExecutionPlanStep, active: ReadonlyMap<string, ExecutionPlanStep>): boolean;
 	beforeLaunch?(steps: ReadonlyArray<ExecutionPlanStep>): void;
 	/** Shared checkout checks settle together; a new writer cannot enter that checkout mid-check. */
 	sharedVerification?: boolean;
@@ -318,6 +320,7 @@ function availableSteps(
 		step.kind === "code" && (step.verification || step.commitFrom !== undefined);
 	const hasVerification = run.plan.steps.some((step) => step.kind === "code" && step.verification);
 	for (const step of ready) {
+		if (active.size && run.adapter.canLaunch?.(step, active) === false) continue;
 		const bounded = step.writes !== undefined;
 		if (active.size && (bounded !== boundedActive || (bounded && isExecutionPlanWriter(step)))) continue;
 		if (selected.length && bounded !== (selected[0]?.writes !== undefined)) continue;

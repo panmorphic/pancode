@@ -196,22 +196,20 @@ export interface DispatchAdmissionStage {
 }
 
 /** A read-only permit protects this attempt, not the contents it inherited from another worker. */
-function inheritsWorkerTree(req: DispatchRequest): boolean {
-	if (
-		req.mayInheritWorktree ||
-		req.fleetWorktree ||
-		req.taskWorktree?.startCommit !== undefined ||
-		req.taskWorktreeLandBase !== undefined
-	)
-		return true;
+function checkoutExposure(req: DispatchRequest): DispatchRequest["checkoutExposure"] {
+	if (req.checkoutExposure) return req.checkoutExposure;
+	if (req.fleetWorktree || req.taskWorktree?.startCommit !== undefined || req.taskWorktreeLandBase !== undefined)
+		return "inherited";
 	// Retry and write-root continuation reuse the prepared tree, unlike a new candidate cut from the baseline.
-	if (!req.taskWorktree && !req.candidateWorktree && !req.protectedArtifactRemap) return false;
-	return (
+	if (!req.taskWorktree && !req.candidateWorktree && !req.protectedArtifactRemap) return undefined;
+	if (
 		req.inheritedPermitAllowance !== undefined ||
 		req.heldAttempt !== undefined ||
 		(req.routeTried?.length ?? 0) > 0 ||
 		(req.taskWorktree !== undefined && req.runIdHint !== undefined && req.taskWorktree.runId !== req.runIdHint)
-	);
+	)
+		return "inherited";
+	return undefined;
 }
 
 /**
@@ -314,12 +312,12 @@ export function resolveDispatchAdmissionStage(
 			resultContractKind: recipe.resultContract?.kind,
 		});
 		const launchRoot = req.taskWorktree?.path ?? req.cwd ?? process.cwd();
-		const inherited = inheritsWorkerTree(req);
+		const exposure = checkoutExposure(req);
 		const writeRoots = readOnly ? [] : pathScope.writeBoundaries.length > 0 ? pathScope.writeBoundaries : [launchRoot];
 		const scoped = withholdWritableMcpNetwork(mcp, {
 			launchRoot,
-			inherited,
-			writeRoots: inherited && !writeRoots.includes(launchRoot) ? [launchRoot, ...writeRoots] : writeRoots,
+			exposure,
+			writeRoots: exposure && !writeRoots.includes(launchRoot) ? [launchRoot, ...writeRoots] : writeRoots,
 		});
 		mcp = scoped.attestation;
 		mcpNetworkWithheld = scoped.withheld;

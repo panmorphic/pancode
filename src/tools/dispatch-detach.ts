@@ -451,7 +451,7 @@ export function startToolPlan(
 						...base,
 						...(slot && base.ledger ? {} : seated),
 						...(base.worktree && baseCommit ? { taskWorktreeBase: base.taskWorktreeBase ?? baseCommit } : {}),
-						...(base.worktree && upstream?.chainBase ? { ...upstream.chainBase, mayInheritWorktree: true } : {}),
+						...(base.worktree && upstream?.chainBase ? { ...upstream.chainBase, checkoutExposure: "inherited" } : {}),
 						...(!hooks?.prepareStep && handoffs.length ? { predecessorHandoffs: handoffs } : {}),
 						...(!prior && !startedIds[step.id] && runIdHint ? { runIdHint } : {}),
 					};

@@ -22,6 +22,7 @@ import {
 	resolveMcpServers,
 } from "../mcp/index.js";
 import type { WorkerMcpAttestation, WorkerMcpToolAttestation } from "../safety/worker-permit.js";
+import type { DispatchRequest } from "./contract.js";
 
 /**
  * Worker MCP admission. A recipe names exact `mcp_<id>__<tool>` capabilities;
@@ -203,7 +204,7 @@ interface WorkerMcpWriteScope {
 	writeRoots: ReadonlyArray<string>;
 	/** The tree the worker starts project servers in: its task worktree, else its cwd. */
 	launchRoot: string;
-	inherited: boolean;
+	exposure: DispatchRequest["checkoutExposure"];
 }
 
 /**
@@ -282,7 +283,9 @@ function networkWithheldReason(server: ResolvedMcpServer, scope: WorkerMcpWriteS
 	for (const root of scope.writeRoots) {
 		const hit = places.find((candidate) => overlaps(root, candidate.dir));
 		if (hit === undefined) continue;
-		if (scope.inherited && root === scope.launchRoot)
+		if (scope.exposure === "shared" && root === scope.launchRoot)
+			return `another step of this plan may have written in ${root}, which overlaps ${hit.label(hit.dir)}`;
+		if (scope.exposure === "inherited" && root === scope.launchRoot)
 			return `an earlier step or attempt may have written in ${root}, which overlaps ${hit.label(hit.dir)}`;
 		return `this run's write root ${root} overlaps ${hit.label(hit.dir)}`;
 	}
