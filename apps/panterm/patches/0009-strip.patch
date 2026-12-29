@@ -5787,10 +5787,10 @@ index 0000000..44507ac
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/sidebar.rs b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
 new file mode 100644
-index 0000000..2c8bc22
+index 0000000..e9260ea
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
-@@ -0,0 +1,4984 @@
+@@ -0,0 +1,4999 @@
 +//! Window-local sidebar layout. Keep one set of logical row rectangles for
 +//! painting, scrolling, pointer hit tests and drop feedback.
 +use super::badge::{
@@ -5812,10 +5812,10 @@ index 0000000..2c8bc22
 +};
 +
 +pub(crate) const RESIZE_GRIP: f32 = 6.0;
-+pub(crate) const LIST_TOP: f32 = ISLAND_HEIGHT + 36.0;
++pub(crate) const LIST_TOP: f32 = ISLAND_HEIGHT + 44.0;
 +const CREATE_BUTTON_LEFT_INSET: f32 = 80.0;
 +const CREATE_BUTTON_RIGHT_INSET: f32 = 8.0;
-+const CREATE_BUTTON_TOP_OFFSET: f32 = 6.0;
++const CREATE_BUTTON_TOP_OFFSET: f32 = 10.0;
 +const CREATE_BUTTON_HEIGHT: f32 = 24.0;
 +const PROJECT_ADD_LEFT_INSET: f32 = 32.0;
 +const PROJECT_ADD_RIGHT_INSET: f32 = 8.0;
@@ -5824,12 +5824,13 @@ index 0000000..2c8bc22
 +const ROW_RIGHT_INSET: f32 = 12.0;
 +const ISLAND_FONT: f32 = 15.0;
 +const PROJECT_FONT: f32 = 13.5;
-+const TAB_FONT: f32 = 12.5;
++const TAB_FONT: f32 = 13.0;
 +const SECTION_FONT: f32 = 12.0;
 +const ISLAND_ROW: f32 = 32.0;
-+const PROJECT_ROW: f32 = 28.0;
-+const TAB_ROW: f32 = 24.0;
-+const NEEDS_ROW: f32 = 48.0;
++const PROJECT_ROW: f32 = 34.0;
++const PROJECT_GAP: f32 = 12.0;
++const TAB_ROW: f32 = 33.0;
++const NEEDS_ROW: f32 = 61.0;
 +const DETAIL_FONT: f32 = 11.5;
 +const SECTION_ROW: f32 = 24.0;
 +const ISLAND_LABEL: f32 = 40.0;
@@ -6850,7 +6851,10 @@ index 0000000..2c8bc22
 +                if *y < LIST_TOP {
 +                    return None;
 +                }
-+                let Some(target) = self.placed(*y) else {
++                let Some(target) = self.placed(*y).or_else(|| {
++                    // In a project gap, drop before the following folder.
++                    self.placed(*y + PROJECT_GAP).filter(|p| matches!(p.row, Project { .. }))
++                }) else {
 +                    if let Some(sec) = self
 +                        .sections
 +                        .iter()
@@ -7290,6 +7294,16 @@ index 0000000..2c8bc22
 +        let mut current_island: Option<Accent> = None;
 +        for row in rows {
 +            let idx = self.rows.len();
++            if matches!(row, Project { .. }) && self.rows.last().is_some_and(|prev| {
++                matches!(prev.row, Project { .. } | Tab { .. } | GroupSubheader { .. })
++            }) {
++                top += PROJECT_GAP;
++            }
++            if matches!(row, UngroupedHeader { .. } | HiddenHeader { .. } | IslandsHeader { .. })
++                && idx > 0
++            {
++                top += 12.0;
++            }
 +            let h = match row {
 +                Island { .. } => ISLAND_ROW,
 +                Project { .. } => PROJECT_ROW,
@@ -8645,10 +8659,10 @@ index 0000000..2c8bc22
 +                    std::array::from_fn(|i| tint[i] * 0.35 + fill[i] * 0.65)
 +                };
 +                sl.rounded_rect(None, 8.0, y + 2.0, width - 16.0, NEEDS_ROW - 4.0,
-+                    border, 0.0, 5.0, 7);
++                    border, 0.0, 8.0, 7);
 +                sl.rounded_rect(None, 8.0 + px, y + 2.0 + px, width - 16.0 - 2.0 * px,
-+                    NEEDS_ROW - 4.0 - 2.0 * px, fill, 0.0, 5.0 - px, 8);
-+                let top = cy - 9.0;
++                    NEEDS_ROW - 4.0 - 2.0 * px, fill, 0.0, 8.0 - px, 8);
++                let top = cy - 10.0;
 +                super::draw_status_mark(sl, status, 19.0, top, palette, fill, 9);
 +                if !text_occluded {
 +                    draw_planned_badges(sl, top, &placed.cache.badges, palette);
@@ -8665,7 +8679,7 @@ index 0000000..2c8bc22
 +                        color: color_u8(tint),
 +                        ..DrawOpts::default()
 +                    };
-+                    sl.text_mut().draw(layout.label_left, cy + 9.0 - DETAIL_FONT / 2.0,
++                    sl.text_mut().draw(layout.label_left, cy + 10.0 - DETAIL_FONT / 2.0,
 +                        placed.cache.secondary.text(), &detail);
 +                }
 +            }
@@ -8863,18 +8877,19 @@ index 0000000..2c8bc22
 +                    surface
 +                };
 +                if selected {
++                    let left = if placed.in_island.is_some() { x } else { 10.0 };
 +                    sl.rounded_rect(
 +                        None,
-+                        x,
-+                        cy - 10.0,
-+                        (width - x - 10.0).max(0.0),
-+                        20.0,
++                        left,
++                        cy - 15.0,
++                        (width - left - 10.0).max(0.0),
++                        30.0,
 +                        palette.accent_soft,
 +                        0.0,
-+                        4.0,
++                        6.0,
 +                        7,
 +                    );
-+                    sl.rect(None, x, cy - 8.0, 3.0, 16.0, palette.accent, 0.0, 8);
++                    sl.rect(None, left, cy - 9.0, 3.0, 18.0, palette.accent, 0.0, 8);
 +                }
 +                super::draw_status_mark(
 +                    sl,
@@ -9462,11 +9477,11 @@ index 0000000..2c8bc22
 +    fn type_tiers_and_measured_badges_leave_disjoint_label_budgets() {
 +        assert_eq!(
 +            [ISLAND_FONT, PROJECT_FONT, TAB_FONT, BADGE_FONT_SIZE, SECTION_FONT],
-+            [15.0, 13.5, 12.5, 12.0, 12.0]
++            [15.0, 13.5, 13.0, 12.0, 12.0]
 +        );
 +        assert_eq!(
 +            [ISLAND_ROW, PROJECT_ROW, TAB_ROW, SECTION_ROW],
-+            [32.0, 28.0, 24.0, 24.0]
++            [32.0, 34.0, 33.0, 24.0]
 +        );
 +
 +        let busy = Summary {
@@ -9566,8 +9581,8 @@ index 0000000..2c8bc22
 +
 +        let path_y = LIST_TOP + SECTION_ROW;
 +        let path_cy = path_y + PROJECT_ROW / 2.0;
-+        let host_cy = path_y + PROJECT_ROW + PROJECT_ROW / 2.0;
-+        let un_cy = path_y + 2.0 * PROJECT_ROW + PROJECT_ROW / 2.0;
++        let host_cy = path_cy + PROJECT_ROW + PROJECT_GAP;
++        let un_cy = host_cy + PROJECT_ROW + PROJECT_GAP;
 +
 +        // Exact [W-32, W-8) x [cy-12, cy+12) hit edges for path: project.
 +        for &(x, y) in &[
@@ -10004,7 +10019,7 @@ index 0000000..2c8bc22
 +
 +        // Tail below last island on a taller viewport also targets IslandTail.
 +        sidebar.scroll = 0.0;
-+        let tall_h = 700.0;
++        let tall_h = sidebar.total_bottom + 80.0;
 +        sidebar.capture = Some(Capture::Row {
 +            source: a_row,
 +            origin: (80.0, 140.0),
@@ -10338,7 +10353,7 @@ index 0000000..2c8bc22
 +        let mut store = TestState::new(state, 1);
 +        let mut sidebar = Sidebar::default();
 +        let now = Instant::now();
-+        let height = 220.0;
++        let height = 260.0;
 +        let width = 248.0;
 +
 +        let _ = sidebar.sync_with_state(&cm, now, true, height, &mut store);
@@ -10440,7 +10455,7 @@ index 0000000..2c8bc22
 +        let mut sidebar = Sidebar::default();
 +        let now = Instant::now();
 +        let width = 248.0;
-+        let height = 260.0;
++        let height = LIST_TOP + SECTION_ROW + 3.0 * (PROJECT_ROW + TAB_ROW + PROJECT_GAP);
 +        let _ = sidebar.sync_with_state(&cm, now, true, height, &mut store);
 +        assert!(sidebar.max_scroll > 0.0);
 +
