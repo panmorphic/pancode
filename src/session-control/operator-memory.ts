@@ -85,7 +85,7 @@ interface OperatorMemoryReport {
 
 export interface OperatorMemoryCommands {
 	/** `/remember [--for <duration>] <text>`. */
-	remember(text: string, options?: { forDuration?: string }): Promise<OperatorMemoryReport>;
+	remember(text: string, options?: { forDuration?: string }): Promise<OperatorMemoryReport | undefined>;
 	/** `/remember undo [capture-or-decision]`: the latest capture or journal decision when none is named. */
 	undo(captureId?: string): Promise<OperatorMemoryReport>;
 	/** `/remember scope <scope> [capture]`. */
@@ -100,8 +100,8 @@ interface OperatorMemory extends OperatorMemoryCommands {
 	/**
 	 * Capture from text the operator typed and submitted; null, synchronously,
 	 * when it asks nothing remembered or forgotten. `captureOnly` means the
-	 * submission was only the statement, so no model turn follows. The report
-	 * is emitted through `emit` before the promise resolves.
+	 * submission was only the statement, so no model turn follows. Only then
+	 * does submission wait for the confirmation as well as storage.
 	 */
 	handleTyped(typed: string): Promise<{ captureOnly: boolean }> | null;
 	/** Pins standing in the current session, plus any taken before the session existed. */
@@ -433,6 +433,17 @@ async function unplaceDurableRecord(
 	});
 }
 
+function chip(capture: Capture, action: OperatorMemoryChip["action"]): OperatorMemoryChip {
+	return {
+		version: 1,
+		captureId: capture.id,
+		action,
+		...(capture.placement ? { scope: capture.placement.scope } : {}),
+		kind: capture.kind,
+		text: capture.text,
+	};
+}
+
 // Transcript notices are append-only. Wait briefly for the verdict without cancelling a slow classification.
 function waitForPlacement(refinement: Promise<void>): Promise<void> {
 	return new Promise((resolve) => {
@@ -569,15 +580,6 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 		if (captures.length > MAX_CAPTURES) captures.splice(0, captures.length - MAX_CAPTURES);
 	};
 
-	const chip = (capture: Capture, action: OperatorMemoryChip["action"]): OperatorMemoryChip => ({
-		version: 1,
-		captureId: capture.id,
-		action,
-		...(capture.placement ? { scope: capture.placement.scope } : {}),
-		kind: capture.kind,
-		text: capture.text,
-	});
-
 	const unavailable = (verb = "Not remembered"): OperatorMemoryReport => ({
 		level: "warning",
 		text: `${verb}: memory is off (context.memory.enabled), so nothing would carry it to a later turn.`,
@@ -587,6 +589,21 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 		level: "error",
 		text: `${verb}: ${error instanceof Error ? error.message : String(error)}`,
 	});
+
+	const emitReport = (report: OperatorMemoryReport | undefined): void => {
+		if (report) deps.emit(report);
+	};
+
+	const confirmation = (capture: Capture, scoped = false): OperatorMemoryReport | undefined => {
+		syncSession();
+		if (!captures.includes(capture) || capture.undone || !capture.placement) return;
+		if (!scoped && capture.explicitScope) return;
+		return {
+			level: "success",
+			text: rememberedText(capture.placement.scope, headless, capture.forDuration),
+			chip: chip(capture, "remembered"),
+		};
+	};
 
 	/** Move a capture the operator did not scope when the background route places it elsewhere. */
 	const classify = async (store: OperatorMemoryStorePort, capture: Capture): Promise<void> => {
@@ -627,12 +644,7 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 					capture.expiresAt,
 				);
 				capture.kind = verdict.kind;
-				if (reported && scope !== placement.scope)
-					deps.emit({
-						level: "success",
-						text: rememberedText(scope, headless, capture.forDuration),
-						chip: chip(capture, "remembered"),
-					});
+				if (reported && scope !== placement.scope) emitReport(confirmation(capture));
 			})
 			.catch(() => {
 				// The first placement stands; classification only ever refines it.
@@ -646,7 +658,7 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 	const remember = async (
 		intent: Extract<OperatorMemoryIntent, { action: "remember" }>,
 		options?: { forDuration?: string },
-	): Promise<OperatorMemoryReport> => {
+	): Promise<OperatorMemoryReport | undefined> => {
 		const store = deps.store;
 		if (store === undefined || !store.enabled()) return unavailable();
 		syncSession();
@@ -679,12 +691,9 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 			return failed(error);
 		}
 		keep(capture);
-		await classify(store, capture);
-		return {
-			level: "success",
-			text: rememberedText(capture.placement.scope, headless, expiry.forDuration),
-			chip: chip(capture, "remembered"),
-		};
+		const report = classify(store, capture).then(() => confirmation(capture, intent.scope !== null));
+		if (intent.captureOnly) return report;
+		void report.then(emitReport);
 	};
 
 	const applyForgetCandidate = async (
@@ -845,15 +854,13 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 		return { level: "info", text: `${what}: "${clip(capture.text)}"`, chip: chip(capture, "undone") };
 	};
 
-	const handle = (intent: OperatorMemoryIntent): Promise<OperatorMemoryReport> =>
-		intent.action === "forget" ? forget(intent.text) : remember(intent);
-
 	return {
 		handleTyped(typed) {
 			const intent = detectOperatorMemoryIntent(typed);
 			if (intent === null || deps.store === undefined || !deps.store.enabled()) return null;
-			return handle(intent).then((report) => {
-				deps.emit(report);
+			const handled = intent.action === "forget" ? forget(intent.text) : remember(intent);
+			return handled.then((report) => {
+				emitReport(report);
 				return { captureOnly: intent.captureOnly };
 			});
 		},

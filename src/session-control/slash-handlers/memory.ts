@@ -106,7 +106,7 @@ export const MEMORY_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 									command.text ?? "",
 									command.forDuration !== undefined ? { forDuration: command.forDuration } : undefined,
 								);
-				ctx.notice(report.level === "warning" ? "warn" : report.level, report.text);
+				if (report) ctx.notice(report.level === "warning" ? "warn" : report.level, report.text);
 			})().catch((error: unknown) => {
 				ctx.notice("error", `remember failed: ${error instanceof Error ? error.message : String(error)}`);
 			});
