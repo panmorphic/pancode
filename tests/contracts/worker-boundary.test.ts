@@ -92,7 +92,7 @@ import {
 } from "../../src/lib/worker-wire/protocol.js";
 import { evaluateSpoolExpiry, type SpoolClock, sweepExpiredRemoteSpools } from "../../src/worker/detach-expiry.js";
 import { openWorkerDetachSpool, runWorkerReap } from "../../src/worker/detach-spool.js";
-import { projectWorkerEventForStdout } from "../../src/worker/event-projection.js";
+import { createRemoteEventSink, projectWorkerEventForStdout } from "../../src/worker/event-projection.js";
 import { createOrderedSteerHandler, createWorkerStdinDemux } from "../../src/worker/stdin-demux.js";
 import { makeDispatchBundle } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
@@ -250,6 +250,37 @@ describe("worker boundary", () => {
 		strictEqual(toolSignatureOf(["write", "read"]), sha256Hex(JSON.stringify(["read", "write"])));
 		strictEqual(endpointIdentityHash(undefined), sha256Hex("pancode.endpoint:none"));
 		strictEqual(endpointIdentityHash("https://example.test/v1/"), sha256Hex("pancode.endpoint:https://example.test:/v1"));
+	});
+
+	it("batches remote increments without delaying the first token or crossing content and evidence boundaries", (t) => {
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		const sent: unknown[] = [];
+		const sink = createRemoteEventSink((event) => sent.push(event));
+		const delta = (delta: string, contentIndex = 0, type = "text_delta") => ({
+			type: "message_update",
+			assistantMessageEvent: { type, contentIndex, delta },
+		});
+		sink.emit(delta("first"));
+		for (let i = 0; i < 100; i++) sink.emit(delta("x"));
+		deepStrictEqual(sent, [delta("first")]);
+		t.mock.timers.tick(100);
+		deepStrictEqual(sent.splice(0), [delta("first"), delta("x".repeat(100))]);
+		sink.emit(delta("a"));
+		sink.emit(delta("b", 1));
+		sink.emit(delta("c", 1));
+		sink.emit(delta("d", 1, "toolcall_delta"));
+		sink.emit(delta("e", 1, "toolcall_delta"));
+		const end = { type: "message_end" };
+		sink.emit(end);
+		sink.flush();
+		deepStrictEqual(sent, [
+			delta("a"),
+			delta("b", 1),
+			delta("c", 1),
+			delta("d", 1, "toolcall_delta"),
+			delta("e", 1, "toolcall_delta"),
+			end,
+		]);
 	});
 
 	it("projects incremental events and preserves terminal evidence under backpressure", () => {

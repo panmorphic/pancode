@@ -55,6 +55,55 @@ import { isRecord } from "../core/type-guards.js";
 import type { AgentEvent } from "../engine/types.js";
 import type { PancodeWorkerEvent } from "../engine/worker-events.js";
 
+/** Only plain increments concatenate. Whole diffusion frames and any provider metadata stay separate. */
+function plainDelta(event: unknown) {
+	if (!isRecord(event) || event.type !== "message_update" || Object.keys(event).length !== 2) return null;
+	const part = event.assistantMessageEvent;
+	if (
+		!isRecord(part) ||
+		Object.keys(part).length !== 3 ||
+		typeof part.delta !== "string" ||
+		typeof part.contentIndex !== "number" ||
+		(part.type !== "text_delta" && part.type !== "thinking_delta" && part.type !== "toolcall_delta")
+	)
+		return null;
+	return { type: part.type, contentIndex: part.contentIndex, delta: part.delta };
+}
+
+/** Send the first token immediately, then at most 75 ms of the same block per encrypted record. */
+export function createRemoteEventSink(send: (event: unknown) => void) {
+	let block: ReturnType<typeof plainDelta> = null;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const flush = () => {
+		if (!timer || !block) return;
+		clearTimeout(timer);
+		timer = undefined;
+		send({ type: "message_update", assistantMessageEvent: { ...block } });
+		block.delta = "";
+	};
+	return {
+		emit(event: unknown): void {
+			const next = plainDelta(event);
+			if (!next || !block || next.type !== block.type || next.contentIndex !== block.contentIndex) {
+				flush();
+				block = next;
+				if (block) block.delta = "";
+				send(event);
+				return;
+			}
+			// Bound even a synchronous producer; escaped JSON can take six bytes per code unit.
+			if (block.delta.length + next.delta.length > 32 * 1024) flush();
+			if (next.delta.length > 32 * 1024) {
+				send(event);
+				return;
+			}
+			block.delta += next.delta;
+			timer ??= setTimeout(flush, 75);
+		},
+		flush,
+	};
+}
+
 /** A message whose content is only its thinking text, without the signature. */
 function withoutContent(source: unknown): unknown {
 	const message = withoutTextHunks(source);
