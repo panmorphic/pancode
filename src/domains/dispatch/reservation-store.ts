@@ -14,16 +14,15 @@ import {
 	capacityDrainRefusal,
 	capacityStateLockPath,
 	compareReservationOrder,
-	countsInGlobalCap,
-	countsOnThisEndpoint,
-	countsOnThisHost,
 	describeEndpointCapacityHolders,
 	endpointCapacityRemedy,
 	expireReservationsUnsafe,
+	heldReservationUsage,
 	leaseUsage,
 	readCapacityStateRepairUnsafe,
 	readCapacityStateUnsafe,
 	readLiveCapacityStateUnsafe,
+	reservationPeak,
 	updateCapacityStateAsync,
 	withAdmissionLockSync,
 	writeCapacityStateUnsafe,
@@ -86,17 +85,9 @@ export interface ReservationCapacitySnapshot {
 	/** `note` names what binds an automatically sized host limit, carried into its capacity refusal. */
 	hosts: Readonly<Record<string, { active: number; limit: number; note?: string }>>;
 	endpoints: Readonly<Record<string, { active: number; limit: number; leases?: number; foregroundStreams?: number }>>;
-	budget: { currentUsd: number; ceilingUsd: number };
 }
 
-interface ReservationAllocation {
-	globalSlots: number;
-	hostSlots: Readonly<Record<string, number>>;
-	endpointSlots: Readonly<Record<string, number>>;
-	budgetUsd: number;
-}
-
-type ReservationPlanResult = { ok: true; allocation: ReservationAllocation } | { ok: false; reason: string };
+type ReservationPlanResult = { ok: true } | { ok: false; reason: string };
 
 function hostNote(host: { note?: string }): string {
 	return host.note === undefined ? "" : `: ${host.note}`;
@@ -135,59 +126,6 @@ function writeStore(state: CapacityStateFile): void {
 	writeCapacityStateUnsafe(state);
 }
 
-function peakBy(tasks: ReadonlyArray<Pick<ReservationPlanTask, "wave"> & { key: string }>): Record<string, number> {
-	const byKeyWave = new Map<string, Map<number, number>>();
-	for (const task of tasks) {
-		const waves = byKeyWave.get(task.key) ?? new Map<number, number>();
-		waves.set(task.wave, (waves.get(task.wave) ?? 0) + 1);
-		byKeyWave.set(task.key, waves);
-	}
-	const result: Record<string, number> = {};
-	for (const [key, waves] of byKeyWave) result[key] = Math.max(0, ...waves.values());
-	return result;
-}
-
-function reservationAllocation(tasks: ReadonlyArray<ReservationPlanTask>): ReservationAllocation {
-	const globalSlots = Math.max(
-		0,
-		...Array.from(new Set(tasks.map((task) => task.wave))).map(
-			(wave) => tasks.filter((task) => task.wave === wave).length,
-		),
-	);
-	const hostSlots = peakBy(tasks.map((task) => ({ wave: task.wave, key: task.hostId })));
-	const endpointSlots = peakBy(
-		tasks.flatMap((task) => (task.endpointKey === undefined ? [] : [{ wave: task.wave, key: task.endpointKey }])),
-	);
-	return {
-		globalSlots,
-		hostSlots,
-		endpointSlots,
-		budgetUsd: tasks.reduce((sum, task) => sum + task.costUpperBoundUsd, 0),
-	};
-}
-
-function outstandingTasks(record: DispatchReservationRecord): ReservationPlanTask[] {
-	return record.members
-		.filter((member) => member.status === "held")
-		.map(({ status: _status, consumedAt: _consumedAt, releasedAt: _releasedAt, ...task }) => task);
-}
-
-/** Slots another plan holds against this host, by the rules `capacity-lease.ts` counts leases with. */
-function heldAllocation(record: DispatchReservationRecord): ReservationAllocation {
-	const tasks = outstandingTasks(record);
-	const onHosts = reservationAllocation(tasks.filter((task) => countsOnThisHost(record.host, task.hostId)));
-	const onEndpoints = reservationAllocation(
-		tasks.filter(
-			(task) => task.endpointKey !== undefined && countsOnThisEndpoint(record.host, task.hostId, task.endpointKey),
-		),
-	);
-	return {
-		...onHosts,
-		globalSlots: countsInGlobalCap(record.host) ? onHosts.globalSlots : 0,
-		endpointSlots: onEndpoints.endpointSlots,
-	};
-}
-
 export interface ReservationWaveCounts {
 	global: number;
 	hosts: ReadonlyMap<string, number>;
@@ -202,7 +140,7 @@ export interface ReservationWaveCounts {
 export function wouldStartNextWave(
 	counts: ReservationWaveCounts,
 	task: Pick<ReservationPlanTask, "hostId" | "endpointKey">,
-	capacity: Pick<ReservationCapacitySnapshot, "global" | "hosts" | "endpoints">,
+	capacity: ReservationCapacitySnapshot,
 ): boolean {
 	if (counts.global <= 0) return false;
 	const limitOf = (limit: number | undefined): number =>
@@ -221,7 +159,7 @@ export function wouldStartNextWave(
 /** Split each wave whose width passes a concurrency limit into consecutive waves that fit it (DESIGN 4.5, fleet M8). Pure. */
 function splitReservationWaves(
 	tasks: ReadonlyArray<ReservationPlanTask>,
-	capacity: Pick<ReservationCapacitySnapshot, "global" | "hosts" | "endpoints">,
+	capacity: ReservationCapacitySnapshot,
 ): ReservationPlanTask[] {
 	const out: ReservationPlanTask[] = [];
 	let next = 0;
@@ -253,9 +191,12 @@ function allocateReservation(
 	capacity: ReservationCapacitySnapshot,
 ): ReservationPlanResult {
 	if (tasks.length === 0) return { ok: false, reason: "reservation requires at least one task" };
-	const duplicate = tasks.find((task, index) => tasks.slice(0, index).some((entry) => entry.memberId === task.memberId));
-	if (duplicate) return { ok: false, reason: `duplicate reservation member '${duplicate.memberId}'` };
-	const requested = reservationAllocation(tasks);
+	const seen = new Set<string>();
+	for (const { memberId } of tasks) {
+		if (seen.has(memberId)) return { ok: false, reason: `duplicate reservation member '${memberId}'` };
+		seen.add(memberId);
+	}
+	const requested = reservationPeak(tasks);
 	if (requested.globalSlots > capacity.global.limit) {
 		return {
 			ok: false,
@@ -287,8 +228,8 @@ function allocateReservation(
 			};
 		}
 	}
-	// Cost estimates remain recorded in the allocation, but do not deny useful work.
-	return { ok: true, allocation: requested };
+	// Cost estimates remain recorded per member, but do not deny useful work.
+	return { ok: true };
 }
 
 export function createDispatchReservation(input: {
@@ -447,18 +388,19 @@ export function rebindDispatchReservationMember(input: {
 		const changedEndpoint = member.endpointKey !== input.endpointKey && input.endpointKey !== undefined;
 		const changedHost = member.hostId !== input.hostId;
 		const liveUsage = changedEndpoint || changedHost ? leaseUsage(state.leases) : null;
-		const others = records.filter(
-			(entry) =>
-				entry.status === "active" && entry.ownerId !== record.ownerId && compareReservationOrder(entry, record) < 0,
-		);
+		// A consumed sibling already counts through its lease. Other waves reuse this wave's slots.
+		const held =
+			changedEndpoint || changedHost
+				? heldReservationUsage([
+						...records.filter((entry) => entry.status === "active" && compareReservationOrder(entry, record) < 0),
+						{ ...record, members: record.members.filter((entry) => entry !== member && entry.wave === member.wave) },
+					])
+				: null;
 		if (changedEndpoint && input.endpointKey !== undefined) {
 			const endpointKey = input.endpointKey;
 			const endpoint = input.capacity.endpoints[endpointKey];
 			if (endpoint !== undefined && Number.isFinite(endpoint.limit)) {
-				const siblingSlots = record.members.filter(
-					(entry) => entry !== member && entry.status !== "released" && entry.endpointKey === endpointKey,
-				).length;
-				const otherHeld = others.reduce((sum, entry) => sum + (heldAllocation(entry).endpointSlots[endpointKey] ?? 0), 0);
+				const reservations = held?.endpoints[endpointKey] ?? 0;
 				const liveActive = liveUsage?.endpoints[endpointKey] ?? 0;
 				const liveHolders = liveUsage?.endpointHolders[endpointKey];
 				const useLive = liveActive > endpoint.active;
@@ -467,7 +409,7 @@ export function rebindDispatchReservationMember(input: {
 				const leases = useLive
 					? (liveHolders?.leases ?? Math.max(0, liveActive - foregroundStreams))
 					: (endpoint.leases ?? Math.max(0, endpoint.active - foregroundStreams));
-				const used = active + otherHeld + siblingSlots;
+				const used = active + reservations;
 				if (used + 1 > endpoint.limit) {
 					throw new Error(
 						endpointCapacityDenial({
@@ -476,7 +418,7 @@ export function rebindDispatchReservationMember(input: {
 							used,
 							requested: 1,
 							leases,
-							reservations: otherHeld + siblingSlots,
+							reservations,
 							foregroundStreams,
 						}),
 					);
@@ -487,13 +429,8 @@ export function rebindDispatchReservationMember(input: {
 		if (changedHost) {
 			const host = input.capacity.hosts[input.hostId];
 			if (host !== undefined && Number.isFinite(host.limit)) {
-				// Siblings inside this same reservation still hold their own slots.
-				const siblingSlots = record.members.filter(
-					(entry) => entry !== member && entry.status !== "released" && entry.hostId === input.hostId,
-				).length;
-				const otherHeld = others.reduce((sum, entry) => sum + (heldAllocation(entry).hostSlots[input.hostId] ?? 0), 0);
 				const active = Math.max(host.active, liveUsage?.hosts[input.hostId] ?? 0);
-				const used = active + otherHeld + siblingSlots;
+				const used = active + (held?.hosts[input.hostId] ?? 0);
 				if (used + 1 > host.limit) {
 					throw new Error(
 						`dispatch: reservation rebind denied: host '${input.hostId}' capacity exceeded (${used + 1}/${host.limit})${hostNote(host)}`,
@@ -631,7 +568,7 @@ export function sweepDispatchReservationsAtStartup(nowMs = Date.now()): "swept" 
 export function reservedPlanPeakSlots(state: CapacityStateFile, ownerId: string): number | undefined {
 	const record = state.reservations.find((entry) => entry.ownerId === ownerId);
 	if (record?.status !== "active") return undefined;
-	return reservationAllocation(record.members).globalSlots;
+	return reservationPeak(record.members).globalSlots;
 }
 
 /** Queue identity for a reserved member: its plan, ordered by reserved wave. */

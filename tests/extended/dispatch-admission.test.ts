@@ -2773,7 +2773,6 @@ describe("dispatch admission boundary", () => {
 					global: { active: 0, limit: global },
 					hosts: Object.fromEntries(slots.map((host) => [host.id, { active: 0, limit: host.maxWorkers }])),
 					endpoints: {},
-					budget: { currentUsd: 0, ceilingUsd: 0 },
 				},
 			});
 			let peak = 0;
@@ -2799,6 +2798,37 @@ describe("dispatch admission boundary", () => {
 			}
 		});
 	}
+	it("counts a running sibling once on rebind and keeps the other held slot protected", async () => {
+		const target = { hostId: "blade", endpointKey: "shared", costUpperBoundUsd: 0 };
+		const capacity = {
+			global: { active: 0, limit: 4 },
+			hosts: { blade: { active: 0, limit: 2 } },
+			endpoints: { shared: { active: 0, limit: 2 } },
+		};
+		const { ownerId } = createDispatchReservation({
+			topology: "parallel",
+			tasks: [
+				{ memberId: "running", wave: 0, ...target },
+				{ memberId: "move", wave: 0, hostId: "local", costUpperBoundUsd: 0 },
+				{ memberId: "extra", wave: 0, hostId: "local", costUpperBoundUsd: 0 },
+				{ memberId: "later", wave: 1, ...target },
+			],
+			capacity,
+		});
+		const controller = createCapacityAdmissionController({
+			limits: () => ({ global: 4, hosts: { blade: 2 }, endpoints: { shared: 2 } }),
+		});
+		try {
+			await controller.admit({ ...target, assignmentId: "running", reservation: { ownerId, memberId: "running" } });
+			const rebind = (memberId: string) => rebindDispatchReservationMember({ ownerId, memberId, capacity, ...target });
+			await rebind("move");
+			await rejects(rebind("extra"), /capacity exceeded/);
+		} finally {
+			controller.releaseAssignment("running");
+			await controller.stop();
+			releaseDispatchReservation(ownerId);
+		}
+	});
 	it("reclaims both a dead session's lease and its unstarted member before the next launch, without a restart", async () => {
 		const limits = { global: 2, hosts: { blade: 2 }, endpoints: { shared: 2 } };
 		const { ownerId } = createDispatchReservation({
@@ -2814,7 +2844,6 @@ describe("dispatch admission boundary", () => {
 				global: { active: 0, limit: 2 },
 				hosts: { blade: { active: 0, limit: 2 } },
 				endpoints: { shared: { active: 0, limit: 2 } },
-				budget: { currentUsd: 0, ceilingUsd: 0 },
 			},
 		});
 		const controller = createCapacityAdmissionController({ limits: () => limits });
@@ -3001,7 +3030,6 @@ describe("dispatch admission boundary", () => {
 				global: { active: 0, limit: 1 },
 				hosts: {},
 				endpoints: {},
-				budget: { currentUsd: 0, ceilingUsd: 0 },
 			};
 			const { ownerId } = createDispatchReservation({
 				topology: "parallel",

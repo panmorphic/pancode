@@ -129,13 +129,13 @@ function isLoopbackEndpoint(endpointKey: string): boolean {
  * endpoint is the server on the machine that runs the worker: each host's own
  * for `local`, the host itself for a named host.
  */
-export function countsInGlobalCap(host: string): boolean {
+function countsInGlobalCap(host: string): boolean {
 	return onThisHost(host);
 }
-export function countsOnThisHost(host: string, hostId: string): boolean {
+function countsOnThisHost(host: string, hostId: string): boolean {
 	return hostId !== LOCAL_HOST_ID || onThisHost(host);
 }
-export function countsOnThisEndpoint(host: string, hostId: string, endpointKey: string): boolean {
+function countsOnThisEndpoint(host: string, hostId: string, endpointKey: string): boolean {
 	return hostId !== LOCAL_HOST_ID || !isLoopbackEndpoint(endpointKey) || onThisHost(host);
 }
 function leaseOnEndpoint(lease: CapacityLease, endpointKey: string): boolean {
@@ -709,9 +709,6 @@ export function activeCapacityDrainUnsafe(file: CapacityStateFile, nowMs: number
 	}
 	return file.draining;
 }
-const RESERVATION_STATUSES = new Set(["active", "released", "rolled_back", "expired"]);
-const MEMBER_STATUSES = new Set(["held", "consumed", "released"]);
-
 type OrderKey = Pick<DispatchReservationRecord, "createdAt" | "host" | "ownerPid" | "ownerId">;
 const cmpOrder = <T extends number | string>(a: T, b: T): number => (a < b ? -1 : a > b ? 1 : 0);
 const finiteOrLast = (n: number): number => (Number.isFinite(n) ? n : Number.POSITIVE_INFINITY);
@@ -729,14 +726,36 @@ export function compareReservationOrder(left: OrderKey, right: OrderKey): number
 	);
 }
 
-/**
- * Held reservation slots are capacity too, so admission must count them. The read
- * already dropped every record `validReservationRecord` rejects; this re-checks the
- * fields it counts, and still fails closed, because silently skipping a record would
- * under-count capacity and admit past the cap.
- */
-function heldReservationUsage(
-	values: ReadonlyArray<unknown>,
+/** Waves reuse slots. Planning and admission charge the widest wave on each counted dimension. */
+export function reservationPeak(
+	tasks: ReadonlyArray<{ wave: number; hostId: string; endpointKey?: string }>,
+	ownerHost?: string,
+) {
+	const global = new Map<number, number>();
+	const hosts = new Map<string, Map<number, number>>();
+	const endpoints = new Map<string, Map<number, number>>();
+	const add = (counts: Map<string, Map<number, number>>, key: string, wave: number): void => {
+		let waves = counts.get(key);
+		if (!waves) {
+			waves = new Map();
+			counts.set(key, waves);
+		}
+		waves.set(wave, (waves.get(wave) ?? 0) + 1);
+	};
+	const countGlobal = ownerHost === undefined || countsInGlobalCap(ownerHost);
+	for (const { wave, hostId, endpointKey } of tasks) {
+		if (countGlobal) global.set(wave, (global.get(wave) ?? 0) + 1);
+		if (ownerHost === undefined || countsOnThisHost(ownerHost, hostId)) add(hosts, hostId, wave);
+		if (endpointKey !== undefined && (ownerHost === undefined || countsOnThisEndpoint(ownerHost, hostId, endpointKey)))
+			add(endpoints, endpointKey, wave);
+	}
+	const peaks = (counts: Map<string, Map<number, number>>) =>
+		Object.fromEntries(Array.from(counts, ([key, waves]) => [key, Math.max(...waves.values())]));
+	return { globalSlots: Math.max(0, ...global.values()), hostSlots: peaks(hosts), endpointSlots: peaks(endpoints) };
+}
+
+export function heldReservationUsage(
+	values: ReadonlyArray<DispatchReservationRecord>,
 	transferring?: { ownerId: string; memberId: string },
 ): {
 	global: number;
@@ -755,61 +774,18 @@ function heldReservationUsage(
 	const foreignOwnersByHostId = new Map<string, Set<string>>();
 	const foreignEndpointHosts = new Map<string, Set<string>>();
 	let ownHeld = false;
-	const activeRecords: Array<{
-		ownerId: string;
-		ownerPid: number;
-		host: string;
-		createdAt: string;
-		members: ReadonlyArray<unknown>;
-	}> = [];
+	const activeRecords = values.filter((entry) => entry.status === "active");
 	const seenActiveOwners = new Set<string>();
-	for (const value of values) {
-		if (typeof value !== "object" || value === null)
-			throw new Error("dispatch capacity store has invalid reservation records");
-		const record = value as {
-			ownerId?: unknown;
-			ownerPid?: unknown;
-			host?: unknown;
-			status?: unknown;
-			members?: unknown;
-			createdAt?: unknown;
-		};
-		if (typeof record.status !== "string" || !RESERVATION_STATUSES.has(record.status) || !Array.isArray(record.members))
-			throw new Error("dispatch capacity store has invalid reservation records");
-		if (record.status !== "active") continue;
-		if (
-			typeof record.ownerId !== "string" ||
-			typeof record.host !== "string" ||
-			typeof record.createdAt !== "string" ||
-			typeof record.ownerPid !== "number" ||
-			!Number.isInteger(record.ownerPid) ||
-			record.ownerPid <= 0
-		)
-			throw new Error("dispatch capacity store has invalid reservation records");
-		if (seenActiveOwners.has(record.ownerId)) throw new Error("dispatch capacity store has invalid reservation records");
-		seenActiveOwners.add(record.ownerId);
-		activeRecords.push({
-			ownerId: record.ownerId,
-			ownerPid: record.ownerPid,
-			host: record.host,
-			createdAt: record.createdAt,
-			members: record.members,
-		});
-	}
 	// Plans take capacity in the total order of their reservation keys (DESIGN 4.5, fleet M8): a member of one plan
 	// waits only behind plans strictly ahead of it, so two plans admitted at the same millisecond never deadlock.
 	const transferringRecord =
 		transferring === undefined ? undefined : activeRecords.find((record) => record.ownerId === transferring.ownerId);
 	for (const record of activeRecords) {
+		if (seenActiveOwners.has(record.ownerId)) throw new Error("dispatch capacity store has invalid reservation records");
+		seenActiveOwners.add(record.ownerId);
 		const host = record.host;
-		const byWave = new Map<number, number>();
-		const byHostWave = new Map<string, Map<number, number>>();
-		const byEndpointWave = new Map<string, Map<number, number>>();
 		if (transferring !== undefined && record.ownerId === transferring.ownerId) {
-			const member = record.members.find(
-				(raw) =>
-					typeof raw === "object" && raw !== null && (raw as { memberId?: unknown }).memberId === transferring.memberId,
-			) as { status?: unknown; wave?: unknown } | undefined;
+			const member = record.members.find((entry) => entry.memberId === transferring.memberId);
 			// Transfer validates and consumes the member under this same lock.
 			// A retry's existing lease also carries that validated identity.
 			if (member?.status !== "consumed" || !Number.isInteger(member.wave))
@@ -821,54 +797,28 @@ function heldReservationUsage(
 			continue;
 		}
 		if (transferringRecord !== undefined && compareReservationOrder(transferringRecord, record) < 0) continue;
-		for (const raw of record.members) {
-			if (typeof raw !== "object" || raw === null)
-				throw new Error("dispatch capacity store has invalid reservation records");
-			const member = raw as { status?: unknown; wave?: unknown; hostId?: unknown; endpointKey?: unknown };
-			if (
-				typeof member.status !== "string" ||
-				!MEMBER_STATUSES.has(member.status) ||
-				!Number.isInteger(member.wave) ||
-				typeof member.hostId !== "string"
-			)
-				throw new Error("dispatch capacity store has invalid reservation records");
-			if (member.status !== "held") continue;
-			const wave = member.wave as number;
-			if (member.endpointKey !== undefined && typeof member.endpointKey !== "string")
-				throw new Error("dispatch capacity store has invalid reservation records");
-			// Waves reuse the owner's reserved slots: a plan counts at its widest wave against every other owner.
-			if (countsInGlobalCap(host)) {
-				byWave.set(wave, (byWave.get(wave) ?? 0) + 1);
-			}
-			if (countsOnThisHost(host, member.hostId)) {
-				const hostWaves = byHostWave.get(member.hostId) ?? new Map<number, number>();
-				hostWaves.set(wave, (hostWaves.get(wave) ?? 0) + 1);
-				byHostWave.set(member.hostId, hostWaves);
-			}
-			if (typeof member.endpointKey === "string" && countsOnThisEndpoint(host, member.hostId, member.endpointKey)) {
-				const endpointWaves = byEndpointWave.get(member.endpointKey) ?? new Map<number, number>();
-				endpointWaves.set(wave, (endpointWaves.get(wave) ?? 0) + 1);
-				byEndpointWave.set(member.endpointKey, endpointWaves);
-			}
-		}
-		global += Math.max(0, ...byWave.values());
-		for (const [id, waves] of byHostWave) {
-			hosts[id] = (hosts[id] ?? 0) + Math.max(0, ...waves.values());
+		const peak = reservationPeak(
+			record.members.filter((member) => member.status === "held"),
+			host,
+		);
+		global += peak.globalSlots;
+		for (const [id, slots] of Object.entries(peak.hostSlots)) {
+			hosts[id] = (hosts[id] ?? 0) + slots;
 			if (!onThisHost(host)) {
 				const ownerHosts = foreignOwnersByHostId.get(id) ?? new Set<string>();
 				ownerHosts.add(host);
 				foreignOwnersByHostId.set(id, ownerHosts);
 			}
 		}
-		for (const [key, waves] of byEndpointWave) {
-			endpoints[key] = (endpoints[key] ?? 0) + Math.max(0, ...waves.values());
+		for (const [key, slots] of Object.entries(peak.endpointSlots)) {
+			endpoints[key] = (endpoints[key] ?? 0) + slots;
 			if (!onThisHost(host)) {
 				const ownerHosts = foreignEndpointHosts.get(key) ?? new Set<string>();
 				ownerHosts.add(host);
 				foreignEndpointHosts.set(key, ownerHosts);
 			}
 		}
-		if (byWave.size > 0 && record.ownerPid === process.pid) ownHeld = true;
+		if (peak.globalSlots > 0 && record.ownerPid === process.pid) ownHeld = true;
 	}
 	return { global, hosts, endpoints, foreignOwnersByHostId, foreignEndpointHosts, ownHeld };
 }
@@ -1195,11 +1145,6 @@ export function capacityLeaseUsage(options?: { nowMs?: number }): {
 	endpointHolders: Readonly<Record<string, EndpointCapacityHolders>>;
 } {
 	return withAdmissionLockSync(() => capacityLeaseUsageUnsafe(options));
-}
-
-/** Fresh usage for async admission: wait for the same lock without blocking callbacks. */
-export function capacityLeaseUsageAsync(options?: { nowMs?: number }): Promise<ReturnType<typeof capacityLeaseUsage>> {
-	return withStateFileLockSection(capacityStateLockPath(), () => capacityLeaseUsageUnsafe(options));
 }
 
 /** The caller holds the capacity state lock for this read and any reclamation write. */
