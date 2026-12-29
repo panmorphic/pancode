@@ -5913,10 +5913,10 @@ index 0000000..44507ac
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/sidebar.rs b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
 new file mode 100644
-index 0000000..650e0c6
+index 0000000..5d838fa
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
-@@ -0,0 +1,5289 @@
+@@ -0,0 +1,5317 @@
 +//! Window-local sidebar layout. Keep one set of logical row rectangles for
 +//! painting, scrolling, pointer hit tests and drop feedback.
 +use super::badge::{
@@ -8145,7 +8145,7 @@ index 0000000..650e0c6
 +                        let mut badges = Badges::new(
 +                            layout.badges_right,
 +                            layout.label_left,
-+                            MIN_TAB_LABEL,
++                            if age > 0 { 0.0 } else { MIN_TAB_LABEL },
 +                        );
 +                        if style.color.is_some() && !attention {
 +                            badges.reserve_gutter(8.0);
@@ -10100,12 +10100,40 @@ index 0000000..650e0c6
 +                assert_eq!(card.height, NEEDS_ROW + DETAIL_STEP);
 +            } else {
 +                assert_eq!(card.height, NEEDS_ROW);
++                assert_eq!(card.cache.badges[0].text, "3m");
++                if w == 248.0 {
++                    assert_eq!(card.cache.label.text(), "Fix flaky login test");
++                    assert_eq!(tab.label.text(), "Fix flaky login test");
++                }
 +                assert_eq!(
 +                    tab.badges[0].text,
 +                    if w < 320.0 { "3m" } else { "Waiting 3m" }
 +                );
 +            }
 +        }
++        // At 220 even a decorated recovery row must shorten its title first.
++        sidebar.viewport_width = 220.0;
++        let id = cm.tabs()[0].tab_id;
++        sidebar.layout(vec![Tab {
++            tab_id: id,
++            project_key: UNASSIGNED.into(),
++            title: "Fix flaky login test".into(),
++            style: TabStyle {
++                status: TabStatus::Waiting,
++                pinned: true,
++                color: Some(SWATCHES[0].1),
++            },
++            grouped: true,
++            offered: true,
++        }], 600.0);
++        sidebar.rows[0].in_island = Some(Accent::Azure);
++        sidebar.prepare_visible_fits(220.0, 600.0, 1.5, None, false, |s, _, _| {
++            s.chars().count() as f32 * 7.5
++        });
++        let cache = &sidebar.rows[0].cache;
++        assert_eq!(cache.badges[0].text, "Resume");
++        assert_eq!(cache.badges[1].text, "3m");
++        assert!(cache.label.text().ends_with(TITLE_ELLIPSIS));
 +    }
 +
 +    #[test]
