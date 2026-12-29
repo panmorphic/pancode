@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import { runFleetHosts } from "../../src/cli/fleet-hosts.js";
 import { sha256Hex } from "../../src/core/hash.js";
 import { readPancodeVersion } from "../../src/core/package-root.js";
@@ -293,9 +293,7 @@ exec sh -c "pancode() { :; }; $command"
 	match(record.detail ?? "", /version mismatch .*pancode fleet hosts setup gpu --yes/);
 });
 
-test("setup --all records a ready host while a peer is away; doctor keeps the existing machine holder", {
-	skip: process.platform === "win32",
-}, async (t) => {
+async function hostSweepFixture(t: TestContext) {
 	const home = await isolatePancodeEnv();
 	const cwd = process.cwd();
 	t.after(() => {
@@ -309,7 +307,7 @@ test("setup --all records a ready host while a peer is away; doctor keeps the ex
 		`#!/bin/sh
 dir=$(dirname "$0")
 while [ "$1" != -- ]; do shift; done
-if [ "$2" = away.invalid ] && [ ! -e "$dir/online" ]; then
+if [ "$2" = away.invalid ] && [ ! -e "$dir/$2" ]; then
   tries=0
   while [ ! -f "$dir/state/fleet-preflight.json" ] && [ "$tries" -lt 200 ]; do
     sleep 0.025
@@ -320,7 +318,7 @@ if [ "$2" = away.invalid ] && [ ! -e "$dir/online" ]; then
 fi
 case "$3" in
   *pancode-preflight/*)
-    printf '%s\\n' pancode-preflight/1 cwd=ok state=ok machine=1234567890abcdef pancode=${readPancodeVersion()} build=${installedBuildId() ?? ""}
+    printf '%s\\n' pancode-preflight/1 cwd=ok state=ok "machine=$(cat "$dir/$2")" pancode=${readPancodeVersion()} build=${installedBuildId() ?? ""}
     ;;
   *) exec sh -c "$3" ;;
 esac
@@ -328,14 +326,42 @@ esac
 		{ mode: 0o700 },
 	);
 	for (const id of ["away", "ready"]) addFleetHost({ id, host: `${id}.invalid`, maxWorkers: 1 });
+	writeFileSync(join(home.dir, "ready.invalid"), "1234567890abcdef");
+	return home.dir;
+}
+
+test("setup --all records a ready host while a peer is away; doctor keeps the existing machine holder", {
+	skip: process.platform === "win32",
+}, async (t) => {
+	const dir = await hostSweepFixture(t);
 	strictEqual(await runFleetHosts(["setup", "--all"]), 1);
-	strictEqual(existsSync(join(home.dir, "overlap")), true);
+	strictEqual(existsSync(join(dir, "overlap")), true);
 	strictEqual(readFleetPreflightRecords()[0]?.hostId, "ready");
-	writeFileSync(join(home.dir, "online"), "");
+	writeFileSync(join(dir, "away.invalid"), "1234567890abcdef");
 	await runDoctorFleetChecks(".", { fix: true });
 	const records = readFleetPreflightRecords();
 	strictEqual(records.find((r) => r.hostId === "ready")?.ok, true);
 	match(records.find((r) => r.hostId === "away")?.detail ?? "", /same machine as host 'ready'/);
+});
+
+test("a single doctor sweep admits two aliases that exchanged machines", {
+	skip: process.platform === "win32",
+}, async (t) => {
+	const dir = await hostSweepFixture(t);
+	writeFileSync(join(dir, "away.invalid"), "fedcba0987654321");
+	const sweep = async () => {
+		await runDoctorFleetChecks(".", { fix: true });
+		const records = readFleetPreflightRecords();
+		strictEqual(records.length, 2);
+		for (const record of records) strictEqual(record.ok, true, record.detail ?? record.hostId);
+		return new Map(records.map((record) => [record.hostId, record.machine]));
+	};
+	const before = await sweep();
+	writeFileSync(join(dir, "away.invalid"), "1234567890abcdef");
+	writeFileSync(join(dir, "ready.invalid"), "fedcba0987654321");
+	const after = await sweep();
+	strictEqual(after.get("away"), before.get("ready"));
+	strictEqual(after.get("ready"), before.get("away"));
 });
 
 test("project verification ignores login banners, checks filters before shared storage and removes its marker", {

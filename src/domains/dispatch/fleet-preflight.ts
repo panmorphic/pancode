@@ -199,7 +199,14 @@ export function assessFleetPreflight(
 ) {
 	const assess = () => {
 		const previous = readFleetPreflightRecords();
-		const claim = fleetMachineClaims(hosts, previous);
+		const key = (record: FleetPreflightRecord) => `${record.hostId}\0${record.projectRoot}`;
+		const refreshed = new Map(records.map((record) => [key(record), record]));
+		// An unchanged holder keeps priority over a new alias. A replaced identity cannot block a swap.
+		const holders = previous.filter((record) => {
+			const next = refreshed.get(key(record));
+			return !next || (next.ok && next.machine === record.machine);
+		});
+		const claim = fleetMachineClaims(hosts, holders);
 		for (const record of records) {
 			if (!record.ok) continue;
 			const conflict = claim(record.hostId, record.machine);
@@ -208,10 +215,8 @@ export function assessFleetPreflight(
 			record.detail = conflict.detail;
 		}
 		if (!recordResults) return { previous, current: previous };
-		const merged = new Map<string, FleetPreflightRecord>();
-		for (const record of [...previous, ...records]) {
-			merged.set(`${record.hostId}\0${record.projectRoot}`, record);
-		}
+		const merged = new Map(previous.map((record) => [key(record), record]));
+		for (const [id, record] of refreshed) merged.set(id, record);
 		const file: FleetPreflightStoreFile = { version: 6, records: [...merged.values()] };
 		safeResourceWrite(storePath(), JSON.stringify(file, null, 2), { mode: 0o600 });
 		return { previous, current: file.records };
