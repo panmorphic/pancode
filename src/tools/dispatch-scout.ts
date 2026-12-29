@@ -2,14 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** Authenticated two-call Scout continuation protocol and the dependency plan runner it shares with model-authored DAGs. */
 
-import { appendHostHandoffNotes } from "../core/host-verification.js";
-import { renderUsdLimit } from "../core/telemetry/render.js";
 import type { ScoutResult } from "../domains/agents/result-contract-types.js";
 import type { AgentSpec } from "../domains/agents/spec.js";
 import type { DispatchContract, DispatchPlanTaskResolution, DispatchRequest } from "../domains/dispatch/contract.js";
 import type { ExecutionPlan } from "../domains/dispatch/execution-plan.js";
-import { executePlan } from "../domains/dispatch/execution-scheduler.js";
-import { revisedStepRequest } from "../domains/dispatch/live-collectives.js";
+import { launchDispatchPlan } from "../domains/dispatch/launch-dispatch-plan.js";
 import type { RunEnvelope, RunResult } from "../domains/dispatch/types.js";
 import { sessionLedgerId } from "./dispatch-call.js";
 import type { ResolvedDispatchPlanArtifact } from "./dispatch-plan.js";
@@ -105,138 +102,55 @@ export async function runDependencyPlan<T, S>(input: {
 }): Promise<{ runs: T[]; skipped: ReadonlyArray<string>; collectiveId?: string; ledgerId?: string }> {
 	const assignmentDeadlineAt = input.artifact.deadlineMs === null ? undefined : Date.now() + input.artifact.deadlineMs;
 	const completedByStep = new Map<string, T>();
-	const stepOrder: string[] = input.plan.steps.map((step) => step.id);
 	let collectiveId: string | undefined;
 	let ledgerId: string | undefined;
-	let planReserved = false;
-	const heldCostByOwner = new Map<string, number>();
-	const resolutionByStep = new Map<string, DispatchPlanTaskResolution>();
-	const resolutionOf = (stepId: string): DispatchPlanTaskResolution => {
-		const resolution = resolutionByStep.get(stepId);
-		if (resolution === undefined) throw new Error(`plan step '${stepId}' was not preflighted`);
-		return resolution;
-	};
-	const byStep = new Map<
-		string,
-		{ task: ResolvedDispatchPlanArtifact["tasks"][number] | null; request: DispatchRequest }
-	>(
-		input.artifact.tasks.flatMap((task, index) => {
-			const request = input.requests[index];
-			return task.stepId === null || request === undefined ? [] : [[task.stepId, { task, request }] as const];
-		}),
+	const approved = new Map(
+		input.artifact.tasks.map((task, index) => [task.stepId, { task, request: input.requests[index] }]),
 	);
-	const result = await executePlan(
-		input.plan,
-		{
+	const requests = new Map<string, DispatchRequest>();
+	for (const step of input.plan.steps) {
+		const request = approved.get(step.id)?.request;
+		if (!request) throw new Error(`plan step '${step.id}' has no trusted request`);
+		requests.set(step.id, request);
+	}
+	const result = await launchDispatchPlan<{ receipt: RunResult; summary: S }>({
+		dispatch: input.dispatch,
+		plan: input.plan,
+		requests,
+		reservationOwnerId: input.reservationOwnerId,
+		costCeilingUsd: input.artifact.costCeilingUsd,
+		signal: input.signal,
+		hooks: {
 			...(input.dispatch.collectives !== undefined ? { collectives: input.dispatch.collectives } : {}),
 			ownerSessionId: input.ownerSessionId ?? input.dispatch.owner?.().sessionId ?? null,
+			ledgerId: sessionLedgerId(input.dispatch, null),
 			onCollectiveOpened(handle) {
 				collectiveId = handle.collectiveId;
 				ledgerId = handle.ledgerId;
 			},
-			onEditAddStep(step, request) {
-				if (request !== undefined) {
-					byStep.set(step.id, { task: null, request: structuredClone(request) });
-					if (!stepOrder.includes(step.id)) stepOrder.push(step.id);
-				}
-			},
-			onEditRollbackStep(stepId) {
-				byStep.delete(stepId);
-				const idx = stepOrder.indexOf(stepId);
-				if (idx !== -1) stepOrder.splice(idx, 1);
-			},
-			onEditReviseStep(step, change) {
-				const existing = byStep.get(step.id);
-				if (existing === undefined) return;
-				byStep.set(step.id, { ...existing, request: revisedStepRequest(existing.request, step, change) });
-			},
-			preflight(step) {
-				const bound = byStep.get(step.id);
-				if (bound?.request === undefined) throw new Error(`plan step '${step.id}' has no trusted request`);
-				const resolution = input.dispatch.preview?.(bound.request);
+			validateRoute(step, resolution) {
 				if (resolution === undefined) throw new Error(`plan step '${step.id}' cannot be preflighted`);
-				if (bound.task !== null && !approvedRouteHolds(bound.task, resolution)) {
+				const task = approved.get(step.id)?.task;
+				if (task && !approvedRouteHolds(task, resolution)) {
 					throw new Error(`plan step '${step.id}' drifted from its approved route`);
 				}
-				resolutionByStep.set(step.id, resolution);
-				return { step, costUpperBoundUsd: resolution.costUpperBoundUsd, hostId: resolution.host.id };
 			},
-			// The plan's own reservation was prepared at admission. A live addition or restart gets a reservation of its
-			// own, so its members exist to be consumed and a refused edit rolls back only what it reserved; the approved
-			// ceiling bounds everything the plan holds, a restart's new attempt on top of the one it replaced.
-			reserve(reservedPlan, admissions) {
-				const cost = admissions.reduce((sum, admission) => sum + admission.costUpperBoundUsd, 0);
-				const ceilingUsd = input.artifact.costCeilingUsd;
-				const heldUsd = [...heldCostByOwner.values()].reduce((sum, usd) => sum + usd, 0);
-				if (!planReserved) {
-					if (!Number.isFinite(cost) || (ceilingUsd > 0 && cost > ceilingUsd)) {
-						throw new Error("dependency plan drifted above its approved cost ceiling");
-					}
-					planReserved = true;
-					heldCostByOwner.set(input.reservationOwnerId, cost);
-					return { ownerId: input.reservationOwnerId };
-				}
-				if (!Number.isFinite(cost) || (ceilingUsd > 0 && heldUsd + cost > ceilingUsd)) {
-					throw new Error(
-						`dependency plan edit refused: the plan would hold ${renderUsdLimit(heldUsd + cost)} against its approved cost ceiling of ${renderUsdLimit(ceilingUsd)}`,
-					);
-				}
-				const reservations = input.dispatch.reservations;
-				if (reservations === undefined) throw new Error("dependency plan edit refused: reservations are unavailable");
-				const record = reservations.prepare({
-					topology: "parallel",
-					tasks: admissions.map(({ step }) => ({
-						memberId: step.id,
-						wave: Math.max(
-							0,
-							reservedPlan.waves.findIndex((wave) => wave.includes(step.id)),
-						),
-						resolution: resolutionOf(step.id),
-					})),
-				});
-				heldCostByOwner.set(record.ownerId, cost);
-				return { ownerId: record.ownerId };
+			prepareStep: ({ handoffs, place }, request) => ({
+				...request,
+				predecessorHandoffs: handoffs,
+				...place,
+				...(assignmentDeadlineAt === undefined ? {} : { assignmentDeadlineAt }),
+			}),
+			register: (handle, request) => input.register(handle, request.agentId),
+			complete({ step }, { receipt, summary }) {
+				const completed = input.complete(receipt, summary);
+				completedByStep.set(step.id, completed.value);
+				return { integrityValid: completed.integrityValid };
 			},
-			ledgerId: sessionLedgerId(input.dispatch, null),
-			async run(step, handoffs, reservation, place) {
-				const bound = byStep.get(step.id);
-				if (bound?.request === undefined) throw new Error(`plan step '${step.id}' has no trusted request`);
-				const request: DispatchRequest = {
-					...bound.request,
-					predecessorHandoffs: handoffs,
-					reservation,
-					...(assignmentDeadlineAt === undefined ? {} : { assignmentDeadlineAt }),
-					...place,
-				};
-				const handle = await input.dispatch.dispatch(request);
-				return {
-					assignmentId: handle.runId,
-					result: input.register(handle, request.agentId).then(({ receipt, summary }) => {
-						const completed = input.complete(receipt, summary);
-						completedByStep.set(step.id, completed.value);
-						return {
-							stepId: step.id,
-							assignmentId: handle.runId,
-							terminalRunId: receipt.runId,
-							runDigest: receipt.digest,
-							output: appendHostHandoffNotes(receipt),
-							succeeded: receipt.exitCode === 0 && (receipt.outcome === undefined || receipt.outcome === "succeeded"),
-							integrityValid: completed.integrityValid,
-						};
-					}),
-				};
-			},
-			cancel: (assignmentId, reason) => input.dispatch.abort(assignmentId, reason),
-			release: (ownerId) => {
-				heldCostByOwner.delete(ownerId);
-				input.dispatch.reservations?.release(ownerId);
-			},
-			releaseUnconsumed: (ownerId) => input.dispatch.reservations?.rollbackUnconsumed(ownerId),
 		},
-		input.signal,
-	);
+	});
 	return {
-		runs: stepOrder.flatMap((id) => {
+		runs: [...requests.keys()].flatMap((id) => {
 			const completed = completedByStep.get(id);
 			return completed === undefined ? [] : [completed];
 		}),
