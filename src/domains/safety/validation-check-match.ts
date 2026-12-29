@@ -6,16 +6,64 @@ import { scanShellLike, shellCommandArguments, splitSegments } from "../../core/
 import { isVerificationScriptName, isWriteCapableScriptName } from "../../core/verification-scripts.js";
 import { gitSubcommand } from "./read-only-steps.js";
 
+const HELP_SHORT_OPTION = new Set([
+	"pytest",
+	"py.test",
+	"unittest",
+	"tsc",
+	"mocha",
+	"jest",
+	"vitest",
+	"eslint",
+	"node",
+	"ctest",
+	"mvn",
+	"cargo",
+	"npm",
+	"pnpm",
+	"yarn",
+	"bun",
+	"make",
+	"playwright",
+]);
+
 /** A successful request for usage, configuration or test discovery did not execute the check. */
 export function checkQueryOnly(executable: string, args: readonly string[]): boolean {
+	const inner =
+		executable === "npx"
+			? npxInvocation(args)
+			: (environmentRunnerInvocation(executable, args) ??
+				packageExecInvocation(executable, args) ??
+				packageBinInvocation(executable, args));
+	if (inner) return checkQueryOnly(inner.executable, inner.args);
+	const separator = args.indexOf("--");
+	const options = separator < 0 ? args : args.slice(0, separator);
+	// Python stops parsing interpreter options at the script or module, which owns the remaining flags.
+	if (isPythonExecutable(executable)) {
+		for (let i = 0; i < options.length; i++) {
+			const arg = options[i];
+			if (arg === "-m") return checkQueryOnly(options[i + 1] ?? "", options.slice(i + 2));
+			if (arg === "-h" || arg === "-V" || arg === "--help" || arg === "--version") return true;
+			if (arg === "-W" || arg === "-X") i++;
+			else if (!arg?.startsWith("-") || arg === "-" || arg === "-c") break;
+		}
+		return false;
+	}
+	// -V is verbose for CTest and show-version-and-continue for Maven.
+	if (options.includes("-V") && (executable === "pytest" || executable === "py.test" || executable === "mocha"))
+		return true;
+	if (executable === "tsc" && options.includes("-v")) return true;
+	if (options.includes("-h") && HELP_SHORT_OPTION.has(executable)) {
+		if (executable !== "node" || options.slice(0, options.indexOf("-h")).every((arg) => arg.startsWith("-"))) return true;
+	}
+	if (executable === "cargo" && args[0] === "test" && separator >= 0 && args.slice(separator + 1).includes("--list"))
+		return true;
+	if (executable === "playwright" && options[0] === "test" && options.includes("--list")) return true;
 	if (
-		args.some(
-			(arg) =>
-				arg === "-h" ||
-				arg === "-V" ||
-				/^--(?:help|version|list|list-only|list-?tests|listFilesOnly|collect-only|co|showConfig|gtest_list_tests)(?:=|$)/iu.test(
-					arg,
-				),
+		args.some((arg) =>
+			/^--(?:help|version|list-only|list-?tests|listFilesOnly|collect-only|co|showConfig|gtest_list_tests)(?:=|$)/iu.test(
+				arg,
+			),
 		)
 	)
 		return true;
@@ -513,7 +561,7 @@ export function validationMatch(
 	if (executable === "make" && args[0] === "check") return "make check";
 	if (executable === "ninja" && args[0] === "test") return "ninja test";
 	if (executable === "meson" && args[0] === "test") return "meson test";
-	if (executable === "mvn" && args[0] === "test") return "mvn test";
+	if (executable === "mvn" && (args[0] === "test" || (args[0] === "-V" && args[1] === "test"))) return "mvn test";
 	if ((executable === "gradle" || executable === "gradlew") && args[0] === "test") return "gradle test";
 	// `npx`, `<pm> exec` and `pnpm dlx` run the checker they name, so the run carries that checker's label (CLI-P24).
 	const inner =

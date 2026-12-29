@@ -607,6 +607,13 @@ test("help, version and list-only modes give no check evidence, alone or in a li
 		"npm test --help",
 		"npm test -- --version",
 		"npm test -- --listTests",
+		"pytest -V",
+		"uv run pytest -V",
+		"python3 -V -m pytest",
+		"npx mocha -V",
+		"tsc --noEmit -v",
+		"pytest -h",
+		"npx playwright test --list",
 		"pytest --collect-only",
 		"python3 -m pytest --co",
 		"npx jest --listTests",
@@ -624,6 +631,20 @@ test("help, version and list-only modes give no check evidence, alone or in a li
 			deepStrictEqual(standingChecksFrom(entries, 0, root), [], command);
 			deepStrictEqual(typedValidationFactsFromCallFacts([{ tool: "bash", fact }], fact.revision), [], command);
 		}
+	}
+});
+
+test("verbose and script-owned flags retain evidence of a real check", () => {
+	for (const command of [
+		"ctest -V",
+		"mvn -V test",
+		"npm test -- -V",
+		"npm test -- -h",
+		"npm test -- --list",
+		"pytest -v",
+	]) {
+		const entries = stampFacts([call("run", "bash", { command }), result("run", 0)]);
+		strictEqual(standingChecksFrom(entries, 0, root).length, 1, command);
 	}
 });
 
