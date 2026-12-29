@@ -104,7 +104,7 @@ A project's settings, hooks, `safety.yaml`, extensions and plugins do nothing un
 | Message | Fix |
 | --- | --- |
 | `[pancode:trust] <file> is untrusted; project <surface> ignored. Review with pancode config trust <surface>.` | Approve it. `is changed` instead of `is untrusted` means the file was edited after you approved it. |
-| `project extensions are not trusted for this workspace and are not loaded; ...`, `project plugins are not trusted ...` | Approve `extensions` or `plugins`, then `/reload extensions` or `/reload hub`. Installing a package never approves the project. |
+| `project extensions are not trusted for this workspace and are not loaded; ...`, `project plugins are not trusted ...` | Approve `plugins`, which covers both, then `/reload extensions` or `/reload hub`. Installing a package never approves the project. |
 | `project <surface> changed since review; inspect it again before approving` | The digest is old. Run `pancode config trust <surface>` again. |
 | `no readable project <surface> files to approve` | The project has no such file, or it cannot be read. |
 | `credentials are not allowed in project settings; project value ignored` | Store the key with `pancode auth login`. |

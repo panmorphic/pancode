@@ -277,12 +277,12 @@ project file may change is in
 
 | Key | Default | Values and meaning | Applies |
 | --- | --- | --- | --- |
-| `fleet.rosters` | `{}` | Map of name to `members`, two to five of `{ label, route, color?, agent? }`; see [council](fleet-dispatch.md#council). | next turn |
+| `fleet.rosters` | `{}` | Map of name to `members`, two to five of `{ label, route, host?, color?, agent? }`; see [council](fleet-dispatch.md#council). | next turn |
 | `fleet.hosts` | `[]` | SSH hosts: `id`, `host`, `user`, `port`, `identityFile`, `pancodeEntry`, `pancodeVersionCommand`, `labels`, `maxWorkers` (2), `residency` (`observe` or `manage`), `allowUnsandboxed`. Better set with `pancode fleet hosts setup`. | next turn |
 | `fleet.permissions.mode` | `judge` | What happens when a worker needs permission: `judge` (the safety judge answers at `default`, else as `deny`), `deny` (refused, the run goes on), `fail` (the run ends), `escalate` (asks you), `main` (the main agent decides). | next turn |
 | `fleet.permissions.escalation.timeoutMs` | `120000` | How long an `escalate` question waits for you. A key on the card holds it up to 15 minutes. | next turn |
 | `fleet.permissions.escalation.fallback` | `deny` | `deny` or `fail` when nobody answers in time. | next turn |
-| `fleet.concurrency` | `auto` | Most workers at once: a number, or `auto` from CPU and memory, at most 16. | restart |
+| `fleet.concurrency` | `auto` | Most workers at once: a number, or `auto` from CPU and memory, at most 16 on this machine; SSH hosts add their `maxWorkers`. | restart |
 | `fleet.staggerSharedPrefix` | `true` | Parallel workers with the same prompt start wait for the first one to answer, at most 15 s, to use its cache. | next turn |
 | `fleet.keepPeerInstructionFiles` | `[]` | Runtime ids (`codex-cli`, `pi-cli`, `opencode-cli`) whose runs read their own repository instruction files beside PanCode's rules instead of only the rules. | next turn |
 | `fleet.worktrees.root` | `disk` | Where a task's worktree goes: `disk`, `tmpfs` (memory), `auto` (memory when it has room) or an absolute path. | next turn |

@@ -47,14 +47,14 @@ Under `--output-format json` or `stream-json` the last document names the reason
 | `1` | `missing_output` | A file named with `--output` does not exist at the end. |
 | `1` | `exploration_stalled` | An unattended yolo run only read, past every note. |
 | `1` | `schema_mismatch` | The answer does not match `--output-schema`, after one repair turn. |
-| `1` | `verify_failed` | `--fail-on-verify` and a `--verify` check failed, timed out or could not run. |
+| `1` | `verify_failed` | `--fail-on-verify` and a `--verify` check failed, timed out or could not run; or a check the task named failed and did not pass afterwards. |
 | `1` | `verdict_failed` | A `--agent` verifier's verdict is `fail`, or a check failed after the worker's last edit. |
 | `1` | `noop` | A call was blocked, or a dispatch started no worker, and nothing changed. With `--fail-on-noop` also when tools ran and none succeeded. Never with `--turn-mode answer` or `proposal`. |
 | `1` | `limitation` | The agent recorded a limitation whose reason is not `no-runner`. |
 | `1` | `dispatched_worker_failed` | A worker the main agent dispatched did not deliver, whatever the worker's own exit was. |
 | `1` | `canceled`, `worker_failed` | `--agent` only: `fleet cancel` stopped the worker, or it failed. |
 | `1` | `output_write_failed` | The `-o` file could not be written. |
-| `1` | `incomplete` | `--exit-code` and the completion is `partly_done` or `not_done`. |
+| `1` | `incomplete` | `--exit-code` and the completion is `partly_done` or `not_done`, or a check failed and nothing was declared. |
 | `1` | `run_failed` | Everything else, such as an answer cut off by the output token limit. |
 
 `run --agent` passes a worker's 0, 2, 3 and 4 through and turns every other failure into 1. Why a worker failed is its `outcomeCode`: see [Outcome codes](fleet-dispatch.md#outcome-codes).

@@ -6,6 +6,7 @@
 		"scripts/install.ps1",
 		"scripts/install.cmd",
 		"scripts/native-install.cjs",
+		"scripts/upgrade-packages.cjs",
 		"assets/windows-launcher/pins.json",
 		"models/economy-rates.json",
 		"models/profiles.yaml",

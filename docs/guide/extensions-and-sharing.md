@@ -219,7 +219,7 @@ Connections and credentials never go in. Plugins do not either; install them fro
 - Entries go to the scope they came from. `--user` or `--project` sends prompts, skills, agents, playbooks and extensions to one scope.
 - Of the context files only `PANCODE.md` is written. The others give `<file> is not written by archive import; copy it by hand if needed`.
 - A file or setting that differs is a conflict, and then nothing is written. `--force` overwrites, keeps a backup of files and prints its path.
-- Each extension's permissions are printed, and it is installed like any other. A project extension still needs `pancode config trust extensions`.
+- Each extension's permissions are printed, and it is installed like any other. A project extension still needs `pancode config trust plugins`.
 - A target outside its folder or behind a symlink refuses the whole import.
 - An archive from another major or minor version gives a warning.
 

@@ -26,7 +26,7 @@ worker runs in its own OS sandbox ([Workers at each level](../architecture/safet
 ## Worker prompt and budget admission
 
 A dispatch call sends one `task` or a batch in `tasks`, never both. `briefing` is separate untrusted context, at
-most 12,000 UTF-8 bytes. A top-level briefing applies to batch items without their own. A worker gets no
+most 32,000 UTF-8 bytes. A top-level briefing applies to batch items without their own. A worker gets no
 conversation history unless `context` asks for it (`isolated` by default, `fork`, or `splice`;
 [worker-context.md](../architecture/worker-context.md)). It never receives tools an extension promoted into the
 main session.
@@ -112,9 +112,12 @@ Setup needs key-based SSH and a host key already in `known_hosts`. Sending a wor
 registering a host does not change where unpinned work runs.
 
 A missing project is cloned at the same absolute path from a Git bundle sent over SSH; uncommitted changes are not
-sent. A checkout that is behind is fast-forwarded. Setup refuses a dirty, diverged or other-branch checkout and
-never merges, overwrites or deletes on a host. It replaces only the default `pancode worker` entry or its own
-install, never a custom entry.
+sent. A clean checkout that is behind is brought to your branch and commit; when it was on another branch, that branch
+stays where it was. Setup refuses a dirty, diverged or detached checkout and never merges, overwrites or deletes on a
+host. It replaces only the default `pancode worker` entry or its own install, never a custom entry.
+
+When your worker routes need a runtime component the host lacks, setup installs it too. It never signs in for you: a
+missing sign-in is named with the command to run.
 
 `pancode fleet hosts add` registers a host without setting it up. `--host` takes an SSH alias, name or address;
 `--user`, `--port`, `--identity-file`, `--labels` and `--max-workers` (default 1) are optional. A host id starts
@@ -259,7 +262,7 @@ number is exact. `auto`, the default, takes the smallest of these for this machi
 | cpu | usable CPUs, honoring affinity masks and a cgroup v2 CPU quota |
 | memory | (available memory minus 2 GiB) divided by 1 GiB per worker |
 | cgroup | (memory headroom minus 512 MiB) divided by 1 GiB, when a cgroup memory limit is set |
-| cap | 16, which is also the global pool under `auto` |
+| cap | 16; the global pool under `auto` is 16 plus the `maxWorkers` of every SSH host |
 
 A refusal names the input, such as `memory-bound at 1 from cgroup headroom; set fleet.concurrency to pin it`.
 `pancode configure` and `pancode doctor` show what `auto` resolves to. The setting applies after a restart.
@@ -300,7 +303,7 @@ turn's own ceiling is refused, not removed. Source: `src/domains/dispatch/envelo
 | `deny` | The call is denied and the worker continues. |
 | `fail` | The first refusal ends the run. |
 | `escalate` | You get a **Worker needs approval** card, for `fleet.permissions.escalation.timeoutMs` (default 120000); then `escalation.fallback` (`deny` or `fail`) applies. |
-| `main` | The main agent answers with `steer`. |
+| `main` | The main agent answers with `monitor`. |
 
 The third refused shell command ends the run with exit 3 and `permission_required`; other refused tools do not
 count. An approval covers that call and identical calls in that run. A key pressed on an open card holds it for up to
@@ -385,7 +388,7 @@ Every shape goes through the `dispatch` tool and the same admission. At `default
 | Sequential | `mode: "sequential"` | In request order. A timeout or abort skips the rest. |
 | Pipeline | `mode: "pipeline"` | Each step receives the previous output as data. Stops at the first failed step or reported quality failure. |
 | Dependency plan | `tasks` with `id` and `depends_on` | Each task starts after the ones it names. Every task needs an id; no `mode`, `review` or `detach`. |
-| Detached | `detach: true` | Parallel only. Returns ids at once ([Detached work](#detached-work-and-collecting-results)). |
+| Detached | `detach: true` | With every shape but a dependency plan, and not with `envelope`. Returns ids at once ([Detached work](#detached-work-and-collecting-results)). |
 | Review gate | `review: true` or `{reviewer, max_cycles, host, route}` | [Review gate](#review-gate). |
 | Compete | `mode: "compete"`, `candidates` | [Compete](#compete). |
 | Council | `mode: "council"`, `roster` or `members` | [Council](#council). |
@@ -572,9 +575,9 @@ repositories is refused as `task_spans_repositories`
 
 #### Asking for wider write roots
 
-A worker that needs a path outside its write roots stops before editing and calls `limitation` with reason
+A worker that needs a path outside its write roots stops before editing and calls `tasks` with op `limit` and reason
 `write-root`. In a session that answers worker requests, the assignment stays open: `monitor` lists the request, and the
-main agent answers with `steer(action="approve", request_id=...)` or a denial. Below `yolo` the approval still goes to
+main agent answers with `monitor(action="approve", target=..., request_id=...)` or a denial. Below `yolo` the approval still goes to
 you. An approval starts a new attempt with the wider roots. A denial, or no answer within
 `fleet.limits.internalRunTimeoutMs`, settles it `worker_not_done`. Elsewhere, dispatch again with the path in
 `intent.write_roots`; the result names it.
@@ -603,17 +606,17 @@ with `urgent: true`. `action="list", to="@<hostId>"` lists sessions on a registe
 
 ### Detached work and collecting results
 
-`detach: true` returns ids at once. `Ctrl+G` then `d` detaches a running dispatch; Scout plans, compete, councils,
-review gates, pipelines and calls with `timeout_ms` refuse it. Batches survive a session exit.
+`detach: true` returns ids at once. `Alt+B` detaches a running dispatch; only a dependency plan, a Scout's plan included,
+refuses it. Batches survive a session exit.
 
-| `monitor` mode | Behavior |
+| `monitor` action | Behavior |
 | --- | --- |
 | `wait` | Watches one run: 60 seconds by default, at most 10 minutes. |
 | `collect` | Waits for every run of a batch, 10 minutes by default and at most, and returns the results. |
 | `answer` | One run's whole answer, up to 14 KiB. |
 | `status`, `list`, `record` | State of one run, of all runs, or one run's sealed record. |
 
-Neither `wait` nor `collect` cancels on timeout; `steer(action="cancel")` does. In the terminal and on the web page a
+Neither `wait` nor `collect` cancels on timeout; `monitor(action="cancel")` does. In the terminal and on the web page a
 batch that settles while the session is idle wakes the main agent once with a `background work` turn. Headless `run`
 does not wake.
 
@@ -891,7 +894,7 @@ process is gone, `cancel` ends the orphaned worker itself. A run on another host
 
 ## Result size: what the main agent sees
 
-A dispatch or `collect` result holds each run's facts, verdict and answer. `monitor(mode="answer", run_id=...)`
+A dispatch or `collect` result holds each run's facts, verdict and answer. `monitor(action="answer", target=...)`
 returns one whole answer, up to 14 KiB, and `max_output_bytes` on the call asks for a longer result.
 
 `coder`, `documenter`, `tester` and `git-master` return a `mutation-report`; its `summary` holds 16,384 bytes by
@@ -901,7 +904,7 @@ default, at most 32,768, set by `result_summary_max_bytes` or the recipe's `maxS
 
 A batch shares 12,000 bytes of answer equally, at least 2,000 per run, and a single run gets all of it. The worker is
 told its number. An answer is shown whole up to 1.5 times that number, then cut with
-`[answer excerpt: <kept> of <total> bytes; the whole answer is in monitor(mode="answer", run_id="<runId>")]`.
+`[answer excerpt: <kept> of <total> bytes; the whole answer is in monitor(action="answer", target="<runId>")]`.
 
 A native worker writes its result before its context is full. At 70 percent of the usable window (85 for a builder), or at
 85 percent of its wall clock, its tools lock and the next round is the report. A builder that has changed nothing is told

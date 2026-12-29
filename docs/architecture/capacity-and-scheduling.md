@@ -10,7 +10,7 @@ refused. How `fleet.concurrency: auto` sizes this machine, host checks and the d
 
 | Limit | Counts | Set by |
 | --- | --- | --- |
-| global | every worker of this state directory | `fleet.concurrency`; 16 under `auto` |
+| global | every worker of this state directory | `fleet.concurrency`; under `auto` 16 plus the `maxWorkers` of every SSH host |
 | host | workers on that machine | `fleet.concurrency` for `local`, `maxWorkers` in `fleet.hosts` (default 2) for an SSH host |
 | endpoint | workers and PanCode's own model requests on one server URL | see [Endpoint slots](#endpoint-slots-how-many-requests-a-server-gets) |
 

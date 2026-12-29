@@ -293,9 +293,9 @@ The capability envelope is what you approve at install: commands, prompts taken 
 An extension in the project's `.pancode/extensions/` loads only after you approve it for this workspace. Until then it reads `untrusted`, contributes nothing and does not hide your user copy.
 
 ```bash
-pancode config trust extensions                  # show the packages and a hash
-pancode config trust extensions --hash <sha256>  # approve them
-pancode config trust extensions --revoke
+pancode config trust plugins                  # show the plugins and extensions and a hash
+pancode config trust plugins --hash <sha256>  # approve them
+pancode config trust plugins --revoke
 ```
 
 `/trust` does the same in the terminal. The approval names each package with its content and source, so a changed or new package asks again; disabling or removing one does not. It takes effect at `/reload extensions`. Your own `pancode hub install <package> --project` approves what it wrote, unless the project already held packages you had not approved. An archive import never approves. The model can never run `pancode config trust`.
@@ -364,7 +364,7 @@ A handler that throws fails only its request. A protocol error, an exit or a pas
 | `untrusted` | [Approve it](#workspace-trust-for-project-extensions) |
 | `requires PanCode '<range>'` | Update PanCode or the extension |
 
-Packages are in `<configDir>/extensions/<id>/` or `.pancode/extensions/<id>/`, with one `state.json` per scope. A valid project copy wins over the user copy, also when it is disabled.
+Packages are in `<configDir>/extensions/<id>/` or `.pancode/extensions/<id>/`, recorded in `plugins/state.json` beside it. A valid project copy wins over the user copy, also when it is disabled.
 
 ## Authoring
 

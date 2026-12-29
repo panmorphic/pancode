@@ -54,13 +54,13 @@ means at least one of the two.
 
 | Agent | Required tools | Optional tools | Bound skills |
 | --- | --- | --- | --- |
-| `architect` | artifact, context | read, grep, find, ls, code_nav, git, ledger, limitation | sprint-plan |
-| `coder` | read, write\|edit, context | grep, find, ls, web_fetch, git, verify, code_nav, bash, ledger, limitation, store, data | fix-issue, ts-standards, ast-grep |
+| `architect` | artifact, context | read, grep, find, ls, code_nav, git, ledger, tasks | sprint-plan |
+| `coder` | read, write\|edit, context | grep, find, ls, web_fetch, git, verify, code_nav, bash, ledger, tasks, store, data | fix-issue, ts-standards, ast-grep |
 | `debugger` | verify, context | read, grep, find, ls, git, code_nav, ledger | |
-| `documenter` | read, write\|edit | grep, find, ls, git, verify, code_nav, context, ledger, limitation | |
-| `git-master` | read, write\|edit, context, git | bash, grep, find, ls, code_nav, ledger, limitation | ship, worktree-create, branch-closeout, resolve-merge-conflicts |
+| `documenter` | read, write\|edit | grep, find, ls, git, verify, code_nav, context, ledger, tasks | |
+| `git-master` | read, write\|edit, context, git | bash, grep, find, ls, code_nav, ledger, tasks | ship, worktree-create, branch-closeout, resolve-merge-conflicts |
 | `reviewer` | verify, context | read, grep, find, ls, git, code_nav | code-review |
-| `tester` | read, write\|edit, context | grep, verify, bash, limitation | tdd |
+| `tester` | read, write\|edit, context | grep, verify, bash, tasks | tdd |
 | `verifier` | verify, context | read, grep, git | |
 | `wiki-writer` | read, write\|edit | grep, find, ls, code_nav, context, ledger | |
 | `wiki-repair` | read, edit | grep | |
@@ -70,7 +70,7 @@ means at least one of the two.
 | `world-knowledge` | none | web_fetch, read, context, ledger | |
 | `provenance` | evidence | read, grep, find, ls, git, ledger | |
 | `oracle` | read | grep, find, ls, code_nav, context, ledger | |
-| `implementer` | read, write\|edit | grep, bash, verify, limitation, ledger | |
+| `implementer` | read, write\|edit | grep, bash, verify, tasks, ledger | |
 | `context-bootstrap` | read | grep, find, ls, context, code_nav | |
 
 `coder`, `documenter`, `git-master` and `tester` declare `permissions: {git: worktree}`, so they may commit inside

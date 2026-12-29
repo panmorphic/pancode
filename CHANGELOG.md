@@ -2,6 +2,82 @@
 
 ## Unreleased
 
+### What's new
+
+- **Esc gives you Panos back.** Press Esc while Panos waits for workers, and you can talk to it again while they keep working. Press Esc again within three seconds to stop the workers.
+- **Panos tells you when something is not finished.** If a check failed, a change was not checked or something else is still open, one line under the reply says so. `Alt+V` sends Panos back to deal with it, and `Alt+H` shows the full record of the turn. When nobody is watching, PanCode sends it back once by itself.
+- **Long replies show how many open questions they contain.** They also show how many decisions Panos made without asking you. Press `Alt+F` to answer a question, or to keep or change a decision. The session list shows which sessions wait for you.
+- **A second look at self-written tests.** If a worker checked its work only with tests it wrote itself, another reader compares those tests with your task. That is your judge model, or the same model with a fresh start. If the tests miss a requirement, the work does not count as done and is not merged. Turns that run without you get the same second look.
+- **Work survives a crash.** After a crash, press Enter in the empty input box to continue an interrupted plan, council, competition or review. Workers that had finished do not run again. Jobs and `pancode run` continue by themselves.
+- **Councils can use all your computers.** Choose a computer for each member with `host`, in the roster or in the call. Councils, competitions, pipelines and reviews can also run in the background.
+- **You decide what a package may do.** An install shows one card and asks about each permission: its own program, its servers, the network, your model and your credentials. Whatever you do not allow stays off. You can allow it later with `pancode hub allow`.
+- **See what happened while you were away.** If Panos worked without you, your next message brings up a short summary: changed files, checks, open questions and what is still running.
+- **A lighter start.** PanCode sends the model much shorter instructions, so the first request of a session is clearly smaller.
+
+### Changed, look here first
+
+- Your extensions need your permission again, once. The upgrade installs those from PanHub again and updates your other packages. The installer asks for each permission when you run it in a terminal. Otherwise an extension stays off, and `pancode upgrade` prints the `pancode hub allow` command for it. After an update in the background, `/extensions` shows that command.
+- Some extensions you have to install again yourself: those from a folder, for which the upgrade prints the command, and those in a project's `.pancode/`. If you update PanCode with npm, run `pancode upgrade --post-install` afterwards. An install from a bundle file only prints the commands, because it uses no network.
+- An upgrade that cannot ask you leaves a package as it is when the new version needs a permission you gave before, and prints the command to update it.
+- `pancode config trust extensions` is gone. `pancode config trust plugins` covers both, and a project's extensions need that yes again.
+- `pancode hub install` without a terminal, or with `--yes`, accepts text only. Name the rest with `--allow program,servers,network,model,credentials`.
+- `--from <index>` in `pancode hub` reads only the index you name.
+- The tools `steer` and `limitation` are gone. `monitor` guides, cancels and approves, and takes `action` and `target`; `tasks` records what could not be checked, and takes a list `ops`. Change the names in your agent files, hooks and tool lists: `pancode agents validate` finds them in agents, `--allow-tools` refuses them, and a hook for them never runs.
+- Several PanHub packages named the old tools and have new versions. `pancode hub update --all` fetches them.
+- `Alt+F` opens the open points and no longer moves the cursor one word to the right. `Alt+Right` and `Ctrl+Right` still do.
+- `pancode run` exits with 1 and `verify_failed` when a check your task names failed and did not pass afterwards. With `--exit-code`, a failed check without a declared end counts too.
+- `pancode run` no longer exits with 1 because an early dispatch was refused, when a later one ran.
+- `fleet.concurrency: auto` counts the places on your SSH hosts on top of those on this machine.
+- If you go back to 0.9.18, your extensions from before work there as they did. One that got a newer version in the upgrade needs `pancode hub update extension:<name> --force` there. Enable extensions you disabled in this version before you go back, because 0.9.18 loads no plugin while one is listed as disabled. It also cannot read some of the newer run results.
+- We did not try this version on a Mac before the release. If something breaks there, `/report` reaches us.
+
+### Safety
+
+- An MCP server that a project declares gets no network in a worker's files when another step could have changed them.
+- A worktree whose task says to change nothing is never merged by itself.
+- Cancelling a background command through `monitor` is judged like `kill`, and a message to another session like any agent mail.
+- An extension's yes holds for its permissions and its files. When either changes, it stays off until you allow it again.
+
+### Checks and evidence
+
+- In a green `a && b && npm test` every check counts by its own name, and so do the checks after a harmless setup step. `npm test; echo EXIT=$?` is read by the exit code of the test.
+- `--help`, `--version` and commands that only list tests prove nothing.
+- A green run of one test file no longer hides that the whole suite was red.
+- A reviewer that opens a playbook may report a test that is red before the work starts, when PanCode saw that red itself.
+- A worker's report goes back once with the exact reason when a check it claims cannot be confirmed.
+
+### Workers and runs
+
+- When your message says which computer, model or agent a task should use and the model leaves it out, PanCode fills it in.
+- A computer is called ready only when it can run the workers your project uses. If a program or a sign-in is missing there, PanCode names it and sends no such worker to it. `pancode fleet hosts setup` installs the program, and you do the sign-in yourself.
+- `pancode fleet hosts setup --yes` brings the project on another computer to your new branch when nothing there can be lost. The old branch stays.
+- A task that only runs a command and changes nothing gets a shell that cannot write files.
+- A worker that writes on a computer with its own copy of the project gets a worktree by itself.
+- A result from another computer survives a broken connection, a restart on either side and a slow reader. When two windows answer the same question of such a worker, the first saved answer counts.
+- `/arena resume` and `/climb resume` go on with a round that a crash cut off. After a cancel or a limit the round starts over, as before.
+- `pancode fleet hosts setup --all` sets up all hosts at the same time.
+- A model that repeats itself is asked again, at most twice per turn. The same check with the same result and no change in between is stopped after three runs, and so are small rounds over the same files.
+- A dropped connection to LiteLLM is tried again in every round, also after tools ran.
+- A background command says how long it may still run. A picture that was held back is no longer reported as shown.
+- A warning Anthropic gives for one model family counts for that family only.
+- A briefing for a worker may be up to 32,000 bytes long.
+
+### Terminal and web app
+
+- Results of workers, mail and background commands that arrive together wake Panos once.
+- Running workers stay visible when the footer is closed.
+- Tabs and panes of Herdr 0.9.5 are recognized.
+- The web app sends a message once when it falls between the end of a turn and the next start, and an answer that streams while you write stays whole.
+- After a reload, the same browser tab has its input box again.
+
+### PanHub
+
+- PanWrite 1.5.1.
+
+### The window
+
+- The PanCode window is unchanged at 0.5.32-23. Macs keep 0.5.32-21.
+
 ## 0.9.18 - 2026-12-27
 
 ### What's new

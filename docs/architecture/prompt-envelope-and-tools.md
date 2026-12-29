@@ -22,7 +22,7 @@ A tool exists in a session only when its host can serve it. Nobody can call a to
 | `page_operator` | `/attach` is open and admits `pair` or `approver` |
 | `detail` | An extension runtime tool is loaded, or the resumed session holds stored details |
 | `ledger` | A worker of a dispatch, or a main session that can dispatch |
-| `browser`, `fleet_transfer`, `job`, `agents`, `terminal`, `vision`, `memory_recall`, `scratchpad`, `finish`, `self_compact`, `report`, `dispatch`, `steer`, `monitor` | Main session only |
+| `browser`, `fleet_transfer`, `job`, `agents`, `terminal`, `arrange`, `vision`, `memory_recall`, `scratchpad`, `finish`, `self_compact`, `report`, `dispatch`, `graph`, `monitor` | Main session only |
 
 At startup `assertBuiltinToolPolicy` ([policy.ts](../../src/tools/policy.ts)) fails with `tool policy drift` when a required tool is missing or a tool's result cap is too small for its own notice.
 
@@ -38,7 +38,7 @@ The attached list is sorted and fixed for the session, so its bytes stay the sam
 
 ## The capability map in the prompt
 
-The main session's tool contract names the attached tools on a `Direct tools` line and then lists every builtin the session can reach, one line each, grouped Inspect, Change, Run, Coordinate and Operator ([compiler.ts](../../src/domains/prompts/compiler.ts), `renderCapabilityMap`). A tool behind the gateway is marked `(gateway)` with its required arguments. Argument cues and examples share 1,400 bytes. A headless prompt [leaves some out](prompt-compilation.md#headless-main-prompt). A worker gets the names of its admitted tools and one hint per attached tool. A tool's own usage note is its `promptHint` in [builtin-tool-catalog.ts](../../src/tools/builtin-tool-catalog.ts).
+The main session's tool contract names the attached tools on a `Direct tools` line and then lists every builtin behind the gateway, one line each, grouped Inspect, Change, Run, Coordinate and Operator ([compiler.ts](../../src/domains/prompts/compiler.ts), `renderCapabilityMap`). Each has its required arguments or an example. Argument cues and examples share 1,400 bytes. A headless prompt [leaves some out](prompt-compilation.md#headless-main-prompt). A worker gets the names of its admitted tools and one hint per attached tool. A tool's own usage note is its `promptHint` in [builtin-tool-catalog.ts](../../src/tools/builtin-tool-catalog.ts).
 
 ## Tool profiles for workers
 
@@ -55,7 +55,7 @@ An external CLI runtime cannot enforce a narrowing profile and is refused with `
 
 ## Held changes: an earlier change in this response failed
 
-When a call that changes something fails, the later changing calls of the same response do not run and return `held: an earlier change in this response failed` ([mutation-hold.ts](../../src/engine/mutation-hold.ts)). Repeat them in the next response. Reads, plain check commands, `verify`, `ledger`, `tasks`, `finish` and a `steer` cancel still run. A call that was refused before it did anything, or that a hook blocked, holds nothing. MCP tools count as changing.
+When a call that changes something fails, the later changing calls of the same response do not run and return `held: an earlier change in this response failed` ([mutation-hold.ts](../../src/engine/mutation-hold.ts)). Repeat them in the next response. Reads, plain check commands, `verify`, `ledger`, `tasks`, `finish` and a `monitor` cancel still run. A call that was refused before it did anything, or that a hook blocked, holds nothing. MCP tools count as changing.
 
 ## The observation envelope
 
@@ -73,8 +73,8 @@ The registry cuts every result to the smaller of the tool's own cap and `context
 | about 25 KiB | `dispatch`, `monitor` |
 | 20,000 bytes | `ask_user` |
 | 16 KiB | `git`, `verify`, `job`, `evidence`, `browser`, `ledger`, `detail`, `web_read`, `web_fetch` |
-| 8 KiB | `write`, `edit`, `artifact`, `tasks`, `terminal`, `agents`, `consult`, `configure_pancode` |
-| 4 KiB | `steer`, `credential_present`, `limitation`, `decide`, `memory_note`, `fleet_transfer`, `report` |
+| 8 KiB | `write`, `edit`, `artifact`, `tasks`, `terminal`, `arrange`, `agents`, `consult`, `configure_pancode` |
+| 4 KiB | `graph`, `credential_present`, `decide`, `memory_note`, `fleet_transfer`, `report` |
 | 2 KiB | `self_compact`, `restart_session` |
 | 1 KiB | `count`, `finish`, `page_operator` |
 | Envelope cap plus 2 KiB | The tools of the observation envelope |
@@ -110,7 +110,7 @@ A native worker's task arrives as separate user messages in this order, each pre
 2. Project orientation (at most 2,400 characters) and the handbook rules for this worker (at most 6,000), for recipes with `projectContextTier: bounded` ([how rules are chosen](context-engine.md)).
 3. Workspace facts and approved external read roots.
 4. The safety posture, the read-only section, the turn's scope, withheld tools and the result requirements.
-5. Memory, the answer's byte budget and the `briefing`, marked as untrusted data and at most 12,000 bytes.
+5. Memory, the answer's byte budget and the `briefing`, marked as untrusted data and at most 32,000 bytes.
 6. The agent ledger's board.
 7. The run's limits, handoffs of earlier steps, and pipeline input.
 

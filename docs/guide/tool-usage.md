@@ -156,18 +156,19 @@ A `direct` tool carries its schema on every request; a `gateway` tool is reached
 | `run_script` | gateway | direct | execute | execute | sequential |
 | `browser` | gateway | none | execute | execute | sequential |
 | `fleet_transfer` | gateway | none | execute | execute; judged as its `rsync` or `ssh` command | sequential |
-| `dispatch`, `steer` | direct | none | orchestrate | dispatch | sequential |
-| `monitor` | direct | none | orchestrate | read | parallel |
+| `dispatch` | direct | none | orchestrate | dispatch | sequential |
+| `monitor` | direct | none | orchestrate | read; `guide`, `cancel`, `approve` and `deny` are judged by what they reach | parallel |
+| `graph` | gateway | none | orchestrate | dispatch | sequential |
 | `job` | gateway | none | orchestrate | dispatch | sequential |
 | `tasks` | direct | direct | orchestrate | read | sequential |
 | `ledger` | gateway | direct | orchestrate | read | sequential |
 | `terminal` | direct in the terminal UI, else gateway | none | orchestrate | read; `command` and `send` are judged as unsandboxed bash | sequential |
 | `agents` | gateway | none | orchestrate | dispatch | sequential |
-| `limitation` | gateway | direct | orchestrate | read | parallel |
+| `arrange` | gateway | none | orchestrate | read | sequential |
 | `finish` | direct | none | orchestrate | read | sequential |
 | `memory_note` | direct when the session starts with `context.memory.surfaces.lessons` set to `agent` or `side` | none | orchestrate | read | sequential |
 | `decide` | direct in the terminal UI, else gateway | direct | orchestrate | read | sequential |
-| `consult` | direct when `routes.decide` is set at startup | none | orchestrate | read | parallel |
+| `consult` | gateway, when `routes.decide` is set at startup | none | orchestrate | read | parallel |
 | `self_compact` | gateway | none | orchestrate | read | sequential |
 | `web_read` | gateway | gateway | retrieve | read | parallel |
 | `web_fetch` | gateway | gateway | retrieve | read; outward for a non-GET method or a body | parallel |
@@ -286,7 +287,7 @@ Runs one command in a fresh shell and returns stdout and stderr; no shell state 
 
 - **`cwd`** must be inside the workspace, unless the call runs in the sandbox or at `yolo`.
 - **`timeout_ms`** defaults to 300000 (5 minutes). Set it for long builds, also with `background: true`.
-- **`background`** returns at once with `sh-<n>`. `monitor(mode="collect", batch_id="sh-<n>")` returns the output, and the command `kill sh-<n>` stops it.
+- **`background`** returns at once with `sh-<n>`. `monitor(action="collect", target="sh-<n>")` returns the output, and the command `kill sh-<n>` stops it.
 - **`unsandboxed: true`** needs `unsandboxed_reason`. Use it only after the sandbox blocked the command; the safety judge or the operator decides.
 
 ```text
@@ -483,10 +484,10 @@ These shape the work. Most may also be set per task, where they override the bat
 | `route`, `host` | A target or a fallback list. Routes are `connection[/model][:thinking]`, `acp:<peerId>`, `main` or `off`. This is how a one-off model request runs, without changing settings. |
 | `intent` | `{read_roots, write_roots, relevant_paths, expected_outputs, verification}`, at most 32 paths each. `verification` is up to 8 `{check, timeout_ms}` with ids [`verify`](#verify-run-declared-verification-checks) can run; an unknown id or a shell command is refused. Parallel tasks need separate `write_roots`. See [typed dispatch intent](../architecture/dispatch-typed-intent.md) and [granted read roots](../architecture/dispatch-typed-intent.md#granted-read-roots), also for reading outside the workspace. |
 | `gate` | One check id, short for `intent.verification`. Not both. |
-| `briefing` | Background for the worker, not instructions; at most 12,000 bytes. |
+| `briefing` | Background for the worker, not instructions; at most 32,000 bytes. |
 | `context` | Parent history: `isolated` (default), `fork` (all) or `splice` (chosen `paths` or `refs`). |
 | `mode` | `parallel` (default), `sequential`, `pipeline` (each task gets the previous output), `compete` or `council`. |
-| `detach` | Returns ids at once; collect with [`monitor`](#monitor-observe-guide-cancel-or-answer-dispatched-work). Parallel mode only, not with `review` or `timeout_ms`. |
+| `detach` | Returns ids at once; collect with [`monitor`](#monitor-observe-guide-cancel-or-answer-dispatched-work). Works in every mode and with `review`; not with a dependency plan or `envelope`. |
 | `worktree`, `apply` | `worktree: true` isolates a writer in a git worktree; `apply` is `merge` (default) or `preserve`. |
 | `writers: 1` | Runs writers one after another while readers run in parallel. |
 | `review` | One task: `true` or `{reviewer, max_cycles, host, route}`. Two review cycles by default, at most 4. |
@@ -505,7 +506,7 @@ Compete and council:
 | `team` | Compete: 1 to 4 members per candidate; above 1 needs `select`. |
 | `select` | `{check, metric, direction}` picks the winner by a number the host measures. |
 | `judge` | `{agent, route, host}`. Default `verifier` for compete and `oracle` for a council. |
-| `roster` or `members` | Council: a `fleet.rosters` name, or 2 to 5 `{label, route, agent}`. |
+| `roster` or `members` | Council: a `fleet.rosters` name, or 2 to 5 `{label, route, host, agent}`. |
 | `synthesis`, `rounds`, `member_deadline_ms` | Council: `none` (default), `judge` or `vote`; 1 to 3 rounds; a limit per member. |
 
 The result is a batch even for one task: `details.assignmentIds` and `details.runs[]`, each with its `runId` and verification status. A failed final attempt makes the call fail. Exit 0 is not a deliverable; check a worker's claim against its run record or with `verify`.
@@ -836,15 +837,16 @@ Behind the gateway (`gateway(op="call", capability="graph", args=...)`). Modifie
 Tracks the agent's own plan; every action returns the whole board, which `/tasks` also shows. Source: [tasks.ts](../../src/tools/tasks.ts).
 
 ```text
-tasks(action="plan", title="Fix scheduler test", tasks=["reproduce", "fix and verify"])
-tasks(action="start", id="t1")
-tasks(action="done", id="t1", note="reproduced and fixed; targeted test passes")
+tasks(ops=[{op: "plan", title: "Fix scheduler test", tasks: ["reproduce", "fix and verify"]}, {op: "start", id: "t1"}])
+tasks(ops=[{op: "done", id: "t1", note: "reproduced and fixed; targeted test passes"}])
 ```
 
+- `ops` are applied in order, all or nothing.
 - `plan` replaces the board and numbers tasks `t1` to `tN`; `add` appends.
-- `start`, `done`, `block` and `drop` change tasks. Several tasks may be active. `done`, `block` and `drop` take `ids` for more than one, and stop at the first failure.
-- `done` needs a `note`. It records a claim, not a check. `block` needs a reason.
+- `start`, `done`, `block` and `drop` change tasks. Several tasks may be active. `done` starts the next pending task unless the call starts another.
+- `done` needs a `note`. It records a claim, not a check. `block` needs its reason in `note`.
 - `pick` takes a task (`uN`) from the operator's inbox.
+- `limit` records [what could not be verified](#limitation-record-what-a-turn-could-not-verify). A worker's `tasks` has only this one.
 - `scope: "thread"` reads the session's goal with `list` and proposes to settle it with `done`; the operator confirms.
 
 Open tasks at the end of a turn cause one reminder. The board survives resume and fork.
@@ -882,8 +884,14 @@ Opens and arranges tabs, splits and floating panes when PanCode runs in the PanC
 | `list` | Every surface with its name and state. `self` is this pane; `ext-<n>` are surfaces the session did not open. |
 | `open` | Opens a `kind`: `panos` (another PanCode session with a `task`), `worker-view` (a `run`), `dashboard`, `pancode-view` (a live `session`) or `command` (a shell command, unsandboxed). `where` is `tab`, `hidden`, `right`, `down` or `float`. |
 | `send` | Types `text` into a surface; `\r` is Enter. |
+| `focus`, `title`, `close` | Focus, rename or close a surface. |
+
+The other changes are the tool `arrange` behind the gateway (`gateway(op="call", capability="arrange", args=...)`), with the same names:
+
+| `action` | What it does |
+| --- | --- |
 | `move`, `resize`, `swap`, `stack`, `zoom`, `layout` | Change panes. `layout` reads or rebuilds a tab's arrangement. |
-| `focus`, `show`, `hide`, `title`, `close`, `reorder`, `group`, `fold`, `pin`, `color`, `mark`, `next-waiting` | Change tabs. |
+| `show`, `hide`, `reorder`, `group`, `fold`, `pin`, `color`, `mark`, `next-waiting` | Change tabs. |
 
 - A session may own 8 surfaces. Acting on a surface it did not open asks the operator. `open` with `kind: "command"` asks like unsandboxed `bash`.
 - On `self`, `hide`, `close`, `title`, `move`, `send`, `mark`, `swap` and `stack` are refused.
@@ -943,26 +951,26 @@ gateway(op="call", capability="evidence", args={mode: "inspect", runId: "r-42"})
 
 ## limitation: record what a turn could not verify
 
-Records that changed files could not be validated, and why. Call it once, before the final reply. [`finish`](#finish-declare-how-the-turn-ended) accepts it in place of a check; saying so in prose does not count. Source: [limitation.ts](../../src/tools/limitation.ts).
+The `limit` operation of [`tasks`](#tasks-the-session-task-board) records that changed files could not be validated, and why. Call it once, before the final reply. [`finish`](#finish-declare-how-the-turn-ended) accepts it in place of a check; saying so in prose does not count. Source: [limitation.ts](../../src/tools/limitation.ts).
 
 ```text
-limitation(scope="CUDA kernels changed but no GPU is available here", reason="environment", paths=["src/kernels/solve.cu"])
+tasks(ops=[{op: "limit", scope: "CUDA kernels changed but no GPU is available here", reason: "environment", paths: ["src/kernels/solve.cu"]}])
 ```
 
-`reason` is `no-runner` (no check applies), `blocked`, `out-of-scope`, `environment`, `write-root` or `other`. A worker uses `write-root` when it needs paths outside its write roots, and the coordinator can [widen them](fleet-dispatch.md#asking-for-wider-write-roots). In `pancode run` a limitation fails the run with cause `limitation`, unless the reason is `no-runner`.
+`reason` is `no-runner` (no check applies), `blocked`, `out-of-scope`, `environment`, `write-root`, `remove` (a file a worker cannot delete itself, so PanCode deletes it when the run ends) or `other`. A worker uses `write-root` when it needs paths outside its write roots, and the coordinator can [widen them](fleet-dispatch.md#asking-for-wider-write-roots). In `pancode run` a limitation fails the run with cause `limitation`, unless the reason is `no-runner`.
 
 ## finish: declare how the turn ended
 
 Ends the main agent's turn with a declared state. Workers do not have it; they declare in their report. Source: [finish.ts](../../src/tools/finish.ts).
 
 ```text
-finish(state="partly_done", limitations=[{what: "GPU kernels untested", why: "tool_unavailable"}], remaining=["port the solver tests"])
+finish(state="partly_done", reply="The CPU path is ported.", limitations=[{what: "GPU kernels untested", why: "tool_unavailable"}], remaining=["port the solver tests"])
 ```
 
 - `state` is `done`, `partly_done` or `not_done`. `why` is `blocked_by_policy`, `missing_access`, `needs_decision`, `out_of_scope`, `out_of_budget`, `not_reproducible`, `tool_unavailable` or `other`.
-- Call it as the only tool call of the response, with the final reply beside it. Beside other calls it is refused.
-- Without reply text the result says `No reply has reached the operator yet: write it now as text, with no tool call.`, and the next text ends the turn.
-- A turn that called no tool needs no `finish`. An unattended turn that worked and did not declare is asked once.
+- `reply` is the complete final answer. Only a `tasks` call may share the response.
+- An empty `reply` is refused unless the turn already gave its answer as text.
+- A turn you watch ends with its answer and needs no `finish`. An unattended turn that worked, did not declare and leaves a doubt is asked once.
 
 ### Completion states
 

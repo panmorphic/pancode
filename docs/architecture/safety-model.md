@@ -78,7 +78,7 @@ A hub change chained to anything else in one shell call is blocked. Run it alone
 
 A read-only run changes no user file and asks nobody: a call that would ask is refused (`<tool> denied: this run is read-only`). It comes from `--read-only` on `pancode run` and `pancode acp`, an ACP client's `readOnly` ceiling, `/run --read-only`, fleet `scope: readonly`, a recipe with `capabilityClass: read-only`, and reviewer, judge, council, oracle and watchdog-verifier dispatch. PanCode's own session, state and telemetry files are still written.
 
-- **Tools.** Reads inside the workspace run. Writes, edits, artifacts, reads outside the workspace, outward calls and every call with a confirmation rule are refused. `terminal` may only `list`, and `steer` may only `cancel` a run this session dispatched.
+- **Tools.** Reads inside the workspace run. Writes, edits, artifacts, reads outside the workspace, outward calls and every call with a confirmation rule are refused. `terminal` may only `list`, and `monitor` may read and `cancel` a run this session dispatched.
 - **Shell.** `bash` and `run_script` run only in the [read-only sandbox](#the-read-only-sandbox), so only with bubblewrap. `unsandboxed: true` and `safety.sandbox: off` are refused.
 - **MCP.** Only tools the operator classed `read` in the trust record or declaration run. A server's own `readOnlyHint` does not count, and a main-session server is not sandboxed, so the class is your judgment of the server.
 - **Dispatch.** Allowed, and every worker is read-only too, recursively. Admitted runtimes are native workers, `claude-sdk`, `codex-cli` (started with `--sandbox read-only`), and `agy acp` under `pancode-policy` or `deny-all` governance ([ACP](acp.md#permission-asks-of-an-external-agent-toolgovernance)). Other subprocess runtimes and ACP peers are refused, `trustedUnmediated` or not. A read-only dispatch creates no task worktree and runs no host verification.
@@ -453,8 +453,7 @@ PanCode ignores these project files until the operator approves them for this wo
 | `safety` | The nearest `.pancode/safety.yaml` | Restart |
 | `settings` | `.pancode/settings.yaml`, `.pancode/settings.local.yaml` | Restart |
 | `hooks` | `.pancode/hooks.yaml`, `.pancode/hooks.local.yaml`, and the workspace scripts they name | `/reload extensions` |
-| `extensions` | `.pancode/extensions/state.json` | `/reload extensions` |
-| `plugins` | `.pancode/plugins/state.json` | `/reload hub` |
+| `plugins` | `.pancode/plugins/state.json`, for plugins and extensions | `/reload hub`; extensions `/reload extensions` |
 | `handbook` | `PANCODE.override.md`, `PANCODE.md`, `PANCODE-DEV.md` at the root, for a session that works in this repository from another one ([Worker context](worker-context.md#sister-repositories)) | Next dispatch |
 
 ```bash
@@ -471,7 +470,7 @@ An approved settings file can still only tighten safety settings. What it may no
 
 ### Project packages
 
-For `extensions` and `plugins` an approval pins each package's identity: id, content digest, envelope digest, source, origin, trust flag and, for a plugin, its kind.
+For `plugins`, which covers extensions, an approval pins each package's identity: id, content digest, envelope digest, source, origin, trust flag and, for a plugin, its kind.
 
 - Until approved, a project copy contributes nothing and does not hide a user copy of the same id. `pancode hub list` marks it `untrusted` or `requires trust`.
 - Reinstalling the same content, disabling or removing keeps the approval. A changed or newly enabled identity needs a new one.

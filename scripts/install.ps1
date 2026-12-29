@@ -2549,7 +2549,9 @@ for (const entry of fs.readdirSync(parent)) {
 			# A bundle install makes no network call, so the post-install restores no SDK component from npm.
 			if ($Options.Bundle) { $env:PANCODE_BUNDLE = $bundleSource } else { Remove-Item Env:PANCODE_BUNDLE -ErrorAction SilentlyContinue }
 			try {
-				& $node $entry upgrade --post-install
+				# In a terminal it asks for the permissions of installed packages, as pancode hub install does.
+				if (-not $Options.Yes -and (Test-InteractiveTerminal)) { & $node $entry upgrade --post-install }
+				else { $null | & $node $entry upgrade --post-install }
 			} finally {
 				if ($null -eq $savedInstallGui) { Remove-Item Env:PANCODE_INSTALL_GUI -ErrorAction SilentlyContinue } else { $env:PANCODE_INSTALL_GUI = $savedInstallGui }
 				if ($null -eq $savedBundle) { Remove-Item Env:PANCODE_BUNDLE -ErrorAction SilentlyContinue } else { $env:PANCODE_BUNDLE = $savedBundle }

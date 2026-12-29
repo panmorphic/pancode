@@ -948,6 +948,12 @@ async function main() {
 	process.stdout.write(
 		`[install] background updates ${enableAuto ? "enabled" : "disabled"}${activePin ? `; pinned ${activePin}` : ""}${previous ? "; previous version retained for rollback and running sessions" : ""}\n`,
 	);
+	// A background update has no post-install, which brings the installed packages along everywhere else.
+	if (process.env.PANCODE_BACKGROUND_UPDATE === "1")
+		spawnSync(node, [path.join(__dirname, "upgrade-packages.cjs"), entry(current), pancodeRoot("config")], {
+			stdio: ["ignore", "inherit", "inherit"],
+			windowsHide: true,
+		});
 }
 
 if (require.main === module)

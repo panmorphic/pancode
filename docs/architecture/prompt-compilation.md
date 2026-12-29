@@ -67,7 +67,7 @@ A headless prompt leaves out everything about an operator and adds:
 - the report form: the first line says done, partly done or not done;
 - the statement that a call needing approval is denied, because nobody can answer.
 
-The tool list leaves out `artifact`, `pancode_docs`, `pancode_hub`, `credential_present`, `decide`, `evidence`, `job` and `tasks`, unless one is attached directly. The model can still find them with `gateway(op="find")`.
+The tool list leaves out `arrange`, `artifact`, `pancode_docs`, `pancode_hub`, `credential_present`, `evidence`, `job`, `tasks` and `terminal`, unless one is attached directly. The model can still find them with `gateway(op="find")`.
 
 ## Worker prompt
 

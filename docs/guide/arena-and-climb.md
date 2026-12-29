@@ -127,7 +127,7 @@ They take the same words as the shell. Without words they open a screen with thi
 | Stop at a time | `--max-time 30m`. Coders that still run are stopped. |
 | Stop at an amount spent | `--max-cost-usd 5`. No coder starts after it, but those running and the judge finish, so it can be passed a little. A model without a known price is refused; declare `pricing` on its connection. |
 | Cancel | `/arena cancel <id>` or `/climb cancel <id>` in the session that runs it, Ctrl+C in a shell. Leaving the session cancels too. |
-| Go on | `resume <id>`. The round that was cut off runs again from its start. |
+| Go on | `resume <id>`. After a crash the round that was cut off goes on, and no coder that finished runs again. After a cancel, a limit or with `--hint` it runs again from its start. |
 
 On `resume`, `--max-time` counts from now and `--max-cost-usd` includes what was spent. A limit that was reached needs a
 new one, which the `r` key cannot give. Resume is refused when a check changed since the start, and when the arena or climb

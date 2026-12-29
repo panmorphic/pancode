@@ -122,10 +122,10 @@ PanCode ignores a project's own configuration until you trust it. Review and app
 | `safety` | nearest `.pancode/safety.yaml` upward from the workspace |
 | `hooks` | `.pancode/hooks.yaml`, `.pancode/hooks.local.yaml` |
 | `settings` | `.pancode/settings.yaml`, `.pancode/settings.local.yaml` |
-| `extensions`, `plugins` | `.pancode/extensions/state.json`, `.pancode/plugins/state.json` |
+| `plugins` | `.pancode/plugins/state.json`, for plugins and extensions |
 | `handbook` | the repository's handbook, for work that reaches it from another repository |
 
-`pancode config trust <surface>` prints the files and the approval command, `--hash <sha256>` approves exactly those bytes, and `--revoke` removes the approval. Changed `settings`, `safety` or `hooks` files need approval again; `extensions` and `plugins` are approved by package identity. Approval holds for one surface in one workspace, never for a parent or child folder. Settings and safety apply after a restart, extensions after `/reload extensions`, plugins after `/reload hub`. MCP servers are trusted separately with `/mcp trust <id>`. What each surface may change is in [Sandbox and safety](sandbox-and-safety.md#what-a-project-can-change).
+`pancode config trust <surface>` prints the files and the approval command, `--hash <sha256>` approves exactly those bytes, and `--revoke` removes the approval. Changed `settings`, `safety` or `hooks` files need approval again; `plugins` is approved by package identity. Approval holds for one surface in one workspace, never for a parent or child folder. Settings and safety apply after a restart, extensions after `/reload extensions`, plugins after `/reload hub`. MCP servers are trusted separately with `/mcp trust <id>`. What each surface may change is in [Sandbox and safety](sandbox-and-safety.md#what-a-project-can-change).
 
 ## Headless run flags
 
