@@ -21,11 +21,10 @@ function isAbortError(err: unknown): boolean {
 	return err instanceof Error && err.name === "AbortError";
 }
 
-/** An operator `/skill` keeps the line they typed for its prompt row. */
-function typedSkillLine(sub: InteractiveSlashSubmitExpansion, typed: string): InteractiveSlashSubmitExpansion {
-	if (sub.display !== undefined || !sub.pendingSkillRequests.some((request) => request.source === "slash-command"))
-		return sub;
-	return { ...sub, display: { text: typed.trim() } };
+/** Keep the literal draft, not the parser's trimmed line or an expanded skill, on the prompt row. */
+function typedPrompt(sub: InteractiveSlashSubmitExpansion, typed: string): InteractiveSlashSubmitExpansion {
+	if ((sub.display?.text ?? sub.text) === typed) return sub;
+	return { ...sub, display: { ...sub.display, text: typed } };
 }
 
 export function createSlashSubmit(scope: Pick<SlashRuntimeScope, "deps" | "cwd" | "context">) {
@@ -271,7 +270,7 @@ export function createSlashSubmit(scope: Pick<SlashRuntimeScope, "deps" | "cwd" 
 				return;
 			}
 			admitDraft();
-			const submitted = typedSkillLine(expanded, text);
+			const submitted = typedPrompt(expanded, operatorText ?? text);
 			signal?.throwIfAborted();
 			const uninstalled = submitted.pendingSkillRequests.find((request) => !request.installed);
 			// A request this session refuses after the install would have changed the operator's packs for nothing, so one
@@ -317,7 +316,7 @@ export function createSlashSubmit(scope: Pick<SlashRuntimeScope, "deps" | "cwd" 
 						for (const warning of installed.warnings) deps.io.stderr(`${warning}\n`);
 						return;
 					}
-					const postInstallSubmitted = typedSkillLine(await deps.expandSubmit(text), text);
+					const postInstallSubmitted = typedPrompt(await deps.expandSubmit(text), operatorText ?? text);
 					signal?.throwIfAborted();
 					if (postInstallSubmitted.pendingSkillRequests.some((request) => !request.installed)) {
 						throw new Error(

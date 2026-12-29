@@ -11,7 +11,8 @@ import type {
 import { HStack, ScrollView, TuiAltScreen, truncateToWidth, VStack, visibleWidth } from "../engine/tui.js";
 import { type BottomRegionManager, type BottomRegionSlot, createBottomRegionManager } from "./bottom-region.js";
 import { afterCanvasImage, isGraphicsRow } from "./canvas-image-boundary.js";
-import { resolveChatLinkAt } from "./chat-link.js";
+import { promptLinkAt, resolveChatLinkAt } from "./chat-link.js";
+import type { PromptAction } from "./chat-panel/prompts.js";
 import type { ChatPanelRegions } from "./chat-panel.js";
 import { MIN_EDITOR_ROWS } from "./dock.js";
 import { keptRows } from "./kept-rows.js";
@@ -29,6 +30,7 @@ interface TranscriptComponent extends Component {
 	): ChatPanelRegions;
 	rowsLag?(viewport: TranscriptViewport): boolean;
 	layAhead?(viewport: TranscriptViewport): void;
+	promptAction?(row: number, action: PromptAction): void;
 }
 
 interface LayoutParts {
@@ -270,6 +272,13 @@ function transcriptDocument(
 			return lines;
 		},
 		handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+			if (event.type === "click" && event.button === "left" && !suppressNextClick) {
+				const action = promptLinkAt(lines[event.y] ?? "", event.x);
+				if (action && chat.promptAction) {
+					chat.promptAction(event.y - header.length - 1, action);
+					return { handled: true, render: false };
+				}
+			}
 			if (!onOpenLink) return undefined;
 			const { screenX, screenY } = event;
 			if (event.type === "press") {

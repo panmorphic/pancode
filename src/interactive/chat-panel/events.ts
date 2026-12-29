@@ -23,6 +23,7 @@ import {
 	extractAssistantThinking,
 	reportsCall,
 	scopeTerminalErrorAfterSuccessfulTool,
+	type TranscriptEntry,
 	turnRetryRow,
 } from "../chat-transcript-model.js";
 import { renderNoticeRow, renderTranscriptNotice } from "../renderers/notice.js";
@@ -136,13 +137,15 @@ export function createChatEvents(scope: ChatPanelScope) {
 			const members = event.members ?? [];
 			if (members.length > 0) {
 				for (const member of members) {
-					transcript.push({
+					const entry: TranscriptEntry = {
 						role: "user",
 						text: member.displayText,
 						at: stamp(),
 						queued: true,
 						...(member.origin !== undefined ? { origin: member.origin } : {}),
-					});
+					};
+					scope.prompts.add(entry, member === members[0]);
+					transcript.push(entry);
 					const badge = queuedMemberBadge(member).replaceAll(` ${UNICODE_GLYPH.sep} `, ` ${GLYPH.sep} `);
 					transcript.push({
 						role: "replayBlock",
@@ -160,13 +163,15 @@ export function createChatEvents(scope: ChatPanelScope) {
 				markDirty();
 				return;
 			}
-			transcript.push({
+			const entry: TranscriptEntry = {
 				role: "user",
 				text: event.display?.text ?? event.text,
 				at: stamp(),
 				queued: true,
 				...(event.origin !== undefined ? { origin: event.origin } : {}),
-			});
+			};
+			scope.prompts.add(entry);
+			transcript.push(entry);
 			const note = event.display?.note;
 			if (note !== undefined && note !== event.origin) {
 				transcript.push({
@@ -273,6 +278,7 @@ export function createChatEvents(scope: ChatPanelScope) {
 			return;
 		}
 		if (event.type === "message_end" && event.message.role === "assistant") {
+			scope.prompts.answered();
 			const current = transcript[transcript.length - 1];
 			let completedStreamedArgs = false;
 			if (current?.role === "assistant") {
@@ -437,6 +443,7 @@ export function createChatEvents(scope: ChatPanelScope) {
 			return;
 		}
 		if (event.type === "agent_end") {
+			if (!("replayed" in event)) scope.prompts.refreshSnapshots();
 			if (event.retryPending !== undefined) {
 				scope.runAwaitingRetry = true;
 				closeRunEntries(false, true);

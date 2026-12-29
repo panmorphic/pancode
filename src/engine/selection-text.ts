@@ -111,8 +111,12 @@ function cells(line: string, start: number, end: number): string {
  */
 export function selectedRowsText(rows: readonly SelectedRow[]): string {
 	let text = "";
-	rows.forEach((row, index) => {
+	let included = 0;
+	rows.forEach((row) => {
 		const line = copiedPart(row.line);
+		// A border with no selectable cells must not introduce a newline (#453).
+		if (line !== row.line && visibleWidth(line) === 0) return;
+		const index = included++;
 		const mark = findMark(line);
 		if (!mark) {
 			text += `${index > 0 ? "\n" : ""}${cells(line, row.start, row.end).trimEnd()}`;

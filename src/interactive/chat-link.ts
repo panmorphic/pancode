@@ -1,7 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Panmorphic
 import { canOpenBrowser, isSshSession, openableUrl, openBrowser } from "../core/open-browser.js";
-import { copiedPart, extractAnsiCode, leadingCopyMark, stripTerminalSequences, visibleWidth } from "../engine/tui.js";
+import {
+	COPY_END_MARK,
+	copiedPart,
+	extractAnsiCode,
+	leadingCopyMark,
+	stripTerminalSequences,
+	visibleWidth,
+} from "../engine/tui.js";
+import { OSC133_PROMPT_START } from "./chat-ink.js";
+import type { PromptAction } from "./chat-panel/prompts.js";
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 // biome-ignore lint/suspicious/noControlCharactersInRegex: terminal controls and table borders end a printed URL.
@@ -17,6 +26,17 @@ function cellOffset(plain: string, col: number): number | null {
 		if (col < end) return index;
 	}
 	return null;
+}
+
+export function promptLinkAt(line: string, col: number): PromptAction | undefined {
+	if (!line.startsWith(OSC133_PROMPT_START + COPY_END_MARK)) return;
+	const plain = stripTerminalSequences(line);
+	const offset = cellOffset(plain, col);
+	if (offset === null) return;
+	for (const action of ["copy", "rewind", "fork"] as const) {
+		const start = plain.indexOf(action);
+		if (start >= 0 && offset >= start && offset < start + action.length) return action;
+	}
 }
 
 /** OSC 8 labels need not show the destination. Honor the target even when the opener will refuse it (#92). */

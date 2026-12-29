@@ -104,7 +104,7 @@ interface OverlaySessionLifecycle {
 	/** A session resumed at boot whose directory is gone offers Continue / Fork here, as `/resume` does (C199). */
 	probeBootResumeCwd(): void;
 	openTree(): void;
-	openMessagePicker(name?: string): void;
+	openMessagePicker(name?: string, promptId?: string): void;
 	/** `/handoff <goal>`: extract, review, and seed a successor session. */
 	startHandoff(goal: string): void;
 }
@@ -454,7 +454,7 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 		deps.requestRender();
 	}
 
-	function openMessagePickerState(name?: string): void {
+	function openMessagePickerState(name?: string, promptId?: string): void {
 		if (deps.transitions.state !== "closed") return;
 		if (!deps.session) {
 			emitCommandNotice(deps.getSlashNotice(), "error", "fork", "session contract unavailable");
@@ -474,6 +474,7 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 		deps.transitions.state = "message-picker";
 		deps.transitions.handle = openMessagePickerOverlay(deps.tui, {
 			session,
+			...(promptId !== undefined ? { promptId } : {}),
 			onFork: async (parentTurnId) => {
 				const settlement = settleChatBeforeSessionSwitch(deps.chat, deps.notify, "fork");
 				if (settlement) await settlement;

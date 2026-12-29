@@ -430,6 +430,7 @@ export type TranscriptEntry =
 			at: number;
 			status?: () => UserTurnStatus;
 			origin?: string;
+			prompt?: { number: number; turnId?: string; snapshot?: number; copied?: boolean };
 			/** Marks an already-delivered queued/interrupt turn committed via `queued_user_turn` (distinct from `status() === "queued"`). */
 			queued?: true;
 	  }
