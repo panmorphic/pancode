@@ -57,15 +57,19 @@
  * | `workspace-target, pane`                             | (none) or `cwd, session` or `cwd, session, host` | Saved target for an activated tab's pane; empty `session` is folder-only; third field names a fleet host. |
  * | `workspace-bind, pane, cwd, session`                 | (none)            | Records the pane's current folder and resumable session id. |
  * | `workspace-bind-host, pane, host, cwd, session`      | (none)            | Records the pane's fleet host id, optional remote folder and keep-alive tmux session name. |
- * | `list-source`                                       | (none), then frames | Offer private lists until disconnect. |
+ * | `list-source[, pane]`                               | (none), then frames | Offer private lists until disconnect. |
  * | `list-rows, seq, JSON`                              | (none)            | Replace one question's rows, possibly more than once. |
  *
- * Only the newest connected source receives `list-query, seq, kind, place` and `list-action, seq, id`.
+ * The newest connected source receives `list-query, seq, kind, place` and its `list-action, seq, id` frames.
  * `list-cancel, seq` releases a question when its list closes, moves or changes source.
  * `seq` is a window-process unique decimal. On source change the window asks again with a fresh seq.
  * `place` is kind-specific JSON. For `new-tab`: {host,path,active,activeHost}, empty for local/root/unknown.
  * Folder and computer ids name the path and configured host for descent. `:active` opens the active remote folder.
- * `:setup` is a non-selectable hint; `:island` enters the window's native island editor.
+ * `:setup` is a non-selectable hint; `:island` and `:thread` enter the window's native naming editors.
+ * `threads` uses `{}`. Thread rows carry id, revision (right) and disposition (state); session rows name
+ * their thread in note. A trailing `more` action requests an `append` page of the same replacement.
+ * Thread actions are JSON. Only an owner action (seq `0`, sent directly to the registered pane) can move
+ * the pane's current session, and must name the session the window saw.
  * Replies are JSON arrays of PantermListRow, at most 512 rows in a 1 MiB frame. No control characters.
  * Only a current question accepts replacements. Questions, actions and rows never enter surface snapshots or events.
  * Replies use separate one-shot connections so the Windows relay never needs a bidirectional stream.
@@ -144,6 +148,9 @@
 
 import type { SurfaceState } from "../../core/views/surface-state.js";
 
+/** For `files`, the root's note is its parent and each child id is its absolute
+ * path. `inside` means folder, `right` the Git mark and `note` a link out.
+ * Actions are [verb, id] in JSON and apply only to the current replacement. */
 export interface PantermListRow {
 	readonly id: string;
 	readonly icon: string;

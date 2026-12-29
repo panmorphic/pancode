@@ -729,7 +729,7 @@ index 4953a9dc3a9c345a79148d2a25553cad442b943b..366e53f0c104e4e1387fbe1d124b2509
      pub fn new(
          inactive_text_color: [f32; 4],
 diff --git a/frontends/rioterm/src/renderer/mod.rs b/frontends/rioterm/src/renderer/mod.rs
-index e1a1d3afd78c857f406fe2f1606ead700d3d4281..8801b66c0feba4aef6fa9d7d72dce8d172e37954 100644
+index e1a1d3afd78c857f406fe2f1606ead700d3d4281..7719120e5b9c57d66a690a424e418451549fb323 100644
 --- a/frontends/rioterm/src/renderer/mod.rs
 +++ b/frontends/rioterm/src/renderer/mod.rs
 @@ -13,6 +13,7 @@ pub mod confirm_quit;
@@ -828,7 +828,7 @@ index e1a1d3afd78c857f406fe2f1606ead700d3d4281..8801b66c0feba4aef6fa9d7d72dce8d1
                  let ctx = grid_context.context();
                  let rc = &ctx.renderable_content;
                  self.scrollbar
-@@ -756,8 +778,10 @@ impl Renderer {
+@@ -756,8 +778,11 @@ impl Renderer {
              // Within-grid comparison: taffy keys are only meaningful
              // inside a single tab's tree.
              let active_key = grid.current;
@@ -836,12 +836,13 @@ index e1a1d3afd78c857f406fe2f1606ead700d3d4281..8801b66c0feba4aef6fa9d7d72dce8d1
 -                if &active_key == key {
 +            for (key, grid_context) in grid.contexts() {
 +                if &active_key == key
++                    || grid_context.val.tag.split('/').nth(1) == Some("file-view")
 +                    || zoomed.is_some_and(|z| !grid_context.is_float() && *key != z)
 +                {
                      continue;
                  }
                  // Match the grid renderer's actual paint region —
-@@ -774,28 +798,89 @@ impl Renderer {
+@@ -774,28 +799,89 @@ impl Renderer {
                  let cell_h = dim.cell.cell_height as f32;
                  let cols = dim.columns.max(1) as f32;
                  let rows = dim.lines.max(1) as f32;
@@ -943,7 +944,7 @@ index e1a1d3afd78c857f406fe2f1606ead700d3d4281..8801b66c0feba4aef6fa9d7d72dce8d1
              );
          }
 
-@@ -848,66 +933,34 @@ impl Renderer {
+@@ -848,66 +934,34 @@ impl Renderer {
          let panel_count = self.scrollbar.panel_states().len();
          for i in 0..panel_count {
              let state = self.scrollbar.panel_states()[i];

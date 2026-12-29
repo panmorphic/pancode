@@ -455,7 +455,7 @@ index 0000000000000000000000000000000000000000..6ea15bd7f417c849588a4a5dec9e8385
 +}
 diff --git a/frontends/rioterm/src/context/panterm.rs b/frontends/rioterm/src/context/panterm.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..008d6ca625cd07993639a44de88f419e5b60c99f
+index 0000000000000000000000000000000000000000..db4a4d3d50c5680c10159f3bfc8ff092d42de8ab
 --- /dev/null
 +++ b/frontends/rioterm/src/context/panterm.rs
 @@ -0,0 +1,991 @@
@@ -758,14 +758,14 @@ index 0000000000000000000000000000000000000000..008d6ca625cd07993639a44de88f419e
 +    pub fn is_board(&self) -> bool {
 +        matches!(
 +            self.tag.split('/').nth(1),
-+            Some("dashboard" | "worker-view")
++            Some("dashboard" | "worker-view" | "file-view")
 +        )
 +    }
 +
 +    pub fn is_view(&self) -> bool {
 +        matches!(
 +            self.tag.split('/').nth(1),
-+            Some("dashboard" | "worker-view" | "pancode-view")
++            Some("dashboard" | "worker-view" | "pancode-view" | "file-view")
 +        )
 +    }
 +
@@ -3605,7 +3605,7 @@ index 0000000000000000000000000000000000000000..a87867481a9dfe0bc0bc939785af186e
 +}
 diff --git a/frontends/rioterm/src/panterm_workspace.rs b/frontends/rioterm/src/panterm_workspace.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..463a0618a0563819fd05ea7f5e9ddf7f2431351c
+index 0000000000000000000000000000000000000000..540b09ffb5093600ed4719e741af7cf992005105
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_workspace.rs
 @@ -0,0 +1,1099 @@
@@ -3795,7 +3795,7 @@ index 0000000000000000000000000000000000000000..463a0618a0563819fd05ea7f5e9ddf7f
 +            } => {
 +                if !matches!(
 +                    kind.as_str(),
-+                    "command" | "dashboard" | "worker-view" | "pancode-view" | "shell"
++                    "command" | "dashboard" | "worker-view" | "pancode-view" | "file-view" | "shell"
 +                ) || !valid_label(title)
 +                    || !valid_label(reference)
 +                {
@@ -4710,10 +4710,10 @@ index 0000000000000000000000000000000000000000..463a0618a0563819fd05ea7f5e9ddf7f
 +}
 diff --git a/frontends/rioterm/src/sidebar_state.rs b/frontends/rioterm/src/sidebar_state.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..f25b6cd3869b4e958d9ddd7f9ba207daa71afa47
+index 0000000000000000000000000000000000000000..e4a6cccdebc7f99be5790ba416d44ff78831ef0f
 --- /dev/null
 +++ b/frontends/rioterm/src/sidebar_state.rs
-@@ -0,0 +1,480 @@
+@@ -0,0 +1,502 @@
 +//! Config-scoped organization. No session, terminal or transient view state lives here.
 +use serde::{Deserialize, Serialize};
 +use std::cell::RefCell;
@@ -4792,17 +4792,38 @@ index 0000000000000000000000000000000000000000..f25b6cd3869b4e958d9ddd7f9ba207da
 +pub struct SidebarState {
 +    version: u8,
 +    pub visible: bool,
++    #[serde(default)]
++    pub threads: bool,
 +    pub width: f32,
++    #[serde(default)]
++    pub files: FilesState,
 +    pub islands: Vec<IslandRecord>,
 +    pub collapsed_projects: BTreeSet<ProjectKey>,
 +    pub ungrouped_order: Vec<ProjectKey>,
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
++#[serde(default)]
++pub struct FilesState {
++    pub height: f32,
++    pub open: bool,
++    pub full: bool,
++    pub hidden: bool,
++}
++
++impl Default for FilesState {
++    fn default() -> Self {
++        Self { height: 218.0, open: false, full: false, hidden: false }
++    }
 +}
 +impl Default for SidebarState {
 +    fn default() -> Self {
 +        Self {
 +            version: 1,
 +            visible: true,
++            threads: false,
 +            width: DEFAULT_WIDTH,
++            files: FilesState::default(),
 +            islands: vec![],
 +            collapsed_projects: BTreeSet::new(),
 +            ungrouped_order: vec![],
@@ -5111,6 +5132,7 @@ index 0000000000000000000000000000000000000000..f25b6cd3869b4e958d9ddd7f9ba207da
 +        s.set_width(-1.0);
 +        assert_eq!(s.width, 188.0);
 +        s.set_visible(false);
++        s.files = FilesState { height: 271.0, open: true, full: true, hidden: true };
 +        assert_eq!(s.effective_width(900.0), 0.0);
 +        assert!(s.create_island(" ").is_none());
 +        let id = s.create_island(" Code ").unwrap();
@@ -5196,10 +5218,10 @@ index 0000000000000000000000000000000000000000..f25b6cd3869b4e958d9ddd7f9ba207da
 +}
 diff --git a/frontends/rioterm/src/sidebar_tree.rs b/frontends/rioterm/src/sidebar_tree.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..0a2d73dfd0d3cc129d584a81a7125820bc04f924
+index 0000000000000000000000000000000000000000..64e81137637f6b4a52d4048b18aef3b9a5064c19
 --- /dev/null
 +++ b/frontends/rioterm/src/sidebar_tree.rs
-@@ -0,0 +1,1253 @@
+@@ -0,0 +1,1284 @@
 +//! One projection of the manager's visible grids, including #95 offers. Stable
 +//! identities survive tab moves; no separate tree of sessions is maintained.
 +use crate::context::panterm::{PaneId, TabId};
@@ -5245,7 +5267,26 @@ index 0000000000000000000000000000000000000000..0a2d73dfd0d3cc129d584a81a7125820
 +}
 +
 +#[derive(Clone)]
++pub enum ThreadRow {
++    Header(usize),
++    Topic {
++        id: String,
++        title: String,
++        note: String,
++    },
++    Session {
++        id: String,
++        title: String,
++        age: String,
++    },
++    Loose(usize),
++    Parked(usize, bool),
++    Search,
++}
++
++#[derive(Clone)]
 +pub enum SidebarRow {
++    Thread(ThreadRow),
 +    NeedsHeader {
 +        count: usize,
 +    },
@@ -5601,6 +5642,7 @@ index 0000000000000000000000000000000000000000..0a2d73dfd0d3cc129d584a81a7125820
 +#[derive(Clone)]
 +pub struct TabInput {
 +    pub tab_id: TabId,
++    pub session: Option<String>,
 +    pub primary_route: usize,
 +    pub project_key: ProjectKey,
 +    pub title: String,
@@ -5759,6 +5801,12 @@ index 0000000000000000000000000000000000000000..0a2d73dfd0d3cc129d584a81a7125820
 +                    .any(|item| item.val.workspace.offer().is_some());
 +                let title = tabs.grid_title_ref(grid);
 +                if prev.tab_id != grid.tab_id
++                    || prev.session.as_deref()
++                        != primary
++                            .workspace
++                            .target()
++                            .filter(|t| t.host.is_none())
++                            .map(|t| t.session.as_str())
 +                    || prev.primary_route != primary.route_id
 +                    || prev.project_key.as_str() != key
 +                    || prev.title.as_str() != title
@@ -5830,6 +5878,11 @@ index 0000000000000000000000000000000000000000..0a2d73dfd0d3cc129d584a81a7125820
 +
 +            last_input.tabs.push(TabInput {
 +                tab_id: grid.tab_id,
++                session: primary
++                    .workspace
++                    .target()
++                    .filter(|t| t.host.is_none())
++                    .map(|t| t.session.clone()),
 +                primary_route: primary.route_id,
 +                project_key: key.clone(),
 +                title: title.clone(),

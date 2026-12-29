@@ -14,7 +14,7 @@ import { type CodeInkCarry, type CodeInkLexer, codeInkLangForPath, codeInkLexer 
 import { GLYPH, type PancodeTheme, padAnsi } from "./theme/index.js";
 
 /** The most of one file the viewer reads; a larger file shows this much and says so. */
-const VIEW_BYTES = 512 * 1024;
+export const VIEW_BYTES = 512 * 1024;
 /** A folder lists at most this many entries. */
 const VIEW_ENTRIES = 2_000;
 /** A minified line is cut here before it is painted, so one line never costs more than its row. */
@@ -64,25 +64,29 @@ export function loadFileView(absolutePath: string): FileView {
 		} finally {
 			closeSync(fd);
 		}
-		const size = formatSize(facts.size);
-		if (bytes.subarray(0, BINARY_PROBE_BYTES).includes(0))
-			return view(absolutePath, `binary file, ${size}, not shown`, []);
-		const lines = bytes.toString("utf8").split(/\r?\n/u);
-		const partial = facts.size > bytes.length;
-		// A cut file's last line is incomplete; a whole file's trailing newline is not a line.
-		if (partial || lines.at(-1) === "") lines.pop();
-		const extent = `${partial ? "first " : ""}${countNoun(lines.length, "line")}`;
-		return view(
-			absolutePath,
-			`${size} ${GLYPH.sep} ${extent}`,
-			lines.map(plainLine),
-			codeInkLexer(codeInkLangForPath(absolutePath)),
-		);
+		return fileViewFromBytes(absolutePath, bytes, facts.size);
 	} catch (error) {
 		// A row listed before its file was removed is common in a busy tree; the errno text named the absolute path twice.
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return view(absolutePath, "no longer on disk", []);
 		return view(absolutePath, `not readable: ${error instanceof Error ? error.message : String(error)}`, []);
 	}
+}
+
+export function fileViewFromBytes(absolutePath: string, bytes: Buffer, length = bytes.length): FileView {
+	const size = formatSize(length);
+	if (bytes.subarray(0, BINARY_PROBE_BYTES).includes(0))
+		return view(absolutePath, `binary file, ${size}, not shown`, []);
+	const lines = bytes.toString("utf8").split(/\r?\n/u);
+	const partial = length > bytes.length;
+	// A cut file's last line is incomplete; a whole file's trailing newline is not a line.
+	if (partial || lines.at(-1) === "") lines.pop();
+	const extent = `${partial ? "first " : ""}${countNoun(lines.length, "line")}`;
+	return view(
+		absolutePath,
+		`${size} ${GLYPH.sep} ${extent}`,
+		lines.map(plainLine),
+		codeInkLexer(codeInkLangForPath(absolutePath)),
+	);
 }
 
 /** The first line a page may start at, so the last page is full. */

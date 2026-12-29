@@ -5,10 +5,10 @@ Subject: [PATCH] panterm: local control socket/pipe, window api verbs and watch-
 
 diff --git a/frontends/rioterm/src/panterm_control.rs b/frontends/rioterm/src/panterm_control.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..89b0c8e083b65d81317eed880903bf27162d4b59
+index 0000000000000000000000000000000000000000..3385b40047937553439b66453ad7964f0da4818c
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_control.rs
-@@ -0,0 +1,2246 @@
+@@ -0,0 +1,2250 @@
 +//! Local control channel: the PanTerm instance that owns `--config-dir` listens on
 +//! `<base>/pancode/control-<hash>.sock` (a 0600 unix socket inside a private user-owned directory
 +//! under `$XDG_RUNTIME_DIR`, or the macOS per-user temp dir, when it fits `sun_path`, falling
@@ -396,8 +396,12 @@ index 0000000000000000000000000000000000000000..89b0c8e083b65d81317eed880903bf27
 +        let _ = write_frame(conn, &encode(&error("malformed request")));
 +        return;
 +    };
-+    if request == ["list-source"] {
-+        return lists::serve_source(conn, dispatch);
++    if request.first().is_some_and(|v| v == "list-source") && request.len() <= 2 {
++        return lists::serve_source(
++            conn,
++            dispatch,
++            request.get(1).and_then(|id| id.parse().ok()),
++        );
 +    }
 +    let stream = if request == ["watch-window"] {
 +        Stream::Initial
@@ -2257,21 +2261,28 @@ index 0000000000000000000000000000000000000000..89b0c8e083b65d81317eed880903bf27
 +}
 diff --git a/frontends/rioterm/src/panterm_control/lists.rs b/frontends/rioterm/src/panterm_control/lists.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..20b1778d7d27d42dfc99e5f7df92307f5dabfb00
+index 0000000000000000000000000000000000000000..f65c922a955055fd22db38494d2da55cf9fe9943
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_control/lists.rs
-@@ -0,0 +1,173 @@
+@@ -0,0 +1,218 @@
 +//! Private list traffic never enters the surface event hub. The source reads
 +//! a normal stream; replacements arrive as one-shot requests, including on WSL.
 +use super::*;
 +use std::sync::atomic::AtomicU64;
 +
-+static SOURCES: Mutex<Vec<(u64, SyncSender<Vec<u8>>)>> = Mutex::new(Vec::new());
++struct Source {
++    id: u64,
++    pane: Option<usize>,
++    tx: SyncSender<Vec<u8>>,
++}
++
++static SOURCES: Mutex<Vec<Source>> = Mutex::new(Vec::new());
 +static NEXT: AtomicU64 = AtomicU64::new(1);
 +
 +pub(super) fn serve_source(
 +    conn: &mut impl ControlConn,
 +    dispatch: &impl Fn(Vec<String>) -> Vec<String>,
++    pane: Option<usize>,
 +) {
 +    let id = NEXT.fetch_add(1, Ordering::Relaxed);
 +    let (tx, rx) = std::sync::mpsc::sync_channel(64);
@@ -2282,7 +2293,7 @@ index 0000000000000000000000000000000000000000..20b1778d7d27d42dfc99e5f7df92307f
 +            let _ = write_frame(conn, &encode(&error("too many list sources")));
 +            return;
 +        }
-+        sources.push((id, tx));
++        sources.push(Source { id, pane, tx });
 +    }
 +    if write_frame(conn, b"ok\0").is_ok() {
 +        dispatch(vec!["list-refresh".into()]);
@@ -2294,7 +2305,7 @@ index 0000000000000000000000000000000000000000..20b1778d7d27d42dfc99e5f7df92307f
 +            }
 +        }
 +    }
-+    lock(&SOURCES).retain(|(source, _)| *source != id);
++    lock(&SOURCES).retain(|source| source.id != id);
 +    dispatch(vec!["list-refresh".into()]);
 +}
 +
@@ -2310,9 +2321,9 @@ index 0000000000000000000000000000000000000000..20b1778d7d27d42dfc99e5f7df92307f
 +        self.seq = NEXT.fetch_add(1, Ordering::Relaxed).to_string();
 +        let frame = encode(&["list-query".into(), self.seq.clone(), kind.into(), place]);
 +        let mut sources = lock(&SOURCES);
-+        while let Some((id, sender)) = sources.last() {
-+            if sender.try_send(frame.clone()).is_ok() {
-+                self.source = *id;
++        while let Some(source) = sources.last() {
++            if source.tx.try_send(frame.clone()).is_ok() {
++                self.source = source.id;
 +                return;
 +            }
 +            sources.pop();
@@ -2320,7 +2331,7 @@ index 0000000000000000000000000000000000000000..20b1778d7d27d42dfc99e5f7df92307f
 +    }
 +
 +    pub fn changed(&self) -> bool {
-+        self.source != lock(&SOURCES).last().map_or(0, |s| s.0)
++        self.source != lock(&SOURCES).last().map_or(0, |s| s.id)
 +    }
 +
 +    pub fn accepts(&self, seq: &str) -> bool {
@@ -2329,8 +2340,8 @@ index 0000000000000000000000000000000000000000..20b1778d7d27d42dfc99e5f7df92307f
 +
 +    pub fn action(&self, id: &str) -> bool {
 +        let frame = encode(&["list-action".into(), self.seq.clone(), id.into()]);
-+        lock(&SOURCES).last().is_some_and(|(source, tx)| {
-+            *source == self.source && tx.try_send(frame).is_ok()
++        lock(&SOURCES).last().is_some_and(|source| {
++            source.id == self.source && source.tx.try_send(frame).is_ok()
 +        })
 +    }
 +
@@ -2338,11 +2349,27 @@ index 0000000000000000000000000000000000000000..20b1778d7d27d42dfc99e5f7df92307f
 +        if self.source == 0 {
 +            return;
 +        }
-+        if let Some((_, tx)) = lock(&SOURCES).iter().find(|s| s.0 == self.source) {
-+            let _ = tx.try_send(encode(&["list-cancel".into(), self.seq.clone()]));
++        if let Some(source) = lock(&SOURCES).iter().find(|s| s.id == self.source) {
++            let _ = source
++                .tx
++                .try_send(encode(&["list-cancel".into(), self.seq.clone()]));
 +        }
++
 +        self.source = 0;
 +    }
++}
++
++pub(crate) fn has_owner(pane: usize) -> bool {
++    lock(&SOURCES).iter().any(|s| s.pane == Some(pane))
++}
++
++pub(crate) fn owner_action(pane: Option<usize>, action: &str) -> bool {
++    let frame = encode(&["list-action".into(), "0".into(), action.into()]);
++    lock(&SOURCES)
++        .iter()
++        .rev()
++        .find(|s| pane.is_none() || s.pane == pane)
++        .is_some_and(|s| s.tx.try_send(frame).is_ok())
 +}
 +
 +impl Drop for Question {
@@ -2394,28 +2421,50 @@ index 0000000000000000000000000000000000000000..20b1778d7d27d42dfc99e5f7df92307f
 +    answer: Option<(&str, &str)>,
 +) -> Vec<String> {
 +    for route in router.routes.values_mut() {
-+        let Some(list) = route
-+            .window
-+            .screen
-+            .renderer
-+            .island
-+            .as_mut()
-+            .and_then(|s| s.chooser.as_mut())
-+        else {
++        let Some(strip) = route.window.screen.renderer.island.as_mut() else {
++            continue;
++        };
++        if let Some(question) = strip.sidebar.threads.question.as_mut() {
++            if let Some((_, json)) = answer.filter(|(seq, _)| question.accepts(seq)) {
++                let Some(rows) = parse(json) else {
++                    return error("invalid thread rows");
++                };
++                strip.replace_threads(rows);
++                route.request_overlay_redraw();
++                continue;
++            }
++            if answer.is_none() && question.changed() {
++                question.ask("threads", "{}".into());
++                strip.replace_threads(Vec::new());
++                route.request_overlay_redraw();
++            }
++        }
++        let Some(strip) = route.window.screen.renderer.island.as_mut() else {
 +            continue;
 +        };
 +        if let Some((seq, json)) = answer {
-+            if !list.question.accepts(seq) {
++            if strip.files.accepts(seq) {
++                let Some(rows) = parse(json) else {
++                    return error("invalid list rows");
++                };
++                strip.files.replace(seq, rows);
++            } else if let Some(list) =
++                strip.chooser.as_mut().filter(|l| l.question.accepts(seq))
++            {
++                let Some(rows) = parse(json) else {
++                    return error("invalid list rows");
++                };
++                list.replace(rows);
++            } else {
 +                continue;
 +            }
-+            let Some(rows) = parse(json) else {
-+                return error("invalid list rows");
-+            };
-+            list.replace(rows);
-+        } else if list.question.changed() {
-+            list.ask();
 +        } else {
-+            continue;
++            let changed = strip.files.refresh();
++            if let Some(list) = strip.chooser.as_mut().filter(|l| l.question.changed()) {
++                list.ask();
++            } else if !changed {
++                continue;
++            }
 +        }
 +        route.request_overlay_redraw();
 +    }

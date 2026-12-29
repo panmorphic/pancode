@@ -6,36 +6,35 @@
  * mutation runs under the catalog lock and revalidates what the caller observed; a header is durable before any
  * pointer names it.
  */
+import { randomUUID } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, normalize, relative, sep } from "node:path";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
-import { isSafeId } from "../../core/safe-id.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import type { ThreadSettingsLayer } from "../../core/settings-layers.js";
 import { readStateFileSync } from "../../core/state-boundary.js";
-import { withStateFileLockSync } from "../../core/state-file-lock.js";
+import { withStateFileLock, withStateFileLockSync } from "../../core/state-file-lock.js";
 import { type ThreadConfig, threadConfigIssue } from "../../core/thread-config.js";
 import { pancodeStateDir, pancodeStatePath, resolvePancodeDirs } from "../../core/xdg.js";
 import { readSessionMeta, SESSION_FILE_MODE } from "../../engine/session.js";
 import { scratchRootProblem } from "../../lib/scratch-roots/scratch-roots.js";
 import type { SessionMeta } from "./contract.js";
 import { listSessionsWhere } from "./history.js";
-import { ownedSessionState } from "./manager.js";
+import { ownedSessionState, persistSessionMeta } from "./manager.js";
 import type {
 	AttachToMemberGoal,
-	Disposition,
 	EditMemberGoal,
-	EffectiveThreadId,
 	ListGoalMembers,
 	MemberRef,
 	Thread,
 	ThreadEdit,
 	ThreadForMember,
-	ThreadLinks,
-	ThreadResources,
 } from "./thread-contract.js";
+import { DISPOSITIONS, effectiveThreadId, isThreadId, linksIssue, parseThread, threadIssue } from "./thread-record.js";
+
+export { effectiveThreadId };
 
 /** What the caller observed has moved on: the member changed goal, or the goal changed revision. Refresh and retry. */
 class GoalChangedError extends Error {
@@ -45,16 +44,6 @@ class GoalChangedError extends Error {
 	}
 }
 
-const DISPOSITIONS: ReadonlySet<string> = new Set<Disposition>(["open", "parked", "settled", "archived"]);
-const TITLE_SOURCES: ReadonlySet<string> = new Set<Thread["titleSource"]>(["provisional", "semantic", "user"]);
-
-/** A goal id is its founding session's id behind `t_`; the founder never changes. */
-function isThreadId(id: unknown): id is string {
-	return typeof id === "string" && id.startsWith("t_") && isSafeId(id.slice(2));
-}
-
-export const effectiveThreadId: EffectiveThreadId = (member) => member.threadId ?? `t_${member.id}`;
-
 function threadDir(): string {
 	return join(pancodeStatePath(), "threads");
 }
@@ -62,64 +51,6 @@ function threadDir(): string {
 function threadPath(id: string): string {
 	if (!isThreadId(id)) throw new Error(`Invalid goal id: ${String(id)}`);
 	return join(threadDir(), `${id}.json`);
-}
-
-function isIso(value: unknown): value is string {
-	return typeof value === "string" && Number.isFinite(Date.parse(value));
-}
-
-function nonEmpty(value: unknown): value is string {
-	return typeof value === "string" && value.trim().length > 0;
-}
-
-function linksIssue(links: unknown): string | null {
-	if (links === undefined) return null;
-	if (!links || typeof links !== "object" || Array.isArray(links)) return "links is not an object";
-	const { local, forge, plan } = links as ThreadLinks;
-	if (local !== undefined) {
-		if (!nonEmpty(local.worktree) || !local.worktree.startsWith("/")) return "local worktree is not an absolute path";
-		if (!nonEmpty(local.branch) || !local.branch.startsWith("refs/heads/")) return "local branch is not refs/heads/...";
-		if (!nonEmpty(local.targetRef) || !local.targetRef.startsWith("refs/") || local.targetRef === local.branch)
-			return "local targetRef is not a distinct full ref";
-		if (typeof local.startOid !== "string" || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(local.startOid))
-			return "local startOid is not a full object id";
-	}
-	if (forge !== undefined) {
-		const part = (value: unknown) => nonEmpty(value) && /^[A-Za-z0-9._-]+$/.test(value);
-		if (!part(forge.host) || !part(forge.owner) || !part(forge.repo)) return "forge identity is invalid";
-		if (forge.kind !== "pr" && forge.kind !== "issue") return "forge kind is not pr or issue";
-		if (!Number.isSafeInteger(forge.number) || forge.number <= 0) return "forge number is not a positive integer";
-	}
-	if (plan !== undefined && (!isSafeId(plan.sessionId) || !nonEmpty(plan.rootId))) return "plan link is invalid";
-	return null;
-}
-
-function resourcesIssue(resources: unknown): string | null {
-	if (resources === undefined) return null;
-	if (!resources || typeof resources !== "object" || Array.isArray(resources)) return "resources is not an object";
-	const { folders } = resources as ThreadResources;
-	if (!Array.isArray(folders)) return "resources folders is not a list";
-	for (const folder of folders) {
-		if (typeof folder !== "string" || !isAbsolute(folder) || normalize(folder) !== folder || /.[\\/]$/.test(folder))
-			return "resources folder is not a canonical absolute path";
-	}
-	return new Set(folders).size === folders.length ? null : "resources folders repeat";
-}
-
-function threadIssue(value: unknown, id: string): string | null {
-	if (!value || typeof value !== "object" || Array.isArray(value)) return "not an object";
-	const t = value as Partial<Thread>;
-	if (t.version !== 1) return "unsupported version";
-	if (t.id !== id) return "id does not match its file";
-	if (t.goal !== null && typeof t.goal !== "string") return "goal is not text";
-	if (t.title !== null && typeof t.title !== "string") return "title is not text";
-	if (!TITLE_SOURCES.has(t.titleSource as string)) return "unknown title source";
-	if (!DISPOSITIONS.has(t.disposition as string)) return "unknown disposition";
-	if (!Number.isSafeInteger(t.revision) || (t.revision as number) <= 0) return "revision is not a positive integer";
-	if (!isIso(t.createdAt) || !isIso(t.updatedAt)) return "timestamps are not ISO";
-	return (
-		linksIssue(t.links) ?? resourcesIssue(t.resources) ?? (t.config === undefined ? null : threadConfigIssue(t.config))
-	);
 }
 
 function loadThread(id: string): Thread | null {
@@ -131,17 +62,7 @@ function loadThread(id: string): Thread | null {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
 		throw error;
 	}
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(bytes.toString("utf8"));
-	} catch {
-		parsed = undefined;
-	}
-	const issue = threadIssue(parsed, id);
-	if (issue !== null) {
-		throw new Error(`Goal record ${file} is unreadable (${issue}); repair or remove that file to restore the goal`);
-	}
-	return parsed as Thread;
+	return parseThread(bytes, id, file);
 }
 
 /** An explicit pointer must name a published header; a missing one is reported, never replaced by a new goal. */
@@ -389,3 +310,77 @@ export const editMemberGoal: EditMemberGoal = (expected, edit) =>
 		const next = applyEdit(thread, edit, expected.threadId === `t_${expected.sessionId}`);
 		return next === null ? thread : save(next);
 	});
+
+function newTopic(title: string | null, cwd: string): Thread {
+	const now = new Date().toISOString();
+	return save({
+		version: 1,
+		id: `t_${randomUUID()}`,
+		title,
+		titleSource: title ? "user" : "provisional",
+		goal: null,
+		disposition: "open",
+		createdAt: now,
+		updatedAt: now,
+		revision: 0,
+		resources: { folders: [normalize(cwd)] },
+	});
+}
+
+export type TopicRef = Pick<Thread, "id" | "revision">;
+
+export function observedTopic(ref: TopicRef): Thread {
+	const thread = requireThread(ref.id);
+	if (thread.revision !== ref.revision) throw new GoalChangedError();
+	return thread;
+}
+
+/** Window edits can address an empty topic. Only the live writer can move its own session. */
+export async function changeTopic(
+	change:
+		| { kind: "create"; name: string; cwd: string; member?: SessionMeta }
+		| { kind: "move"; member: SessionMeta; target: TopicRef | null }
+		| { kind: "edit"; target: TopicRef; edit: Extract<ThreadEdit, { kind: "rename" | "disposition" }> },
+): Promise<void> {
+	const dir = join(pancodeStateDir(), "threads");
+	makeDirectorySync(dir, 0o700);
+	const member = change.kind === "edit" ? undefined : change.member;
+	const expected = member && effectiveThreadId(member);
+	await withStateFileLock(join(dir, "catalog"), () => {
+		if (change.kind === "edit") {
+			const next = applyEdit(observedTopic(change.target), change.edit, false);
+			if (next) save(next);
+			return;
+		}
+		const owner = member && ownedSessionState(member.id);
+		if (
+			member &&
+			(!owner || owner.writer.fenced || owner.writer.publishingClose || effectiveThreadId(owner.meta) !== expected)
+		)
+			throw new GoalChangedError("This tab changed session; try again");
+		let target: Thread | null;
+		if (change.kind === "create") {
+			const title = oneLine(change.name);
+			if (!title) throw new Error("Enter a thread name");
+			target = newTopic(title, change.cwd);
+		} else if (change.target) {
+			target = observedTopic(change.target);
+			if (target.disposition === "archived") throw new GoalChangedError();
+		} else {
+			// Removing the pointer would put a founder right back in the topic it left.
+			target = loadThread(`t_${change.member.id}`) ? newTopic(null, change.member.cwd) : null;
+		}
+		if (!owner || expected === target?.id) return;
+		const prior = owner.meta.threadId;
+		if (target) owner.meta.threadId = target.id;
+		else delete owner.meta.threadId;
+		try {
+			persistSessionMeta(owner);
+		} catch (error) {
+			if (prior === undefined) delete owner.meta.threadId;
+			else owner.meta.threadId = prior;
+			throw error;
+		}
+		writes++;
+	});
+}

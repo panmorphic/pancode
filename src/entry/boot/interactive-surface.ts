@@ -7,6 +7,7 @@ import { mainRoute, routeOf, targetWithDefaultModel } from "../../core/route-lay
 import { terminalHost as detectTerminalHost, outerHerdrCoords } from "../../core/terminal-host.js";
 import { pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
 import { onHostLedgerAppend } from "../../domains/agentives/index.js";
+import { sourceWorkerUrl } from "../../domains/context/source-worker-url.js";
 import {
 	createBackgroundCallJournal,
 	createTurnReaderService,
@@ -185,8 +186,23 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		pantermWorkspaceStarted = true;
 		const lists = new AbortController();
 		termination.onDrain(() => lists.abort());
-		void import("../../domains/dispatch/panterm-tab-lists.js")
-			.then(({ startTabLists }) => startTabLists(lists.signal, deliverHostWarning))
+		void Promise.all([
+			import("../../domains/dispatch/panterm-tab-lists.js"),
+			import("../../domains/session/panterm-threads.js"),
+		])
+			.then(([{ startTabLists }, { threadLists }]) => {
+				const threads = threadLists(
+					{
+						current: () => session?.current() ?? null,
+						create: createRoutedSession,
+					},
+					deliverHostWarning,
+					import.meta.url.endsWith(".ts")
+						? sourceWorkerUrl(new URL("../../domains/session/panterm-thread-rows.ts", import.meta.url))
+						: new URL("./session/thread-rows.js", import.meta.url),
+				);
+				return startTabLists(lists.signal, deliverHostWarning, threads);
+			})
 			.catch(() => deliverHostWarning("Window folder lists are unavailable."));
 		const getCurrentTarget = () => {
 			const current = session?.current();

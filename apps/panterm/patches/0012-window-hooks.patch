@@ -4,7 +4,7 @@ Date: Sun, 20 Dec 2026 08:00:00 -0600
 Subject: [PATCH] panterm: connect Rio application, context manager, main, router and watcher
 
 diff --git a/frontends/rioterm/src/application.rs b/frontends/rioterm/src/application.rs
-index 46cf4f1ce7c6e89fe7d6039e6d7bf7e364ef7b6e..9ee412a7c6c288f791de01a5f9895ecc9bc10644 100644
+index 46cf4f1ce7c6e89fe7d6039e6d7bf7e364ef7b6e..0ca15675d8c08b9dc78f3fdc3d6836fe761ee940 100644
 --- a/frontends/rioterm/src/application.rs
 +++ b/frontends/rioterm/src/application.rs
 @@ -1,8 +1,8 @@
@@ -839,7 +839,7 @@ index 46cf4f1ce7c6e89fe7d6039e6d7bf7e364ef7b6e..9ee412a7c6c288f791de01a5f9895ecc
                  // let duration = start.elapsed();
                  // println!("Time elapsed in render() is: {:?}", duration);
                  // }
-@@ -2536,7 +2755,30 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2536,7 +2755,38 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
              event_loop.exit();
              return;
          }
@@ -858,6 +858,14 @@ index 46cf4f1ce7c6e89fe7d6039e6d7bf7e364ef7b6e..9ee412a7c6c288f791de01a5f9895ecc
 +        let mut sidebar_deadline = crate::sidebar_state::flush_due();
 +        let revision = crate::sidebar_state::revision();
 +        for route in self.router.routes.values_mut() {
++            let window = &mut route.window;
++            if let Some(strip) = window.screen.renderer.island.as_mut() {
++                let shown = !window.is_occluded
++                    && window.winit_window.is_visible() != Some(false)
++                    && !(cfg!(any(windows, target_os = "macos"))
++                        && window.winit_window.is_minimized() == Some(true));
++                strip.files.set_activity(shown.then_some(window.is_focused));
++            }
 +            if route.window.screen.sidebar_changed(revision, &mut sidebar_deadline) {
 +                route.request_overlay_redraw();
 +            }
@@ -871,7 +879,7 @@ index 46cf4f1ce7c6e89fe7d6039e6d7bf7e364ef7b6e..9ee412a7c6c288f791de01a5f9895ecc
              Some(instant) => ControlFlow::WaitUntil(instant),
              None => ControlFlow::Wait,
          };
-@@ -2544,6 +2786,10 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2544,6 +2794,10 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
      }
 
      fn open_config(&mut self, event_loop: &ActiveEventLoop) {
@@ -882,7 +890,7 @@ index 46cf4f1ce7c6e89fe7d6039e6d7bf7e364ef7b6e..9ee412a7c6c288f791de01a5f9895ecc
          if self.config.navigation.open_config_with_split {
              self.router.open_config_split(&self.config);
          } else {
-@@ -2555,13 +2801,18 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2555,13 +2809,18 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
          }
      }
 
@@ -905,7 +913,7 @@ index 46cf4f1ce7c6e89fe7d6039e6d7bf7e364ef7b6e..9ee412a7c6c288f791de01a5f9895ecc
              Some(window_id) => window_id,
              None => return,
          };
-@@ -2571,25 +2822,43 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2571,25 +2830,43 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
              None => return,
          };
 
@@ -968,7 +976,7 @@ index 46cf4f1ce7c6e89fe7d6039e6d7bf7e364ef7b6e..9ee412a7c6c288f791de01a5f9895ecc
          route.request_redraw();
      }
 
-@@ -2597,6 +2866,11 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2597,6 +2874,11 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
      // This is irreversible - if this event is emitted, it is guaranteed to be the last event that gets emitted.
      // You generally want to treat this as an “do on quit” event.
      fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
@@ -980,7 +988,7 @@ index 46cf4f1ce7c6e89fe7d6039e6d7bf7e364ef7b6e..9ee412a7c6c288f791de01a5f9895ecc
          // Ensure that all the windows are dropped, so the destructors for
          // Renderer and contexts ran.
          self.router.routes.clear();
-@@ -2605,6 +2879,9 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2605,6 +2887,9 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
          // replace it with a safe no-op placeholder.
          self.router.clipboard = Clipboard::new_nop();
 
@@ -990,7 +998,7 @@ index 46cf4f1ce7c6e89fe7d6039e6d7bf7e364ef7b6e..9ee412a7c6c288f791de01a5f9895ecc
          std::process::exit(0);
      }
  }
-@@ -2681,9 +2958,57 @@ where
+@@ -2681,9 +2966,57 @@ where
      Ok(())
  }
 
@@ -1049,7 +1057,7 @@ index 46cf4f1ce7c6e89fe7d6039e6d7bf7e364ef7b6e..9ee412a7c6c288f791de01a5f9895ecc
      use std::time::Duration;
 
      #[test]
-@@ -2705,4 +3030,92 @@ mod tests {
+@@ -2705,4 +3038,92 @@ mod tests {
          assert_eq!(format_duration(Duration::from_micros(1_000_500)), "1s 1ms");
          assert_eq!(format_duration(Duration::from_micros(400)), "0ms");
      }
