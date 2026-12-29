@@ -1,10 +1,31 @@
 # Changelog
 
-## Unreleased
+## 0.9.20 - 2026-12-29
+
+### What's new
+
+- **Installing with npm is reliable again.** The npm package now brings exactly the versions of other packages that we tested. Before, npm took the newest ones on its own. On 29 December one of them was not there yet, and the install stopped with an error.
+- **Computers with Git LFS can work for you again.** 0.9.18 and 0.9.19 refused a computer where Git LFS was installed for the whole system. The standard setup of Git LFS is now accepted. Other filter programs are still refused.
+- **You see which workers are waiting.** The Agents view and the card under your message also list the workers that wait for a free place.
+- **PanHub no longer offers packages that are gone.** If you have one installed, `pancode hub list` says so and names the command to remove it.
+- **One line for "Remember …".** PanCode confirms once, and names the place where it really keeps the sentence.
 
 ### PanHub
 
 - PanWrite 1.5.2 is one plugin that works the same in PanCode, Claude Code, Codex and GitHub Copilot CLI. The roles that did not start in 0.9.19 work again. Its PanCode extension is gone: if you installed it, run `pancode hub remove extension:panwrite`. You get this version from PanHub in 0.9.19 already, with `pancode hub update plugin:panwrite`.
+- `pancode hub list` also shows an installed extension whose program you have not allowed yet.
+
+### Terminal and web app
+
+- The diff of an edit keeps its colours after `/resume`, after a fork and in the HTML export.
+
+### Workers and runs
+
+- A computer whose Git runs a program of its own when files are written (a `smudge` filter) is refused before PanCode checks out your project there. Until now only programs that run when files are read were noticed.
+
+### Documentation
+
+- All tutorials and research pages on the website were read again against this version, and about 20 mistakes are corrected. The guides name `pancode doctor --verbose` where the plain command hides the line they talk about.
 
 ## 0.9.19 - 2026-12-29
 
