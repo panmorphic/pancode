@@ -80,6 +80,15 @@ import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-e
 
 type Round = Array<{ name: string; arguments: string }> | { text: string } | { status: number; error: string };
 
+function installFixtureSdk(dir: string, source: string): void {
+	const sdkDir = join(dir, "sdk", "node_modules", "@anthropic-ai", "claude-agent-sdk");
+	mkdirSync(sdkDir, { recursive: true });
+	writeFileSync(join(dir, "sdk", "package.json"), "{}");
+	writeFileSync(join(sdkDir, "package.json"), JSON.stringify({ type: "module", exports: "./index.js" }));
+	writeFileSync(join(sdkDir, "index.js"), source);
+	process.env.PANCODE_CLAUDE_SDK_DIR = join(dir, "sdk");
+}
+
 /** A scripted OpenAI-compatible model: request n gets round n (the last repeats) and every request body is recorded. */
 async function startScriptedModel(rounds: Round[], onBody: (body: unknown) => void = () => {}) {
 	let requests = 0;
@@ -1464,12 +1473,7 @@ describe("worker refusal limit", () => {
 	describe("Claude SDK worker execute refusals", () => {
 		it("counts refusals toward the same limit, and fail still ends at the first", { timeout: 30_000 }, async () => {
 			const env = await isolatePancodeEnv("pancode-sdk-refusal-");
-			const sdkDir = join(env.dir, "sdk", "node_modules", "@anthropic-ai", "claude-agent-sdk");
-			mkdirSync(sdkDir, { recursive: true });
-			writeFileSync(join(env.dir, "sdk", "package.json"), "{}");
-			writeFileSync(join(sdkDir, "package.json"), JSON.stringify({ type: "module", exports: "./index.js" }));
-			writeFileSync(join(sdkDir, "index.js"), FAKE_SDK);
-			process.env.PANCODE_CLAUDE_SDK_DIR = join(env.dir, "sdk");
+			installFixtureSdk(env.dir, FAKE_SDK);
 			const run = async (commands: string[], onPermission: "deny" | "fail") => {
 				const script = { commands, verdicts: [] as Array<{ interrupt?: boolean; message?: string }> };
 				(globalThis as { __pancodeFakeClaudeSdk?: unknown }).__pancodeFakeClaudeSdk = script;
@@ -1683,6 +1687,79 @@ describe("worker result contract enforcement", () => {
 		}),
 	};
 	const verifyTest = [{ name: "verify", arguments: JSON.stringify({ check: "test" }) }];
+
+	test("Claude SDK check repairs leave the verify bridge open and share the one result return", {
+		timeout: 30_000,
+	}, async () => {
+		const env = await isolatePancodeEnv("pancode-sdk-check-repair-");
+		const previousCwd = process.cwd();
+		try {
+			process.chdir(env.dir);
+			writeFileSync("package.json", JSON.stringify({ scripts: { test: `node -e "process.exit(0)"` } }));
+			installFixtureSdk(
+				env.dir,
+				`
+export function createSdkMcpServer({ tools }) { return { tools }; }
+export function query({ options, prompt }) {
+  const run = (async function* () {
+    let round = 0;
+    for await (const turn of prompt) {
+      if (round++ > 0) {
+        if (!JSON.stringify(turn).includes("no matching check")) throw new Error("missing check feedback");
+        const args = { check: "test" };
+        const pre = await options.hooks.PreToolUse[0].hooks[0]({
+          hook_event_name: "PreToolUse", tool_name: "mcp__pancode__verify", tool_input: args, tool_use_id: "verify-1"
+        });
+        if (pre.hookSpecificOutput.permissionDecision !== "allow") throw new Error(JSON.stringify(pre));
+        const verify = options.mcpServers.pancode.tools.find(tool => tool.name === "verify");
+        const checked = await verify.handler(args, { _meta: { "claudecode/toolUseId": "verify-1" } });
+        if (checked.isError) throw new Error(JSON.stringify(checked));
+      }
+      yield { type: "result", subtype: "success", is_error: false, result: ${JSON.stringify(passedTest.text)}, usage: {} };
+    }
+  })();
+  run.close = () => {};
+  return run;
+}`,
+			);
+			const events: Array<AgentEvent | PancodeWorkerEvent> = [];
+			const worker = startClaudeSdkWorkerRun(
+				{
+					agentId: "reviewer",
+					systemPrompt: "Review the plan.",
+					task: "Review the registered test.",
+					connection: { id: "claude", runtime: "claude-sdk" },
+					wireModelId: "claude-sonnet-5-5",
+					apiKey: "fixture",
+					thinkingLevel: "off",
+					allowedTools: ["verify"],
+					noSkills: true,
+					cwd: env.dir,
+					onPermission: "deny",
+					resultContract: { kind: "review-verdict" },
+					budget: { mode: "advisory", toolCalls: 12, hardCap: 20, synthesis: true },
+				} as unknown as WorkerRunInput,
+				(event) => events.push(event),
+			);
+			const result = await worker.promise;
+			strictEqual(result.exitCode, 0, JSON.stringify(result.messages));
+			deepStrictEqual(
+				events.flatMap((event) => (event.type === "pancode_repair_rounds_started" ? [event.payload.started] : [])),
+				[1],
+			);
+			ok(
+				events.some(
+					(event) =>
+						event.type === "pancode_tool_finish" &&
+						event.payload.fact?.check?.settled &&
+						event.payload.fact.outcome === "passed",
+				),
+			);
+		} finally {
+			process.chdir(previousCwd);
+			env.restore();
+		}
+	});
 
 	/** Drive both the worker's one return round and the host's independent final-tree grade. */
 	async function dispatchReview(replies: Round[], testExit = 0) {

@@ -77,24 +77,30 @@ export function terminalContractViolation(
 }
 
 /**
- * The native final-only repair for a runtime PanCode does not drive turn by turn (claude-sdk, subprocess CLIs): null
- * when the terminal text holds, else the next repair, or the exhausted detail after RESULT_CONTRACT_REPAIR_LIMIT.
+ * The repair for a runtime PanCode does not drive turn by turn. Only a runtime observing the check lane can
+ * return an unsupported pass for work; shape repairs remain final-only. Both spend the same return round.
  */
 export function finalOnlyContractRepairs(
 	contract: ResultContract,
 	cwd: string,
-): (text: string) => { repair: string } | { exhausted: string } | null {
+	checkRepair?: (text: string) => string | null,
+): (text: string) => { repair: string; toolsAvailable: boolean } | { exhausted: string } | null {
 	let attempt = 0;
 	return (text) => {
 		const message = { role: "assistant", content: [{ type: "text", text }] } as unknown as AgentMessage;
-		const reason =
-			terminalContractViolation(contract, message, cwd) ??
-			(attempt < RESULT_CONTRACT_REPAIR_LIMIT ? gateCitationViolation(contract, text) : null);
+		const shape = terminalContractViolation(contract, message, cwd);
+		const canReturn = attempt < RESULT_CONTRACT_REPAIR_LIMIT;
+		const checks = shape === null && canReturn ? checkRepair?.(text) : null;
+		const reason = shape ?? checks ?? (canReturn ? gateCitationViolation(contract, text) : null);
 		if (reason === null) return null;
 		if (attempt >= RESULT_CONTRACT_REPAIR_LIMIT)
 			return { exhausted: `result contract failed after ${attempt} bounded repair rounds: ${reason}` };
 		attempt += 1;
-		return { repair: resultContractRepairUserMessage({ contract, reason, attempt, anchors: [] }).content[0].text };
+		const toolsAvailable = checks != null;
+		return {
+			repair: resultContractRepairUserMessage({ contract, reason, attempt, anchors: [], toolsAvailable }).content[0].text,
+			toolsAvailable,
+		};
 	};
 }
 
