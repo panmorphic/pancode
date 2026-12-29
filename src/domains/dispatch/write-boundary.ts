@@ -731,6 +731,16 @@ export function enforceWriteBoundary(input: EnforceWriteBoundaryInput): WriteBou
 	return { ...body, digest: sha256Hex(JSON.stringify(body)) };
 }
 
+/** A path below a regular file does not exist yet either: the step may replace that file by a directory. */
+function entryStat(path: string) {
+	try {
+		return lstatSync(path, { throwIfNoEntry: false });
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOTDIR") return undefined;
+		throw error;
+	}
+}
+
 /**
  * Refuse a declaration that leaves the repository through a symlink. An entry
  * is matched against git's own repo-relative paths, so a link that points
@@ -748,11 +758,11 @@ export function assertWriteBoundary(root: string, allow: PathBoundary): void {
 		let probe = target;
 		// Resolve the longest existing prefix: a boundary may legitimately name a
 		// path a step is about to create. A dangling link exists and must fail resolution.
-		const stat = lstatSync(target, { throwIfNoEntry: false });
+		const stat = entryStat(target);
 		if (stat === undefined) {
 			do {
 				probe = dirname(probe);
-			} while (probe !== realRoot && lstatSync(probe, { throwIfNoEntry: false }) === undefined);
+			} while (probe !== realRoot && entryStat(probe) === undefined);
 		}
 		const resolved = probe === realRoot ? realRoot : realpathSync(probe);
 		// The root is inside itself. The prefix walk above stops at the root when
