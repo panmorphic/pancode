@@ -19,7 +19,7 @@ In a source checkout run `pnpm run build` first; without it the command exits 2.
 
 ## Background app
 
-`pancode gui background install` keeps the app running from login at one address, so that a browser can install it as an app. It is a systemd user service on Linux, a launchd agent on macOS and a logon task on Windows; Linux without a systemd user session cannot use it.
+`pancode gui background install` keeps the app running from login at one address, so that a browser can install it as an app. It is a systemd user service on Linux, a launchd agent on macOS and a logon task on Windows; Linux and WSL without a systemd user session cannot use it.
 
 | Command after `pancode gui background` | What it does |
 | --- | --- |
