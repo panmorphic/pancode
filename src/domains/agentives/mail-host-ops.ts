@@ -31,7 +31,13 @@ import {
 } from "../../lib/mailbox/store.js";
 import type { AgentLedger } from "./ledger.js";
 import type { MailHost } from "./mail-host.js";
-import type { AssignedTask, HeldTask, MailRecord, MailState } from "./mail-lines.js";
+import {
+	type AssignedTask,
+	assignedTaskIdInUse,
+	type HeldTask,
+	type MailRecord,
+	type MailState,
+} from "./mail-lines.js";
 import type {
 	AgentCommsOps,
 	AgentListing,
@@ -1041,9 +1047,9 @@ export function createMailOps(core: MailOpsCore): MailOpsResult {
 					let taskId = input.taskId;
 					if (taskId === undefined) {
 						let n = state.assigned.size + 1;
-						while (state.assigned.has(`t${n}`)) n += 1;
+						while (assignedTaskIdInUse(state, `t${n}`)) n += 1;
 						taskId = `t${n}`;
-					} else if (state.assigned.has(taskId)) {
+					} else if (assignedTaskIdInUse(state, taskId)) {
 						return {
 							status: "refused",
 							id: null,
@@ -1111,7 +1117,7 @@ export function createMailOps(core: MailOpsCore): MailOpsResult {
 					reason: `no mail ${input.inReplyTo} reached this session; reply names the id a delivered mail shows`,
 				};
 			}
-			const via = state.receivedVia.get(original.id);
+			const via = state.inDecisions.get(original.id)?.via;
 			const target = resolveProvenanceTarget(original.from, via);
 			return post(target, {
 				to: original.from,
@@ -1124,17 +1130,16 @@ export function createMailOps(core: MailOpsCore): MailOpsResult {
 		async withdraw(input): Promise<MailWithdrawResult> {
 			await core.serial(core.resolveLaunches);
 			const mailId = input.mailId.trim();
-			const sent = state.sent.get(mailId);
-			if (sent === undefined) {
-				const task = [...state.assigned.values()].find((assigned) => assigned.envelope === mailId);
+			const sent = state.outMeta.get(mailId);
+			if (sent?.kind !== "message" && sent?.kind !== "reply") {
 				return {
 					status: "refused",
 					mailId,
-					to: task?.to ?? null,
+					to: sent?.taskId === undefined ? null : sent.to,
 					reason:
-						task === undefined
+						sent?.taskId === undefined
 							? `this session sent no message or reply ${mailId}; withdraw names the id a send or reply returned`
-							: `mail ${mailId} assigned task ${task.taskId}; only a message or a reply can be withdrawn`,
+							: `mail ${mailId} assigned task ${sent.taskId}; only a message or a reply can be withdrawn`,
 				};
 			}
 			const { to } = sent;

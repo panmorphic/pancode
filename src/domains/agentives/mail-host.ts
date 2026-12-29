@@ -74,6 +74,7 @@ import type { AgentLedger } from "./ledger.js";
 import { createMailOps, type MailOpsPost, reachOp, resolveProvenanceTarget } from "./mail-host-ops.js";
 import {
 	applyMailLine,
+	assignedTaskIdInUse,
 	foldMail,
 	type HeldTask,
 	type MailRecord,
@@ -599,46 +600,36 @@ async function admitClaimedEnvelope(
 		};
 	}
 
-	const prior = state.inDecisions.get(envelope.id);
-	if (prior !== undefined) {
-		const meta = state.inDecisionMeta.get(envelope.id);
-		if (meta !== undefined) {
-			if (meta.from !== envelope.from || meta.kind !== envelope.kind) {
-				return {
-					envelope,
-					refusal: "envelope id collides with a prior mail from a different sender or kind",
-					added: false,
-					needsFlush: false,
-				};
-			}
-			const sameBinding =
-				meta.via === undefined
-					? claim.relayed === undefined
-					: claim.relayed !== undefined &&
-						meta.via.hostId === claim.relayed.hostId &&
-						meta.via.endpointHash === claim.relayed.endpointHash;
-			if (!sameBinding) {
-				return {
-					envelope,
-					refusal: "envelope id collides with a prior mail from a different transport binding",
-					added: false,
-					needsFlush: false,
-				};
-			}
+	const meta = state.inDecisions.get(envelope.id);
+	if (meta !== undefined) {
+		if (meta.from !== envelope.from || meta.kind !== envelope.kind) {
+			return {
+				envelope,
+				refusal: "envelope id collides with a prior mail from a different sender or kind",
+				added: false,
+				needsFlush: false,
+			};
 		}
-		const outcome: WithdrawOutcome | undefined =
-			meta?.outcome ??
-			(prior !== null || envelope.kind !== "withdraw"
-				? undefined
-				: state.withdrawn.has(envelope.body.mailId)
-					? "withdrawn"
-					: "delivered");
+		const sameBinding =
+			meta.via === undefined
+				? claim.relayed === undefined
+				: claim.relayed !== undefined &&
+					meta.via.hostId === claim.relayed.hostId &&
+					meta.via.endpointHash === claim.relayed.endpointHash;
+		if (!sameBinding) {
+			return {
+				envelope,
+				refusal: "envelope id collides with a prior mail from a different transport binding",
+				added: false,
+				needsFlush: false,
+			};
+		}
 		return {
 			envelope,
-			refusal: prior,
+			refusal: meta.refusal,
 			added: false,
 			needsFlush: false,
-			...(outcome !== undefined ? { outcome } : {}),
+			...(meta.outcome !== undefined ? { outcome: meta.outcome } : {}),
 		};
 	}
 
@@ -768,7 +759,7 @@ async function collectShutdownReceipts(ctx: {
 		const reportTo = task.def.reportTo as SessionAddress;
 		if (!task.def.notifyOn.includes("failed") || reportTo !== task.assigner || reportTo === me) continue;
 		const via =
-			state.receivedVia.get(task.envelope) ??
+			state.inDecisions.get(task.envelope)?.via ??
 			(task.routed === true && state.creator === reportTo ? (state.creatorVia ?? undefined) : undefined);
 
 		let route: MailRoute | null = null;
@@ -961,7 +952,7 @@ function createRemoteFirstManager(deps: RemoteFirstManagerDeps) {
 		const postRef = getPost();
 		if (isClosed() || postRef === null) return;
 		const id = entry.first.id;
-		if (dispatchingFirstIds.has(id) || state.outMeta.has(id) || state.refusedIds.has(id)) return;
+		if (dispatchingFirstIds.has(id) || state.outMeta.has(id) || state.outDecisions.has(id)) return;
 		dispatchingFirstIds.add(id);
 		try {
 			const target = resolveProvenanceTarget(entry.child, entry.via);
@@ -976,7 +967,7 @@ function createRemoteFirstManager(deps: RemoteFirstManagerDeps) {
 				forwardSettledDeps(entry.child, entry.first.body.dependsOn, entry.via);
 			} else if (result.status === "refused") {
 				await serial(async () => {
-					if (isClosed() || state.refusedIds.has(id)) return;
+					if (isClosed() || state.outDecisions.has(id)) return;
 					await record({ kind: "refused", id, reason: result.reason.slice(0, 400) });
 					await flushWriter();
 				});
@@ -1005,7 +996,7 @@ function createRemoteFirstManager(deps: RemoteFirstManagerDeps) {
 			if (!reg.ok || !sameHostPin(reg.value.pin, pending.via)) {
 				const reason = !reg.ok ? reg.reason : `fleet host "${pending.via.hostId}" registration changed`;
 				await serial(async () => {
-					if (isClosed() || state.refusedIds.has(pending.first.id)) return;
+					if (isClosed() || state.outDecisions.has(pending.first.id)) return;
 					await record({ kind: "refused", id: pending.first.id, reason: reason.slice(0, 400) });
 					await flushWriter();
 				});
@@ -1133,7 +1124,7 @@ function createHeldTaskManager(deps: HeldTaskManagerDeps) {
 		}
 		const reportTo = task.def.reportTo as SessionAddress;
 		const via =
-			state.receivedVia.get(task.envelope) ??
+			state.inDecisions.get(task.envelope)?.via ??
 			(task.routed === true && state.creator === reportTo ? (state.creatorVia ?? undefined) : undefined);
 		const target = resolveProvenanceTarget(reportTo, via);
 		const draft: EnvelopeDraft = {
@@ -1175,6 +1166,7 @@ function createHeldTaskManager(deps: HeldTaskManagerDeps) {
 					}
 				}
 				await move(current, "timeout", `deadline ${deadline} passed${stopped === null ? "" : `; ${stopped}`}`);
+				await openGates();
 			});
 		}, wait);
 		timer.unref();
@@ -1422,7 +1414,7 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 
 	const recordAccepted = (envelopeId: string): Promise<void> =>
 		serial(async () => {
-			if (closed || closing || state.acceptedIds.has(envelopeId) || state.refusedIds.has(envelopeId)) return;
+			if (closed || closing || state.outDecisions.has(envelopeId)) return;
 			await record({ kind: "accepted", id: envelopeId });
 			await flushWriter();
 		});
@@ -1436,12 +1428,13 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		let refusedTask: { taskId: string; to: SessionAddress } | null = null;
 		let notice: MailDelivery | null = null;
 		await serial(async () => {
-			if (closed || closing || state.refusedIds.has(envelopeId) || state.acceptedIds.has(envelopeId)) return;
+			if (closed || closing || state.outDecisions.has(envelopeId)) return;
 			await record({ kind: "refused", id: envelopeId, reason: reason.slice(0, 400) });
 			await flushWriter();
 			const meta = state.outMeta.get(envelopeId);
-			if (meta?.kind === "task.assign" && meta.taskId !== undefined) {
-				refusedTask = { taskId: meta.taskId, to: meta.to };
+			const task = meta?.taskId === undefined ? undefined : state.assigned.get(meta.taskId);
+			if (task?.envelope === envelopeId && task.state === "refused") {
+				refusedTask = { taskId: task.taskId, to: task.to };
 			}
 			// The agents list shows a refused route table; it starts no turn here.
 			if (emitLateNotice && !notifiedRefusals.has(envelopeId) && meta !== undefined && meta.kind !== "routes") {
@@ -1640,6 +1633,9 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		},
 		noteLaunch(line) {
 			return serial(async () => {
+				if (line.first?.kind === "task.assign" && assignedTaskIdInUse(state, line.first.body.taskId)) {
+					throw new Error(`task id ${line.first.body.taskId} is already used by this session; pick another`);
+				}
 				await record(line);
 				await flushWriter();
 			});

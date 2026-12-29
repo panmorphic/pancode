@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, doesNotMatch, match, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, doesNotMatch, match, rejects, strictEqual } from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { pricedUsd, sumPricing } from "../../src/core/telemetry/pricing.js";
 import { ToolNames } from "../../src/core/tool-names.js";
@@ -117,6 +117,19 @@ describe("mailed task settlement", () => {
 		match(late.reason ?? "", /already failed/);
 		const lines = heldLedger("child")?.mail.flatMap(({ rec }) => (rec.kind === "task" ? [rec.state] : []));
 		deepStrictEqual(lines, ["ready", "failed"]);
+	});
+
+	it("reserves a staged launch's task id before claim, including against auto-generated ids", async () => {
+		const first = {
+			kind: "task.assign" as const,
+			body: { taskId: "t1", title: "launch", note: "first", dependsOn: [], reportTo: "session:lead", notifyOn: [] },
+		};
+		await prepareSessionLaunch(lead.sessionId, first);
+		await rejects(prepareSessionLaunch(lead.sessionId, first), /task id t1 is already used/);
+		const input = { to: "session:child", title: "next", note: "work", notifyOn: [] };
+		strictEqual((await lead.assign({ ...input, taskId: "t1" })).status, "refused");
+		strictEqual((await lead.assign(input)).status, "accepted");
+		deepStrictEqual(delivered, ["session:lead\nt2"]);
 	});
 });
 
