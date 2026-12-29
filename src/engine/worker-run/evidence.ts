@@ -26,7 +26,7 @@ import {
 } from "../../domains/dispatch/validation-grounding.js";
 import { contractDeclaresTaskGates, extractTaskGates } from "../../domains/safety/checks/task-gates.js";
 import { readCommand } from "../../domains/safety/command-reading.js";
-import { checkIdentity } from "../../domains/safety/protected-artifacts.js";
+import { checkIdentity, observedValidationCommand } from "../../domains/safety/protected-artifacts.js";
 import {
 	createRunEffectsRecorder,
 	type RunEffectsRecorder,
@@ -52,12 +52,22 @@ function hiddenChecks(facts: readonly CallFact[]): Map<string, string> {
 	const revision = nextRevisionFromCallFacts(facts);
 	const commands = new Map<string, string>();
 	for (const fact of callFactsIn(facts)) {
-		if (fact.delivery !== "ran" || fact.revision !== revision || !fact.check || fact.check.settled) continue;
+		if (
+			fact.delivery !== "ran" ||
+			fact.revision !== revision ||
+			!fact.check ||
+			fact.check.settled ||
+			fact.check.observedOnly
+		)
+			continue;
 		const { name } = fact.check;
-		const [first, next] = readCommand(name).checkSteps;
-		if (!first || !next || ![";", "|", "|&", "||"].includes(first.joinedBy ?? "")) continue;
-		const command = name.slice(first.tokens[0]?.start, first.tokens.at(-1)?.end);
-		commands.set(checkIdentity(command), command);
+		const steps = readCommand(name).checkSteps;
+		for (const step of steps) {
+			// A failing `check | head` is unsettled, but its observed name has already lost the pipe.
+			if (!step.joinedBy && !(steps.length === 1 && fact.outcome === "failed")) continue;
+			const command = observedValidationCommand(name.slice(step.tokens[0]?.start, step.tokens.at(-1)?.end));
+			commands.set(checkIdentity(command), command);
+		}
 	}
 	return commands;
 }

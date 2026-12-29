@@ -54,10 +54,13 @@ import { taskWorktreeManifestsChanged } from "../../src/domains/dispatch/worktre
 import { evaluateWriteRootGrant } from "../../src/domains/dispatch/write-root-requests.js";
 import litellm from "../../src/domains/providers/runtimes/protocol/litellm.js";
 import { evaluateAdmission } from "../../src/domains/safety/admission.js";
+import { echoedCheckStatus } from "../../src/domains/safety/check-command-shape.js";
 import type { SafetyJudgementInput } from "../../src/domains/safety/decision-events.js";
 import { grantEffectDescriptor, grantEffectDigest } from "../../src/domains/safety/grant-effect.js";
 import { detectValidationCommand } from "../../src/domains/safety/protected-artifacts.js";
+import { createRunEffectsRecorder } from "../../src/domains/safety/run-effects.js";
 import { createSafetyJudge, type SafetyJudgeConfig } from "../../src/domains/safety/safety-judge.js";
+import { createToolCallFacts } from "../../src/domains/safety/tool-call-facts.js";
 import {
 	mainGrantsUnavailable,
 	parseWorkerPermissionDeclaration,
@@ -1876,7 +1879,13 @@ describe("worker result contract enforcement", () => {
 			const result = groundClaimedValidations({
 				cwd: process.cwd(),
 				contractKind: "mutation-report",
-				output: report([...names, `verify test (${selected})`, `verify: ${selected}`, "git diff --check"]),
+				output: report([
+					...names,
+					`verify test (${selected})`,
+					`verify: ${selected}`,
+					`verify test ${file}`,
+					"git diff --check",
+				]),
 				executedCommands: new Set(["npm test", "tool:verify", "git diff"]),
 				executedCheckingCalls: 2,
 				verifyRuns: [{ check: "test", command }],
@@ -1891,22 +1900,36 @@ describe("worker result contract enforcement", () => {
 					},
 				],
 			});
-			strictEqual(result?.grounded, narrow ? 3 : names.length + 1, JSON.stringify(result));
+			strictEqual(result?.grounded, narrow ? 4 : names.length + 1, JSON.stringify(result));
+		}
+		const producer = createToolCallFacts();
+		const effects = createRunEffectsRecorder(process.cwd());
+		for (const [command, code] of [
+			[focused, 1],
+			[`${focused} 2>&1; echo "exit=$?"`, 1],
+			[focused, 0],
+			[`${focused} | cat missing`, 1],
+			[`${focused} && printf '%d' nope`, 1],
+			["node --test", 0],
+			['node --test 2>&1; echo "exit=$?"', 1],
+		] as const) {
+			const args = { command };
+			const checkExitCode = echoedCheckStatus(command, `exit=${code}\n`);
+			const exitCode = checkExitCode === null ? code : 0;
+			const kind = exitCode ? "error" : "ok";
+			const result = { kind, details: { exitCode, checkExitCode } } as const;
+			effects.start(command, "bash", args);
+			const fact = producer.settle(producer.start("bash", args), { tool: "bash", args, verdictOutcome: kind, result });
+			effects.finish(command, !!exitCode, result, fact);
 		}
 		const result = groundClaimedValidations({
 			contractKind: "mutation-report",
-			output: report(["node --test: 4/4 pass"]),
-			executedCommands: new Set(["node --test"]),
+			output: report([focused, "node --test: 4/4 pass"]),
+			executedCommands: effects.checkFreshness().verificationCommands,
 			executedCheckingCalls: 1,
-			currentChecks: [focused, "node --test"].map((command) => ({
-				id: command,
-				tool: "bash",
-				args: { command },
-				passed: command === focused,
-				keys: [command],
-				declared: [],
-			})),
+			currentChecks: effects.currentCheckCalls(),
 		});
+		strictEqual(result?.grounded, 1);
 		deepStrictEqual(result?.refuted, [{ name: "node --test: 4/4 pass", check: "node --test" }]);
 		strictEqual(
 			groundClaimedValidations({

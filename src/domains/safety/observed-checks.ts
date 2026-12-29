@@ -8,7 +8,7 @@ import { ToolNames } from "../../core/tool-names.js";
 import { asRecord } from "../../core/type-guards.js";
 import type { ObservedCheck } from "../session/task-board.js";
 import { createCallFactProducer } from "./call-fact-producer.js";
-import { validationCommandOf } from "./check-classifier.js";
+import { echoedCheckExit, validationCommandOf } from "./check-classifier.js";
 import { checkRunsOutside, finalListAfterPlainSteps } from "./check-command-shape.js";
 import { resolveVerifyCall, verifyResolutionArgv } from "./checks/resolve.js";
 import { verifyArgumentScope } from "./checks/surface.js";
@@ -27,7 +27,9 @@ import {
 import { limitationEvidence } from "./finish-limitations.js";
 import { dispatchRunRecordEvidence } from "./finish-validation-evidence.js";
 import { checkIdentity, observedValidationCommand } from "./protected-artifacts.js";
+import { READ_ONLY_FILTERS } from "./read-only-steps.js";
 import { runScriptCommand } from "./run-script-command.js";
+import { isCheckStep } from "./shell-command-verdict.js";
 
 /**
  * The one fold over host-authored CallFacts, shared by live `run-effects.ts` and every window replay.
@@ -94,6 +96,34 @@ interface StandingEntry extends Omit<StandingPassRecord, "check"> {
 
 function currentWorkspaceCheck(entry: StandingEntry): boolean {
 	return entry.sealed && entry.fresh === true && !entry.outsideCwd;
+}
+
+function shellHead(name: string) {
+	const [first, ...rest] = readCommand(name).checkSteps;
+	return { first, rest, command: name.slice(0, first?.tokens.at(-1)?.end) };
+}
+
+/** Only a settled single check can also answer by its own argv. Never infer a status from its output. */
+function plainCheck(entry: StandingEntry): { plainCommand?: string } {
+	if (entry.tool !== ToolNames.Bash) return {};
+	const { first, rest, command } = shellHead(entry.name);
+	if (!first || !rest.length || !isCheckStep(first) || first.grouped) return {};
+	let join = first.joinedBy;
+	const echoed = echoedCheckExit(asRecord(asRecord(entry.result)?.details)) !== null;
+	for (const step of rest) {
+		if (step.grouped || step.index !== 0 || isCheckStep(step) || step.tokens.some((t) => t.substitutions)) return {};
+		const [tool = ""] = step.argv;
+		if (join === "|" || join === "|&") {
+			if (!entry.passed) return {};
+			if (!/^(?:cat|tee|head|tail|grep|cut|tr|wc|jq)$/u.test(tool) && !READ_ONLY_FILTERS.get(tool)?.(step.args)) return {};
+		} else if (
+			(tool !== "echo" && tool !== "printf") ||
+			!(join === ";" ? echoed : join === "&&" && (entry.passed || echoed))
+		)
+			return {};
+		join = step.joinedBy;
+	}
+	return { plainCommand: observedValidationCommand(command) };
 }
 
 const effectiveBase = (root: string, args: Record<string, unknown> | undefined) =>
@@ -535,20 +565,23 @@ export function createFactFold(options: FactFoldOptions) {
 		},
 		currentMutationCount: () => mutationCount,
 		currentCheckCalls: () =>
-			[...entries.values()].flatMap((entry) =>
-				entry.launchId !== undefined && currentWorkspaceCheck(entry)
-					? [
-							{
-								id: entry.launchId,
-								passed: entry.passed,
-								tool: entry.tool,
-								args: entry.args,
-								keys: entry.verifyId ? [entry.verifyId, ...entry.outcomeKeys.slice(1)] : entry.outcomeKeys,
-								declared: entry.declared,
-							},
-						]
-					: [],
-			),
+			[...entries.values()]
+				.sort((a, b) => a.sequence - b.sequence)
+				.flatMap((entry) =>
+					entry.launchId !== undefined && currentWorkspaceCheck(entry)
+						? [
+								{
+									id: entry.launchId,
+									passed: entry.passed,
+									tool: entry.tool,
+									args: entry.args,
+									keys: entry.verifyId ? [entry.verifyId, ...entry.outcomeKeys.slice(1)] : entry.outcomeKeys,
+									...plainCheck(entry),
+									declared: entry.declared,
+								},
+							]
+						: [],
+				),
 		read() {
 			const all = [...entries.values()];
 			const redIds = new Set(all.flatMap((e) => (!e.passed && e.checkId ? [e.checkId] : [])));
@@ -597,13 +630,10 @@ export function createFactFold(options: FactFoldOptions) {
 						if (id === e.verifyId) failedWorkerChecks.set(`verify ${id}`, command);
 						continue;
 					}
-					const first = readCommand(e.name).checkSteps[0];
+					const { first, command } = shellHead(e.name);
 					failedWorkerChecks.set(
 						e.name,
-						observedValidationCommand(
-							finalListAfterPlainSteps(e.name) ??
-								(first?.joinedBy === ";" ? e.name.slice(0, first.tokens.at(-1)?.end) : e.name),
-						),
+						observedValidationCommand(finalListAfterPlainSteps(e.name) ?? (first?.joinedBy === ";" ? command : e.name)),
 					);
 				}
 			}
