@@ -37,12 +37,14 @@ const PREVIEW_WIDTH = 60;
  */
 export interface OpenMessagePickerOverlayDeps {
 	session: SessionContract;
+	promptId?: string;
 	onFork: (parentTurnId: string) => void;
 	onClose: () => void;
 }
 
 export interface MessagePickerRow {
 	turnId: string;
+	promptId?: string;
 	at: string;
 	preview: string;
 	/** The operator message this reply answered, which is what tells otherwise similar replies apart. */
@@ -96,7 +98,7 @@ function buildMessagePickerRows(
 			turnId: reply.turnId,
 			at: reply.timestamp,
 			preview: previews.get(reply.turnId) ?? "",
-			...(prompt ? { asked: previews.get(prompt.turnId) ?? "" } : {}),
+			...(prompt ? { promptId: prompt.turnId, asked: previews.get(prompt.turnId) ?? "" } : {}),
 		}));
 }
 
@@ -268,11 +270,12 @@ export function openMessagePickerOverlay(tui: TUI, deps: OpenMessagePickerOverla
 	// Enter on open forks after the newest reply on the active /tree path, not a
 	// newer abandoned sibling (#444).
 	const newest = activePath.reverse().find((entry) => entry.kind === "message" && entry.role === "assistant");
+	const selected = deps.promptId === undefined ? newest : rows.find((row) => row.promptId === deps.promptId);
 	const box = createMessagePickerContent(
-		rows,
+		selected || deps.promptId === undefined ? rows : [],
 		(parentTurnId) => deps.onFork(parentTurnId),
 		() => deps.onClose(),
-		newest?.turnId,
+		selected?.turnId,
 	);
 	return showPancodeOverlayFrame(tui, box, {
 		markerId: "message-picker",

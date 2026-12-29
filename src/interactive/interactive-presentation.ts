@@ -54,6 +54,7 @@ type DispatchBoardStore = ReturnType<typeof createDispatchBoardStore>;
 type ContextActivityStore = ReturnType<typeof createContextActivityStore>;
 
 export interface InteractivePresentationDeps {
+	promptActions?: import("./chat-panel/prompts.js").PromptActions;
 	/** The live card for a run a replayed transcript finds still underway; see the chat panel's option. */
 	adoptLiveWorker?: (runId: string) => import("../session-control/worker-stream.js").WorkerEntryState | undefined;
 	/** The header's reminder about project configuration that is not applied; cached by its owner. */

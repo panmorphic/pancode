@@ -18,7 +18,7 @@ import {
 	segmentsWalked,
 	stacksUnder,
 } from "../chat-entry-rows.js";
-import type { ChatPanelRegions } from "../chat-panel.js";
+import type { ChatPanel, ChatPanelRegions } from "../chat-panel.js";
 import { entryHasRunningTool, entryIsStable, type TranscriptEntry } from "../chat-transcript-model.js";
 import { isReceiptSettling } from "../chat-turn-receipt.js";
 import { MOTION_BASE_MS } from "../motion.js";
@@ -873,7 +873,11 @@ export function createChatFrame(scope: ChatPanelScope) {
 		return cachedLines;
 	};
 
-	return { renderFrame, render, resumePrerender, askedAbove, rowsLag, layAhead, ...scrollback.api };
+	const promptAction: ChatPanel["promptAction"] = (row, action) => {
+		const entry = transcript[entryAtRow(frameLayout, row)?.entry ?? -1];
+		if (entry?.role === "user") scope.prompts.act(entry, action);
+	};
+	return { renderFrame, render, resumePrerender, askedAbove, rowsLag, layAhead, promptAction, ...scrollback.api };
 }
 
 interface RegularScrollbackFrame {

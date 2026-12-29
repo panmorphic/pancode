@@ -20,6 +20,7 @@ import type { EntryRun, EntryRuns } from "../transcript-runs.js";
 import type { createChatCache } from "./cache.js";
 import type { createChatEvents } from "./events.js";
 import type { createChatFrame } from "./frame.js";
+import type { createChatPrompts } from "./prompts.js";
 import type { createChatQueueTail } from "./queue-tail.js";
 import type { createChatReceipts } from "./receipts.js";
 import type { createChatRunSettle } from "./run-settle.js";
@@ -28,6 +29,7 @@ import type { createChatToolEvents } from "./tool-events.js";
 import type { createChatWorkers } from "./workers.js";
 
 export interface ChatPanelScope {
+	readonly prompts: ReturnType<typeof createChatPrompts>;
 	readonly options: ChatPanelOptions;
 	readonly transcript: TranscriptEntry[];
 	readonly entryRenderCache: Map<TranscriptEntry, Map<string, string[]>>;

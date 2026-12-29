@@ -1301,7 +1301,10 @@ export class PancodeEditor extends Editor {
 			// Pi decides whether Enter submits or inserts a newline. Guard only the
 			// synchronous handoff, never the buffer, its cursor or its undo history.
 			if (submit && (keybindings.matches(data, "tui.input.submit") || keybindings.matches(data, "tui.input.newLine"))) {
-				this.onSubmit = (text) => submit(guardPastedEditorOperator(text, textBeforeInput, this.pastedBangOffsets));
+				// Pi trims on submit. Keep the literal prompt for display and copy, without changing bang command routing.
+				const literal = this.getExpandedText();
+				this.onSubmit = (text) =>
+					submit(guardPastedEditorOperator(text.startsWith("!") ? text : literal, textBeforeInput, this.pastedBangOffsets));
 				try {
 					super.handleInput(data);
 				} finally {

@@ -12,6 +12,7 @@ import { mainRoute } from "../../core/route-layers.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
 import { type PromptRef, promptRefs } from "../../domains/extensions/operator-commands.js";
 import { loopName } from "../../domains/scheduling/index.js";
+import { createWorkspaceSnapshots } from "../../domains/session/index.js";
 import { setDiffusionFramesEnabled } from "../../engine/apis/diffusion-frames.js";
 import { createAgentProgress, TuiAltScreen } from "../../engine/tui.js";
 import { createAttachController } from "../../session-control/attach-host.js";
@@ -216,7 +217,19 @@ export function createAppPresentation(scope: ApplicationScope) {
 			})
 		: null;
 	if (threadHeader) getTerminationCoordinator().onDrain(() => threadHeader.dispose());
+	const copyText = createTerminalClipboardCopy((sequence) => terminal.write(sequence));
 	const presentation = createInteractivePresentation({
+		promptActions: {
+			copy: copyText,
+			feedback: (message) => notify("info", message, "clipboard:copy"),
+			rewind: (snapshot) => scope.overlayLifecycle.openRewindOverlayState(snapshot),
+			fork: (turnId) => scope.overlayLifecycle.openMessagePickerOverlayState(undefined, turnId),
+			activeTurnId: () => deps.chat.activeTurnId(),
+			snapshots: () => {
+				const sessionId = deps.session?.current()?.id ?? deps.getSessionId?.();
+				return sessionId ? createWorkspaceSnapshots({ sessionId, stateDir: deps.stateDir, cwd: process.cwd() }).list() : [];
+			},
+		},
 		adoptLiveWorker: (runId) => scope.adoptLiveWorker(runId),
 		getProjectConfigReminder: () => projectTrust.reminder(),
 		...(deps.jobs ? { jobs: deps.jobs } : {}),
@@ -342,7 +355,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		};
 	}
 	const commandClipboard = createCommandClipboard({
-		copyText: createTerminalClipboardCopy((sequence) => terminal.write(sequence)),
+		copyText,
 		notify,
 	});
 	if (deps.startsResumed && deps.session)

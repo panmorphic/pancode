@@ -61,6 +61,7 @@ import { recordedTurn } from "../session-control/turn-record.js";
 import { readWorkerRunResultFactsForReplay } from "../session-control/worker-run-results.js";
 import { readAwaySummary, renderAwayBlock } from "./away-summary.js";
 import { budgetAlertNotice } from "./bus-notices.js";
+import { userRowSpeaker } from "./chat-panel/prompts.js";
 import type { ChatPanel, ReplayedRunFacts } from "./chat-panel.js";
 import { turnDoubtLine } from "./chat-turn-receipt.js";
 import { recordedTurnTimings, renderOperatorCommandRows } from "./command-output.js";
@@ -461,12 +462,19 @@ function replayEntries(
 	let userStartedAt: number | undefined;
 	let userTurnId: string | undefined;
 	const activeEntries = activePath(turns, options.activeLeafTurnId ?? options.uptoTurnId);
-	const activeUserIndex = new Map<string, number>();
+	const activeUserIndex = new Map<string, { index: number; before: number }>();
+	let promptCount = 0;
 	for (const [index, entry] of activeEntries.entries()) {
 		if (entry.kind !== "message") continue;
 		if (entry.role === "user") {
-			activeUserIndex.set(entry.turnId, index);
-			const queued = payloadObject(entry.payload)?.queued;
+			activeUserIndex.set(entry.turnId, { index, before: promptCount });
+			const payload = payloadObject(entry.payload);
+			const queued = payload?.queued;
+			if (payload?.synthetic !== true) {
+				const members = parseQueuedMembers(payload?.queuedMembers);
+				if (members?.length) promptCount += members.filter((member) => userRowSpeaker(member.origin) === "You").length;
+				else if (userRowSpeaker(typeof payload?.origin === "string" ? payload.origin : undefined) === "You") promptCount++;
+			}
 			if (userTurnId === undefined || (queued !== "steer" && queued !== "follow-up")) {
 				const at = Date.parse(entry.timestamp);
 				userStartedAt = Number.isFinite(at) ? at : undefined;
@@ -648,6 +656,8 @@ function replayEntries(
 			case "message": {
 				if (entry.role === "user") {
 					const payload = payloadObject(entry.payload);
+					const active = activeUserIndex.get(entry.turnId);
+					chatPanel.replayPrompt?.(active?.before ?? 0, entry.turnId, payload?.synthetic === true);
 					const queued = payload?.queued;
 					const inRunQueued = runTurnId !== undefined && (queued === "steer" || queued === "follow-up");
 					if (!inRunQueued) {
@@ -684,7 +694,7 @@ function replayEntries(
 						}
 					}
 					if (!inRunQueued) {
-						const away = readAwaySummary(activeEntries, entry.turnId, activeUserIndex.get(entry.turnId));
+						const away = readAwaySummary(activeEntries, entry.turnId, active?.index);
 						if (away !== null) chatPanel.appendReplayBlock((width) => renderAwayBlock(away, width));
 					}
 					break;
@@ -884,6 +894,7 @@ function replayEntries(
 		}
 	}
 	settleReplayedRun();
+	chatPanel.replayPrompt?.(promptCount);
 	// A rehydrated transcript starts from the transcript detail policy alone:
 	// whatever the operator had opened or folded before the switch belonged to
 	// the transcript they left. /export reaches the same policy with a verbose

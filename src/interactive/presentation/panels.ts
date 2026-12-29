@@ -118,6 +118,7 @@ export function createPresentationPanels(scope: PresentationScope) {
 	const fleetOwnsLiveProgress = (): boolean =>
 		deps.getOverlayState?.() === "dispatch-board" || scope.footer?.isExpanded() === true;
 	const chatPanel = createChatPanel({
+		...(settings.interface.mode === "fullscreen" && deps.promptActions ? { promptActions: deps.promptActions } : {}),
 		getRunConnection: () => deps.chat.lastRunSnapshot?.()?.connectionId ?? null,
 		getRunModel: () => deps.chat.lastRunSnapshot?.()?.wireModelId ?? null,
 		getTurnCompletion: () => deps.chat.lastTurnCompletion?.() ?? null,
