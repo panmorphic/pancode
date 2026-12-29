@@ -1365,6 +1365,8 @@ describe("worker channel facts", () => {
 			await demux.readSpec();
 			// Simulate SSH drop (stdin EOF closes demux), then detach reopen + inbox tail.
 			demux.eof();
+			let failInboxSync = true;
+			let syncAttempts = 0;
 			const spool = openWorkerDetachSpool({
 				runId,
 				deliveryId,
@@ -1375,6 +1377,12 @@ describe("worker channel facts", () => {
 				pid: process.pid,
 				stateDir: remoteState,
 				scheduleSweeper: false,
+				fault(point) {
+					if (point === "inbox.poll.fsync" && failInboxSync) {
+						syncAttempts++;
+						throw Object.assign(new Error("inbox sync failed"), { code: "EIO" });
+					}
+				},
 			});
 			strictEqual(spool.isAttachLive(), false);
 			demux.reopen();
@@ -1393,6 +1401,9 @@ describe("worker channel facts", () => {
 				attach.stdin.write(
 					`${JSON.stringify({ type: "permission_decision", requestId: "req-post-drop", decision: "approve" })}\n`,
 				);
+				ok(await waitFor(() => syncAttempts >= 2, 5_000));
+				deepStrictEqual(decisions, [], "visible but unsynced decisions must not reach the demux");
+				failInboxSync = false;
 				ok(await waitFor(() => decisions.length === 1, 5_000), "worker demux must receive permission_decision post-EOF");
 				deepStrictEqual(decisions, [{ requestId: "req-post-drop", decision: "approve" }]);
 				const encryptedInbox = readFileSync(join(spool.dir, "inbox.ndjson"), "utf8");

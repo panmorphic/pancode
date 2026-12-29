@@ -88,6 +88,7 @@ import {
 	createInboxAppender,
 	createRemoteSpoolWriter,
 	type RemoteSpoolPaths,
+	readDurableInbox,
 	readFinalSpoolMeta,
 	readQuarantineConflict,
 	readReceiptTombstone,
@@ -315,9 +316,8 @@ export function openWorkerDetachSpool(opts: OpenWorkerDetachSpoolOptions): Worke
 	let lastAttachLiveAt = Number.NEGATIVE_INFINITY;
 	let inboxTimer: ReturnType<typeof setInterval> | null = null;
 	let inboxOffset = 0;
-	let inboxRemainder = "";
+	let polling: Promise<void> | undefined;
 	let expectedInboxSeq = 1;
-	const inboxDecoder = new StringDecoder("utf8");
 	let inboxHandler: ((line: string) => void) | null = null;
 
 	const reportSpoolError = (error: unknown): void => {
@@ -327,37 +327,13 @@ export function openWorkerDetachSpool(opts: OpenWorkerDetachSpoolOptions): Worke
 		opts.onSpoolError?.(error, writer.paths.dir);
 	};
 
-	const pollInbox = (): void => {
+	const readInbox = async (): Promise<void> => {
 		const onPlaintext = inboxHandler;
 		if (onPlaintext === null || spoolFailed || finishedMeta !== null) return;
-		let chunk: Buffer | null = null;
 		try {
-			const fd = openSync(writer.paths.inbox, fsConstants.O_RDONLY | O_NOFOLLOW);
-			try {
-				const size = fstatSync(fd).size;
-				if (size > inboxOffset) {
-					const buf = Buffer.allocUnsafe(size - inboxOffset);
-					const read = readSync(fd, buf, 0, buf.byteLength, inboxOffset);
-					chunk = buf.subarray(0, read);
-				}
-			} finally {
-				closeSync(fd);
-			}
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-				appendDiagnosticInternal(
-					`detach spool inbox read failed: ${error instanceof Error ? error.message : String(error)}`,
-				);
-			}
-			return;
-		}
-		if (chunk === null || chunk.byteLength === 0) return;
-		inboxOffset += chunk.byteLength;
-		const parts = (inboxRemainder + inboxDecoder.write(chunk)).split("\n");
-		inboxRemainder = parts.pop() ?? "";
-		for (const rawLine of parts) {
-			if (rawLine.length === 0) continue;
-			try {
+			const chunk = await readDurableInbox(writer.paths, inboxOffset, storeOptions);
+			if (!chunk || spoolFailed) return;
+			for (const rawLine of chunk.toString("utf8").slice(0, -1).split("\n")) {
 				const envelope = parseEncryptedRecordEnvelopeLine(rawLine, "inbox.ndjson");
 				const plaintext = decryptDeliveryRecord({
 					key: keys.inbox,
@@ -366,16 +342,21 @@ export function openWorkerDetachSpool(opts: OpenWorkerDetachSpoolOptions): Worke
 					expectedSeq: expectedInboxSeq,
 					envelope,
 				});
+				inboxOffset += Buffer.byteLength(rawLine) + 1;
 				expectedInboxSeq += 1;
 				const decoded = plaintext.toString("utf8").replace(/\r?\n$/u, "");
 				if (decoded.length > 0) onPlaintext(decoded);
-			} catch (error) {
-				appendDiagnosticInternal(
-					`rejected invalid inbox record: ${error instanceof Error ? error.message : String(error)}`,
-				);
 			}
+		} catch (error) {
+			appendDiagnosticInternal(
+				`detach spool inbox read failed: ${error instanceof Error ? error.message : String(error)}`,
+			);
 		}
 	};
+	const pollInbox = () =>
+		(polling ??= readInbox().finally(() => {
+			polling = undefined;
+		}));
 
 	const appendControlInternal = (plaintextControlLine: string): string => {
 		if (spoolFailed) throw new Error("detach spool has failed");
@@ -433,7 +414,7 @@ export function openWorkerDetachSpool(opts: OpenWorkerDetachSpoolOptions): Worke
 		startInboxTail(onPlaintextLine: (line: string) => void): void {
 			inboxHandler = onPlaintextLine;
 			if (inboxTimer !== null) return;
-			pollInbox();
+			void pollInbox();
 			inboxTimer = setInterval(pollInbox, TAIL_POLL_MS);
 			inboxTimer.unref?.();
 		},
@@ -443,7 +424,7 @@ export function openWorkerDetachSpool(opts: OpenWorkerDetachSpoolOptions): Worke
 				clearInterval(inboxTimer);
 				inboxTimer = null;
 			}
-			pollInbox();
+			await pollInbox();
 			if (spoolFailed) {
 				throw new Error("cannot commit final spool meta after a spool write failure");
 			}

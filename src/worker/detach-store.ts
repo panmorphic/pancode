@@ -26,6 +26,7 @@ import {
 	rmSync,
 	utimesSync,
 } from "node:fs";
+import { open } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { makeDirectorySync } from "../core/make-directory.js";
@@ -532,6 +533,34 @@ export function revalidateAndResyncFinalSpool(
 	} catch {
 		return false;
 	}
+}
+
+/** File size alone cannot distinguish an in-flight append from a synced one. The
+ * writer may also have died before sync, so establish durability under its lock. */
+export async function readDurableInbox(
+	paths: RemoteSpoolPaths,
+	offset: number,
+	options: SpoolStoreOptions,
+): Promise<Buffer | null> {
+	if (lstatSync(paths.inbox).size <= offset) return null;
+	return withSpoolLockAsync(paths, resolveSpoolIo(options.io), async () => {
+		assertOwnedSpoolDir(paths.dir);
+		assertOwnedRegularFile(paths.inbox);
+		const file = await open(paths.inbox, fsConstants.O_RDONLY | O_NOFOLLOW);
+		try {
+			const { size } = await file.stat();
+			if (size <= offset) return null;
+			const buf = Buffer.allocUnsafe(size - offset);
+			const { bytesRead } = await file.read(buf, 0, buf.length, offset);
+			const end = buf.subarray(0, bytesRead).lastIndexOf(0x0a) + 1;
+			if (!end) return null;
+			options.fault?.("inbox.poll.fsync", { offset, end: offset + end });
+			await file.sync();
+			return buf.subarray(0, end);
+		} finally {
+			await file.close();
+		}
+	});
 }
 
 /**
