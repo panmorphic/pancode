@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, doesNotMatch, match, rejects, strictEqual } from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { pricedUsd, sumPricing } from "../../src/core/telemetry/pricing.js";
@@ -24,8 +24,10 @@ import {
 	openMailbox,
 	postLocalEnvelope,
 	readMailboxOwner,
+	readReceipt,
 	refusedReceipt,
 	settleRouted,
+	sweepMailboxes,
 	writeMailRoute,
 } from "../../src/lib/mailbox/store.js";
 import { registerAllTools } from "../../src/tools/bootstrap.js";
@@ -181,7 +183,7 @@ describe("mailed task settlement", () => {
 		strictEqual(receipts?.length, 2);
 	});
 
-	it("notices a dead mailbox with unread mail, but never overturns a durable answer", async () => {
+	it("keeps unread mail pending after owner death until restart answers the original UUID", async () => {
 		const box = openMailbox("lost", () => undefined, { nudge: false, watch: false });
 		try {
 			const id = randomUUID();
@@ -202,13 +204,53 @@ describe("mailed task settlement", () => {
 			strictEqual(box.answer({ v: 1, id: answered, status: "accepted", at }), true);
 			const owner = readMailboxOwner("lost");
 			writeFileSync(join(mailboxRoot(), "lost", "owner.json"), JSON.stringify({ ...owner, pid: 2147483647 }));
-			const receipt = await awaitReceipt("lost", id, 0);
-			strictEqual(receipt?.status, "refused");
-			match(receipt?.reason ?? "", /owner exited/);
+			strictEqual(await awaitReceipt("lost", id, 0), null);
 			strictEqual((await awaitReceipt("lost", answered, 0))?.status, "accepted");
+			box.close(false);
+			sweepMailboxes();
+			const resumed = openMailbox("lost", () => undefined, { nudge: false, watch: false });
+			try {
+				deepStrictEqual(
+					resumed.take().map((claim) => claim.id),
+					[id],
+				);
+				strictEqual(resumed.answer({ v: 1, id, status: "accepted", at }), true);
+				resumed.release(id);
+				strictEqual((await awaitReceipt("lost", id, 0))?.status, "accepted");
+			} finally {
+				resumed.close(true);
+			}
 		} finally {
 			box.close(false);
 		}
+	});
+
+	it("retries the admitted decision on close after a receipt write failure", async (t) => {
+		const receipts = join(mailboxRoot(), "child", "receipts");
+		const id = randomUUID();
+		renameSync(receipts, `${receipts}.saved`);
+		writeFileSync(receipts, "not a directory");
+		try {
+			strictEqual(
+				postLocalEnvelope({
+					v: 1,
+					id,
+					from: "session:lead",
+					to: "session:child",
+					createdAt: new Date().toISOString(),
+					kind: "task.assign",
+					body: { taskId: "retry", title: "retry", note: "work", reportTo: "session:lead", dependsOn: [], notifyOn: [] },
+				}),
+				null,
+			);
+			await t.waitFor(() => deepStrictEqual(delivered, ["session:lead\nretry"]));
+			strictEqual(readReceipt("child", id), null);
+		} finally {
+			unlinkSync(receipts);
+			renameSync(`${receipts}.saved`, receipts);
+		}
+		await child.close();
+		strictEqual(readReceipt("child", id)?.status, "accepted");
 	});
 
 	it("does not transmit mail that was settled before its durable attempt mark", () => {

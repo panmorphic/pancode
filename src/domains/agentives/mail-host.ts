@@ -34,6 +34,7 @@ import {
 	type EnvelopeDraft,
 	isSessionAddress,
 	type LaunchRecord,
+	type MailReceipt,
 	parseEnvelope,
 	type SessionAddress,
 	sessionAddress,
@@ -562,6 +563,17 @@ interface AdmitDecision {
 	added: boolean;
 	needsFlush: boolean;
 	outcome?: WithdrawOutcome;
+}
+
+function admissionReceipt(id: string, { refusal, outcome }: Pick<AdmitDecision, "refusal" | "outcome">): MailReceipt {
+	return {
+		v: 1,
+		id,
+		status: refusal === null ? "accepted" : "refused",
+		...(refusal === null ? {} : { reason: refusal }),
+		...(outcome === undefined ? {} : { outcome }),
+		at: new Date().toISOString(),
+	};
 }
 
 /**
@@ -1444,14 +1456,7 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 			...(options.withdraw !== undefined ? { withdraw: options.withdraw } : {}),
 		});
 		if (decision.needsFlush) await flushWriter();
-		const answered = inbox?.answer({
-			v: 1,
-			id: claim.id,
-			status: decision.refusal === null ? "accepted" : "refused",
-			...(decision.refusal === null ? {} : { reason: decision.refusal }),
-			...(decision.outcome === undefined ? {} : { outcome: decision.outcome }),
-			at: new Date().toISOString(),
-		});
+		const answered = inbox?.answer(admissionReceipt(claim.id, decision));
 		if (decision.added && decision.envelope !== null) await after(decision.envelope, claim.relayed?.kind);
 		// Keep the claim until the answer is durable. Replay reuses the decision without another delivery.
 		if (answered) inbox?.release(claim.id);
@@ -1621,7 +1626,10 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 				if (held !== undefined) await held.flush();
 				ops.publishShutdownReceipts();
 				activeToolWriter?.close();
-				mailbox?.close(true);
+				mailbox?.close(true, (id) => {
+					const prior = state.inDecisions.get(id);
+					return prior && admissionReceipt(id, prior);
+				});
 				if (held !== undefined) await releaseHostLedger(ledgerId, options.root?.ledger);
 			})
 				.catch(() => undefined)
