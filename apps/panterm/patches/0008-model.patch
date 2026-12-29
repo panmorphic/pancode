@@ -137,10 +137,10 @@ index 0000000000000000000000000000000000000000..948803f9c776ded6e832d87eb5810567
 +}
 diff --git a/frontends/rioterm/src/context/lifecycle.rs b/frontends/rioterm/src/context/lifecycle.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..6ea15bd7f417c849588a4a5dec9e8385330c2a45
+index 0000000000000000000000000000000000000000..6fa7d4428c2dfb0da540bebb2de396bde32a0bb9
 --- /dev/null
 +++ b/frontends/rioterm/src/context/lifecycle.rs
-@@ -0,0 +1,312 @@
+@@ -0,0 +1,324 @@
 +use super::*;
 +
 +impl<T: EventListener> Context<T> {
@@ -426,7 +426,17 @@ index 0000000000000000000000000000000000000000..6ea15bd7f417c849588a4a5dec9e8385
 +        if self.contexts[tab_index].style.pinned {
 +            return false;
 +        }
-+        self.contexts[tab_index].remove_from_sugarloaf(sugarloaf);
++        self.discard_tab(tab_index, Some(sugarloaf))
++    }
++
++    pub(super) fn discard_tab(
++        &mut self,
++        tab_index: usize,
++        mut sugarloaf: Option<&mut Sugarloaf>,
++    ) -> bool {
++        if let Some(sl) = sugarloaf.as_deref_mut() {
++            self.contexts[tab_index].remove_from_sugarloaf(sl);
++        }
 +        let grid = self.contexts.remove(tab_index);
 +        for item in grid.contexts().values() {
 +            self.routes.remove(&item.val.route_id);
@@ -449,7 +459,9 @@ index 0000000000000000000000000000000000000000..6ea15bd7f417c849588a4a5dec9e8385
 +            self.current_index = new_index;
 +        }
 +
-+        self.keep_only_active_context_visible(sugarloaf);
++        if let Some(sl) = sugarloaf {
++            self.keep_only_active_context_visible(sl);
++        }
 +        false
 +    }
 +}
@@ -2074,10 +2086,10 @@ index 0000000000000000000000000000000000000000..e601d092d67bab52d6ce585cbeb663e4
 +}
 diff --git a/frontends/rioterm/src/context/recovery.rs b/frontends/rioterm/src/context/recovery.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e1002b5c3f4e339862300c449ae71c060a152847
+index 0000000000000000000000000000000000000000..4459c1f175c60906c2c6cef564a78a8ee18c9df9
 --- /dev/null
 +++ b/frontends/rioterm/src/context/recovery.rs
-@@ -0,0 +1,405 @@
+@@ -0,0 +1,507 @@
 +use super::*;
 +
 +pub(super) struct Restore {
@@ -2280,11 +2292,13 @@ index 0000000000000000000000000000000000000000..e1002b5c3f4e339862300c449ae71c06
 +        &mut self,
 +        index: usize,
 +        config: &ContextManagerConfig,
-+        sugarloaf: Option<&mut Sugarloaf>,
++        mut sugarloaf: Option<&mut Sugarloaf>,
 +        automatic: bool,
 +    ) -> Result<bool, String> {
 +        let keys = self.contexts[index].drawable_panes();
-+        let mut any = false;
++        let mut started = None;
++        let mut duplicate = None;
++        let mut duplicates = 0;
 +        for key in keys {
 +            let Some(item) = self.contexts[index].get(key) else {
 +                continue;
@@ -2298,17 +2312,23 @@ index 0000000000000000000000000000000000000000..e1002b5c3f4e339862300c449ae71c06
 +            let Some(target) = old.workspace.offer().cloned() else {
 +                continue;
 +            };
-+            if !target.session.is_empty()
-+                && self.tabs().iter().chain(self.hidden_tabs()).any(|grid| {
-+                    grid.contexts().values().any(|item| {
-+                        matches!(&item.val.workspace, Binding::Opening(t) | Binding::Bound(t)
-+                            if t.session == target.session && t.host == target.host)
-+                    })
-+                })
-+            {
-+                continue;
++            if !target.session.is_empty() {
++                let mut panes = self
++                    .tabs()
++                    .iter()
++                    .chain(self.hidden_tabs())
++                    .flat_map(|grid| grid.contexts().values());
++                if let Some(owner) = panes.find(|item| {
++                    matches!(&item.val.workspace, Binding::Opening(t) | Binding::Bound(t)
++                        if t.session == target.session && t.host == target.host)
++                }) {
++                    if duplicate.is_none() || self.contexts[index].current == key {
++                        duplicate = Some(owner.val.route_id);
++                    }
++                    duplicates += 1;
++                    continue;
++                }
 +            }
-+            any = true;
 +            let initial_binding = if !target.cwd.is_empty() || target.host.is_some() {
 +                Binding::Opening(target)
 +            } else {
@@ -2328,17 +2348,44 @@ index 0000000000000000000000000000000000000000..e1002b5c3f4e339862300c449ae71c06
 +                let old = std::mem::replace(slot.context_mut(), pane);
 +                self.routes.remove(&old.route_id);
 +                self.index_tab(index);
++                started.get_or_insert(key);
 +            }
 +        }
-+        if any {
++        if let Some(first) = started {
++            if !automatic && self.contexts[index].current().workspace.offer().is_some() {
++                self.contexts[index].focus_pane(first);
++            }
 +            self.contexts[index].style.status = crate::panterm_tab::TabStatus::Idle;
 +            if let Some(sugarloaf) = sugarloaf {
 +                self.contexts[index].update_dimensions(sugarloaf);
 +            } else {
 +                self.contexts[index].apply_taffy_layout(false);
 +            }
++        } else if let Some(route) = duplicate.filter(|_| !automatic) {
++            let saved = self.contexts[index].tab_id;
++            let empty = duplicates == self.contexts[index].len();
++            let (tab, _) = self.route_location(route).ok_or("session closed")?;
++            if self.is_parked(tab) {
++                self.show_tab_opt(tab, sugarloaf.as_deref_mut())?;
++            }
++            let (tab, node) = self.route_location(route).ok_or("session closed")?;
++            let owner = self.visible_index(tab).ok_or("session not visible")?;
++            self.contexts[owner].focus_pane(node);
++            self.set_current(owner);
++            if let Some(sl) = sugarloaf.as_deref_mut() {
++                self.current_grid_mut().settle_zoom(sl);
++            }
++            if empty {
++                let index = self.visible_index(saved).ok_or("saved tab closed")?;
++                self.discard_tab(index, sugarloaf);
++            } else if let Some(sl) = sugarloaf {
++                self.keep_only_active_context_visible(sl);
++            }
++            crate::panterm_control::changed();
++        } else {
++            return Ok(false);
 +        }
-+        Ok(any)
++        Ok(true)
 +    }
 +
 +    /// Activate the current saved tab using the managed launcher, never the
@@ -2481,6 +2528,73 @@ index 0000000000000000000000000000000000000000..e1002b5c3f4e339862300c449ae71c06
 +        }
 +        crate::panterm_control::changed();
 +        true
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::event::VoidListener;
++
++    #[test]
++    fn manual_resume_follows_duplicates_but_keeps_mixed_tabs() {
++        let mut tabs =
++            ContextManager::start_with_capacity(4, VoidListener {}, WindowId::from(0))
++                .unwrap();
++        let config = ContextManagerConfig {
++            dead_pty: true,
++            ..Default::default()
++        };
++        let owner = tabs.current_route();
++        let target = Target::new("/work", "open").unwrap();
++        tabs.current_mut().workspace = Binding::Opening(target.clone());
++        let pane = |session: &str| SavedNode::Pane {
++            target: SavedPaneTarget::Local {
++                cwd: "/work".into(),
++                session: session.into(),
++            },
++        };
++        let saved = |second: &str| SavedTab {
++            title: "Saved".into(),
++            custom: false,
++            color: "default".into(),
++            pinned: false,
++            group: None,
++            floats: Vec::new(),
++            layout: SavedNode::Split {
++                direction: SavedSplitDirection::Right,
++                ratio_milli: 500,
++                first: Box::new(pane("open")),
++                second: Box::new(pane(second)),
++            },
++        };
++        tabs.offer_workspace(&[saved("open"), saved("other")])
++            .unwrap();
++        tabs.set_current(0);
++        let placeholder = tabs.current_route();
++        assert!(!tabs
++            .resume_tab_at_with_config(0, &config, None, true)
++            .unwrap());
++        assert_eq!(tabs.current_route(), placeholder);
++        assert!(tabs
++            .resume_tab_at_with_config(0, &config, None, false)
++            .unwrap());
++        assert_eq!(tabs.current_route(), owner);
++        assert!(tabs.route_location(placeholder).is_none());
++        assert_eq!(tabs.len(), 2);
++        tabs.current_mut().workspace = Binding::Bound(target);
++        tabs.set_current(0);
++        assert!(tabs
++            .resume_tab_at_with_config(0, &config, None, false)
++            .unwrap());
++        assert_eq!(tabs.len(), 2);
++        assert_eq!(tabs.current_grid_len(), 2);
++        assert!(
++            matches!(&tabs.current().workspace, Binding::Opening(t) if t.session == "other")
++        );
++        assert!(tabs.current_grid().contexts().values().any(|item| {
++            matches!(&item.val.workspace, Binding::Offered(t) if t.session == "open")
++        }));
 +    }
 +}
 diff --git a/frontends/rioterm/src/context/tabs.rs b/frontends/rioterm/src/context/tabs.rs
@@ -5218,7 +5332,7 @@ index 0000000000000000000000000000000000000000..e4a6cccdebc7f99be5790ba416d44ff7
 +}
 diff --git a/frontends/rioterm/src/sidebar_tree.rs b/frontends/rioterm/src/sidebar_tree.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..64e81137637f6b4a52d4048b18aef3b9a5064c19
+index 0000000000000000000000000000000000000000..5ef54bb5e5b1a4aa2798193510e3829e19808888
 --- /dev/null
 +++ b/frontends/rioterm/src/sidebar_tree.rs
 @@ -0,0 +1,1284 @@
@@ -5277,7 +5391,7 @@ index 0000000000000000000000000000000000000000..64e81137637f6b4a52d4048b18aef3b9
 +    Session {
 +        id: String,
 +        title: String,
-+        age: String,
++        activity_ms: Option<u64>,
 +    },
 +    Loose(usize),
 +    Parked(usize, bool),

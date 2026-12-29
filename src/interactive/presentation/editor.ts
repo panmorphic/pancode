@@ -3,8 +3,10 @@
 import { outputStyleLabel } from "../../core/defaults.js";
 import { setPresentationTier } from "../../core/presentation-tier.js";
 import { mainRoute } from "../../core/route-layers.js";
+import { InstrumentedTuiAltScreen } from "../../engine/tui.js";
 import { resolveSteerTarget } from "../editor-steer.js";
 import { projectThinkingRail } from "../footer/chrome-projection.js";
+import { pantermMotion } from "../motion.js";
 import { PancodeEditor } from "../pancode-editor.js";
 import type { EditorChrome, EditorSuggestionChrome } from "../pancode-editor-model.js";
 import type { SuggestionController } from "../suggestion-controller.js";
@@ -46,16 +48,19 @@ export function createPresentationEditor(scope: PresentationScope) {
 		return {
 			thinking: (settings ? mainRoute(settings)?.thinkingLevel : null) ?? "off",
 			output: harnessFacts.tier(),
+			smoothScroll: settings?.interface.smoothScroll === true && pantermMotion(),
 			autonomy: harnessFacts.autonomyMode(),
 		};
 	};
 	let lastSettingState = readSettingState();
+	if (deps.tui instanceof InstrumentedTuiAltScreen) deps.tui.setSmoothScroll(lastSettingState.smoothScroll);
 	// Boot sync of the process-wide tier; every later change reaches it through announceSettingChanges or Alt+O.
 	setPresentationTier(lastSettingState.output);
 	const announceSettingChanges = (): void => {
 		const next = readSettingState();
 		const previous = lastSettingState;
 		lastSettingState = next;
+		if (deps.tui instanceof InstrumentedTuiAltScreen) deps.tui.setSmoothScroll(next.smoothScroll);
 		// The settings overlay, hot reload and the yolo card commit without changeOutputStyle; this observer sees them all.
 		setPresentationTier(next.output);
 		const changes: string[] = [];

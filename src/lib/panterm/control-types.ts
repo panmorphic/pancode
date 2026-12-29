@@ -67,7 +67,8 @@
  * Folder and computer ids name the path and configured host for descent. `:active` opens the active remote folder.
  * `:setup` is a non-selectable hint; `:island` and `:thread` enter the window's native naming editors.
  * `threads` uses `{}`. Thread rows carry id, revision (right) and disposition (state); session rows name
- * their thread in note. A trailing `more` action requests an `append` page of the same replacement.
+ * their thread in note and carry last activity (epoch ms) in right. A trailing `more` action requests
+ * an `append` page of the same replacement.
  * Thread actions are JSON. Only an owner action (seq `0`, sent directly to the registered pane) can move
  * the pane's current session, and must name the session the window saw.
  * Replies are JSON arrays of PantermListRow, at most 512 rows in a 1 MiB frame. No control characters.

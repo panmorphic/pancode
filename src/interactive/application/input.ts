@@ -570,6 +570,10 @@ function registerApplicationInputListener(
 	const { tui, lease } = scope;
 	const { notify } = scope.appPresentation;
 	const handleInput = (data: string): ApplicationInputResult => {
+		// Pi resolves selection against the last painted rows, including a double-click on the live word.
+		if (data.startsWith("\x1b[<0;") && data.endsWith("M") && scope.appPresentation.chatPanel.finishText?.()) {
+			tui.renderNow(false);
+		}
 		if (scope.arcade?.isOpen()) {
 			scope.arcade.handleInput(data);
 			return { consume: true };

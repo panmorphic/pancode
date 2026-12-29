@@ -137,7 +137,17 @@ export function createCoalescingChatRenderer(deps: CreateCoalescingChatRendererD
 
 	return {
 		applyEvent(event, ingress) {
-			if (disposed || isTransparentAssistantWrapper(event)) return;
+			if (disposed) return;
+			if (isTransparentAssistantWrapper(event)) {
+				// Paint the tail before turn settlement can occupy the event loop.
+				if (
+					event.type === "message_update" &&
+					(event.assistantMessageEvent.type === "text_end" || event.assistantMessageEvent.type === "thinking_end") &&
+					deps.chatPanel.finishText?.()
+				)
+					void deps.commitFrame?.("stream-end");
+				return;
+			}
 			transaction(() => {
 				deps.chatPanel.applyEvent(event);
 				if (ingress !== undefined) deps.onPanelApplied?.(ingress);
@@ -147,11 +157,13 @@ export function createCoalescingChatRenderer(deps: CreateCoalescingChatRendererD
 		reset: transaction,
 		async flushAndCommit(reason = "final-frame") {
 			if (disposed) return;
+			deps.chatPanel.finishText?.();
 			if (deps.commitFrame) await deps.commitFrame(reason);
 			else if (mutationDepth > 0) transactionNeedsRender = true;
 			else deps.requestRender();
 		},
 		dispose() {
+			deps.chatPanel.finishText?.();
 			disposed = true;
 		},
 	};

@@ -270,7 +270,29 @@ interface KeptRowsRoot {
 	readonly keptRowCount: number;
 }
 
+/**
+ * Opts in to pixel motion for the scroll regions Pi emits around the fullscreen transcript (DECSTBM + SU/SD). It lives
+ * here because this file is in the SDK's bundled declarations, which must not reach the settings types of terminal-host.
+ */
+const PANTERM_SCROLL_MODE = 7702;
+
 export class InstrumentedTuiAltScreen extends ApplicationInputTuiAltScreen {
+	private smoothScroll = false;
+	private scrollHint = false;
+	transcriptCovered?: () => boolean;
+
+	setSmoothScroll(enabled: boolean): void {
+		if (this.smoothScroll === enabled) return;
+		this.smoothScroll = enabled;
+		this.requestRender();
+	}
+
+	private hintScroll(enabled: boolean): void {
+		if (this.scrollHint === enabled) return;
+		this.scrollHint = enabled;
+		this.terminal.write(`\x1b[?${PANTERM_SCROLL_MODE}${enabled ? "h" : "l"}`);
+	}
+
 	private terminalSelectionUsers = 0;
 	private readonly capturesMouse: boolean;
 
@@ -345,6 +367,7 @@ export class InstrumentedTuiAltScreen extends ApplicationInputTuiAltScreen {
 	}
 
 	protected override afterTerminalStop(options: TuiStopOptions): void {
+		this.hintScroll(false);
 		// The conhost of Windows dies, and the user's shell with it, when PanCode leaves the alternate screen after raw
 		// mode has ended, which is pi-tui's order. Left in raw mode it lives.
 		const { stdin } = process;
@@ -385,6 +408,8 @@ export class InstrumentedTuiAltScreen extends ApplicationInputTuiAltScreen {
 	}
 
 	protected override compositeOverlays(lines: string[], termWidth: number, termHeight: number): string[] {
+		// Layout has resolved the draft's footprint, but Pi has not written this frame's scroll region yet.
+		this.hintScroll(this.smoothScroll && !this.hasOverlay() && !this.transcriptCovered?.());
 		return this.measure("overlay", () => super.compositeOverlays(lines, termWidth, termHeight));
 	}
 

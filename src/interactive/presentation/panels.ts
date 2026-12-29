@@ -8,7 +8,7 @@ import { selectProjectPreload } from "../../domains/context/preload.js";
 import { summarizeTrustStatus } from "../../domains/evidence/index.js";
 import { resolveModelRuntimeCapabilitiesForProviders } from "../../domains/providers/index.js";
 import { createQuotaSummaryFeed } from "../../domains/providers/quota/summary-feed.js";
-import type { TUI } from "../../engine/tui.js";
+import { type TUI, TuiAltScreen } from "../../engine/tui.js";
 import { createAssistantGenerationTiming, liveThroughput } from "../../session-control/assistant-generation-timing.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
 import { readWorkerRunResultFacts } from "../../session-control/worker-run-results.js";
@@ -22,7 +22,7 @@ import { createFollowUpQueuePanel } from "../follow-up-queue-panel.js";
 import { getActiveRenderTrace } from "../interactive-shell.js";
 import { createKeybindingManager } from "../keybinding-manager.js";
 import { createLastCheck } from "../last-check.js";
-import { motionClockFor } from "../motion.js";
+import { motionClockFor, pantermMotion } from "../motion.js";
 import { createStatusController, humanWaitTotalMs } from "../status/index.js";
 import { GLYPH } from "../theme/index.js";
 import { createWelcomeDashboard } from "../welcome-dashboard.js";
@@ -118,6 +118,13 @@ export function createPresentationPanels(scope: PresentationScope) {
 	const fleetOwnsLiveProgress = (): boolean =>
 		deps.getOverlayState?.() === "dispatch-board" || scope.footer?.isExpanded() === true;
 	const chatPanel = createChatPanel({
+		textFlow: {
+			clock: deps.tui.frameClock,
+			enabled: () =>
+				(deps.getSettings?.() ?? settings).interface.smoothText &&
+				pantermMotion() &&
+				!(deps.tui instanceof TuiAltScreen && (deps.tui.isSearchFocused || deps.tui.hasActiveSelection())),
+		},
 		...(settings.interface.mode === "fullscreen" && deps.promptActions ? { promptActions: deps.promptActions } : {}),
 		getRunConnection: () => deps.chat.lastRunSnapshot?.()?.connectionId ?? null,
 		getRunModel: () => deps.chat.lastRunSnapshot?.()?.wireModelId ?? null,

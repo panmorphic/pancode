@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Panmorphic
 
 import type { OutputStyle } from "../core/defaults.js";
+import type { FrameClock } from "../core/frame-clock.js";
 import type { TelemetryView } from "../domains/telemetry/contract.js";
 import type { Component } from "../engine/tui.js";
 import type { ChatLoopEvent, PendingOperatorMessage } from "../session-control/chat-loop.js";
@@ -111,6 +112,7 @@ export interface ChatPanel extends Component {
 	 */
 	appendReplayBlock(renderBlock: ReplayBlockRenderer, isLive?: () => boolean): void;
 	applyEvent(event: ChatLoopEvent): void;
+	finishText?(): boolean;
 	/** The connection a replay's next messages ran on, from the ledger's own route changes. */
 	replayRoute?(connectionId: string | null): void;
 	/**
@@ -183,6 +185,7 @@ export interface ChatPanelOptions {
 	getTelemetry?: () => TelemetryView | null;
 	/** Live transcript detail mode. Settings changes take effect on the next frame. */
 	getOutputStyle?: () => OutputStyle;
+	textFlow?: { clock: FrameClock; enabled: () => boolean };
 	/** Receives measured panel render cost; no FPS claim is made by the panel. */
 	onRenderMetrics?: (metrics: ChatPanelRenderMetrics) => void;
 	/** Clock injection for deterministic duration tests. Defaults to Date.now. */
@@ -423,6 +426,7 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 		forgetPromptRecall,
 		stagePendingUser: queueTail.stagePendingUser,
 		appendUser(text: string, status?: () => UserTurnStatus, origin?: string): void {
+			events.finishText?.();
 			// A prompt opens the next turn, whose retries are not the last receipt's.
 			scope.lastSettledReceipt = null;
 			// ↑ now recalls this prompt, so the failed receipt above stops offering its own.
@@ -460,11 +464,13 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 			markDirty();
 		},
 		appendReplayBlock(renderBlock: ReplayBlockRenderer, isLive?: () => boolean): void {
+			events.finishText?.();
 			if (isLive !== undefined) liveReplayBlocks.add(isLive);
 			appendRow({ role: "replayBlock", renderBlock, at: stamp(), isLive });
 			markDirty();
 		},
 		applyWorkerState(placed: WorkerEntryState): void {
+			if (!workerEntries.has(placed.assignmentId)) events.finishText?.();
 			const state = placed.result?.stillRunning === true ? (options.adoptLiveWorker?.(placed.runId) ?? placed) : placed;
 			const existing = workerEntries.get(state.assignmentId);
 			if (existing !== undefined) {
@@ -542,6 +548,7 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 			return collectInspectionArtifacts(scope);
 		},
 		reset(): void {
+			events.finishText?.();
 			prompts.reset();
 			transcript.length = 0;
 			cache.movedFrom(0);
@@ -578,6 +585,7 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 			markDirty();
 		},
 		applyEvent,
+		...(events.finishText ? { finishText: events.finishText } : {}),
 		render,
 		renderRegions: renderFrame,
 		rowsLag,

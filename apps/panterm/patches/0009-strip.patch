@@ -578,10 +578,10 @@ index 0000000000000000000000000000000000000000..f995a243cccdd54bf22ff924bfa36fa5
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/chooser.rs b/frontends/rioterm/src/renderer/island/panterm/chooser.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..61acc3fc8c29901e1670ac6184e81b4949ef7371
+index 0000000000000000000000000000000000000000..6b54ce4d30be3ef20845bc789cfc28eab7f88738
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/chooser.rs
-@@ -0,0 +1,499 @@
+@@ -0,0 +1,519 @@
 +use super::*;
 +use crate::panterm_control::lists::{safe, Question, Row};
 +use rio_window::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
@@ -811,6 +811,10 @@ index 0000000000000000000000000000000000000000..61acc3fc8c29901e1670ac6184e81b49
 +        self.lines = lines;
 +    }
 +
++    pub(super) fn append(&mut self, text: &str) {
++        self.edit(format!("{}{text}", self.text));
++    }
++
 +    fn edit(&mut self, text: String) {
 +        if !safe(&text) {
 +            return;
@@ -992,14 +996,12 @@ index 0000000000000000000000000000000000000000..61acc3fc8c29901e1670ac6184e81b49
 +                    }
 +                    _ => {
 +                        if let Some(text) = &event.text {
-+                            self.edit(format!("{}{text}", self.text));
++                            self.append(text);
 +                        }
 +                    }
 +                }
 +            }
-+            WindowEvent::Ime(Ime::Commit(text)) => {
-+                self.edit(format!("{}{text}", self.text))
-+            }
++            WindowEvent::Ime(Ime::Commit(text)) => self.append(text),
 +            WindowEvent::MouseWheel { delta, .. } => {
 +                let dy = match delta {
 +                    MouseScrollDelta::LineDelta(_, y) => *y,
@@ -1060,6 +1062,24 @@ index 0000000000000000000000000000000000000000..61acc3fc8c29901e1670ac6184e81b49
 +#[cfg(test)]
 +mod tests {
 +    use super::*;
++
++    #[test]
++    fn paste_edits_the_front_field_and_refreshes_its_matches() {
++        let mut strip = Strip::new([0.0; 4], [1.0; 4], false, 200.0);
++        strip.chooser = Some(Chooser::default());
++        strip.chooser.as_mut().unwrap().replace(vec![Row {
++            id: ":island".into(),
++            ..line("New island", "island")
++        }]);
++        strip.paste_field("New\r\nis\u{1b}l");
++        let list = strip.chooser.as_mut().unwrap();
++        assert_eq!(list.text, "New isl");
++        assert!(matches!(list.choose(false), Choice::Island));
++        strip.chooser = None;
++        strip.edit_island(IslandEdit::Search, String::new());
++        strip.paste_field("Fix\tCI");
++        assert_eq!(strip.sidebar.threads.search.as_deref(), Some("fix ci"));
++    }
 +
 +    #[test]
 +    fn first_frame_and_filtered_selection_survive_late_rows() {
@@ -1346,10 +1366,10 @@ index 0000000000000000000000000000000000000000..2dafb5031e4f4b17ccc10c0d1e5eed6e
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/files.rs b/frontends/rioterm/src/renderer/island/panterm/files.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..8f539a9f56d28caf13e7b431001b008facc65950
+index 0000000000000000000000000000000000000000..39f21ea49e51128157519500d4fbd7204ecbff1e
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/files.rs
-@@ -0,0 +1,886 @@
+@@ -0,0 +1,900 @@
 +//! The window owns expansion and selection. Each expanded folder owns one
 +//! private question, dropped (and therefore cancelled) when it leaves the tree.
 +use super::{chooser::draw::Canvas, *};
@@ -1576,6 +1596,12 @@ index 0000000000000000000000000000000000000000..8f539a9f56d28caf13e7b431001b008f
 +        for path in self.folders.keys().cloned().collect::<Vec<_>>() {
 +            self.ask(&path);
 +        }
++        if let Some(root) = self.folders.get_mut(&self.root) {
++            if !root.question.has_source() {
++                *root = Folder::default();
++                self.rebuild();
++            }
++        }
 +    }
 +
 +    pub(crate) fn refresh(&mut self) -> bool {
@@ -1781,6 +1807,14 @@ index 0000000000000000000000000000000000000000..8f539a9f56d28caf13e7b431001b008f
 +        });
 +    }
 +
++    pub(super) fn filtering(&self) -> bool {
++        self.focused && self.menu.is_none()
++    }
++
++    pub(super) fn append(&mut self, text: &str) {
++        self.edit(format!("{}{text}", self.filter));
++    }
++
 +    fn edit(&mut self, text: String) {
 +        if safe(&text) && text.len() <= 256 {
 +            self.filter = text;
@@ -1942,9 +1976,7 @@ index 0000000000000000000000000000000000000000..8f539a9f56d28caf13e7b431001b008f
 +                    .min(self.lines.len().saturating_sub(count));
 +                self.wheel = self.wheel.fract();
 +            }
-+            WindowEvent::Ime(Ime::Commit(text)) if self.focused => {
-+                self.edit(format!("{}{text}", self.filter))
-+            }
++            WindowEvent::Ime(Ime::Commit(text)) if self.focused => self.append(text),
 +            WindowEvent::KeyboardInput { event, .. } if self.focused => {
 +                if event.state == ElementState::Released {
 +                    return true;
@@ -1999,7 +2031,7 @@ index 0000000000000000000000000000000000000000..8f539a9f56d28caf13e7b431001b008f
 +                    }
 +                    _ => {
 +                        if let Some(text) = &event.text {
-+                            self.edit(format!("{}{text}", self.filter));
++                            self.append(text);
 +                        }
 +                    }
 +                }
@@ -2047,7 +2079,7 @@ index 0000000000000000000000000000000000000000..8f539a9f56d28caf13e7b431001b008f
 +            0.0,
 +        );
 +        let cy = top + 18.0;
-+        let meta = self.folders.get(&self.root).map(|f| &f.meta);
++        let root = self.folders.get(&self.root);
 +        if !covered(cy) {
 +            c.label(
 +                if self.state.open || self.state.full {
@@ -2075,7 +2107,7 @@ index 0000000000000000000000000000000000000000..8f539a9f56d28caf13e7b431001b008f
 +                },
 +                true,
 +            );
-+            if let Some(m) = meta {
++            if let Some(m) = root.map(|f| &f.meta) {
 +                let width = w - 138.0;
 +                let name = m
 +                    .title
@@ -2199,7 +2231,9 @@ index 0000000000000000000000000000000000000000..8f539a9f56d28caf13e7b431001b008f
 +        }
 +        if self.lines.is_empty() && self.count(h) > 0 && !covered(body + 12.0) {
 +            c.label(
-+                if meta.is_none_or(|m| m.title.is_empty()) {
++                if root.is_some_and(|f| !f.question.has_source()) {
++                    "Start a session to see files"
++                } else if root.is_none_or(|f| f.pending) {
 +                    "Loading…"
 +                } else if self.filter.is_empty() {
 +                    "Empty folder"
@@ -7152,10 +7186,10 @@ index 0000000000000000000000000000000000000000..196fb68dac163d63309b5621790b2e4b
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/picker.rs b/frontends/rioterm/src/renderer/island/panterm/picker.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..b2db3d788820d44a156ce3af768a8d54caaf82e1
+index 0000000000000000000000000000000000000000..250d69519aba9ec4073528e6aaa4b50422c12a90
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/picker.rs
-@@ -0,0 +1,561 @@
+@@ -0,0 +1,601 @@
 +use super::*;
 +use rio_backend::clipboard::{Clipboard, ClipboardType};
 +use rio_window::keyboard::{Key, ModifiersState, NamedKey};
@@ -7225,7 +7259,6 @@ index 0000000000000000000000000000000000000000..b2db3d788820d44a156ce3af768a8d54
 +        &mut self,
 +        event: &rio_window::event::WindowEvent,
 +        mods: ModifiersState,
-+        clipboard: &mut Clipboard,
 +        pointer: (f32, f32),
 +        size: (f32, f32),
 +    ) -> bool {
@@ -7272,7 +7305,7 @@ index 0000000000000000000000000000000000000000..b2db3d788820d44a156ce3af768a8d54
 +                            }
 +                        }
 +                    }
-+                    _ => self.edit_name(event, mods, clipboard),
++                    _ => self.edit_name(event, mods),
 +                }
 +            }
 +            WindowEvent::KeyboardInput { event, .. } => {
@@ -7300,10 +7333,7 @@ index 0000000000000000000000000000000000000000..b2db3d788820d44a156ce3af768a8d54
 +            }
 +            _ => return false,
 +        }
-+        if matches!(self.sidebar.editor, Some(IslandEdit::Search)) {
-+            let text = self.rename_input.clone();
-+            self.sidebar.filter_threads(&text);
-+        }
++        self.update_thread_filter();
 +        true
 +    }
 +
@@ -7364,7 +7394,6 @@ index 0000000000000000000000000000000000000000..b2db3d788820d44a156ce3af768a8d54
 +        &mut self,
 +        key_event: &rio_window::event::KeyEvent,
 +        mods: ModifiersState,
-+        clipboard: &mut Clipboard,
 +        context_manager: &mut ContextManager<EventProxy>,
 +    ) {
 +        use rio_window::event::ElementState;
@@ -7383,7 +7412,7 @@ index 0000000000000000000000000000000000000000..b2db3d788820d44a156ce3af768a8d54
 +                self.apply_rename(context_manager);
 +                self.color_picker_tab = None;
 +            }
-+            _ => self.edit_name(key_event, mods, clipboard),
++            _ => self.edit_name(key_event, mods),
 +        }
 +    }
 +
@@ -7394,12 +7423,7 @@ index 0000000000000000000000000000000000000000..b2db3d788820d44a156ce3af768a8d54
 +        self.rename_edited = false;
 +    }
 +
-+    fn edit_name(
-+        &mut self,
-+        event: &rio_window::event::KeyEvent,
-+        mods: ModifiersState,
-+        clipboard: &mut Clipboard,
-+    ) {
++    fn edit_name(&mut self, event: &rio_window::event::KeyEvent, mods: ModifiersState) {
 +        use NamedKey::*;
 +        let shortcut = mods.super_key() || (mods.control_key() && !mods.alt_key());
 +        let ctrl_w = mods.control_key()
@@ -7413,14 +7437,6 @@ index 0000000000000000000000000000000000000000..b2db3d788820d44a156ce3af768a8d54
 +        match &event.logical_key {
 +            Key::Character(c) if shortcut && c.eq_ignore_ascii_case("a") => {
 +                self.rename_selected = !text.is_empty();
-+                return;
-+            }
-+            Key::Character(c) if shortcut && c.eq_ignore_ascii_case("v") => {
-+                self.paste_name(&clipboard.get(ClipboardType::Clipboard));
-+                return;
-+            }
-+            Key::Named(Insert) if mods.shift_key() => {
-+                self.paste_name(&clipboard.get(ClipboardType::Clipboard));
 +                return;
 +            }
 +            Key::Named(Home) => self.rename_cursor = 0,
@@ -7462,10 +7478,68 @@ index 0000000000000000000000000000000000000000..b2db3d788820d44a156ce3af768a8d54
 +        self.rename_selected = false;
 +    }
 +
-+    pub(crate) fn paste_name(&mut self, text: &str) {
-+        self.append_rename_text(
-+            &text.replace("\r\n", " ").replace(['\n', '\r', '\t'], " "),
-+        );
++    fn update_thread_filter(&mut self) {
++        if matches!(self.sidebar.editor, Some(IslandEdit::Search)) {
++            self.sidebar.filter_threads(&self.rio.rename_input);
++        }
++    }
++
++    pub(crate) fn field_active(&self) -> bool {
++        self.chooser.is_some()
++            || self.is_color_picker_open()
++            || self.sidebar.editing()
++            || (self.menu.is_none() && self.files.filtering())
++    }
++
++    pub(crate) fn copy_field(&self, clipboard: &mut Clipboard) {
++        if self.chooser.is_none()
++            && (self.is_color_picker_open() || self.sidebar.editing())
++            && self.rename_selected
++        {
++            clipboard.set(ClipboardType::Clipboard, self.rename_input.clone());
++        }
++    }
++
++    pub(crate) fn paste_field(&mut self, text: &str) {
++        let mut text = text.replace("\r\n", " ").replace(['\n', '\r', '\t'], " ");
++        text.retain(|c| !c.is_control());
++        if text.is_empty() {
++            return;
++        }
++        if let Some(list) = &mut self.chooser {
++            list.append(&text);
++        } else if self.is_color_picker_open() || self.sidebar.editing() {
++            self.append_rename_text(&text);
++            self.update_thread_filter();
++        } else if self.files.filtering() {
++            self.files.append(&text);
++        }
++    }
++
++    pub(crate) fn field_shortcut(
++        &mut self,
++        event: &rio_window::event::KeyEvent,
++        mods: ModifiersState,
++        clipboard: &mut Clipboard,
++    ) -> bool {
++        if !self.field_active() || event.state != rio_window::event::ElementState::Pressed
++        {
++            return false;
++        }
++        let shortcut = mods.super_key() || (mods.control_key() && !mods.alt_key());
++        let key = |letter| {
++            shortcut && matches!(&event.logical_key, Key::Character(c) if c.eq_ignore_ascii_case(letter))
++        };
++        if key("v") || (mods.shift_key() && event.logical_key == Key::Named(NamedKey::Insert)) {
++            self.paste_field(&clipboard.get(ClipboardType::Clipboard));
++        } else if key("c") {
++            self.copy_field(clipboard);
++        } else {
++            return false;
++        }
++        self.captured_key = Some(event.physical_key);
++        self.sidebar.set_damage(SidebarDamage::Overlay);
++        true
 +    }
 +
 +    pub fn append_rename_text(&mut self, text: &str) -> bool {
@@ -7827,10 +7901,10 @@ index 0000000000000000000000000000000000000000..44507ac36d3ea44d7699866133ee30f8
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/sidebar.rs b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..641eb8a794e95f72f3270befac95d3c8f364de57
+index 0000000000000000000000000000000000000000..b970a25bc32c13bcdb70dbcb29f2aeb9d4f5f9b9
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
-@@ -0,0 +1,5432 @@
+@@ -0,0 +1,5484 @@
 +//! Window-local sidebar layout. Keep one set of logical row rectangles for
 +//! painting, scrolling, pointer hit tests and drop feedback.
 +use super::badge::{
@@ -9770,6 +9844,12 @@ index 0000000000000000000000000000000000000000..641eb8a794e95f72f3270befac95d3c8
 +
 +        let vis = self.visible_row_range(height);
 +        let now = Instant::now();
++        let mut schedule_age = |mut next: Instant, step: Duration| {
++            if let Some(last) = self.last_age_redraw {
++                next = next.max(last + step);
++            }
++            self.age_deadline = Some(self.age_deadline.map_or(next, |d| d.min(next)));
++        };
 +        let scroll = self.scroll;
 +        let active = self.active;
 +        let scratch = &mut self.fit_scratch;
@@ -9784,14 +9864,18 @@ index 0000000000000000000000000000000000000000..641eb8a794e95f72f3270befac95d3c8
 +            }
 +            let layout = placed.layout(y, width);
 +            match &placed.row {
-+                Thread(item) => item.fit(
-+                    &mut placed.cache,
-+                    &layout,
-+                    font_gen,
-+                    scale,
-+                    scratch,
-+                    &mut measure,
-+                ),
++                Thread(item) => {
++                    if let Some((delay, step)) = item.fit(
++                        &mut placed.cache,
++                        &layout,
++                        font_gen,
++                        scale,
++                        scratch,
++                        &mut measure,
++                    ) {
++                        schedule_age(now + delay, step);
++                    }
++                }
 +                UngroupedHeader { tab_count } => {
 +                    let bkey = BadgePlanKey {
 +                        font_gen,
@@ -10073,11 +10157,7 @@ index 0000000000000000000000000000000000000000..641eb8a794e95f72f3270befac95d3c8
 +                            if age == 0 && self.states.len() > 1 {
 +                                next += Duration::from_secs(1);
 +                            }
-+                            if let Some(last) = self.last_age_redraw {
-+                                next = next.max(last + Duration::from_secs(60));
-+                            }
-+                            self.age_deadline =
-+                                Some(self.age_deadline.map_or(next, |d| d.min(next)));
++                            schedule_age(next, Duration::from_secs(60));
 +                        }
 +                    }
 +                    let bkey = BadgePlanKey {
@@ -11996,6 +12076,52 @@ index 0000000000000000000000000000000000000000..641eb8a794e95f72f3270befac95d3c8
 +    }
 +
 +    #[test]
++    fn thread_age_ticks_at_the_shortest_visible_unit_only() {
++        use crate::panterm_control::lists::Row;
++        let cm = test_tabs();
++        let mut sidebar = Sidebar::default();
++        let mut store = TestState::new(SidebarState::default(), 1);
++        store.state.threads = true;
++        let now = Instant::now();
++        let epoch = std::time::SystemTime::now()
++            .duration_since(std::time::UNIX_EPOCH)
++            .unwrap()
++            .as_millis();
++        let session = |ago: u128| Row {
++            id: ago.to_string(),
++            icon: "session".into(),
++            state: "recent".into(),
++            note: "work".into(),
++            right: (epoch - ago).to_string(),
++            ..Row::default()
++        };
++        sidebar.replace_threads(vec![
++            Row {
++                id: "work".into(),
++                icon: "thread".into(),
++                state: "open".into(),
++                ..Row::default()
++            },
++            session(90_000),
++            session(7_200_000),
++        ]);
++        sidebar.sync_with_state(&cm, now, true, 600.0, &mut store);
++        sidebar.prepare_visible_fits(248.0, 600.0, 1.0, None, false, fractional_measure);
++        assert_eq!(sidebar.rows[2].cache.secondary.text(), "1m");
++        assert_eq!(sidebar.rows[3].cache.secondary.text(), "2h");
++        let next = sidebar.age_deadline.unwrap();
++        assert!((25..=31).contains(&(next - now).as_secs()));
++        assert!(sidebar.age_due(next, &mut None));
++        sidebar.prepare_visible_fits(248.0, 600.0, 1.0, None, false, fractional_measure);
++        assert_eq!(sidebar.age_deadline, Some(next + Duration::from_secs(60)));
++        store.state.threads = false;
++        store.rev += 1;
++        sidebar.sync_with_state(&cm, now, true, 600.0, &mut store);
++        sidebar.prepare_visible_fits(248.0, 600.0, 1.0, None, false, fractional_measure);
++        assert!(sidebar.age_deadline.is_none());
++    }
++
++    #[test]
 +    fn thread_members_follow_session_rebinds_and_waiting_tabs_lead() {
 +        use crate::panterm_control::lists::Row;
 +        let mut cm = test_tabs();
@@ -13265,10 +13391,10 @@ index 0000000000000000000000000000000000000000..641eb8a794e95f72f3270befac95d3c8
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/sidebar/threads.rs b/frontends/rioterm/src/renderer/island/panterm/sidebar/threads.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..47ff08c417d686218e4be6b969a6be758f1b608e
+index 0000000000000000000000000000000000000000..c8e739688138c9b99ba8643a0320e8bbd2e7dd6c
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/sidebar/threads.rs
-@@ -0,0 +1,630 @@
+@@ -0,0 +1,649 @@
 +use super::*;
 +use crate::panterm_control::lists::{self, Question, Row};
 +use crate::sidebar_tree::TabInput;
@@ -13471,7 +13597,7 @@ index 0000000000000000000000000000000000000000..47ff08c417d686218e4be6b969a6be75
 +                    rows.push(Thread(ThreadRow::Session {
 +                        id: member.id.clone(),
 +                        title: member.title.clone(),
-+                        age: member.right.clone(),
++                        activity_ms: member.right.parse().ok(),
 +                    }));
 +                }
 +            }
@@ -13716,6 +13842,20 @@ index 0000000000000000000000000000000000000000..47ff08c417d686218e4be6b969a6be75
 +    }
 +}
 +
++fn session_age(ms: u64) -> (String, Duration, Duration) {
++    let (unit, suffix) = match ms {
++        0..60_000 => (1000, 's'),
++        60_000..3_600_000 => (60_000, 'm'),
++        3_600_000..86_400_000 => (3_600_000, 'h'),
++        _ => (86_400_000, 'd'),
++    };
++    (
++        format!("{}{suffix}", ms / unit),
++        Duration::from_millis(unit - ms % unit),
++        Duration::from_millis(unit),
++    )
++}
++
 +impl ThreadRow {
 +    pub(super) fn key(&self) -> &str {
 +        match self {
@@ -13766,22 +13906,26 @@ index 0000000000000000000000000000000000000000..47ff08c417d686218e4be6b969a6be75
 +        scale: f32,
 +        scratch: &mut String,
 +        measure: &mut impl FnMut(&str, f32, bool) -> f32,
-+    ) {
++    ) -> Option<(Duration, Duration)> {
 +        let room = layout.badges_right - layout.label_left;
++        let mut wake = None;
 +        let (label, secondary, size, bold) = match self {
 +            Self::Topic { title, note, .. } => {
 +                (title.as_str(), note.clone(), PROJECT_FONT, true)
 +            }
-+            Self::Session { title, age, .. } => (
-+                title.as_str(),
-+                if room > 160.0 {
-+                    age.clone()
-+                } else {
-+                    String::new()
-+                },
-+                TAB_FONT,
-+                false,
-+            ),
++            Self::Session { title, activity_ms, .. } => {
++                let mut age = String::new();
++                if let Some(at) = activity_ms.filter(|_| room > 160.0) {
++                    let now = std::time::SystemTime::now()
++                        .duration_since(std::time::UNIX_EPOCH)
++                        .unwrap_or_default();
++                    let (text, delay, step) =
++                        session_age((now.as_millis() as u64).saturating_sub(at));
++                    age = text;
++                    wake = Some((delay, step));
++                }
++                (title.as_str(), age, TAB_FONT, false)
++            }
 +            Self::Header(n) => ("Threads", n.to_string(), SECTION_FONT, true),
 +            Self::Loose(n) => ("Not in a thread", n.to_string(), SECTION_FONT, true),
 +            Self::Parked(n, _) => ("Parked", n.to_string(), SECTION_FONT, true),
@@ -13823,6 +13967,7 @@ index 0000000000000000000000000000000000000000..47ff08c417d686218e4be6b969a6be75
 +            scratch,
 +            |s| measure(s, size, bold),
 +        );
++        wake
 +    }
 +
 +    pub(super) fn draw(
@@ -14432,10 +14577,10 @@ index 0000000000000000000000000000000000000000..e0cf222ef9ae9f245de64b7fa4e47a25
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/sidebar_input.rs b/frontends/rioterm/src/screen/panterm/sidebar_input.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..1d9cfeaa3dc0161888a95d3c395273a947a7b842
+index 0000000000000000000000000000000000000000..4ee0680736705fbfc5d5837d7d3d3853263f054f
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/sidebar_input.rs
-@@ -0,0 +1,1536 @@
+@@ -0,0 +1,1535 @@
 +//! Sidebar input runs before pane and float hit testing. State-changing drops
 +//! resolve their stable IDs again at release, never a cached row index.
 +use super::*;
@@ -14569,7 +14714,6 @@ index 0000000000000000000000000000000000000000..1d9cfeaa3dc0161888a95d3c395273a9
 +        if strip.island_editor_input(
 +            event,
 +            self.modifiers.state(),
-+            clipboard,
 +            (self.mouse.x as f32 / scale, self.mouse.y as f32 / scale),
 +            (size.width / scale, height),
 +        ) {

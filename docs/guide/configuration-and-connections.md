@@ -410,6 +410,8 @@ project file may change is in
 | `interface.nextPromptSuggestions` | `true` | A dimmed idea for your next prompt, written by the `suggest` model. | immediately |
 | `interface.mode` | `regular` | `regular` keeps terminal scrollback, `fullscreen` keeps composer and footer in place. The PanCode window uses `fullscreen` when unset. | restart |
 | `interface.frameRate` | `60` | Screen updates per second, 1 to 1000. The PanCode window follows the monitor when unset. | immediately |
+| `interface.smoothText` | `true` | Pace streamed replies and thinking between bursts in PanTerm. | immediately |
+| `interface.smoothScroll` | `true` | Glide between rows when scrolling or following new lines in PanTerm's fullscreen transcript. | immediately |
 | `interface.fullscreenScrollbar` | `auto` | `hidden`, `auto` or `always`. | restart |
 | `interface.desktopNotifications` | `false` | Alert when a turn ends or needs approval, without content. | next turn |
 | `interface.autoUpdate` | `true` | Install new versions in the background; a user-writable npm, pnpm, Bun or Volta install updates after you quit. `false` only offers `/upgrade`. | immediately |

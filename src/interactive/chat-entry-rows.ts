@@ -41,6 +41,7 @@ import {
 } from "./chat-ink.js";
 import { continuationMark, isBlankRow, renderTextSegmentLines, renderTextSegmentParts } from "./chat-markdown.js";
 import { promptFacts, userRowSpeaker } from "./chat-panel/prompts.js";
+import { displayedSegment } from "./chat-panel/text-flow.js";
 import {
 	REASON_RAIL,
 	renderThinkingRail,
@@ -1120,8 +1121,9 @@ export function renderEntryLines(
 		},
 	};
 	for (let segIndex = start; segIndex < entry.segments.length; segIndex += 1) {
-		const seg = entry.segments[segIndex];
-		if (seg === undefined) continue;
+		const source = entry.segments[segIndex];
+		if (source === undefined) continue;
+		const seg = entry.pending ? displayedSegment(source) : source;
 		segmentsWalked += 1;
 		if (headable && !segmentSettled(seg)) headable = false;
 		if (seg.kind === "thinking") {
