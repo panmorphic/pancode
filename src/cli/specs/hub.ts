@@ -14,6 +14,7 @@ const scope = { user: { kind: "boolean", conflicts: ["--project"] }, project: { 
 const from = { from: { kind: "value", value: "index.yaml", type: "path" } } as const;
 const force = { force: { kind: "boolean", short: "f" } } as const;
 const dryRun = { "dry-run": { kind: "boolean" } } as const;
+const approvals = { yes: { kind: "boolean" }, allow: { kind: "value", value: "lines" } } as const;
 const all = { all: { kind: "boolean" } } as const;
 const kind = { kind: { kind: "value", choices: ["skill", "plugin", "extension"] } } as const;
 const REF = "kind:name|name";
@@ -68,7 +69,7 @@ export const leaves = [
 		"report skill admission or print the bounded, body-free JSON inventory",
 		["read"],
 	),
-	defineLeaf(["hub", "install"], pathOrRef, { ...scope, ...from, ...force, ...dryRun, ...json }, "", [
+	defineLeaf(["hub", "install"], pathOrRef, { ...scope, ...from, ...force, ...approvals, ...dryRun, ...json }, "", [
 		"read",
 		"write-local",
 		"network",
@@ -76,13 +77,30 @@ export const leaves = [
 	defineLeaf(
 		["hub", "update"],
 		ref,
-		{ all: { kind: "boolean", conflicts: [`<${REF}>`] }, ...scope, ...from, ...force, ...dryRun, ...json },
+		{
+			all: { kind: "boolean", conflicts: [`<${REF}>`, "--allow"] },
+			...scope,
+			...from,
+			...force,
+			...approvals,
+			...dryRun,
+			...json,
+		},
 		"",
 		["read", "write-local", "network"],
 	),
-	defineLeaf(["hub", "enable"], ref, { ...scope, ...from, ...dryRun, ...json }),
-	defineLeaf(["hub", "disable"], ref, { ...scope, ...from, ...dryRun, ...json }),
-	defineLeaf(["hub", "remove"], ref, { ...scope, ...from, ...dryRun, ...json }, "", ["write-local", "destructive"]),
+	defineLeaf(
+		["hub", "allow"],
+		[...ref, { name: "lines" }],
+		{ ...scope, ...json },
+		"allow selected lines on an installed copy",
+	),
+	defineLeaf(["hub", "enable"], ref, { ...scope, ...from, ...approvals, ...dryRun, ...json }),
+	defineLeaf(["hub", "disable"], ref, { ...scope, ...from, ...approvals, ...dryRun, ...json }),
+	defineLeaf(["hub", "remove"], ref, { ...scope, ...from, ...approvals, ...dryRun, ...json }, "", [
+		"write-local",
+		"destructive",
+	]),
 	defineLeaf(
 		["hub", "import"],
 		[{ name: "path|github-tree-url" }],

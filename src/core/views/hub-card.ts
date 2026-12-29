@@ -97,6 +97,10 @@ export function parseHubApprovalLines(raw: ReadonlyArray<string>): { lines: HubA
 	return { lines: [...seen], unknown };
 }
 
+export function requestedHubLines(card: readonly HubCardLine[]): HubApprovalLine[] {
+	return card.flatMap((line) => (line.kind !== "text" && line.decision === "ask" ? [line.kind] : []));
+}
+
 /** Group text components by kind: `"2 skills: a, b; 1 agent: c"`. */
 export function summarizeTextComponents(
 	items: ReadonlyArray<{ kind: string; name: string; valid?: boolean }>,
@@ -165,11 +169,7 @@ export function buildStepCardLines(input: HubCardStepInput, options: { detail?: 
 			title: "MCP servers",
 			summary: input.servers.map((server) => `${server.id} (${server.target})`).join("; "),
 			details: input.servers.map((server) => {
-				const tag = server.bundledNode
-					? " [bundled node, no yes needed]"
-					: server.unchanged
-						? " [already trusted]"
-						: "";
+				const tag = server.bundledNode ? " [bundled node, no yes needed]" : server.unchanged ? " [already trusted]" : "";
 				return `${server.id}: ${server.target}${tag}`;
 			}),
 			...(growth.length > 0 ? { growth } : {}),
@@ -274,10 +274,21 @@ export function buildStepCardLines(input: HubCardStepInput, options: { detail?: 
 }
 
 /** Exact CLI command to turn on one or more refused lines later. */
-export function hubAllowCommand(ref: string, lines: ReadonlyArray<HubApprovalLine>, scope?: "user" | "project"): string {
+export function hubAllowCommand(
+	ref: string,
+	lines: ReadonlyArray<HubApprovalLine>,
+	scope?: "user" | "project",
+): string {
 	const flag = scope ? ` --${scope}` : "";
-	if (lines.length === 1) return `pancode hub allow ${ref} ${lines[0]}${flag}`;
 	return `pancode hub allow ${ref} ${lines.join(",")}${flag}`;
+}
+
+export function hubOffMessages(
+	entries: readonly { ref: string; scope: "user" | "project"; lines: readonly HubApprovalLine[] }[],
+): string[] {
+	return entries.flatMap(({ ref, scope, lines }) =>
+		lines.map((line) => `${ref} (${scope}): ${line} off; ${hubAllowCommand(ref, [line], scope)}`),
+	);
 }
 
 /** Plain-text card lines for terminal CLI output (and any plain surface). */

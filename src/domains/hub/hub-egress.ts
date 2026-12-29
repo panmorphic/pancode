@@ -135,8 +135,7 @@ function otherEnabledUserPluginsByPreset(
 	for (const item of installed) {
 		if (item.scope !== "user" || !item.enabled || !item.valid || !item.compatible) continue;
 		if (item.id === excluding.name && hubNamespace(item.kind) === hubNamespace(excluding.kind)) continue;
-		for (const preset of item.manifest?.pancode.egressPresets ?? [])
-			map.set(preset, [...(map.get(preset) ?? []), item]);
+		for (const preset of item.manifest?.pancode.egressPresets ?? []) map.set(preset, [...(map.get(preset) ?? []), item]);
 	}
 	return map;
 }
@@ -224,7 +223,12 @@ export function planHubEgress(input: {
 		kept.push(others?.length ? keptByPeers(preset, others) : { ...presetEntry(preset), reason: "operator-set" });
 	}
 	if (toRemove.length === 0 && kept.length === 0) return undefined;
-	return { action: toRemove.length > 0 ? "remove" : "none", presets: toRemove, kept, plugins: [revokeStep.identity.ref] };
+	return {
+		action: toRemove.length > 0 ? "remove" : "none",
+		presets: toRemove,
+		kept,
+		plugins: [revokeStep.identity.ref],
+	};
 }
 
 /** Snapshot plugin-added egress presets before `remove` deletes the install record. */
@@ -315,8 +319,7 @@ function applyRevokeEgress(
 		if (!nextOwner) continue;
 		transferred.add(preset);
 		const existing = readAddedPresets(nextOwner.id, plan.cwd);
-		if (!existing.includes(preset))
-			recordPluginEgressPresetsAdded(nextOwner.id, "user", [...existing, preset], plan.cwd);
+		if (!existing.includes(preset)) recordPluginEgressPresetsAdded(nextOwner.id, "user", [...existing, preset], plan.cwd);
 	}
 
 	const current = readUserMainEgressPresets();
@@ -395,7 +398,7 @@ export function applyHubEgress(
 	plan: HubActionPlan,
 	outcomes: ReadonlyArray<HubStepOutcome>,
 	preRemovalAdded: ReadonlyMap<HubRequirementRef, EgressPresetName[]>,
-	allowed: boolean,
+	allowed: (identity: HubItemIdentity) => boolean,
 ): HubEgressOutcome | undefined {
 	const egressPlan = plan.egress;
 	if (!egressPlan) return undefined;
@@ -408,7 +411,13 @@ export function applyHubEgress(
 			{ notApplied: egressPlan.presets },
 		);
 	if (plan.request.operation === "disable" || plan.request.operation === "remove")
-		return applyRevokeEgress(plan, egressPlan, committed, preRemovalAdded, allowed);
+		return applyRevokeEgress(
+			plan,
+			egressPlan,
+			committed,
+			preRemovalAdded,
+			committed.some((item) => allowed(item.identity)),
+		);
 
 	const committedUserGrant = committed.filter(
 		(outcome) =>
@@ -419,6 +428,7 @@ export function applyHubEgress(
 	const owners = committedUserGrant
 		.map((outcome) => ({
 			name: outcome.identity.name,
+			allowed: allowed(outcome.identity),
 			presets:
 				plan.reviews
 					?.find((item) => item.ref === outcome.identity.ref && item.scope === outcome.identity.scope)
@@ -434,15 +444,16 @@ export function applyHubEgress(
 		);
 	const missing = new Set(egressPlan.presets.map((entry) => entry.preset));
 	const eligible = owners
-		.map((owner) => ({ name: owner.name, presets: owner.presets.filter((preset) => missing.has(preset)) }))
+		.map((owner) => ({ ...owner, presets: owner.presets.filter((preset) => missing.has(preset)) }))
 		.filter((owner) => owner.presets.length > 0);
 	if (eligible.length === 0) return undefined;
-	if (!allowed) {
+	const approved = eligible.filter((owner) => owner.allowed);
+	if (!approved.length) {
 		const notApplied = presetEntries(eligible.flatMap((owner) => owner.presets));
 		return egressOutcome("declined", `Egress presets stayed off: ${formatEgressPresetList(notApplied)}.`, {
 			notApplied,
 			kept: egressPlan.kept,
 		});
 	}
-	return grantPluginEgressPresets(eligible, plan.cwd, egressPlan.kept);
+	return grantPluginEgressPresets(approved, plan.cwd, egressPlan.kept);
 }

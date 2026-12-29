@@ -3,11 +3,20 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
+import { startedUnderPancodeAgent } from "../core/agent-environment.js";
 import { changelogSections } from "../core/changelog.js";
 import { writeDiagnostic } from "../core/diagnostics.js";
 import { EXIT_CODES } from "../core/exit-codes.js";
 import { GLYPH } from "../core/glyphs.js";
 import { revokedHubDigests } from "../core/hub-revocations.js";
+import {
+	formatHubCardPlain,
+	HUB_APPROVAL_LINES,
+	type HubApprovalLine,
+	hubOffMessages,
+	parseHubApprovalLines,
+	requestedHubLines,
+} from "../core/views/hub-card.js";
 import {
 	type HubDomain,
 	type HubLineage,
@@ -31,16 +40,17 @@ import {
 	syncHub,
 } from "../domains/hub/hub.js";
 import {
+	allowHubLines,
 	applyHubAction,
 	HUB_OPERATIONS,
 	type HubActionPlan,
 	type HubApplyResult,
+	type HubOffEntry,
 	type HubOperation,
 	planHubAction,
 	releaseHubAction,
 	syncHubExtensionBinaries,
 } from "../domains/hub/hub-actions.js";
-import { formatEgressPresetList, type HubEgressApproval } from "../domains/hub/hub-egress.js";
 import {
 	classifyHubOrigin,
 	type HubComponentSourceClass,
@@ -102,6 +112,8 @@ Discovery: search browses the catalog (no query lists all; --kind selects
 Lifecycle: install and register default to user scope; other changes target the
   project copy when present, or the scope selected by --user|--project. --force
   (-f) overwrites an existing copy or manifest; --dry-run plans without writes.
+  --yes accepts text only. --allow takes comma-separated lines:
+  ${HUB_APPROVAL_LINES.join(", ")}. Unselected lines stay off.
   update --all updates outdated copies except extensions, which review singly.
   Running sessions pick up changes after /reload hub (or /reload for extensions).
 Checks & inventory: drift checks installed digests and sources and fails on
@@ -175,6 +187,8 @@ interface Parsed {
 	force: boolean;
 	json: boolean;
 	dryRun: boolean;
+	yes?: boolean;
+	allow?: string;
 }
 
 function parse(command: string, args: ReadonlyArray<string>): Parsed | number {
@@ -269,47 +283,12 @@ function printStepReviews(plan: HubActionPlan): void {
 	for (const review of plan.reviews ?? []) {
 		const step = plan.steps.find((item) => item.identity.ref === review.ref && item.identity.scope === review.scope);
 		if (!step) continue;
-		if (review.envelope) {
-			process.stdout.write(`${review.ref} (${review.scope}) would be allowed to:\n`);
-			if (review.growth !== undefined)
-				process.stdout.write(
-					review.growth.length === 0
-						? "  reaches no further than the installed copy\n"
-						: `  reaches further than the installed copy: ${review.growth.join("; ")}\n`,
-				);
-			const id = step.identity.kind === "extension" ? step.identity.name : undefined;
-			for (const line of envelopeLines(review.envelope, id)) process.stdout.write(`  ${line}\n`);
-			process.stdout.write(`  ${ENVELOPE_SEAT_BELT}\n`);
-			if (review.envelopeDigest) process.stdout.write(`  envelope sha256 ${review.envelopeDigest}\n`);
-		}
+		if (review.card.length)
+			process.stdout.write(`${review.ref} (${review.scope}):\n${formatHubCardPlain(review.card).join("\n")}\n`);
 		for (const pair of review.pairs)
 			process.stdout.write(
 				`${review.ref} (${review.scope}): ${describeHubPair({ kind: step.identity.kind, name: step.identity.name }, pair)}\n`,
 			);
-	}
-	if (plan.egress) {
-		if (plan.egress.action === "add") {
-			process.stdout.write(
-				`network egress: requests adding to safety.egress.main.presets: ${formatEgressPresetList(plan.egress.presets)}\n`,
-			);
-			if (plan.egress.kept.length > 0)
-				process.stdout.write(`  already granted: ${formatEgressPresetList(plan.egress.kept)}\n`);
-		} else if (plan.egress.action === "remove") {
-			process.stdout.write(
-				`network egress: presets added by this plugin that can be removed from safety.egress.main.presets: ${formatEgressPresetList(plan.egress.presets)}\n`,
-			);
-			for (const item of plan.egress.kept) {
-				const reason =
-					item.reason === "declared-by-plugin" && item.by?.length
-						? `still declared by ${item.by.join(", ")}`
-						: "set by operator";
-				process.stdout.write(`  keeping ${item.preset} (${item.origins.join(", ")}): ${reason}\n`);
-			}
-		} else if (plan.egress.action === "project-ignored") {
-			process.stdout.write(
-				`network egress: requests ${formatEgressPresetList(plan.egress.presets)} (project scope never modifies user settings)\n`,
-			);
-		}
 	}
 }
 
@@ -430,17 +409,28 @@ function readCommandCatalog(options: HubCommandOptions) {
 	return { ...discovery, byRef: new Map(discovery.entries.map((entry) => [hubEntryRef(entry), entry])) };
 }
 
-async function promptEgressApproval(plan: HubActionPlan): Promise<HubEgressApproval> {
-	if (!plan.egress || (plan.egress.action !== "add" && plan.egress.action !== "remove")) return "unattended";
-	const list = formatEgressPresetList(plan.egress.presets);
-	const question =
-		plan.egress.action === "add"
-			? `Add ${list} to safety.egress.main.presets in user settings? [y/N] `
-			: `Remove ${list} from safety.egress.main.presets in user settings? [y/N] `;
+function approvalLines(raw: string): HubApprovalLine[] {
+	const { lines, unknown } = parseHubApprovalLines([raw]);
+	if (!lines.length || unknown.length)
+		throw new Error(`invalid approval lines: ${unknown.join(", ") || raw}; choose from ${HUB_APPROVAL_LINES.join(", ")}`);
+	return lines;
+}
+
+async function promptApprovals(plan: HubActionPlan): Promise<HubOffEntry[]> {
+	const selections: HubOffEntry[] = [];
+	if (!plan.reviews?.some((review) => requestedHubLines(review.card).length)) return selections;
 	const rl = createInterface({ input: process.stdin, output: process.stdout });
 	try {
-		const answer = (await rl.question(question)).trim().toLowerCase();
-		return answer === "y" || answer === "yes" ? "approve" : "decline";
+		for (const { ref, scope, card } of plan.reviews) {
+			const lines: HubApprovalLine[] = [];
+			for (const line of requestedHubLines(card)) {
+				const verb = plan.egress?.action === "remove" ? "Remove listed presets" : `Allow ${line}`;
+				const answer = await rl.question(`${ref} (${scope}): ${verb}? [y/N] `);
+				if (/^y(es)?$/iu.test(answer.trim())) lines.push(line);
+			}
+			selections.push({ ref, scope, lines });
+		}
+		return selections;
 	} finally {
 		rl.close();
 	}
@@ -458,6 +448,7 @@ async function runLifecycleStep(
 	options: HubCommandOptions,
 	allowPrompt = true,
 ): Promise<{ plan: HubActionPlan; apply: HubApplyResult; ok: boolean; changelog: string | null }> {
+	const allow = parsed.allow === undefined ? [] : approvalLines(parsed.allow);
 	const plan = planHubAction({
 		operation,
 		ref,
@@ -467,24 +458,26 @@ async function runLifecycleStep(
 		force: parsed.force,
 	});
 	if (!parsed.json) printStepReviews(plan);
-	let egress: HubEgressApproval = "unattended";
+	let selections: HubOffEntry[] = [];
 	if (
 		allowPrompt &&
 		!parsed.dryRun &&
 		!parsed.json &&
 		plan.applicable &&
-		(plan.egress?.action === "add" || plan.egress?.action === "remove") &&
+		!parsed.yes &&
+		parsed.allow === undefined &&
+		!startedUnderPancodeAgent() &&
 		process.stdin.isTTY &&
 		process.stdout.isTTY
 	) {
 		try {
-			egress = await promptEgressApproval(plan);
+			selections = await promptApprovals(plan);
 		} catch (error) {
 			releaseHubAction(plan);
 			throw error;
 		}
 	}
-	const apply = applyHubAction(plan, { dryRun: parsed.dryRun, egress });
+	const apply = applyHubAction(plan, { dryRun: parsed.dryRun, allow, selections });
 	const ok = apply.failed === 0 && (apply.dryRun || plan.applicable);
 	const target = plan.steps.at(-1);
 	const written = apply.outcomes.find(
@@ -529,6 +522,7 @@ async function runLifecycleStep(
 			}
 		}
 		if (apply.egress) process.stdout.write(`${apply.egress.message}\n`);
+		for (const line of [...(apply.notes ?? []), ...hubOffMessages(apply.off ?? [])]) process.stdout.write(`${line}\n`);
 		if (changelog !== null && target)
 			process.stdout.write(
 				`what changed in ${target.identity.ref} (${target.identity.scope}) since ${from}:\n${changelog}\n`,
@@ -1281,6 +1275,16 @@ async function executeHubCommand(
 			return results.some((item) => item.status !== "clean") || diagnostics.length > 0 ? 1 : 0;
 		}
 		if (!ref) throw new Error("name a package");
+		if (parsed.command === "allow") {
+			const result = allowHubLines({ ...options, ref, lines: approvalLines(parsed.positional[1] ?? "") });
+			if (json) emit(result);
+			else {
+				if (result.allowed.length) printOk(`${result.ref} (${result.scope}): allowed ${result.allowed.join(", ")}`);
+				for (const line of [...result.notes, ...hubOffMessages([{ ...result, lines: result.off }])])
+					process.stdout.write(`${line}\n`);
+			}
+			return result.ok ? 0 : 1;
+		}
 		if (parsed.command === "register") {
 			const entry = registerHubEntry(ref, { ...options, force: parsed.force });
 			if (parsed.json) emit({ ok: true, entry });

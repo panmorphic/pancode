@@ -19,6 +19,7 @@ import {
 	type HubCardNetworkInput,
 	type HubCardServerInput,
 	hubAllowCommand,
+	requestedHubLines,
 } from "../../core/views/hub-card.js";
 import {
 	approveOperatorProjectInstall,
@@ -706,7 +707,9 @@ export function planHubAction(request: HubActionRequest): HubActionPlan {
 	const reviews = reviewSteps(id, cwd, steps, entries, request.catalog, diagnostics);
 	const egress = planHubEgress({ cwd, steps, reviews, installed: entries, diagnostics });
 	if (egress?.action === "remove") {
-		const revokeStep = steps.find((step) => !step.refusal && (step.operation === "disable" || step.operation === "remove"));
+		const revokeStep = steps.find(
+			(step) => !step.refusal && (step.operation === "disable" || step.operation === "remove"),
+		);
 		if (revokeStep) {
 			const existing = reviews.find(
 				(item) => item.ref === revokeStep.identity.ref && item.scope === revokeStep.identity.scope,
@@ -760,13 +763,10 @@ function bundledCorePin(name: string): string | undefined {
 
 function serverDisplayTarget(server: McpServerDeclaration, root: string): string {
 	if (server.url !== undefined) return server.url;
-	return [server.command, ...server.args].map((part) => part.replaceAll(root, "${PLUGIN_ROOT}")).join(" ");
+	return [server.command, ...server.args].map((part) => part.replaceAll(root, `\${PLUGIN_ROOT}`)).join(" ");
 }
 
-function serverWantsWorkerNet(
-	server: McpServerDeclaration,
-	diagnostics: ReadonlyArray<{ message: string }>,
-): boolean {
+function serverWantsWorkerNet(server: McpServerDeclaration, diagnostics: ReadonlyArray<{ message: string }>): boolean {
 	if (server.url !== undefined) return true;
 	if (WORKER_NETWORK_COMMANDS.has(path.basename(server.command))) return true;
 	return diagnostics.some((entry) => entry.message.startsWith(`mcpServers.${server.id}.network is ignored`));
@@ -957,8 +957,11 @@ function buildPackageCard(input: {
 				.join("\n");
 			try {
 				filesSame =
-					pluginServerFilesDigest(installed.rootPath, Object.values(installed.manifest.pancode.resources).filter(Boolean), referenced) ===
-					pluginServerFilesDigest(root, Object.values(manifest.pancode.resources).filter(Boolean), referenced);
+					pluginServerFilesDigest(
+						installed.rootPath,
+						Object.values(installed.manifest.pancode.resources).filter(Boolean),
+						referenced,
+					) === pluginServerFilesDigest(root, Object.values(manifest.pancode.resources).filter(Boolean), referenced);
 			} catch {
 				filesSame = false;
 			}
@@ -1027,8 +1030,7 @@ function buildPackageCard(input: {
 	if (mode === "update") {
 		for (const entry of egressPresets ?? [])
 			if (!prevPresets.has(entry.preset)) netGrowth.push(`new egress preset: ${entry.preset}`);
-		for (const server of workerServers)
-			if (server.changed) netGrowth.push(`worker server network: ${server.id}`);
+		for (const server of workerServers) if (server.changed) netGrowth.push(`worker server network: ${server.id}`);
 	}
 	const missingUserPresets =
 		scope === "user" && egressPresets?.length
@@ -1062,9 +1064,7 @@ function buildPackageCard(input: {
 								egressProjectIgnored: scope === "project",
 							}
 						: {}),
-					...(workerServers.length > 0
-						? { workerServers: workerServers.map(({ id, detail }) => ({ id, detail })) }
-						: {}),
+					...(workerServers.length > 0 ? { workerServers: workerServers.map(({ id, detail }) => ({ id, detail })) } : {}),
 					unchanged: networkUnchanged,
 					...(netGrowth.length > 0 ? { growth: netGrowth } : {}),
 				}
@@ -1125,7 +1125,7 @@ function reviewSteps(
 		const own = pairs?.get(identity.ref) ?? [];
 		const writes = !step.refusal && (step.operation === "install" || step.operation === "update");
 		const inspectRoot = writes ? sourceRoot : step.operation === "enable" ? existing?.rootPath : undefined;
-		let built: BuiltPackageCard = { card: buildStepCardLines({ resources: step.content?.resources }) };
+		let built: BuiltPackageCard = { card: [] };
 		if (inspectRoot && existsSync(inspectRoot)) {
 			const isCoreCatalog =
 				writes && stagedPlan
@@ -1449,18 +1449,11 @@ export function inspectInstalledHubCard(
 		mode: "installed",
 		...(egressPresets ? { egressPresets } : {}),
 	});
-	const off = built.card
-		.filter((line): line is HubCardLine & { kind: HubApprovalLine } => line.decision === "ask" && line.kind !== "text")
-		.map((line) => line.kind);
-	return { card: built.card, off };
+	return { card: built.card, off: requestedHubLines(built.card) };
 }
 
 /** Which approval lines are currently off for one installed copy (by ref + scope). */
-export function installedCopyOffLines(
-	ref: HubRequirementRef,
-	scope: PluginScope,
-	cwd: string,
-): HubApprovalLine[] {
+export function installedCopyOffLines(ref: HubRequirementRef, scope: PluginScope, cwd: string): HubApprovalLine[] {
 	const copies = listInstalledPackages(cwd, { scope, all: true });
 	const copy = installedCopiesNamed(copies, ref).find((item) => item.scope === scope);
 	return copy ? inspectInstalledHubCard(copy, cwd).off : [];
@@ -1470,7 +1463,7 @@ export function installedCopyOffLines(
 function applyCommittedMcpApprovals(
 	plan: HubActionPlan,
 	committed: ReadonlyArray<HubStepOutcome>,
-	allowed: ReadonlySet<HubApprovalLine>,
+	approvals: ReadonlyMap<string, ReadonlySet<HubApprovalLine>>,
 ): string[] {
 	const notes: string[] = [];
 	const entries = listInstalledPackages(plan.cwd, { all: true });
@@ -1484,6 +1477,7 @@ function applyCommittedMcpApprovals(
 		);
 		const hasServers = review?.card.some((line) => line.kind === "servers") === true;
 		if (!hasServers) continue;
+		const allowed = approvals.get(stepKey(outcome.identity)) ?? new Set<HubApprovalLine>();
 		const effective = new Set<HubApprovalLine>([...(review?.carryOverLines ?? []), ...allowed]);
 		if (allowed.has("servers")) {
 			const res = trustPluginMcpServers({
@@ -1526,15 +1520,28 @@ function applyCommittedMcpApprovals(
 
 export function applyHubAction(
 	plan: HubActionPlan,
-	options: { dryRun?: boolean; refresh?: HubRefreshHost; allow?: ReadonlyArray<HubApprovalLine> } = {},
+	options: {
+		dryRun?: boolean;
+		refresh?: HubRefreshHost;
+		allow?: readonly HubApprovalLine[];
+		selections?: readonly HubOffEntry[];
+	} = {},
 ): HubApplyResult {
-	if (startedUnderPancodeAgent() && (options.allow?.length ?? 0) > 0) {
+	if (startedUnderPancodeAgent() && (options.allow?.length || options.selections?.some((entry) => entry.lines.length))) {
 		releaseHubAction(plan);
 		throw new Error(
 			"package approvals are operator-only and cannot run from a PanCode agent shell, even in a relocated home",
 		);
 	}
-	const allowed = new Set<HubApprovalLine>(startedUnderPancodeAgent() ? [] : (options.allow ?? []));
+	const approvals = new Map<string, Set<HubApprovalLine>>();
+	for (const review of plan.reviews ?? []) {
+		const selected = options.selections?.find((entry) => entry.ref === review.ref && entry.scope === review.scope);
+		const lines = selected?.lines ?? options.allow ?? [];
+		approvals.set(
+			`${review.scope}:${review.ref}`,
+			new Set(requestedHubLines(review.card).filter((line) => lines.includes(line))),
+		);
+	}
 	const outcomes: HubStepOutcome[] = [];
 	let preRemovalAdded = new Map<HubRequirementRef, EgressPresetName[]>();
 	try {
@@ -1559,7 +1566,7 @@ export function applyHubAction(
 				outcomes.push(unattempted(step));
 				continue;
 			}
-			const outcome = applyStep(plan, step, baseline, allowed);
+			const outcome = applyStep(plan, step, baseline, approvals.get(stepKey(step.identity)) ?? new Set());
 			outcomes.push(outcome);
 			// A durable commit with a verification problem still stops the batch;
 			// later steps must not build on a copy whose state cannot be proven.
@@ -1569,8 +1576,13 @@ export function applyHubAction(
 		releaseHubAction(plan);
 	}
 	const committed = outcomes.filter((item) => item.status === "committed");
-	const egress = applyHubEgress(plan, outcomes, preRemovalAdded, allowed.has("network"));
-	const notes = applyCommittedMcpApprovals(plan, committed, allowed);
+	const egress = applyHubEgress(
+		plan,
+		outcomes,
+		preRemovalAdded,
+		(identity) => approvals.get(stepKey(identity))?.has("network") === true,
+	);
+	const notes = applyCommittedMcpApprovals(plan, committed, approvals);
 	const refresh = committed.length
 		? retryHubRefresh(plan.cwd, options.refresh, hubRefreshTouch(outcomes))
 		: ({ status: "not-applicable", reason: "nothing committed" } as const);
@@ -1643,7 +1655,11 @@ export function allowHubLines(request: {
 				copy.id,
 				"extension",
 				copy.scope,
-				{ ...(grantProgram ? { program: true } : {}), ...(grantNetwork ? { network: true } : {}), ...(grantModel ? { model: true } : {}) },
+				{
+					...(grantProgram ? { program: true } : {}),
+					...(grantNetwork ? { network: true } : {}),
+					...(grantModel ? { model: true } : {}),
+				},
 				cwd,
 			);
 			if (baseline !== null)
