@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // What the reader has done, and where every piece hangs for each place on the page. The scene itself is docs-scene.js.
-import { clamp, createScene, mix, PIECES, smooth, TALL, WIDE } from "./docs-scene.js?v=ad5ed7adda";
+import { clamp, createScene, mix, PIECES, smooth, TALL, WIDE } from "./docs-scene.js?v=a5f4450113";
 
 // Addresses from before this page: ?d= named a guide, and /docs.html held the install guide with its sections.
 const guide = new URLSearchParams(location.search).get("d");

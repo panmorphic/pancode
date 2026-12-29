@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
-// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// SPDX-FileCopyrightText: 2026 Panmorphic
 // The cover of every article: plates of the mark set around its question. render-covers.mjs takes the still pictures from here, and
 // the front page draws the same cover live under the pointer. A frame is 64 units high and as wide as it is asked to be.
-import { chain, hex, mix, PARTS, place, TOPICS } from "./research-art.js?v=90c8d428e3";
+import { chain, hex, mix, PARTS, place, TOPICS } from "./research-art.js?v=ebe4eea9ed";
 
 const P = Object.fromEntries(
 	Object.entries({

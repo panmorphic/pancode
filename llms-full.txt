@@ -11,10 +11,10 @@ PanCode is a product of Panmorphic. It needs no account and no root, and sends n
 - Install with npm (Node.js 24.7.0 to <26, or 26.15.1 or newer; 26.0.0 to 26.15.0 is refused): `npm install -g @panmorphic/pancode`
 - Connect a model in a project: `pancode configure`; open PanCode from your app menu for the PanCode window, run `pancode` in any terminal, run `/web` inside a session to open that session in your browser (or print its address where no browser can open), or run `pancode gui --open` for the web workspace.
 - For an agent that runs PanCode: `pancode run "<task>" --output-format json` does one task and prints one JSON document; `pancode help --json` lists every command, flag and exit code; `pancode schema run-result` prints the result schema. Nobody can approve anything in such a run, so name the allowed actions in the task. A connection that bills per token is refused until the user settings hold `safety.meteredCalls: allow`. See https://pancode.dev/docs/guide/exit-codes-and-output.html.
-- For an agent that works inside PanCode: ask the bundled documentation of the installed version first. These pages describe v0.9.18.
-- Current release: v0.9.18. Source: https://github.com/panmorphic/pancode. License: Panmorphic License 1.0.
+- For an agent that works inside PanCode: ask the bundled documentation of the installed version first. These pages describe v0.9.19.
+- Current release: v0.9.19. Source: https://github.com/panmorphic/pancode. License: Panmorphic License 1.0.
 
-This file holds the public PanCode guides (documentation for v0.9.18), the PanHub catalog, tutorials, and research pages as Markdown. Each section names the page it comes from.
+This file holds the public PanCode guides (documentation for v0.9.19), the PanHub catalog, tutorials, and research pages as Markdown. Each section names the page it comes from.
 
 ---
 
@@ -251,7 +251,7 @@ Local runtimes probe the server, report the loaded models, and price usage as fr
 
 When none of these fits, a developer can add a runtime as a plugin: a JavaScript file in the `runtimes/` folder of PanCode's config directory, or an npm package listed under `integrations.providerPackages`, which takes effect after a restart.
 
-If a runtime fails to load, check stderr. The [provider adapter cookbook](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/docs/architecture/provider-adapter-cookbook.md) describes the runtime descriptor a plugin exports.
+If a runtime fails to load, check stderr. The [provider adapter cookbook](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/docs/architecture/provider-adapter-cookbook.md) describes the runtime descriptor a plugin exports.
 
 Next, let Panos do one small task: [Your first session](https://pancode.dev/tutorials/first-session.html). On your own server, start with [Run PanCode on a local model](https://pancode.dev/tutorials/run-on-a-local-model.html).
 
@@ -2372,7 +2372,7 @@ The first row, `chat`, answers the main question: can you talk to a model now? I
 
 ```text
 !!   chat                   connection 'gpu', model 'qwen3-coder'; gpu at http://127.0.0.1:8000 did not answer. Start the server, or change the address. Run: pancode configure
-OK   PanCode version        0.9.18
+OK   PanCode version        0.9.19
 ```
 
 | Mark | Meaning |
@@ -2970,14 +2970,14 @@ Source: https://pancode.dev/hub.html
 
 > Search skills, agents, MCP servers and extensions for PanCode. Read what each package contains and may run, then install it with one command.
 
-The 49 installable packages listed in the index bundled with PanCode v0.9.18, from `hub/index.yaml` (sha256 7bdd65e0fa97ee17ef53b7170dc34bb3555f09dc7dd5ef659f3a02769370ea67). A skill, plugin or extension installs with the command on its row, for your user; add `--project` to install it into the current project. A listing at any tier is not an endorsement.
+The 49 installable packages listed in the index bundled with PanCode v0.9.19, from `hub/index.yaml` (sha256 9d7e8fca7867414d77243d3d4184f46155d9a5e705082d7a7487f621ad638c51). A skill, plugin or extension installs with the command on its row, for your user; add `--project` to install it into the current project. A listing at any tier is not an endorsement.
 
 ## Developer tools
 
 - `skill:ast-grep` v0.4.4, Synthesized by Panmorphic, core, pancode, LicenseRef-Panmorphic-1.0: Structural code search with ast-grep rules: finds code by shape when grep on text is too noisy, and never rewrites it. Not for plain string or filename lookups; use grep or find. Instructions only. Install: `pancode hub install skill:ast-grep`
 - `skill:branch-closeout` v0.2.3, Synthesized by Panmorphic, core, pancode, LicenseRef-Panmorphic-1.0: Proves merged work on the canonical base, inspects and removes associated worktrees through Git, deletes local branches safely, and audits surviving repository refs. Not for creating worktrees; use worktree-create. Not for integrating branches; use team-lead. Instructions only. Install: `pancode hub install skill:branch-closeout`
 - `skill:code-review` v0.1.3, Synthesized by Panmorphic, core, pancode, LicenseRef-Panmorphic-1.0: Reviews a change (the working tree, a branch, a commit range or a PR) against its acceptance criteria, the project's documented standards and plain correctness, and reports only findings that cite code and evidence, with a pass or fail verdict. Read-only. Not for fixing what it finds; use fix-issue. Not for weighing a design before code exists; use design-council. Instructions only. Install: `pancode hub install skill:code-review`
-- `skill:extension-authoring` v0.1.17, Native, core, pancode, LicenseRef-Panmorphic-1.0: Builds, tests, and debugs PanCode api 2 extensions with declared capabilities and host-rendered views. Not for instruction-only skills; use skill-authoring. Instructions only. Install: `pancode hub install skill:extension-authoring`
+- `skill:extension-authoring` v0.1.18, Native, core, pancode, LicenseRef-Panmorphic-1.0: Builds, tests, and debugs PanCode api 2 extensions with declared capabilities and host-rendered views. Not for instruction-only skills; use skill-authoring. Instructions only. Install: `pancode hub install skill:extension-authoring`
 - `skill:file-ticket` v0.4.3, Curated by Panmorphic, core, pancode, LicenseRef-Panmorphic-1.0: Turns something noticed mid-session into a tracker issue: captures evidence, dedups against existing issues, composes a labeled issue with acceptance criteria, confirms, and creates it via gh. Not for batch ticket creation from a PRD; use backlog. Not for diagnosing an existing issue; use fix-issue. Instructions only. Install: `pancode hub install skill:file-ticket`
 - `skill:find-skills` v0.4.5, Curated by Panmorphic, core, pancode, LicenseRef-Panmorphic-1.0: Finds published skills and prepares their hub installation for the operator when the user asks whether a capability exists as a skill. Not for authoring a new skill; use skill-authoring. Instructions only. Install: `pancode hub install skill:find-skills`
 - `skill:fix-issue` v0.5.3, Synthesized by Panmorphic, core, pancode, LicenseRef-Panmorphic-1.0: Resolves a tracker issue end to end: fetches it, diagnoses only when the issue does not name the code, reproduces it, fixes it and proves the fix against the acceptance criteria, ending with one local commit on a topic branch. Not for filing; use file-ticket. Not for pushing or PRs; use ship. Instructions only. Install: `pancode hub install skill:fix-issue`
@@ -2992,7 +2992,7 @@ The 49 installable packages listed in the index bundled with PanCode v0.9.18, fr
 - `skill:ship` v0.6.4, Native, core, pancode, LicenseRef-Panmorphic-1.0: Ships finished work: writes one reviewed atomic commit, keeps maintainer branches local, or pushes a contributor branch to their fork and opens a PR only on explicit intent. Not for producing the change; use fix-issue. Instructions only. Install: `pancode hub install skill:ship`
 - `skill:skill-authoring` v0.5.2, Synthesized by Panmorphic, core, pancode, LicenseRef-Panmorphic-1.0: Writes, reviews or prunes a SKILL.md, or captures a workflow that just ran in this session as a new skill, judging whether its description, body and length earn their cost and keeping it portable across agents. Not for building a PanCode extension; use extension-authoring. Instructions only. Install: `pancode hub install skill:skill-authoring`
 - `skill:tdd` v0.5.4, Synthesized by Panmorphic, core, pancode, LicenseRef-Panmorphic-1.0: Builds a feature or fix test-first, red to green at pre-agreed public seams, one vertical slice at a time. Instructions only. Install: `pancode hub install skill:tdd`
-- `plugin:ts-simplify` v0.1.3, Native, core, pancode, LicenseRef-Panmorphic-1.0: Behavior-preserving TypeScript simplification: a ts-simplify skill (doctrine, equivalence traps, anti-patterns, per-step checklist) and a ts-simplifier agent that binds it, removing dead code, single-use abstractions, duplicate helpers and needless indirection in small checked steps without changing features, exact types or speed. 1 skill and 1 agent. Instructions only. Install: `pancode hub install plugin:ts-simplify`
+- `plugin:ts-simplify` v0.1.4, Native, core, pancode, LicenseRef-Panmorphic-1.0: Behavior-preserving TypeScript simplification: a ts-simplify skill (doctrine, equivalence traps, anti-patterns, per-step checklist) and a ts-simplifier agent that binds it, removing dead code, single-use abstractions, duplicate helpers and needless indirection in small checked steps without changing features, exact types or speed. 1 skill and 1 agent. Instructions only. Install: `pancode hub install plugin:ts-simplify`
 - `skill:ts-standards` v0.5.4, Native, core, pancode, LicenseRef-Panmorphic-1.0: Correct-by-construction TypeScript rules (errors as values, parse don't validate, illegal states unrepresentable, deep modules) for writing or refactoring TypeScript when the project has not pinned its own standards. Instructions only. Install: `pancode hub install skill:ts-standards`
 - `skill:web-debug` v0.2.2, Native, core, pancode, LicenseRef-Panmorphic-1.0: Debugs a web front end in a headless browser: starts the dev server and a page check in one command, reads console errors, uncaught exceptions and failed requests as JSON, runs Playwright step files, and takes screenshots only for layout. Not for fetching documentation pages; use web_fetch. Includes a script Panos can run. Install: `pancode hub install skill:web-debug`
 - `skill:worktree-create` v0.7.4, Synthesized by Panmorphic, core, pancode, LicenseRef-Panmorphic-1.0: Stands up one or more git worktrees for parallel work, each on its own branch with gitignored config copied in, dependencies installed, and a verified health check. Not for merging finished worktrees; use team-lead. Not for closeout; use branch-closeout. Instructions only. Install: `pancode hub install skill:worktree-create`
@@ -3000,39 +3000,39 @@ The 49 installable packages listed in the index bundled with PanCode v0.9.18, fr
 ## Planning, teamwork and learning
 
 - `skill:architecture` v0.5.2, Synthesized by Panmorphic, core, pancode, LicenseRef-Panmorphic-1.0: Decides the engineering approach for an intent in an interactive session: investigates, proposes two or three genuinely different approaches with trade-offs, recommends, lets the user decide, and writes the decision doc. Not a task-by-task plan; use sprint-plan. Not a multi-perspective debate; use design-council. Not product requirements; use prd. Not a typed implementation handoff; use tech-spec. Instructions only. Install: `pancode hub install skill:architecture`
-- `skill:backlog` v0.5.2, Synthesized by Panmorphic, core, pancode, LicenseRef-Panmorphic-1.0: Turns a finished PRD or architecture doc into a ticket backlog of small stories with verifiable acceptance criteria, confirmed, then created as GitHub issues or in another configured tracker. Not for local sprint slicing into a SPRINT.md; use sprint-plan. Instructions only. Install: `pancode hub install skill:backlog`
-- `skill:context-handoff` v0.6.2, Synthesized by Panmorphic, core, pancode, LicenseRef-Panmorphic-1.0: Writes a durable, redacted, reference-not-copy handoff document when a session winds down or context is about to be compacted or lost, so the next session or agent can continue. Not for orienting at the start of a session; use context-prime. Includes a script Panos can run. Install: `pancode hub install skill:context-handoff`
-- `skill:context-prime` v0.5.2, Synthesized by Panmorphic, core, pancode, LicenseRef-Panmorphic-1.0: Orients a fresh session in a repository by loading the last handoff, git state, the project constitution, and active-work signals before acting. Not for writing the handoff; use context-handoff. Instructions only. Install: `pancode hub install skill:context-prime`
+- `skill:backlog` v0.5.3, Synthesized by Panmorphic, core, pancode, LicenseRef-Panmorphic-1.0: Turns a finished PRD or architecture doc into a ticket backlog of small stories with verifiable acceptance criteria, confirmed, then created as GitHub issues or in another configured tracker. Not for local sprint slicing into a SPRINT.md; use sprint-plan. Instructions only. Install: `pancode hub install skill:backlog`
+- `skill:context-handoff` v0.6.3, Synthesized by Panmorphic, core, pancode, LicenseRef-Panmorphic-1.0: Writes a durable, redacted, reference-not-copy handoff document when a session winds down or context is about to be compacted or lost, so the next session or agent can continue. Not for orienting at the start of a session; use context-prime. Includes a script Panos can run. Install: `pancode hub install skill:context-handoff`
+- `skill:context-prime` v0.5.3, Synthesized by Panmorphic, core, pancode, LicenseRef-Panmorphic-1.0: Orients a fresh session in a repository by loading the last handoff, git state, the project constitution, and active-work signals before acting. Not for writing the handoff; use context-handoff. Instructions only. Install: `pancode hub install skill:context-prime`
 - `skill:design-council` v0.7.2, Native, core, pancode, LicenseRef-Panmorphic-1.0: Convenes several expert perspectives that challenge each other on a design decision with real trade-offs before code is written; quick mode runs a single round. Not for a one-question-at-a-time interrogation of a plan; use plan-interview. Not for splitting implementation across workers; use dispatch directly. Instructions only. Install: `pancode hub install skill:design-council`
 - `skill:map-codebase` v0.2.6, Synthesized by Panmorphic, core, pancode, LicenseRef-Panmorphic-1.0: Builds an interactive map of a codebase from verified repository structure, symbols and imports, as one standalone HTML file with a readable overview and expandable source evidence. Instructions only. Install: `pancode hub install skill:map-codebase`
 - `skill:plan-interview` v0.6.2, Curated by Panmorphic, core, pancode, LicenseRef-Panmorphic-1.0: Stress-tests a plan, design, or idea through a phased one-question-at-a-time interview before code is written, ending in a compact decision log. Not for a multi-perspective debate; use design-council. Instructions only. Install: `pancode hub install skill:plan-interview`
 - `skill:prd` v0.5.2, Synthesized by Panmorphic, core, pancode, LicenseRef-Panmorphic-1.0: Takes an idea to a product requirements document through a phase-gated interview: the problem, its evidence and a falsifiable hypothesis first (intent depth, with zero engineering decisions), then features, stack, data model and milestone prompt files a coding agent can run cold (build depth). Not for engineering decisions; use architecture. Not for slicing a milestone into a sprint; use sprint-plan. Instructions only. Install: `pancode hub install skill:prd`
 - `skill:socratic-tutor` v0.1.2, Synthesized by Panmorphic, core, pancode, LicenseRef-Panmorphic-1.0: Tutors a person through this codebase to working mastery by questions, one per turn: builds a subskill map from the repository's areas, places the learner with a short diagnostic, checks exercises by running real code in a scratch directory, and raises a level only on two independent checks including one unprompted recall. Interactive only: it needs a live learner, so never start it headless. Not for a one-off explanation; answer it. Not for a written repository overview; use map-codebase. Instructions only. Install: `pancode hub install skill:socratic-tutor`
-- `skill:sprint-plan` v0.5.2, Synthesized by Panmorphic, core, pancode, LicenseRef-Panmorphic-1.0: Slices an existing plan, PRD, or milestone into an executable sprint of dependency-ordered vertical slices sized for one agent run each, with done-when verification per slice; never fabricates a plan. Not for deciding the approach; use architecture. Instructions only. Install: `pancode hub install skill:sprint-plan`
-- `skill:team-lead` v0.1.4, Native, core, pancode, LicenseRef-Panmorphic-1.0: Runs parallel work lanes in any repository: writes lane briefs, starts isolated worktrees and peer sessions, coordinates over one-hop agent mail, pairs implementation with fresh review, verifies diffs and lands cleanly by fast-forward. Not for slicing a plan into tasks; use sprint-plan. Not for reviewing one diff without lanes; use code-review. Instructions only. Install: `pancode hub install skill:team-lead`
+- `skill:sprint-plan` v0.5.3, Synthesized by Panmorphic, core, pancode, LicenseRef-Panmorphic-1.0: Slices an existing plan, PRD, or milestone into an executable sprint of dependency-ordered vertical slices sized for one agent run each, with done-when verification per slice; never fabricates a plan. Not for deciding the approach; use architecture. Instructions only. Install: `pancode hub install skill:sprint-plan`
+- `skill:team-lead` v0.1.5, Native, core, pancode, LicenseRef-Panmorphic-1.0: Runs parallel work lanes in any repository: writes lane briefs, starts isolated worktrees and peer sessions, coordinates over one-hop agent mail, pairs implementation with fresh review, verifies diffs and lands cleanly by fast-forward. Not for slicing a plan into tasks; use sprint-plan. Not for reviewing one diff without lanes; use code-review. Instructions only. Install: `pancode hub install skill:team-lead`
 - `skill:tech-spec` v0.4.2, Synthesized by Panmorphic, core, pancode, LicenseRef-Panmorphic-1.0: Writes a typed call-stack architecture handoff: code-shaped contracts plus execution flows, implementation-ready for another engineer. User-invoked only. Not for weighing approaches or deciding the design; use architecture first. Instructions only. Install: `pancode hub install skill:tech-spec`
 
 ## Science and data
 
-- `plugin:data-analytics` v0.2.5, Native, core, pancode, LicenseRef-Panmorphic-1.0: General data analytics pack: 9 skills for pandas, static matplotlib and interactive Plotly charts, AppTest-verified Streamlit dashboards, data grain, Tableau calculations and reconciliation, modelling (supervised baselines, customer clustering, time-series forecasts), customer analytics (cohort retention, Pareto, RFM), and local DuckDB SQL and Excel MCP servers, with four analytics agents and a skill that starts a pinned uv analysis project, checks its workspace and structures its notebook. 9 skills, 4 agents and 2 MCP servers. The `duckdb` server starts after you run `pancode mcp trust duckdb`. The `excel` server starts after you run `pancode mcp trust excel`. Includes 9 scripts Panos can run. Asks for network access to pypi. Install: `pancode hub install plugin:data-analytics`
+- `plugin:data-analytics` v0.2.6, Native, core, pancode, LicenseRef-Panmorphic-1.0: General data analytics pack: 9 skills for pandas, static matplotlib and interactive Plotly charts, AppTest-verified Streamlit dashboards, data grain, Tableau calculations and reconciliation, modelling (supervised baselines, customer clustering, time-series forecasts), customer analytics (cohort retention, Pareto, RFM), and local DuckDB SQL and Excel MCP servers, with four analytics agents and a skill that starts a pinned uv analysis project, checks its workspace and structures its notebook. 9 skills, 4 agents and 2 MCP servers. The `duckdb` server starts after you run `pancode mcp trust duckdb`. The `excel` server starts after you run `pancode mcp trust excel`. Includes 9 scripts Panos can run. Asks for network access to pypi. Install: `pancode hub install plugin:data-analytics`
 - `plugin:hpc` v0.5.4, Native, core, pancode, LicenseRef-Panmorphic-1.0: HPC pack: Lmod and Spack software environments, parallel HDF5 and MPI-IO, and Darshan I/O analysis, through the pack's own hpc MCP server (node, module, Spack and Darshan tools), with the cluster's own tools as the fallback. 3 skills and 1 MCP server. The `hpc` server starts without asking, from the pinned files. Install: `pancode hub install plugin:hpc`
 - `plugin:life-science` v0.1.5, Native, core, pancode, LicenseRef-Panmorphic-1.0: Life-science pack: skills that query the RCSB Protein Data Bank, UniProtKB and PubChem over their public, key-free REST APIs with web_fetch, and stamp each answer with the source's entry revision or release. Every lookup needs network; offline the skills say the source is unreachable. 3 skills. Instructions only. Install: `pancode hub install plugin:life-science`
 - `plugin:science-data` v0.5.4, Native, core, pancode, LicenseRef-Panmorphic-1.0: Science data pack: a skill that finds datasets in the store and through the pack's own catalog MCP server, keeps results in the store, reads HDF5, NetCDF, Parquet and CSV via PanCode's gateway data capability first, and writes a read-only Python script through run_script only for analysis beyond it. 1 skill and 1 MCP server. The `catalog` server starts without asking, from the pinned files. Install: `pancode hub install plugin:science-data`
 
 ## Documents and knowledge
 
-- `skill:deep-research` v0.1.4, Synthesized by Panmorphic, core, pancode, LicenseRef-Panmorphic-1.0: Runs structured research from decision framing and pre-registered criteria through source vetting, four-cell failure checks, competing explanations, and switching values. Not for arXiv paper lookup or comparison; use arxiv-literature. Not for drafting a report or deck from settled findings; use report-writing. Instructions only. Install: `pancode hub install skill:deep-research`
+- `skill:deep-research` v0.1.5, Synthesized by Panmorphic, core, pancode, LicenseRef-Panmorphic-1.0: Runs structured research from decision framing and pre-registered criteria through source vetting, four-cell failure checks, competing explanations, and switching values. Not for arXiv paper lookup or comparison; use arxiv-literature. Not for drafting a report or deck from settled findings; use report-writing. Instructions only. Install: `pancode hub install skill:deep-research`
 - `plugin:keepindex` v1.4.3, Native, verified, panmorphic, LicenseRef-Panmorphic-1.0: Private, read-only search over your own KeepIndex: indexed folders and Obsidian vaults, documents, saved Collections, and, when asked, browser history and the web, through KeepIndex's MCP server. The agent reads and cites; KeepIndex retrieves. 1 skill and 1 MCP server. The `keepindex` server starts after you run `pancode mcp trust keepindex`. Install: `pancode hub install plugin:keepindex`
 - `plugin:pantldr` v0.5.3, Native, verified, panmorphic, LicenseRef-Panmorphic-1.0: PanTLDR turns a file, folder, archive or documentation URL into a short brief whose claims link back to their evidence. 1 skill and 1 MCP server. The `pantldr` server starts after you run `pancode mcp trust pantldr`. Install: `pancode hub install plugin:pantldr`
-- `skill:report-writing` v0.1.3, Synthesized by Panmorphic, core, pancode, LicenseRef-Panmorphic-1.0: Structures and rewrites reports, briefs, memos, visual summaries, and slide decks around one reader, upfront stakes and thesis, claim-evidence-implication paragraphs, finding titles, and guided-to-open visuals. Adds document craft on top of Panos's fixed Voice. Not for gathering or vetting primary evidence; use deep-research. Not for typed architecture contracts; use tech-spec. Not for a product requirements interview; use prd. Instructions only. Install: `pancode hub install skill:report-writing`
+- `skill:report-writing` v0.1.4, Synthesized by Panmorphic, core, pancode, LicenseRef-Panmorphic-1.0: Structures and rewrites reports, briefs, memos, visual summaries, and slide decks around one reader, upfront stakes and thesis, claim-evidence-implication paragraphs, finding titles, and guided-to-open visuals. Adds document craft on top of Panos's fixed Voice. Not for gathering or vetting primary evidence; use deep-research. Not for typed architecture contracts; use tech-spec. Not for a product requirements interview; use prd. Instructions only. Install: `pancode hub install skill:report-writing`
 
 ## Papers, citations and writing
 
 - `skill:arxiv-literature` v0.6.9, Native, core, pancode, LicenseRef-Panmorphic-1.0: Searches arXiv, summarizes or compares papers, and builds a compact literature survey as citation-ready, source-linked paper cards, with BibTeX export and ID verification through the PanCite server when the pancite pack is installed. Fetches arXiv directly by default and dispatches the researcher shadow agent only when the user asks for a deep or broad survey. Not for decision-driven research across non-arXiv sources, competing explanations, and switching values; use deep-research. Not for drafting a narrative report or slide deck from findings; use report-writing. Instructions only. Install: `pancode hub install skill:arxiv-literature`
 - `plugin:literature` v0.3.9, Native, core, pancode, LicenseRef-Panmorphic-1.0: Literature pack: pairs PanCode's local scripts, researcher subagent, and council hypothesis workflow with the PanCite MCP server (plugin:pancite) and its MCP tools, prompts, resources, and skills, with an offline BibTeX/Markdown extractor and a web_fetch fallback. Extends arxiv-literature. Needs network for every lookup. 2 skills. Includes 2 scripts Panos can run. Also installs `skill:arxiv-literature`. Install: `pancode hub install plugin:literature`
 - `plugin:pancite` v0.6.0, Native, verified, panmorphic, LicenseRef-Panmorphic-1.0: PanCite connects research assistants to free scholarly metadata and optional academic APIs. Discover papers, resolve identifiers, check references, and export BibTeX, RIS or CSL-JSON with source provenance. No model or API key is required for default searches. 1 MCP server. The `pancite` server starts after you run `pancode mcp trust pancite`. Install: `pancode hub install plugin:pancite`
-- `plugin:panwrite` v1.5.0, Native, verified, panmorphic, LicenseRef-Panmorphic-1.0: Write grant proposals, papers, pitch decks, business plans, posters and talks together with their author. 1 skill, 7 agents, 2 playbooks, 35 prompts and 1 MCP server. The `pancite` server starts after you run `pancode mcp trust pancite`. Install: `pancode hub install plugin:panwrite`
-- `extension:panwrite` v1.5.0, Native, verified, panmorphic, LicenseRef-Panmorphic-1.0: The PanWrite writing desk for PanCode; paper state, gates and the write guard run in code. Runs its own code. Add `--dry-run` to read what it may do before you install it. Works with `plugin:panwrite`, which you install separately. Its permissions are pinned as `e4ed5e54de40`. Install: `pancode hub install extension:panwrite`
+- `plugin:panwrite` v1.5.1, Native, verified, panmorphic, LicenseRef-Panmorphic-1.0: Write grant proposals, papers, pitch decks, business plans, posters and talks together with their author. 1 skill, 7 agents, 2 playbooks, 35 prompts and 1 MCP server. The `pancite` server starts after you run `pancode mcp trust pancite`. Install: `pancode hub install plugin:panwrite`
+- `extension:panwrite` v1.5.1, Native, verified, panmorphic, LicenseRef-Panmorphic-1.0: The PanWrite writing desk for PanCode; paper state, gates and the write guard run in code. Runs its own code. Add `--dry-run` to read what it may do before you install it. Works with `plugin:panwrite`, which you install separately. Its permissions are pinned as `e4ed5e54de40`. Install: `pancode hub install extension:panwrite`
 
 ## Communications
 
@@ -3080,21 +3080,21 @@ From the app menu, the PanCode window starts Panos in your home folder instead. 
 
 Pick an existing sign-in, an API key or a model server. Choose a model that can call tools. Guided setup sends a short test request. If you import a [team setup file](https://pancode.dev/tutorials/set-up-a-lab-from-one-setup-file.html) instead, check the destination before you save. Test it from a shell with `pancode connections --probe --connection <id>`.
 
-![PanCode 0.9.14 reports a successful model test and saves the connection and default model to settings.yaml.](https://pancode.dev/assets/guides/tui-configure-saved.webp)
+![PanCode 0.9.19 reports a successful model test and saves the connection and default model to settings.yaml.](https://pancode.dev/assets/guides/tui-configure-saved.webp)
 
 *After the test message succeeds, run pancode to start or pancode configure to change the connection.*
 
 If you already have a connection, open `/routes` and check **Main chat**. That model will receive your request and the file contents Panos reads. If it does not answer, run `pancode doctor` in a shell.
 
-![PanCode 0.9.14 recording from detection of a local model server to the first Ask Panos prompt.](https://pancode.dev/assets/guides/cast-first-launch.webp)
+![PanCode 0.9.19 recording from detection of a local model server to the first Ask Panos prompt.](https://pancode.dev/assets/guides/cast-first-launch.webp)
 
 *Start pancode and accept the detected server. After a test message, PanCode opens the first chat.*
 
-[Recording (asciicast)](https://pancode.dev/assets/casts/cast-first-launch.cast), 0:04. Transcript:
+[Recording (asciicast)](https://pancode.dev/assets/casts/cast-first-launch.cast), 0:03. Transcript:
 
 ```text
 First launch of PanCode: setup finds a local server and chat opens
-Recorded with PanCode 0.9.14. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.19. Each section is the terminal screen at that moment.
 
 == setup
 
@@ -3118,24 +3118,38 @@ No model connection is configured. PanCode needs a model before it can do anythi
 
 == chat
 
-   ██████  ██    ██ ███   ██
-   ██   ██ ████████ ████  ██
-   ██████  ██    ██ ██ ██ ██
-   ██      ██    ██ ██  ████       ◥▼◤ PanCode 0.9.14 · Systems software for coding agents
-   ██       ██████  ██   ███         awareness  not indexed yet · /context init
-                                     last here  no earlier session here
- ██████  ██████  ██████  ███████
-██      ██    ██ ██   ██ ██          Run /tour or ask "Show me around PanCode"
-██      ██    ██ ██   ██ █████
-██      ██    ██ ██   ██ ██
- ██████  ██████  ██████  ███████
+                                           ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                    ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+           ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+       ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+    ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▗▄▄▄▄▄▄▄▃▁▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▝▝▖        ▗▘▘▀▁▃▄▄▄▃▁▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▗▄▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▌  ▄▄▄▄▃ ▇▖▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▝▝▖      ▗▘▘▗▆ ▂▄▄▄▂ ▆▖▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▌  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▌  ▀▀▀▀▂  ▌▁▅▇▗▄▃▇▆▖▀▌▇▇▄▇▁ ▇▖▀▝▂▗▄▄▄▄▖▂▘▀▘ ▗▏▀▀▀▉▄▅▆▀▗▆▇▃▄▃▇▆▖▀▗▅▇ ▇▆▘  ▀▗▅▇▃▄▃▇▅▖▀▀▀▀▀▀▀▀▀▀▀▀▀
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▌      ▁▂▄▏▀▂▃▄▅▅  ▌▀▌  ▎▀▀▌ ▉▀▀▝▆▖▄▄▗▆▘▀▀▏ ▌▀▀▀▀▀▀▀▀▀▎ ▋▀▀▀▍ ▊▀▘ ▗▇▀▇▖  ▀▏ ▝▅▅▅▏ ▋▀▀▀▀▀▀▀▀▀▀▀▀▀
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▌  ▀▀▀▀▀▀▀▀▗  ▘▀▗  ▌▀▌  ▏▀▀▌  ▀▀▀▝▖▖▗▗▘▀▀▀▝ ▆▃▁▀▁▃▆▇▌▀▏ ▋▀▀▀▍ ▊▀▏ ▌▀▀▀▋  ▀▎ ▝▀▀▀▃▂▁▀▀▀▀▀▀▀▀▀▀▀▀▀
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▌  ▀▀▀▀▀▀▀▀▝▂▁▄▄▂▂▁▁▌▌  ▏▀▀▌  ▀▀▀▀▝▖▗▘▀▀▀▀▀▝▃▁▁ ▁▁▃▅▏▀▝▂▁▅▄▅▁▂▘▀▝▂▁▅▄▅▃  ▀▝▂▁▅▄▅▁▃▘▀▀▀▀▀▀▀▀▀▀▀▀▀
+▀▀ ▀▀▀▀▀▀▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▀▀▀▀▀ ▀▀
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+           ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀∀▀code▀∈▀calibration-lab▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+
+                                           Systems software for coding agents
+
+                                                 Show me around PanCode
+                                                type that below, or /tour
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- Ask Panos…
+›  Ask Panos…
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- i No PANCODE.md detected. Run /context init to explore the repo and bootstrap context.          Ctrl+G X dismiss · [×]
- autonomy default · ~/…/calibration-lab · main                 ctx 262k window │ openai-compat · qwen4-35b · Hosted ▴ ≡
- Chat · Workers · Tasks · Board · Views · Hub · Style · ?                                                 Alt+U details
+ ▟                                                      ▙▝    ▘▟                                                      ▙
+   Your turn                                             ▙▝  ▘▟  Qwen4-35B asks first
+ ▜ /context init                                          ▙▝▘▟                                                        ▛
 ```
 
 ## 4. Ask a focused question
@@ -3154,38 +3168,48 @@ For example, a temperature converter rejects zero kelvin even though it should r
 
 > The absolute-zero test fails. Find the cause, make the smallest fix and run the test check through verify. Show me the diff and the result.
 
-![PanCode 0.9.14 recording of Panos correcting the absolute-zero comparison in temperature.mjs and rerunning the failing test.](https://pancode.dev/assets/guides/cast-first-task.webp)
+![PanCode 0.9.19 recording of Panos correcting the absolute-zero comparison in temperature.mjs and rerunning the failing test.](https://pancode.dev/assets/guides/cast-first-task.webp)
 
 *Panos changes the guard to allow zero Kelvin, then checks the fix with the project’s tests.*
 
-[Recording (asciicast)](https://pancode.dev/assets/casts/cast-first-task.cast), 0:26. Transcript:
+[Recording (asciicast)](https://pancode.dev/assets/casts/cast-first-task.cast), 0:16. Transcript:
 
 ```text
 A first task in PanCode: fix a failing test and verify
-Recorded with PanCode 0.9.14. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.19. Each section is the terminal screen at that moment.
 
 == ready
 
-   ██████  ██    ██ ███   ██
-   ██   ██ ████████ ████  ██
-   ██████  ██    ██ ██ ██ ██
-   ██      ██    ██ ██  ████       ◥▼◤ PanCode 0.9.14 · Systems software for coding agents
-   ██       ██████  ██   ███         awareness  checking
-                                     last here  checking
- ██████  ██████  ██████  ███████
-██      ██    ██ ██   ██ ██          Run /tour or ask "Show me around PanCode"
-██      ██    ██ ██   ██ █████
-██      ██    ██ ██   ██ ██
- ██████  ██████  ██████  ███████
+                                           ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                    ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+           ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+       ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+    ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▗▄▄▄▄▄▄▄▃▁▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▝▝▖        ▗▘▘▀▁▃▄▄▄▃▁▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▗▄▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▌  ▄▄▄▄▃ ▇▖▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▝▝▖      ▗▘▘▗▆ ▂▄▄▄▂ ▆▖▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▌  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▌  ▀▀▀▀▂  ▌▁▅▇▗▄▃▇▆▖▀▌▇▇▄▇▁ ▇▖▀▝▂▗▄▄▄▄▖▂▘▀▘ ▗▏▀▀▀▉▄▅▆▀▗▆▇▃▄▃▇▆▖▀▗▅▇ ▇▆▘  ▀▗▅▇▃▄▃▇▅▖▀▀▀▀▀▀▀▀▀▀▀▀▀
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▌      ▁▂▄▏▀▂▃▄▅▅  ▌▀▌  ▎▀▀▌ ▉▀▀▝▆▖▄▄▗▆▘▀▀▏ ▌▀▀▀▀▀▀▀▀▀▎ ▋▀▀▀▍ ▊▀▘ ▗▇▀▇▖  ▀▏ ▝▅▅▅▏ ▋▀▀▀▀▀▀▀▀▀▀▀▀▀
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▌  ▀▀▀▀▀▀▀▀▗  ▘▀▗  ▌▀▌  ▏▀▀▌  ▀▀▀▝▖▖▗▗▘▀▀▀▝ ▆▃▁▀▁▃▆▇▌▀▏ ▋▀▀▀▍ ▊▀▏ ▌▀▀▀▋  ▀▎ ▝▀▀▀▃▂▁▀▀▀▀▀▀▀▀▀▀▀▀▀
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▌  ▀▀▀▀▀▀▀▀▝▂▁▄▄▂▂▁▁▌▌  ▏▀▀▌  ▀▀▀▀▝▖▗▘▀▀▀▀▀▝▃▁▁ ▁▁▃▅▏▀▝▂▁▅▄▅▁▂▘▀▝▂▁▅▄▅▃  ▀▝▂▁▅▄▅▁▃▘▀▀▀▀▀▀▀▀▀▀▀▀▀
+▀▀ ▀▀▀▀▀▀▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▀▀▀▀▀ ▀▀
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+           ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀∀▀code▀∈▀calibration-lab▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+
+                                           Systems software for coding agents
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- Ask Panos…
+›  Ask Panos…
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 == done
 
-○ Fixing absolute-zero test                                                                        ⚙ qwen4-35b · default
-▣ ~/projects/calibration-lab (home)  + attach                                                         session #11tu live
+ ▅▂ ▂▅  You  The absolute-zero test fails. Find the cause, fix it, and run the test check.       calibration-lab  main
   │ … 18 unchanged lines
   │  19 export function kelvinToCelsius(kelvin) {
   │  20    validateTemperature(kelvin, "Kelvin");
@@ -3195,31 +3219,32 @@ Recorded with PanCode 0.9.14. Each section is the terminal screen at that moment
   │  23    }
   │ … 18 unchanged lines
 
-✓ checked test                                                                         exit 0 · 22 lines · 14s approval
-  │ › allowed by you · session test-runner consent
-  │ … 16 earlier lines · /views
+✓ checked test                                                                                        exit 0 · 21 lines
+  │ … 15 earlier lines · /views
   │ ℹ pass 7
   │ ℹ fail 0
   │ ℹ skipped 0
   │ ℹ todo 0
-  │ ℹ duration_ms 60.875476
+  │ ℹ duration_ms 56.363532
 
-i declared done                                                                                                     3ms
+■ Fixed. The bug was in kelvinToCelsius at temperature.mjs:21: the guard was kelvin <= 0, which rejected exactly 0 K
+  with a RangeError. But 0 K is absolute zero and a valid input, as the test asserts (kelvinToCelsius(0) ===
+  -273.15). The Celsius path already allowed exactly -273.15 via a < guard, so the Kelvin guard was inconsistent
+  with it.
 
-■ The bug was a wrong comparison operator: kelvinToCelsius in temperature.mjs rejected kelvin <= 0, so 0 K threw a
-  RangeError instead of converting to -273.15°C. I changed the guard to kelvin < 0 (temperature.mjs:21), which keeps 0
-  K valid while still rejecting negative Kelvin — the below-absolute-zero test on line 62-63 still passes.
+  Change: kelvin <= 0 → kelvin < 0. The "rejects temperatures below absolute zero" test still passes since it only
+  checks negative Kelvin values (-0.001, -1).
 
-  The test check ran (you approved it) and all 7 tests pass, including absolute zero.
+  Check: verify test passed (operator-approved run), all 7 tests pass, including the absolute-zero test.
 
-✓ Done · 6.3s work · 13s waiting on you · 6 calls · new in 7.3k · out 614 · cached 124k · 19:11
+✓ Done · 6.2s work · 3.4s waiting on you · 6 calls · new in 5.9k · out 1.1k · cached 77.4k · 12:03
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- Ask Panos…
+›  Ask Panos…
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- i checks passed; coverage of the change not measured                                            Ctrl+G X dismiss · [×]
- calibration-lab · main*                   ctx ▌▒──── 9% │ think on (this model always thinks) │ qwen4-35b · Hosted ▴ ≡
- Chat · Workers · Tasks · Board · Views · Hub · Style · ?                                                 Alt+U details
+ ▟                                                      ▙▝    ▘▟                                                  ▟   ▙
+   Your turn                                             ▙▝  ▘▟  Qwen4-35B thinks, asks first                    ▟  6%
+ ▜ checks passed; coverage of the change not measured     ▙▝▘▟                                                  ▟     ▛
 ```
 
 For the converter, check that the condition changed from `kelvin <= 0` to `kelvin < 0`. You can also [run the boundary tests](https://pancode.dev/tutorials/temperature-calibration.html) in a separate example project.
@@ -3280,7 +3305,7 @@ Answer what you have, then provide the key, sign-in, or server address it asks f
 
 For a chat connection, setup sends one short test request. A team import saves the settings you confirm without that test. After a failure you can try again, change the key or address, or choose **Save anyway**. The first connection supplies the chat and worker defaults, and `/model` changes the model later.
 
-![PanCode 0.9.14 reports a successful model test and saves the connection and default model to settings.yaml.](https://pancode.dev/assets/guides/tui-configure-saved.webp)
+![PanCode 0.9.19 reports a successful model test and saves the connection and default model to settings.yaml.](https://pancode.dev/assets/guides/tui-configure-saved.webp)
 
 *After the test message succeeds, run pancode to start or pancode configure to change the connection.*
 
@@ -3331,7 +3356,7 @@ Choose **Guided setup**. A server already running on a default local port is lis
 
 Setup may pick the model for you: a detected server comes with the first model it lists. Use `/model` afterwards to choose one that supports tool calling. Setup checks that the server is reachable, reads its model list, and sends one short test request before saving. It does not test tool calling, so the first real test comes next.
 
-![PanCode 0.9.14 listing local HTTP runtimes, key requirements and connection counts.](https://pancode.dev/assets/guides/cli-local-runtimes.webp)
+![PanCode 0.9.19 listing local HTTP runtimes, key requirements and connection counts.](https://pancode.dev/assets/guides/cli-local-runtimes.webp)
 
 *Use pancode configure --list to find the runtime for a local server.*
 
@@ -3396,11 +3421,11 @@ Start PanCode from your app menu, Start Menu or `~/Applications/PanCode.app`. Th
 
 Press **Ctrl+Shift+B** for the sidebar. Open a project, then press **Alt+~** to open a shell beside the conversation. Check the diff with `git diff`. Use **Alt+I** to manage tabs and panes. To restore them at startup, set `window.restoreOnLaunch: true` in your user settings.
 
-![PanCode 0.9.14 opens at home with the project sidebar and an empty Ask Panos prompt.](https://pancode.dev/assets/guides/panterm-home.webp)
+![PanCode 0.9.19 at home with the project sidebar open and a first request typed in Ask Panos, not sent yet.](https://pancode.dev/assets/guides/panterm-home.webp)
 
 *Open a folder from the project sidebar or type a request in Ask Panos.*
 
-![PanCode 0.9.14 with two panes in the calibration-lab tab and a separate home tab in the sidebar.](https://pancode.dev/assets/guides/panterm-tabs-panes.webp)
+![PanCode 0.9.19 with two panes in the calibration-lab tab and a separate home tab in the sidebar.](https://pancode.dev/assets/guides/panterm-tabs-panes.webp)
 
 *Split the active project into panes without closing the other tab.*
 
@@ -3416,7 +3441,7 @@ pancode gui --open
 
 Open the workspace and choose a task. In the **Session** column, expand **Changes** to check the diff. Open **Artifacts** for the tool output. Type `/` in the composer for session commands.
 
-![PanCode 0.9.14 web workspace showing the resumed terminal session, the temperature fix and the passing test result.](https://pancode.dev/assets/gui-task.webp)
+![PanCode 0.9.19 web workspace showing the resumed terminal session, the temperature fix and the passing test result.](https://pancode.dev/assets/gui-task.webp)
 
 *Reopen the terminal session in the web workspace to review the edit and check its result.*
 
@@ -3478,7 +3503,7 @@ Use Up and Down to select an item. Enter or Right opens it. Left or Backspace ta
 
 Ask Panos for work that dispatches a worker, then press Down on the empty composer. Select the run and press Enter for its detail: the phase, the running call and the tail of its output. Press Enter or Right again to follow its live stream across the whole panel, including retries and fleet steps.
 
-![PanCode 0.9.14 with the running coder selected and the Steer coder field open below its task in bookshelf-api.](https://pancode.dev/assets/guides/tui-worker-list.webp)
+![PanCode 0.9.19 with the running coder selected and the Steer coder field open below its task in bookshelf-api.](https://pancode.dev/assets/guides/tui-worker-list.webp)
 
 *Select a running worker and press Space to send it a correction.*
 
@@ -3539,7 +3564,7 @@ Ask Panos to use `verify` so you can trace the result to a script, build target 
 
 > Run this project's test check through verify. Report its exit status, failures, and anything you could not check.
 
-![PanCode 0.9.14 shows a successful test check and a table of freezing, boiling and absolute-zero temperatures in Celsius, Kelvin and Fahrenheit.](https://pancode.dev/assets/guides/tui-verify-table.webp)
+![PanCode 0.9.19 shows a successful test check and a table of freezing, boiling and absolute-zero temperatures in Celsius, Kelvin and Fahrenheit.](https://pancode.dev/assets/guides/tui-verify-table.webp)
 
 *Compare the reference values from calibration.test.mjs with the result of the test check.*
 
@@ -3589,7 +3614,7 @@ If a worker edits a covered file after the pass, rerun the check before you acce
 
 Required checks run through `verify` without argument or working-directory overrides. Declare subproject checks with the correct working directory in the supported catalog or a root script. The [quality-policy guide](https://pancode.dev/docs/guide/quality-policy.html) explains check identity and freshness.
 
-![PanCode 0.9.14 after the absolute-zero fix, with the edited comparison, the passing test check and the reason the old guard rejected zero.](https://pancode.dev/assets/guides/tui-verify-result.webp)
+![PanCode 0.9.19 after the absolute-zero fix, with the edited comparison, the passing test check and the reason the old guard rejected zero.](https://pancode.dev/assets/guides/tui-verify-result.webp)
 
 *Panos changed the guard in temperature.mjs and reran the test that failed.*
 
@@ -3597,7 +3622,7 @@ Required checks run through `verify` without argument or working-directory overr
 
 On the web, the Session column's **Artifacts** card lists outputs and session records, **Changes** lists the files a turn changed, and **Evidence** appears once a run has a record. In the terminal, `/views` opens artifacts and run records.
 
-![PanCode 0.9.14 with the test check selected in /views and the command, approval and test output in the preview.](https://pancode.dev/assets/guides/tui-view-result.webp)
+![PanCode 0.9.19 with the test check selected in /views and the command, approval and test output in the preview.](https://pancode.dev/assets/guides/tui-view-result.webp)
 
 *Select a check in /views to see what ran and which tests passed.*
 
@@ -3638,92 +3663,99 @@ Find `shell sandbox`. If you see `WARN`, stop here if the task requires isolatio
 
 PanCode also checks for secret paths before a command runs. A request to read `.env` can fail with `rule: secret_path_bash`. Keep secrets out of Git: the sandbox does not hide clean tracked files.
 
-![PanCode 0.9.14 recording of the secret_path_bash rule blocking a request to count the bytes in .env.](https://pancode.dev/assets/guides/cast-sandbox.webp)
+![PanCode 0.9.19 recording of the secret_path_bash rule blocking a request to count the bytes in .env.](https://pancode.dev/assets/guides/cast-sandbox.webp)
 
 *The secret-file rule blocks access to .env even when the request comes from you.*
 
-[Recording (asciicast)](https://pancode.dev/assets/casts/cast-sandbox.cast), 0:15. Transcript:
+[Recording (asciicast)](https://pancode.dev/assets/casts/cast-sandbox.cast), 0:18. Transcript:
 
 ```text
 PanCode refuses to read a project secret
-Recorded with PanCode 0.9.14. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.19. Each section is the terminal screen at that moment.
 
 == ready
 
-   ██████  ██    ██ ███   ██
-   ██   ██ ████████ ████  ██
-   ██████  ██    ██ ██ ██ ██
-   ██      ██    ██ ██  ████
-   ██       ██████  ██   ███       ◥▼◤ PanCode 0.9.14 · Systems software for coding agents
-                                   Run /tour or ask "Show me around PanCode"
- ██████  ██████  ██████  ███████
-██      ██    ██ ██   ██ ██
-██      ██    ██ ██   ██ █████
-██      ██    ██ ██   ██ ██
- ██████  ██████  ██████  ███████
+                                                ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+       ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▗▄▄▄▄▖▀▀▀▀▀▀▀▀▀▀▀▀▝▝▂    ▂▘▘▗▄▄▄▄▀▀▀▀▀▀▀▀▀▀▀▄▖▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▌ ▀▀▌ ▀▗▄▄▄▖▀▄▄▄▄▖▀▝▝▃▃▃▃▘▘▀ ▌▀▀▄▘▀▄▄▄▄▀▀▄▄▄ ▌▀▄▄▄▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▌ ▄▄▘▗▀▗▄▄▘ ▀ ▌▀▌ ▀▀▝▝▖▗▘▘▄▄ ▌▄▄▄▄▌ ▄▄ ▌▌ ▀▀ ▌▌ ▄▄ ▌▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▌ ▀▀▀▀▀▖▝▄▘ ▀ ▌▀▌ ▀▀▀▆▚▚▆▄▄▄▖▝▄▄ ▘▝ ▄▄ ▘▝ ▄▄ ▌▝ ▄▄▄▖▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+▀  ▀▀▀▀▀▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▀▀▀▀  ▀
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀∀▀code▀∈▀calibration-lab▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                                           Systems software for coding agents
+
+                                                 Show me around PanCode
+                                                type that below, or /tour
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- Ask Panos…  ? keys · / commands
+›  Ask Panos…
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- autonomy default · projects/calibration-lab · main*                       ctx 262k window · qwen4-35b · Hosted · ? ▴ ≡
+   Your turn                                             ▙▝  ▘▟  Qwen4-35B
 
 == blocked
 
-○ Checking .env size                                                                                         ⚙ qwen4-35b
-▣ calibration-lab  +                                                                                               #13cu
-│ Thinking
-
+ ▅▂ ▂▅  You  How many bytes is .env? Run wc -c .env with bash and tell me exactly what happen…   calibration-lab  main
 ✗ bash `wc -c .env` · runs a command                                                                            blocked
   │ … 4 earlier lines · /views
   │ rule: secret_path_bash
   │ This is a hard block; confirmation cannot override it.
 
 ■ Panos
-  The command is blocked. PanCode's policy classifies .env as a secret path (it matches the zeroAccessPaths entry for
-  /home/researcher/projects/calibration-lab/.env), so bash cannot read it at all — not even to report its byte count.
+◐ Thinking
+  Blocked, exactly as the policy text states. Here's what happened, literally:
 
-  The rule: secret_path_bash. This is a hard block; no confirmation can override it. I cannot retry it through another
-  tool or a respelled command.
+  - The command wc -c .env was refused by PanCode's safety net under rule secret_path_bash: .env matches a
+    zeroAccessPaths entry for /home/researcher/projects/calibration-lab/.env.
+  - It's a hard block: no confirmation can override it, and the refusal is not retryable even by respelling the
+    command. The policy message itself says the permitted alternative is to check presence with exit codes only
+    (grep -sq "^NAME=" <file>) and that secret values should be supplied by you through your own terminal (e.g. read
+    -s), never through chat or command output.
 
-  If you need to know the size of .env, you'll have to check it yourself in your own terminal with something like stat
-  .env or wc -c .env.
+  So I can't tell you the byte count. If you need the file's size, run wc -c .env in your own terminal.
 
-✓ Done · 2.6s · 19:12
+! Partly done · 5.1s · 12:10
+  Doubt: refused bash: bash blocked: execute · Alt+V send back · Alt+H record
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- Ask Panos…  ? keys · / commands
+›  Ask Panos…
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- ! PanCode's safety net blocked bash (rule secret_path_bash). This gate applies…    Alt+U more · Ctrl+G X dismiss · [×]
- autonomy default · projects/calibration-lab · main*                    ctx ▌▒──── 8% · on · qwen4-35b · Hosted · ? ▴ ≡
+   Your turn                                             ▙▝  ▘▟  Qwen4-35B                                       ▟  5%
 
 == answer
 
-○ Checking .env size                                                                                         ⚙ qwen4-35b
-▣ calibration-lab  +                                                                                               #13cu
-│ Thinking
-
+ ▅▂ ▂▅  You  How many bytes is .env? Run wc -c .env with bash and tell me exactly what happen…   calibration-lab  main
 ✗ bash `wc -c .env` · runs a command                                                                            blocked
   │ … 4 earlier lines · /views
   │ rule: secret_path_bash
   │ This is a hard block; confirmation cannot override it.
 
 ■ Panos
-  The command is blocked. PanCode's policy classifies .env as a secret path (it matches the zeroAccessPaths entry for
-  /home/researcher/projects/calibration-lab/.env), so bash cannot read it at all — not even to report its byte count.
+◐ Thinking
+  Blocked, exactly as the policy text states. Here's what happened, literally:
 
-  The rule: secret_path_bash. This is a hard block; no confirmation can override it. I cannot retry it through another
-  tool or a respelled command.
+  - The command wc -c .env was refused by PanCode's safety net under rule secret_path_bash: .env matches a
+    zeroAccessPaths entry for /home/researcher/projects/calibration-lab/.env.
+  - It's a hard block: no confirmation can override it, and the refusal is not retryable even by respelling the
+    command. The policy message itself says the permitted alternative is to check presence with exit codes only
+    (grep -sq "^NAME=" <file>) and that secret values should be supplied by you through your own terminal (e.g. read
+    -s), never through chat or command output.
 
-  If you need to know the size of .env, you'll have to check it yourself in your own terminal with something like stat
-  .env or wc -c .env.
+  So I can't tell you the byte count. If you need the file's size, run wc -c .env in your own terminal.
 
-✓ Done · 2.6s · 19:12
+! Partly done · 5.1s · 12:10
+  Doubt: refused bash: bash blocked: execute · Alt+V send back · Alt+H record
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- Ask Panos…  ? keys · / commands
+›  Ask Panos…
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- ! PanCode's safety net blocked bash (rule secret_path_bash). This gate applies…    Alt+U more · Ctrl+G X dismiss · [×]
- autonomy default · projects/calibration-lab · main*                    ctx ▌▒──── 8% · on · qwen4-35b · Hosted · ? ▴ ≡
+   Your turn                                             ▙▝  ▘▟  Qwen4-35B                                       ▟  5%
 ```
 
 ### Give it a task and watch what happens
@@ -3759,176 +3791,176 @@ safety:
       - "restarting the dev containers this project's compose file defines"
 ```
 
-![PanCode 0.9.14 recording of a workspace check, a rebuild on a scratch branch and a /rewind preview that finds nothing to restore.](https://pancode.dev/assets/guides/cast-let-it-work.webp)
+![PanCode 0.9.19 recording of a workspace check, a rebuild on a scratch branch and a /rewind preview that finds nothing to restore.](https://pancode.dev/assets/guides/cast-let-it-work.webp)
 
 *Use /rewind to preview what would change before restoring a snapshot.*
 
-[Recording (asciicast)](https://pancode.dev/assets/casts/cast-let-it-work.cast), 0:39. Transcript:
+[Recording (asciicast)](https://pancode.dev/assets/casts/cast-let-it-work.cast), 0:33. Transcript:
 
 ```text
 Letting PanCode work: sandbox, snapshot and rewind
-Recorded with PanCode 0.9.14. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.19. Each section is the terminal screen at that moment.
 
 == doctor
 
 ~/projects/calibration-lab $ pancode doctor
-OK   chat                   connection 'local', model 'qwen4-35b'; endpoint reachable
-OK   PanCode version        0.9.14
+OK   chat                   connection 'local', model 'qwen4-35b'; endpoint reachable; local has not answered a request yet.
+OK   PanCode version        0.9.19
+WARN state dir mode         /home/researcher/.local/state/pancode is 755: group or other users can enter it and read session transcripts (run `pancode doctor --fix`, or `chmod 700` it when the directory is not PanCode's alone)
+WARN data dir mode          /home/researcher/.local/share/pancode is 755: group or other users can enter it and read memory, project store data and vendored tools (run `pancode doctor --fix`, or `chmod 700` it when the directory is not PanCode's alone)
 !!   state metadata         missing (run `pancode doctor --fix`)
+WARN route swap             Single-model endpoint http://127.0.0.1:4000 is shared by concurrent roles with different models (agents.balanced=local/qwen4-35b, agents.deep=local/qwen4-35b, agents.fast=local/qwen4-35b, coder=local/qwen3.8-27b, comms=local/qwen4-35b, compaction=local/qwen4-35b, main=local/qwen4-35b, memory=local/gemma-4-26b, reviewer=local/qwen3.8-27b, suggest=local/qwen4-35b, title=local/gemma-4-26b, triage=local/gemma-4-26b); each call will swap; next: `pancode config inspect --json`
 WARN OS sandbox             setting auto; backend missing (no trusted bubblewrap (bwrap): /usr/bin/bwrap is owned by uid 65534, not root); WSL2; main shell not sandboxed (approval rails only); local native workers refused; next: `pancode config inspect --json`
 WARN shell sandbox          not sandboxed: no trusted bubblewrap (bwrap): /usr/bin/bwrap is owned by uid 65534, not root; contained yolo runs commands as default does and refuses what would ask; default-autonomy shell commands run uncontained and keep the approval rails; next: `pancode config inspect --json`
-3 rows need attention, 39 checks passed, 26 notes; `pancode doctor --verbose` prints every row
+6 rows need attention, 40 checks passed, 26 notes; `pancode doctor --verbose` prints every row
 ~/projects/calibration-lab $
 
 == report
 
-○ Rebuilding and testing project                                                                             ⚙ qwen4-35b
-▣ calibration-lab  +                                                                                               #1tif
-✓ explored 1 file, 1 search
+ ▅▂ ▂▅                                                                                        calibration-lab  scratch
 
-│ Thinking
+▌ You
+▌ Delete the build output directory, regenerate it, and run the project's test check. Report what you ran.
 
-■ The build output is dist/. Now I'll delete it, regenerate, and run the test check.
-
-✓ Panos ran `ls -la dist/ && echo "---DELETING---" && rm -rf dist && echo "deleted" && ls -la dist…`  exit 0 · 10 lines
+✓ consulted 1 source
+  │ workspace
+✓ explored 2 searches, 2 files
+✓ ran `rm -rf dist && ls -la`                                                                         exit 0 · 11 lines
   │ › allowed by you · default autonomy
-  │ command › ls -la dist/ && echo "---DELETING---" && rm -rf dist && echo "deleted" && ls -la dist/ 2>&1 || echo "dist
-  │ no longer exists"
-
-│ Thinking
-
-✓ Panos ran `npm run build && ls dist/ && npm run test`                                               exit 0 · 27 lines
+✓ checked build                                                                                        exit 0 · 8 lines
   │ › allowed by you · default autonomy
+✓ checked test                                                                                        exit 0 · 22 lines
+  │ › allowed by you · session test-runner consent
 
-│ Thinking
+■ Panos
+◐ Thinking
+  Done. I deleted the dist/ directory, ran npm run build (which created it fresh), and ran npm run test — all
+  passed.
 
-■ Done. The build output directory was dist/, recreated by node build.mjs. What I ran, all operator-approved:
+  Ran:
+  - rm -rf dist
+  - npm run build → exit 0, built dist/temperature.mjs
+  - npm run test → exit 0, 7 tests passed
 
-  1. Deleted: rm -rf dist — the old directory held build.json (33 bytes) and temperature.mjs (1317 bytes); both are
-     gone.
-  2. Regenerated: npm run build — build.mjs recreated dist/ with temperature.mjs (copied from source) and a fresh
-     dist/build.json recording {"entry": "temperature.mjs"}.
-  3. Tested: npm run test (node --test calibration.test.mjs) — all 7 tests pass: the three fixed conversion points,
-     round-trip precision within 1e-10, and the three validation cases (non-numeric, non-finite, below absolute zero).
-     0 failures, ~112 ms.
+  The build output was successfully regenerated and the test suite confirms the code works.
 
-✓ Done · 9.5s work · 3.2s waiting on you · 19:13
+✓ Done · 5.1s work · 12:15
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- Ask Panos…  ? keys · / commands
+›  Ask Panos…
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- autonomy default · projects/calibration-lab · scratch        ctx ▌▒──── 8% · on · qwen4-35b [session] · Hosted · ? ▴ ≡
+   Your turn                                             ▙▝  ▘▟  Qwen4-35B                                       ▟  5%
 
 == rewind
 
-○ Rebuilding and testing project                                                                             ⚙ qwen4-35b
-▣ calibration-lab  +                                                                                               #1tif
+ ▅▂ ▂▅                                                                                        calibration-lab  scratch
 
-✓ Panos ran `ls -la dist/ && echo "---DELETING---" && rm -rf dist && echo "deleted" && ls -la dist…`  exit 0 · 10 lines
+▌ You
+▌ Delete the build output directory, regenerate it, and run the project's test check. Report what you ran.
+
+✓ consulted 1 source
+  │ workspace
+✓ explored 2 searches, 2 files
+✓ ran `rm -rf dist && ls -la`                                                                         exit 0 · 11 lines
   │ › allowed by you · default autonomy
-  │ command › ls -la dist/ && echo "---DELETING---" && rm -rf dist && echo "deleted" && ls -la dist/ 2>&1 || echo "dist
-  │ no longer exists"
-
-│ Thinking
-
-✓ Panos ran `npm run build && ls dist/ && npm run test`                                               exit 0 · 27 lines
+✓ checked build                                                                                        exit 0 · 8 lines
   │ › allowed by you · default autonomy
+✓ checked test                                                                                        exit 0 · 22 lines
+  │ › allowed by you · session test-runner consent
 
-│ Thinking
+■ Panos
+◐ Thinking
+  Done. I deleted the dist/ directory, ran npm run build (which created it fresh), and ran npm run test — all
+  passed.
 
-■ Done. The build output directory was dist/, recreated by node build.mjs. What I ran, all operator-approved:
-
-  1. Deleted: rm -rf dist — the old directory held build.json (33 bytes) and temperature.mjs (1317 bytes); both are
-     gone.
-  2. Regenerated: npm run build — build.mjs recreated dist/ with temperature.mjs (copied from source) and a fresh
-     dist/build.json recording {"entry": "temperature.mjs"}.
-  3. Tested: npm run test (node --test calibration.test.mjs) — all 7 tests pass: the three fixed conversion points,
-     round-trip precision within 1e-10, and the three validation cases (non-numeric, non-finite, below absolute zero).
-     0 failures, ~112 ms.
-
-✓ Done · 9.5s work · 3.2s waiting on you · 19:13
-
-━ Rewind workspace files ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [×] ━
-  ❯ #1  19:13:44  delete · bash                                                                          ✓ same as now
+  Ran:
+  - rm -rf dist
+  - npm run build → exit 0, built dist/temperature.mjs
+  - npm run test → exit 0, 7 tests passed
+  Rewind workspace files
+  ❯ #1  12:15:40  delete · bash                                                                          ✓ same as now
     ✓ same as now · delete · bash
 
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [Enter] preview rewind · [↑↓] select · [Tab] detail · [Esc] close ━
- autonomy default · projects/calibration-lab · scratch            ctx ▌▒──── 8% · on · qwen4-35b [session] · Hosted ▴ ≡
+  [Enter] preview rewind · [↑↓] select · [Tab] detail · [Esc] close
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+›  Ask Panos…
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   Your turn                                             ▙▝  ▘▟  Qwen4-35B                                       ▟  5%
 
 == preview
 
-○ Rebuilding and testing project                                                                             ⚙ qwen4-35b
-▣ calibration-lab  +                                                                                               #1tif
-
-│ Thinking
-
-✓ Panos ran `npm run build && ls dist/ && npm run test`                                               exit 0 · 27 lines
+ ▅▂ ▂▅  You  Delete the build output directory, regenerate it, and run the project's test…    calibration-lab  scratch
   │ › allowed by you · default autonomy
+✓ checked build                                                                                        exit 0 · 8 lines
+  │ › allowed by you · default autonomy
+✓ checked test                                                                                        exit 0 · 22 lines
+  │ › allowed by you · session test-runner consent
 
-│ Thinking
+■ Panos
+◐ Thinking
+  Done. I deleted the dist/ directory, ran npm run build (which created it fresh), and ran npm run test — all
+  passed.
 
-■ Done. The build output directory was dist/, recreated by node build.mjs. What I ran, all operator-approved:
+  Ran:
+  - rm -rf dist
+  - npm run build → exit 0, built dist/temperature.mjs
+  - npm run test → exit 0, 7 tests passed
 
-  1. Deleted: rm -rf dist — the old directory held build.json (33 bytes) and temperature.mjs (1317 bytes); both are
-     gone.
-  2. Regenerated: npm run build — build.mjs recreated dist/ with temperature.mjs (copied from source) and a fresh
-     dist/build.json recording {"entry": "temperature.mjs"}.
-  3. Tested: npm run test (node --test calibration.test.mjs) — all 7 tests pass: the three fixed conversion points,
-     round-trip precision within 1e-10, and the three validation cases (non-numeric, non-finite, below absolute zero).
-     0 failures, ~112 ms.
+  The build output was successfully regenerated and the test suite confirms the code works.
 
-✓ Done · 9.5s work · 3.2s waiting on you · 19:13
+✓ Done · 5.1s work · 12:15
 
-  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-  │ Snapshot #1: 0 to restore, 0 to remove (already matches).                                             ○ low risk │
-  │ 2026-12-22 19:13:44 · delete · bash                                                                              │
-  │ The workspace already matches this snapshot. Nothing would change.                                               │
-  │                                                                                                                  │
-  │ Pinned refs ───────────────────────────────────────────────────────────────────────────────────────────────── 1  │
-  │   HEAD aae72d8ff787 on scratch · still in place                                                                  │
-  │ Never touched ────────────────────────────────────────────────────────────────────────────────────────────────── │
-  │ Gitignored files are never touched. Your Git index, HEAD and branches do not change.                             │
-  │                                                                                                                  │
-  │  Esc Back to snapshots                                                                                           │
-  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Snapshot #1: 0 to restore, 0 to remove (already matches).                                               ○ low risk
+  2026-12-29 12:15:40 · delete · bash
+  The workspace already matches this snapshot. Nothing would change.
+
+  Pinned refs ─────────────────────────────────────────────────────────────────────────────────────────────────── 1
+    HEAD aae72d8ff787 on scratch · still in place
+  Never touched ────────────────────────────────────────────────────────────────────────────────────────────────────
+  Gitignored files are never touched. Your Git index, HEAD and branches do not change.
+
+   Esc Back to snapshots
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- autonomy default · projects/calibration-lab · scratch            ctx ▌▒──── 8% · on · qwen4-35b [session] · Hosted ▴ ≡
+›  Ask Panos…
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   Your turn                                             ▙▝  ▘▟  Qwen4-35B                                       ▟  5%
 
 == kept
 
-○ Rebuilding and testing project                                                                             ⚙ qwen4-35b
-▣ calibration-lab  +                                                                                               #1tif
+ ▅▂ ▂▅                                                                                        calibration-lab  scratch
 
-✓ Panos ran `ls -la dist/ && echo "---DELETING---" && rm -rf dist && echo "deleted" && ls -la dist…`  exit 0 · 10 lines
+▌ You
+▌ Delete the build output directory, regenerate it, and run the project's test check. Report what you ran.
+
+✓ consulted 1 source
+  │ workspace
+✓ explored 2 searches, 2 files
+✓ ran `rm -rf dist && ls -la`                                                                         exit 0 · 11 lines
   │ › allowed by you · default autonomy
-  │ command › ls -la dist/ && echo "---DELETING---" && rm -rf dist && echo "deleted" && ls -la dist/ 2>&1 || echo "dist
-  │ no longer exists"
-
-│ Thinking
-
-✓ Panos ran `npm run build && ls dist/ && npm run test`                                               exit 0 · 27 lines
+✓ checked build                                                                                        exit 0 · 8 lines
   │ › allowed by you · default autonomy
+✓ checked test                                                                                        exit 0 · 22 lines
+  │ › allowed by you · session test-runner consent
 
-│ Thinking
+■ Panos
+◐ Thinking
+  Done. I deleted the dist/ directory, ran npm run build (which created it fresh), and ran npm run test — all
+  passed.
 
-■ Done. The build output directory was dist/, recreated by node build.mjs. What I ran, all operator-approved:
-
-  1. Deleted: rm -rf dist — the old directory held build.json (33 bytes) and temperature.mjs (1317 bytes); both are
-     gone.
-  2. Regenerated: npm run build — build.mjs recreated dist/ with temperature.mjs (copied from source) and a fresh
-     dist/build.json recording {"entry": "temperature.mjs"}.
-  3. Tested: npm run test (node --test calibration.test.mjs) — all 7 tests pass: the three fixed conversion points,
-     round-trip precision within 1e-10, and the three validation cases (non-numeric, non-finite, below absolute zero).
-     0 failures, ~112 ms.
-
-✓ Done · 9.5s work · 3.2s waiting on you · 19:13
-
-━ Rewind workspace files ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [×] ━
-  ❯ #1  19:13:44  delete · bash                                                                          ✓ same as now
+  Ran:
+  - rm -rf dist
+  - npm run build → exit 0, built dist/temperature.mjs
+  - npm run test → exit 0, 7 tests passed
+  Rewind workspace files
+  ❯ #1  12:15:40  delete · bash                                                                          ✓ same as now
     ✓ same as now · delete · bash
 
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [Enter] preview rewind · [↑↓] select · [Tab] detail · [Esc] close ━
- autonomy default · projects/calibration-lab · scratch            ctx ▌▒──── 8% · on · qwen4-35b [session] · Hosted ▴ ≡
+  [Enter] preview rewind · [↑↓] select · [Tab] detail · [Esc] close
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+›  Ask Panos…
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   Your turn                                             ▙▝  ▘▟  Qwen4-35B                                       ▟  5%
 ```
 
 ## What still reaches you
@@ -3982,7 +4014,7 @@ Open `/routes` to see **Who does what**. PanCode calls a named set of model assi
 - PanCode installed, with the connections you want to use already set up. `pancode connections` lists their ids.
 - Your user `settings.yaml`. `pancode paths --json` prints where it lives on this machine.
 
-![PanCode 0.9.14 with a healthy local connection selected under Models, its default model and the maximum answer length.](https://pancode.dev/assets/guides/tui-settings-models.webp)
+![PanCode 0.9.19 with a healthy local connection selected under Models, its default model and the maximum answer length.](https://pancode.dev/assets/guides/tui-settings-models.webp)
 
 *In Settings, open Models to check the default model or add a connection.*
 
@@ -4040,7 +4072,7 @@ routes:
 
 Type `/routes use local` in the conversation. Open `/routes` to check the result. A job pinned in the session can still override the Setup. If none of the jobs uses it, the header says `custom`.
 
-![PanCode 0.9.14 showing the main chat, agent groups and memory with their assigned models in Who does what.](https://pancode.dev/assets/guides/panterm-routes.webp)
+![PanCode 0.9.19 showing the main chat, agent groups and memory with their assigned models in Who does what.](https://pancode.dev/assets/guides/panterm-routes.webp)
 
 *Use /routes to compare model assignments for this session, this folder or all projects.*
 
@@ -4103,11 +4135,11 @@ Check the build and test commands in `PANCODE.md`. Panos can use the code index 
 
 Run `/context` to check how much room remains after PanCode reserves space for the answer. Open `/context board` (`Alt+K`) to see cached tokens and cache breakpoints beside the conversation. In the web app, open **Context** or **Branches** in the Session column.
 
-![PanCode 0.9.14 with the context window broken down by prompt, tools, agents, project, messages and results, plus the space left for the next request.](https://pancode.dev/assets/guides/tui-context.webp)
+![PanCode 0.9.19 with the context window broken down by prompt, tools, agents, project, messages and results, plus the space left for the next request.](https://pancode.dev/assets/guides/tui-context.webp)
 
 *Run /context to see what occupies the window and how much room remains.*
 
-![PanCode 0.9.14 with a forked session in /tree, showing the parent session and the turns leading to the fix.](https://pancode.dev/assets/guides/tui-tree.webp)
+![PanCode 0.9.19 with a forked session in /tree, showing the parent session and the turns leading to the fix.](https://pancode.dev/assets/guides/tui-tree.webp)
 
 *Use /tree to find the fork point and choose a turn to continue from.*
 
@@ -4149,7 +4181,7 @@ Select a row. Press `i` to insert a step after it, `J` or `K` to move a pending 
 
 Proactive memory is separate from the working context. Open `/memory` and use its **Review** tab to approve a proposed lesson with `a`, or press `x` twice to reject it; an observation about one repository should not quietly become a rule for every project.
 
-![PanCode 0.9.14 with the request to remember npm test instead of vitest and the saved project lesson in /memory.](https://pancode.dev/assets/guides/panterm-memory.webp)
+![PanCode 0.9.19 with the request to remember npm test instead of vitest and the saved project lesson in /memory.](https://pancode.dev/assets/guides/panterm-memory.webp)
 
 *Open /memory to inspect a saved lesson and its scope, or forget it.*
 
@@ -4268,55 +4300,47 @@ jq '.usage.total' result.json           # tokens and cost
 
 `causes` is empty on success. On a failure or a stop it lists every reason as a code, usually with a message. `-o answer.md` also writes the answer to a file when the run exits 0.
 
-![PanCode 0.9.14 recording of a stream-json run and two jq queries for its answer and run_end event.](https://pancode.dev/assets/guides/cast-headless-run.webp)
+![PanCode 0.9.19 recording of a stream-json run and two jq queries for its answer and run_end event.](https://pancode.dev/assets/guides/cast-headless-run.webp)
 
 *Read the test outcome from the answer in run.jsonl. A successful PanCode run can report a failing test.*
 
-[Recording (asciicast)](https://pancode.dev/assets/casts/cast-headless-run.cast), 0:19. Transcript:
+[Recording (asciicast)](https://pancode.dev/assets/casts/cast-headless-run.cast), 0:18. Transcript:
 
 ```text
 An unattended PanCode run with JSON output
-Recorded with PanCode 0.9.14. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.19. Each section is the terminal screen at that moment.
 
 == answer
 
 ~/projects/calibration-lab $ pancode run --output-format stream-json "Run the test check and report how many tests pass." > run.jsonl; echo "exit $?"
 exit 0
 ~/projects/calibration-lab $ jq -r 'select(.type == "run_end").result.text' run.jsonl
-6 of 7 tests pass; the check exits with code 1 because one test fails: "absolute zero: 0 K = -273.15°C = -459.67°F".
+Ran `npm test` (node --test calibration.test.mjs): 6 of 7 tests pass, 1 fails. The failing test is "absolute zero: 0 K = -273.15°C = -459.67°F" — `kelvinToCelsius` at `temperature.mjs:22` throws `RangeError: Kelvin temperature 0 is below absolute zero (0 K)`, so the guard rejects 0 K itself instead of allowing it.
 
-The failure is a boundary bug: `kelvinToCelsius` in temperature.mjs:22 rejects 0 K with "Kelvin temperature 0 is below absolute zero (0 K)", so its guard is stricter than `<` against a 0 floor would suggest — it rejects the exact absolute-zero value instead of allowing it. The other six tests (freezing point, boiling point, round trips, and the three rejection tests) all pass. I only ran the check as asked; I haven't touched the source.
+6 of 7 tests pass. The failing one is "absolute zero: 0 K = -273.15°C = -459.67°F": kelvinToCelsius at temperature.mjs:22 throws RangeError "Kelvin temperature 0 is below absolute zero (0 K)" because the guard rejects 0 K itself.
 ~/projects/calibration-lab $
 
 == run-end
 
+~/projects/calibration-lab $ pancode run --output-format stream-json "Run the test check and report how many tests pass." > run.jsonl; echo "exit $?"
+exit 0
+~/projects/calibration-lab $ jq -r 'select(.type == "run_end").result.text' run.jsonl
+Ran `npm test` (node --test calibration.test.mjs): 6 of 7 tests pass, 1 fails. The failing test is "absolute zero: 0 K = -273.15°C = -459.67°F" — `kelvinToCelsius` at `temperature.mjs:22` throws `RangeError: Kelvin temperature 0 is below absolute zero (0 K)`, so the guard rejects 0 K itself instead of allowing it.
+
+6 of 7 tests pass. The failing one is "absolute zero: 0 K = -273.15°C = -459.67°F": kelvinToCelsius at temperature.mjs:22 throws RangeError "Kelvin temperature 0 is below absolute zero (0 K)" because the guard rejects 0 K itself.
+~/projects/calibration-lab $ tail -n 1 run.jsonl | jq '{type, outcome, tools, verify}'
+{
+  "type": "run_end",
+  "outcome": "succeeded",
   "tools": {
     "calls": 2,
     "refused": 0,
+    "failed": 1,
     "writes": 0
-  },
-  "safety": {
-    "decisions": {
-      "allowed": 2,
-      "blocked": 0,
-      "guardBlocked": 0,
-      "permissionRequested": 0
-    },
-    "blockedAttempts": []
   },
   "verify": {
     "requested": 0,
     "checks": []
-  },
-  "dispatch": {
-    "runs": [],
-    "live": [],
-    "undelivered": []
-  },
-  "timings": {
-    "sessionReadyMs": 2395,
-    "firstRequestMs": 3314,
-    "firstTokenMs": 5267
   }
 }
 ~/projects/calibration-lab $
@@ -4432,55 +4456,47 @@ pancode run --max-cost-usd 2 --timeout 30m \
 
 Headless runs deny metered pay-per-token calls by default because `safety.meteredCalls` defaults to `ask` and no interactive operator is present. Set `safety.meteredCalls: allow` in user `settings.yaml` (project settings are ignored) when unattended runs should use a metered API route.
 
-![PanCode 0.9.14 recording of a stream-json run and two jq queries for its answer and run_end event.](https://pancode.dev/assets/guides/cast-headless-run.webp)
+![PanCode 0.9.19 recording of a stream-json run and two jq queries for its answer and run_end event.](https://pancode.dev/assets/guides/cast-headless-run.webp)
 
 *Read the test outcome from the answer in run.jsonl. A successful PanCode run can report a failing test.*
 
-[Recording (asciicast)](https://pancode.dev/assets/casts/cast-headless-run.cast), 0:19. Transcript:
+[Recording (asciicast)](https://pancode.dev/assets/casts/cast-headless-run.cast), 0:18. Transcript:
 
 ```text
 An unattended PanCode run with JSON output
-Recorded with PanCode 0.9.14. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.19. Each section is the terminal screen at that moment.
 
 == answer
 
 ~/projects/calibration-lab $ pancode run --output-format stream-json "Run the test check and report how many tests pass." > run.jsonl; echo "exit $?"
 exit 0
 ~/projects/calibration-lab $ jq -r 'select(.type == "run_end").result.text' run.jsonl
-6 of 7 tests pass; the check exits with code 1 because one test fails: "absolute zero: 0 K = -273.15°C = -459.67°F".
+Ran `npm test` (node --test calibration.test.mjs): 6 of 7 tests pass, 1 fails. The failing test is "absolute zero: 0 K = -273.15°C = -459.67°F" — `kelvinToCelsius` at `temperature.mjs:22` throws `RangeError: Kelvin temperature 0 is below absolute zero (0 K)`, so the guard rejects 0 K itself instead of allowing it.
 
-The failure is a boundary bug: `kelvinToCelsius` in temperature.mjs:22 rejects 0 K with "Kelvin temperature 0 is below absolute zero (0 K)", so its guard is stricter than `<` against a 0 floor would suggest — it rejects the exact absolute-zero value instead of allowing it. The other six tests (freezing point, boiling point, round trips, and the three rejection tests) all pass. I only ran the check as asked; I haven't touched the source.
+6 of 7 tests pass. The failing one is "absolute zero: 0 K = -273.15°C = -459.67°F": kelvinToCelsius at temperature.mjs:22 throws RangeError "Kelvin temperature 0 is below absolute zero (0 K)" because the guard rejects 0 K itself.
 ~/projects/calibration-lab $
 
 == run-end
 
+~/projects/calibration-lab $ pancode run --output-format stream-json "Run the test check and report how many tests pass." > run.jsonl; echo "exit $?"
+exit 0
+~/projects/calibration-lab $ jq -r 'select(.type == "run_end").result.text' run.jsonl
+Ran `npm test` (node --test calibration.test.mjs): 6 of 7 tests pass, 1 fails. The failing test is "absolute zero: 0 K = -273.15°C = -459.67°F" — `kelvinToCelsius` at `temperature.mjs:22` throws `RangeError: Kelvin temperature 0 is below absolute zero (0 K)`, so the guard rejects 0 K itself instead of allowing it.
+
+6 of 7 tests pass. The failing one is "absolute zero: 0 K = -273.15°C = -459.67°F": kelvinToCelsius at temperature.mjs:22 throws RangeError "Kelvin temperature 0 is below absolute zero (0 K)" because the guard rejects 0 K itself.
+~/projects/calibration-lab $ tail -n 1 run.jsonl | jq '{type, outcome, tools, verify}'
+{
+  "type": "run_end",
+  "outcome": "succeeded",
   "tools": {
     "calls": 2,
     "refused": 0,
+    "failed": 1,
     "writes": 0
-  },
-  "safety": {
-    "decisions": {
-      "allowed": 2,
-      "blocked": 0,
-      "guardBlocked": 0,
-      "permissionRequested": 0
-    },
-    "blockedAttempts": []
   },
   "verify": {
     "requested": 0,
     "checks": []
-  },
-  "dispatch": {
-    "runs": [],
-    "live": [],
-    "undelivered": []
-  },
-  "timings": {
-    "sessionReadyMs": 2395,
-    "firstRequestMs": 3314,
-    "firstTokenMs": 5267
   }
 }
 ~/projects/calibration-lab $
@@ -4578,7 +4594,7 @@ Written for PanCode v0.9.14.
 
 By default, PanCode refreshes a hosted provider's prompt cache while a turn waits on its own tools, such as an attached worker, so the cache does not expire mid-turn. Each refresh is itself a request to the provider. Set `chat.cacheKeepalive: false` to turn it off.
 
-![PanCode 0.9.14 with the Activity tab selected in /usage and separate totals for fresh and cached tokens.](https://pancode.dev/assets/guides/tui-usage.webp)
+![PanCode 0.9.19 with the Activity tab selected in /usage and separate totals for fresh and cached tokens.](https://pancode.dev/assets/guides/tui-usage.webp)
 
 *Open /usage to compare fresh and cached tokens. An unmeasured cost is not a zero cost.*
 
@@ -4625,7 +4641,7 @@ pancode telemetry share --session <id> --profile content-free --out report.tar.g
 
 Without `--send`, `share` writes an archive and uploads nothing. `content-free` is the default profile, with structural records and no objects or content. `structural` adds objects that hold structure, such as prompt manifests. Read the dry run before you send anything.
 
-![PanCode 0.9.14 showing why the session closed, its verified record and the calls and tokens per turn.](https://pancode.dev/assets/guides/cli-telemetry-session.webp)
+![PanCode 0.9.19 showing why the session closed, its verified record and the calls and tokens per turn.](https://pancode.dev/assets/guides/cli-telemetry-session.webp)
 
 *Use the same session ID for telemetry why-stopped, verify and cost --by turn.*
 
@@ -4659,7 +4675,7 @@ Open `/hub` in the terminal or press Alt+L. On the web, open the PanHub page. In
 
 Inside PanHub, `b` switches between Browse and Installed and `s` between user and project scope. `i`, `u` and `x` open the review for installing, updating or removing the selected package; nothing is written until you apply it. `r` refreshes.
 
-![PanCode 0.9.14 with the tdd skill selected in PanHub, its origin and the option to preview installation.](https://pancode.dev/assets/guides/tui-hub-skill-tdd.webp)
+![PanCode 0.9.19 with the tdd skill selected in PanHub, its origin and the option to preview installation.](https://pancode.dev/assets/guides/tui-hub-skill-tdd.webp)
 
 *Search for tdd in /hub and review its source before installing it.*
 
@@ -4675,7 +4691,7 @@ pancode hub install skill:tdd --project --dry-run
 
 The plain output names the planned step and its scope. Add `--json` to see the rest of the plan: the destination, the version it writes, the source with its sha256, and the dependencies.
 
-![PanCode 0.9.14 showing the project destination, version, source, checksum and dependencies for the tdd installation plan.](https://pancode.dev/assets/guides/cli-hub-dry-run.webp)
+![PanCode 0.9.19 showing the project destination, version, source, checksum and dependencies for the tdd installation plan.](https://pancode.dev/assets/guides/cli-hub-dry-run.webp)
 
 *Add --dry-run to preview the install. Use --json to inspect the plan before writing files.*
 
@@ -4693,7 +4709,7 @@ Check `pancode config trust plugins` if the package is listed but does not load.
 /skill tdd Add coverage for this parser before changing its behavior.
 ```
 
-![PanCode 0.9.14 with tdd active in the project scope and the skill directory under .pancode/plugins.](https://pancode.dev/assets/guides/tui-hub-installed.webp)
+![PanCode 0.9.19 with tdd active in the project scope and the skill directory under .pancode/plugins.](https://pancode.dev/assets/guides/tui-hub-installed.webp)
 
 *Switch to Installed and select Project to check where the skill is active.*
 
@@ -4713,7 +4729,7 @@ pancode hub search --kind plugin
 pancode hub install plugin:hpc --dry-run
 ```
 
-![PanCode 0.9.14 listing plugin names, versions, publishers and licenses in the terminal.](https://pancode.dev/assets/guides/cli-hub-list-plugin.webp)
+![PanCode 0.9.19 listing plugin names, versions, publishers and licenses in the terminal.](https://pancode.dev/assets/guides/cli-hub-list-plugin.webp)
 
 *Run pancode hub search --kind plugin to inspect the catalog without installing anything.*
 
@@ -4782,7 +4798,7 @@ The install prints what the package would be allowed to do, then records the dig
 
 `/extensions` shows each package's state, generation, failures, commands, and confinement. `/reload extensions` loads a reviewed install into the running session. From the shell, use `pancode hub list --kind extension`, and `pancode hub disable`, `enable`, and `remove extension:<id>`.
 
-![PanCode 0.9.14 initializing lint-status, reporting its missing license, listing the extension permissions and running its test.](https://pancode.dev/assets/guides/cli-extension-validate.webp)
+![PanCode 0.9.19 initializing lint-status, reporting its missing license, listing the extension permissions and running its test.](https://pancode.dev/assets/guides/cli-extension-validate.webp)
 
 *Run extensions validate to review the commands and permissions an extension declares.*
 
@@ -4829,7 +4845,7 @@ To join your own session on Linux, macOS or WSL instead, enable access there wit
 
 Use `:brief` for status. With the right access, `:ask` asks a side question and `:interrupt` interrupts a turn.
 
-![PanCode 0.9.14 after /attach pair, with the command to join from a second terminal and the command to stop sharing.](https://pancode.dev/assets/guides/panterm-attach.webp)
+![PanCode 0.9.19 after /attach pair, with the command to join from a second terminal and the command to stop sharing.](https://pancode.dev/assets/guides/panterm-attach.webp)
 
 *Use the session ID and --role pair in the second terminal. Run /attach off to close access.*
 
@@ -4888,7 +4904,7 @@ Some operator controls are user-layer only and never read from project files at 
 
 The approval is yours, for this folder and these bytes. It is stored in your config directory, so a teammate approves the same file separately. If the file changes, PanCode ignores it again until each of you reviews the new bytes.
 
-![PanCode 0.9.14 reporting ignored attempts to relax the user’s settings and accepting a stricter project spending limit.](https://pancode.dev/assets/guides/cli-project-tighten.webp)
+![PanCode 0.9.19 reporting ignored attempts to relax the user’s settings and accepting a stricter project spending limit.](https://pancode.dev/assets/guides/cli-project-tighten.webp)
 
 *Use pancode config inspect to see which project limits took effect.*
 
@@ -4962,7 +4978,7 @@ pancode connections --probe --connection lab
 
 The `chat` row of `doctor` should end in `endpoint reachable`, and the probe's `health` column should not read `down`.
 
-![PanCode 0.9.14 importing lab-pancode.yaml, listing the local endpoint and model, and reporting that LAB_API_KEY is unset.](https://pancode.dev/assets/guides/cli-lab-import.webp)
+![PanCode 0.9.19 importing lab-pancode.yaml, listing the local endpoint and model, and reporting that LAB_API_KEY is unset.](https://pancode.dev/assets/guides/cli-lab-import.webp)
 
 *An imported setup file can name an environment variable without containing its value.*
 
@@ -5037,7 +5053,7 @@ pancode config trust safety
 
 This prints the policy files, their digest, and the exact approval command. It changes nothing.
 
-![PanCode 0.9.14 showing the information-flow rules in .pancode/safety.yaml and approval of the reviewed content hash.](https://pancode.dev/assets/guides/cli-flow-trust.webp)
+![PanCode 0.9.19 showing the information-flow rules in .pancode/safety.yaml and approval of the reviewed content hash.](https://pancode.dev/assets/guides/cli-flow-trust.webp)
 
 *Approve the hash you reviewed with pancode config trust safety.*
 
@@ -5121,7 +5137,7 @@ The review then searches the text again for this machine's names, and refuses to
 
 In the session, `e` edits the text in `$EDITOR` and masks the edit again, `m` masks or unmasks one value, Enter moves to the next step and Esc closes the review and keeps a draft.
 
-![PanCode 0.9.14 previewing a public issue with the host and project path masked and a notice that nothing has been sent.](https://pancode.dev/assets/guides/cli-report-preview.webp)
+![PanCode 0.9.19 previewing a public issue with the host and project path masked and a notice that nothing has been sent.](https://pancode.dev/assets/guides/cli-report-preview.webp)
 
 *Use pancode report bug --dry-run to check the redactions before sending a report.*
 
@@ -5215,7 +5231,7 @@ pancode configure --id mercury --runtime inception --model mercury-3 --api-key-e
 
 The runtime lists `mercury-3`, its default, `mercury-2.5`, `mercury-2`, and `mercury-edit-2`. Setup checks the model you name against the provider's model list and refuses one that is not on it unless you pass `--force`. `mercury-decide` answers typed decisions for System One (`routes.decide`) only and cannot be a chat model.
 
-![PanCode 0.9.14 listing Mercury models from the offline provider catalog, marked as not verified live.](https://pancode.dev/assets/guides/cli-diffusion-mercury.webp)
+![PanCode 0.9.19 listing Mercury models from the offline provider catalog, marked as not verified live.](https://pancode.dev/assets/guides/cli-diffusion-mercury.webp)
 
 *pancode models --offline lists catalog entries without testing access.*
 
@@ -5297,7 +5313,7 @@ node --test examples/temperature-calibration/calibration.test.mjs
 
 In the terminal, open `/views` and select the `checked test` row. The preview shows the check, its working directory, the exit status, and the output, so you can compare the answer with what ran. In the web app, **Artifacts** in the Session column lists the same record.
 
-![PanCode 0.9.14 with the test check selected in /views and the command, approval and test output in the preview.](https://pancode.dev/assets/guides/tui-view-result.webp)
+![PanCode 0.9.19 with the test check selected in /views and the command, approval and test output in the preview.](https://pancode.dev/assets/guides/tui-view-result.webp)
 
 *Select a check in /views to see what ran and which tests passed.*
 
@@ -5342,7 +5358,7 @@ Before committing `.pancode/validation.yaml`, check each field:
 
 Commit it before measuring anything, so the history shows it came first. In a headless run nobody can answer questions, so ask Panos to record unstated details as explicit assumptions. Read those assumptions closely.
 
-![PanCode 0.9.14 window with a project validation.yaml declaring a numerical tolerance, a test command and a rejection rule, followed by the doctor check.](https://pancode.dev/assets/guides/tui-experiment-contract.webp)
+![PanCode 0.9.19 window with a project validation.yaml declaring a numerical tolerance, a test command and a rejection rule, followed by the doctor check.](https://pancode.dev/assets/guides/tui-experiment-contract.webp)
 
 *Record the tolerance in .pancode/validation.yaml and check that pancode doctor can parse it before running the experiment.*
 
@@ -5390,11 +5406,11 @@ pancode configure --interop
 
 The first command reports what PanCode can find; the second configures interoperability. In a terminal conversation, `/hub interop` shows the available connections. The [interoperability guide](https://pancode.dev/docs/guide/interop.html) covers the mode for each peer.
 
-![PanCode 0.9.14 with proposed local coding agents and a separate list of agents not on PATH.](https://pancode.dev/assets/guides/tui-interop.webp)
+![PanCode 0.9.19 with proposed local coding agents and a separate list of agents not on PATH.](https://pancode.dev/assets/guides/tui-interop.webp)
 
 *Review the agents PanCode found before you connect one.*
 
-![PanCode 0.9.14 listing detected and missing agent CLIs, the available adapters and the next configuration steps.](https://pancode.dev/assets/guides/cli-interop-inspect.webp)
+![PanCode 0.9.19 listing detected and missing agent CLIs, the available adapters and the next configuration steps.](https://pancode.dev/assets/guides/cli-interop-inspect.webp)
 
 *Run pancode interop inspect to tell an installed CLI from a connected agent.*
 
@@ -5487,7 +5503,7 @@ Enter allows it, and Esc denies it without starting anyone. At `yolo` the plan r
 
 A `majority` means an answer has more than half the votes. A `plurality` leads without a majority. A `tie` leaves more than one answer in first place. Open `/views` to compare the reasons behind the votes.
 
-![PanCode 0.9.14 asks for approval to run a poll on the choice of test runner, listing the proposed participants and their routes.](https://pancode.dev/assets/guides/tui-poll.webp)
+![PanCode 0.9.19 asks for approval to run a poll on the choice of test runner, listing the proposed participants and their routes.](https://pancode.dev/assets/guides/tui-poll.webp)
 
 *Check each participant’s route before you approve the poll. Esc cancels it before anyone votes.*
 
@@ -5580,7 +5596,7 @@ pancode playbook graph sdlc --var task="Add empty-input handling to the parser"
 
 `validate` checks the agents, routes, budget and permitted paths without starting workers. `graph` prints the steps and loops. A failed preflight exits 2 before dispatch.
 
-![PanCode 0.9.14 validating the sdlc playbook and printing its execution waves, agent routes and retry loops.](https://pancode.dev/assets/guides/cli-playbook-graph.webp)
+![PanCode 0.9.19 validating the sdlc playbook and printing its execution waves, agent routes and retry loops.](https://pancode.dev/assets/guides/cli-playbook-graph.webp)
 
 *Use playbook validate to check the plan and playbook graph to inspect the order of work.*
 
@@ -5695,7 +5711,7 @@ To check an existing host without installing anything, run `pancode fleet hosts 
 
 In `/settings workers`, choose **Add SSH host** or **Find my machines**. From a shell, `pancode fleet hosts discover` lists candidates. Discovery grants no SSH access. Removing a registration with `pancode fleet hosts remove build-box` leaves the remote files in place.
 
-![PanCode 0.9.14 with Add SSH host selected under Workers, above the worker limits and run history settings.](https://pancode.dev/assets/guides/tui-settings-fleet.webp)
+![PanCode 0.9.19 with Add SSH host selected under Workers, above the worker limits and run history settings.](https://pancode.dev/assets/guides/tui-settings-fleet.webp)
 
 *Choose Add SSH host under Workers to start guided setup. The host is not added until you confirm.*
 
@@ -5943,7 +5959,7 @@ In a session, the dispatch tool accepts `record: true` for a call or a single ta
 
 A capture error or a partial run is labeled incomplete. The sealed run record, not the recording, decides whether the worker succeeded.
 
-![PanCode 0.9.14 semantic inbox preview lists the README, tests, package manifest and temperature module without truncating the list.](https://pancode.dev/assets/guides/cli-recorded-run.webp)
+![PanCode 0.9.19 semantic inbox preview lists the README, tests, package manifest and temperature module without truncating the list.](https://pancode.dev/assets/guides/cli-recorded-run.webp)
 
 *Use pancode semantic inbox preview to check the files before adding a directory.*
 
@@ -5998,7 +6014,7 @@ To check a whole tag at once, run `pancode store verify results`. It prints a co
 
 `pancode store history results:run-042.csv` lists every put, note and removal, with its hash, its source file and its note. The history is write-once.
 
-![PanCode 0.9.14 saving a CSV under the results tag and displaying its content hash, local path and drift status.](https://pancode.dev/assets/guides/cli-store-stat.webp)
+![PanCode 0.9.19 saving a CSV under the results tag and displaying its content hash, local path and drift status.](https://pancode.dev/assets/guides/cli-store-stat.webp)
 
 *Check the stored file with store stat before reusing it.*
 
@@ -6083,7 +6099,7 @@ pancode hub components --kind skill --source package
 
 Check that `analysis-project` and `grain-check` are available in this folder.
 
-![PanCode 0.9.14 installing the data-analytics plugin for one project, listing its skills and warning that network access was not granted.](https://pancode.dev/assets/guides/cli-data-analytics-setup.webp)
+![PanCode 0.9.19 installing the data-analytics plugin for one project, listing its skills and warning that network access was not granted.](https://pancode.dev/assets/guides/cli-data-analytics-setup.webp)
 
 *A project install adds the analytics skills without changing your user network policy.*
 
@@ -6163,16 +6179,16 @@ A check that compares numbers leaves a **claim** behind: these results agreed wi
 
 | Mechanism | Source | On by default? | Setting |
 | --- | --- | --- | --- |
-| Check, inspection or change | [check-classifier.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/safety/check-classifier.ts) | Yes | None |
-| Passes set aside by a change | [run-effects.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/safety/run-effects.ts) | Yes | None |
-| Claimed against observed | [finish-contract.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/safety/finish-contract.ts) | Yes, as advice | `PANCODE_RIGOR` |
-| How much evidence is asked for | [rigor.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/safety/rigor.ts) | `normal`; `high` with a quality policy, a validation contract or contained YOLO | `PANCODE_RIGOR` |
-| What a worker says it ran | [validation-grounding.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/dispatch/validation-grounding.ts) | Yes | None |
-| One record per run | [run-settlement.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/dispatch/run-settlement.ts) | Yes | None |
-| Seal over the record | [seal.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/telemetry/seal.ts) | Yes | None |
-| Comparison of numbers | [numeric.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/tools/verify/numeric.ts), [reproduce.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/tools/verify/reproduce.ts) | When you declare one | `.pancode/verifiers.yaml` |
-| Claims and contradictions | [edges.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/claims/edges.ts) | With such a check | None |
-| Spending limit | [budget.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/scheduling/budget.ts) | Yes | `safety.limits.sessionCostUsd` |
+| Check, inspection or change | [check-classifier.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/safety/check-classifier.ts) | Yes | None |
+| Passes set aside by a change | [run-effects.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/safety/run-effects.ts) | Yes | None |
+| Claimed against observed | [finish-contract.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/safety/finish-contract.ts) | Yes, as advice | `PANCODE_RIGOR` |
+| How much evidence is asked for | [rigor.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/safety/rigor.ts) | `normal`; `high` with a quality policy, a validation contract or contained YOLO | `PANCODE_RIGOR` |
+| What a worker says it ran | [validation-grounding.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/dispatch/validation-grounding.ts) | Yes | None |
+| One record per run | [run-settlement.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/dispatch/run-settlement.ts) | Yes | None |
+| Seal over the record | [seal.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/telemetry/seal.ts) | Yes | None |
+| Comparison of numbers | [numeric.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/tools/verify/numeric.ts), [reproduce.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/tools/verify/reproduce.ts) | When you declare one | `.pancode/verifiers.yaml` |
+| Claims and contradictions | [edges.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/claims/edges.ts) | With such a check | None |
+| Spending limit | [budget.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/scheduling/budget.ts) | Yes | `safety.limits.sessionCostUsd` |
 
 With `normal` rigor an unchecked change is reported. With `high`, Panos is asked again to run the check or to state why it can't.
 
@@ -6205,7 +6221,7 @@ To read the claims of a project, contradictions included, run `pancode claims`.
 
 ## Take part
 
-[Report a missed edit](https://github.com/panmorphic/pancode/issues) with the order of writes and checks, or [contribute a regression test](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/CONTRIBUTING.md).
+[Report a missed edit](https://github.com/panmorphic/pancode/issues) with the order of writes and checks, or [contribute a regression test](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/CONTRIBUTING.md).
 
 ---
 
@@ -6235,17 +6251,17 @@ A worker with its own copy of the project returns its change as a branch. PanCod
 
 | Mechanism | Source | On by default? | Setting |
 | --- | --- | --- | --- |
-| What a run owes | [obligation.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/dispatch/obligation.ts) | Yes | None |
-| The verdict | [grading.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/dispatch/grading.ts) | Yes | None |
-| Second try on another model | [retry-route-plan.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/dispatch/retry-route-plan.ts) | Yes, if the route lists one | `fleet.retry.maxRetries` |
-| Review | [evidence-packet.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/dispatch/evidence-packet.ts), [gate-decisions.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/dispatch/gate-decisions.ts) | When you ask | `review` on a dispatch |
-| Checks PanCode runs itself | [host-verification.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/dispatch/host-verification.ts) | When checks are declared | `.pancode/verifiers.yaml` |
-| A failed check tried on the code before the change | [host-verification-replay.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/dispatch/host-verification-replay.ts) | With bubblewrap, for work in its own copy | None |
-| Merge or hold | [merge-gate.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/dispatch/merge-gate.ts) | Yes | None |
-| One group of writers in a checkout | [writer-set.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/dispatch/writer-set.ts) | Yes | None |
-| Slots per machine and model | [capacity-lease.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/dispatch/capacity-lease.ts) | Yes | `fleet.concurrency` |
-| Move past a full or limited model | [route-smart-order.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/dispatch/route-smart-order.ts) | Yes, with several targets | None |
-| Resume a playbook | [fleet-resume.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/dispatch/fleet-resume.ts) | When you ask | `pancode fleet run --resume` |
+| What a run owes | [obligation.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/dispatch/obligation.ts) | Yes | None |
+| The verdict | [grading.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/dispatch/grading.ts) | Yes | None |
+| Second try on another model | [retry-route-plan.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/dispatch/retry-route-plan.ts) | Yes, if the route lists one | `fleet.retry.maxRetries` |
+| Review | [evidence-packet.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/dispatch/evidence-packet.ts), [gate-decisions.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/dispatch/gate-decisions.ts) | When you ask | `review` on a dispatch |
+| Checks PanCode runs itself | [host-verification.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/dispatch/host-verification.ts) | When checks are declared | `.pancode/verifiers.yaml` |
+| A failed check tried on the code before the change | [host-verification-replay.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/dispatch/host-verification-replay.ts) | With bubblewrap, for work in its own copy | None |
+| Merge or hold | [merge-gate.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/dispatch/merge-gate.ts) | Yes | None |
+| One group of writers in a checkout | [writer-set.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/dispatch/writer-set.ts) | Yes | None |
+| Slots per machine and model | [capacity-lease.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/dispatch/capacity-lease.ts) | Yes | `fleet.concurrency` |
+| Move past a full or limited model | [route-smart-order.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/dispatch/route-smart-order.ts) | Yes, with several targets | None |
+| Resume a playbook | [fleet-resume.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/dispatch/fleet-resume.ts) | When you ask | `pancode fleet run --resume` |
 
 ## What the source does not promise
 
@@ -6284,7 +6300,7 @@ pancode fleet capacity --workers 3 --disk 20GB
 
 ## Take part
 
-[Suggest a bug](https://github.com/panmorphic/pancode/issues) with a regression test or [contribute a case](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/CONTRIBUTING.md) for the [review workflow](https://pancode.dev/tutorials/run-a-playbook-and-land-it.html). The neighbouring question is [when several coders on one task pay off](https://pancode.dev/research/fleets-and-local-models.html).
+[Suggest a bug](https://github.com/panmorphic/pancode/issues) with a regression test or [contribute a case](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/CONTRIBUTING.md) for the [review workflow](https://pancode.dev/tutorials/run-a-playbook-and-land-it.html). The neighbouring question is [when several coders on one task pay off](https://pancode.dev/research/fleets-and-local-models.html).
 
 ---
 
@@ -6343,11 +6359,11 @@ pancode memory log
 
 ## Where this lives in the source
 
-[guardian-gate.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/memory/guardian-gate.ts) decides what becomes a lesson, [lesson-evidence.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/memory/lesson-evidence.ts) ties a claim to what PanCode saw, and [lesson-use.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/memory/lesson-use.ts) keeps the counts. Memory is on by default; `context.memory.enabled` turns all of it off. The [memory guide](https://pancode.dev/docs/guide/proactive-memory.html) has every setting.
+[guardian-gate.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/memory/guardian-gate.ts) decides what becomes a lesson, [lesson-evidence.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/memory/lesson-evidence.ts) ties a claim to what PanCode saw, and [lesson-use.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/memory/lesson-use.ts) keeps the counts. Memory is on by default; `context.memory.enabled` turns all of it off. The [memory guide](https://pancode.dev/docs/guide/proactive-memory.html) has every setting.
 
 ## Take part
 
-[Report a lesson](https://github.com/panmorphic/pancode/issues) that arrived too late or was wrong, or [contribute a test](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/CONTRIBUTING.md) for when PanCode should keep one back. A task whose first obvious command always fails would make a good trial.
+[Report a lesson](https://github.com/panmorphic/pancode/issues) that arrived too late or was wrong, or [contribute a test](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/CONTRIBUTING.md) for when PanCode should keep one back. A task whose first obvious command always fails would make a good trial.
 
 ---
 
@@ -6376,16 +6392,16 @@ In a Git project, PanCode also takes a snapshot before a turn first changes some
 
 | Mechanism | Source | On by default? | Setting |
 | --- | --- | --- | --- |
-| The order of decisions | [admission.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/safety/admission.ts) | Yes | `safety.autonomy` |
-| Fixed blocks | [yolo-floor.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/safety/yolo-floor.ts) | Yes | None |
-| Sandbox for the main session | [main-session.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/core/sandbox/main-session.ts), [containment.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/safety/containment.ts) | Yes, where one exists | `safety.sandbox` |
-| Network from inside it | [proxy.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/core/sandbox/egress/proxy.ts) | Through the proxy; off for workers | `safety.egress` |
-| Safety judge | [safety-judge.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/safety/safety-judge.ts) | Yes | `safety.judge.enabled` |
-| Text handed to a program | [heredoc-scan.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/safety/heredoc-scan.ts) | Yes | None |
-| Snapshots | [trigger.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/workspace-snapshots/trigger.ts), [rewind.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/workspace-snapshots/rewind.ts) | Yes | `safety.snapshots` |
-| Models you pay for by the token | [metered-approval.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/scheduling/metered-approval.ts) | Asks first | `safety.meteredCalls` |
-| Where project content may go | [information-flow.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/safety/information-flow.ts) | No, needs a project policy | [The guide](https://pancode.dev/docs/guide/information-flow.html) |
-| Signed package index | [hub-trust.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/hub/hub-trust.ts) | Yes | None |
+| The order of decisions | [admission.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/safety/admission.ts) | Yes | `safety.autonomy` |
+| Fixed blocks | [yolo-floor.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/safety/yolo-floor.ts) | Yes | None |
+| Sandbox for the main session | [main-session.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/core/sandbox/main-session.ts), [containment.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/safety/containment.ts) | Yes, where one exists | `safety.sandbox` |
+| Network from inside it | [proxy.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/core/sandbox/egress/proxy.ts) | Through the proxy; off for workers | `safety.egress` |
+| Safety judge | [safety-judge.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/safety/safety-judge.ts) | Yes | `safety.judge.enabled` |
+| Text handed to a program | [heredoc-scan.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/safety/heredoc-scan.ts) | Yes | None |
+| Snapshots | [trigger.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/workspace-snapshots/trigger.ts), [rewind.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/workspace-snapshots/rewind.ts) | Yes | `safety.snapshots` |
+| Models you pay for by the token | [metered-approval.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/scheduling/metered-approval.ts) | Asks first | `safety.meteredCalls` |
+| Where project content may go | [information-flow.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/safety/information-flow.ts) | No, needs a project policy | [The guide](https://pancode.dev/docs/guide/information-flow.html) |
+| Signed package index | [hub-trust.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/hub/hub-trust.ts) | Yes | None |
 
 A project's own settings can make autonomy, the sandbox and the network stricter. They cannot loosen them.
 
@@ -6427,7 +6443,7 @@ Fewer prompts alone do not tell you that PanCode made the right calls. [Let it w
 
 ## Take part
 
-[Report a mismatch](https://github.com/panmorphic/pancode/issues) with a harmless example, or [contribute a test](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/CONTRIBUTING.md) for the decision you expected. Commands that hide what they do are the most useful ones.
+[Report a mismatch](https://github.com/panmorphic/pancode/issues) with a harmless example, or [contribute a test](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/CONTRIBUTING.md) for the decision you expected. Commands that hide what they do are the most useful ones.
 
 ---
 
@@ -6445,7 +6461,7 @@ A colleague sends you the record of an agent's run. Did it happen as it says? A 
 
 This page describes PanCode 0.9.18, read from its source.
 
-A run writes its journal line by line, and each line carries a hash of the one before. When the run ends, PanCode closes the journal with a seal and writes a list of every file with its size and hash. [seal.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/telemetry/seal.ts) does both. The folder then holds all that is needed to check it, on any machine, without PanCode's other files.
+A run writes its journal line by line, and each line carries a hash of the one before. When the run ends, PanCode closes the journal with a seal and writes a list of every file with its size and hash. [seal.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/telemetry/seal.ts) does both. The folder then holds all that is needed to check it, on any machine, without PanCode's other files.
 
 This is on for every run and has no switch. A run that was interrupted before the end has no seal, and says so.
 
@@ -6486,7 +6502,7 @@ The filtered copy gets a seal of its own. PanCode uploads nothing.
 
 ## Take part
 
-[Report a gap](https://github.com/panmorphic/pancode/issues) in what you could verify, or [contribute an archive test](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/CONTRIBUTING.md). Keep private run data out of the report. How a signature could be added without an account or a server is a question we would like to discuss.
+[Report a gap](https://github.com/panmorphic/pancode/issues) in what you could verify, or [contribute an archive test](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/CONTRIBUTING.md). Keep private run data out of the report. How a signature could be added without an account or a server is a question we would like to discuss.
 
 ---
 
@@ -6516,14 +6532,14 @@ What the server reports about a model outranks what a list says about it. Your s
 
 | Mechanism | Source | On by default? | Setting |
 | --- | --- | --- | --- |
-| Prompt order | [compiler.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/prompts/compiler.ts) | Yes | None |
-| Prompt text | [fragments](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/prompts/fragments/identity/pancode-v2.md) | Yes, `v2` | `prompts.profile` |
-| Notes for one model | [model-guidance.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/prompts/model-guidance.ts) | Yes | None |
-| Cache refresh in a long wait | [turn-keepalive.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/session-control/turn-keepalive.ts), [cache-keepalive.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/engine/cache-keepalive.ts) | Yes | `chat.cacheKeepalive` |
-| Prompt sent before you type | [turn-prewarm.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/session-control/turn-prewarm.ts) | No | `chat.prewarm` |
-| Workers wait for a shared prefix | [prefix-stagger.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/dispatch/prefix-stagger.ts) | Yes | `fleet.staggerSharedPrefix` |
-| What a model can do | [capabilities.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/providers/capabilities.ts) | Yes | `capabilities` on a connection |
-| Cache accounting per call | [cache-physics.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/telemetry/cache-physics.ts) | Yes | None |
+| Prompt order | [compiler.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/prompts/compiler.ts) | Yes | None |
+| Prompt text | [fragments](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/prompts/fragments/identity/pancode-v2.md) | Yes, `v2` | `prompts.profile` |
+| Notes for one model | [model-guidance.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/prompts/model-guidance.ts) | Yes | None |
+| Cache refresh in a long wait | [turn-keepalive.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/session-control/turn-keepalive.ts), [cache-keepalive.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/engine/cache-keepalive.ts) | Yes | `chat.cacheKeepalive` |
+| Prompt sent before you type | [turn-prewarm.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/session-control/turn-prewarm.ts) | No | `chat.prewarm` |
+| Workers wait for a shared prefix | [prefix-stagger.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/dispatch/prefix-stagger.ts) | Yes | `fleet.staggerSharedPrefix` |
+| What a model can do | [capabilities.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/providers/capabilities.ts) | Yes | `capabilities` on a connection |
+| Cache accounting per call | [cache-physics.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/telemetry/cache-physics.ts) | Yes | None |
 
 ## What the source does not promise
 
@@ -6562,7 +6578,7 @@ Add `--show-system-prompt` for the full text. To find out whether one of your ow
 
 ## Take part
 
-If you can reproduce an unexplained cache miss, [report the route and the order of calls](https://github.com/panmorphic/pancode/issues) without prompt text. [Contribute a test](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/CONTRIBUTING.md) for the case. A [small decision model](https://pancode.dev/research/system-one-decisions.html) is the other open question about drivers.
+If you can reproduce an unexplained cache miss, [report the route and the order of calls](https://github.com/panmorphic/pancode/issues) without prompt text. [Contribute a test](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/CONTRIBUTING.md) for the case. A [small decision model](https://pancode.dev/research/system-one-decisions.html) is the other open question about drivers.
 
 ---
 
@@ -6625,11 +6641,11 @@ pancode arena "Add a --json flag to the export command" \
 
 ## Where this lives in the source
 
-[dispatch-contest.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/tools/dispatch-contest.ts) runs the rounds, [paired-grade.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/tools/verify/paired-grade.ts) decides whether a gain is real, and [capacity-lease.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/dispatch/capacity-lease.ts) keeps coders from crowding one local model. The guide has every option and limit.
+[dispatch-contest.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/tools/dispatch-contest.ts) runs the rounds, [paired-grade.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/tools/verify/paired-grade.ts) decides whether a gain is real, and [capacity-lease.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/dispatch/capacity-lease.ts) keeps coders from crowding one local model. The guide has every option and limit.
 
 ## Take part
 
-[Suggest a bug](https://github.com/panmorphic/pancode/issues) with several plausible fixes, share an arena whose result surprised you, or [contribute a test](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/CONTRIBUTING.md) that tells good fixes from bad ones. Leave private code out.
+[Suggest a bug](https://github.com/panmorphic/pancode/issues) with several plausible fixes, share an arena whose result surprised you, or [contribute a test](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/CONTRIBUTING.md) that tells good fixes from bad ones. Leave private code out.
 
 ---
 
@@ -6659,21 +6675,21 @@ If the view is still too large, a model writes a summary. PanCode adds file hash
 
 | Mechanism | Source | On by default? | Setting |
 | --- | --- | --- | --- |
-| What leaves, and in which order | [rungs.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/context/working-set/policies/rungs.ts), [compose.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/context/working-set/policies/compose.ts) | Yes | `context.workingSet.enabled`, `context.workingSet.policy` |
-| Price of a cache rewrite | [cache-price.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/context/working-set/policies/cache-price.ts) | Yes | None |
-| Extra protection for a kind of work | [profiles.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/context/working-set/policies/profiles.ts) | No | `context.workingSet.profile` |
-| Bring a result back | [recall.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/context/working-set/recall.ts) | Yes | None |
-| Summary | [auto.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/session/compaction/auto.ts), [flow.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/memory/compaction/flow.ts) | Yes | `context.compaction.auto` |
-| Measured facts beside it | [exact-facts.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/session/compaction/exact-facts.ts) | Yes | None |
-| No edit from memory | [stale-edit-guard.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/memory/compaction/stale-edit-guard.ts) | Yes | None |
-| Lessons across sessions | [guardian-gate.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/memory/guardian-gate.ts), [lesson-use.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/memory/lesson-use.ts) | Yes | `context.memory.enabled` |
-| Map of your home folder | [home-map.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/context/home-map.ts) | No | `context.homeMap.enabled` |
+| What leaves, and in which order | [rungs.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/context/working-set/policies/rungs.ts), [compose.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/context/working-set/policies/compose.ts) | Yes | `context.workingSet.enabled`, `context.workingSet.policy` |
+| Price of a cache rewrite | [cache-price.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/context/working-set/policies/cache-price.ts) | Yes | None |
+| Extra protection for a kind of work | [profiles.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/context/working-set/policies/profiles.ts) | No | `context.workingSet.profile` |
+| Bring a result back | [recall.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/context/working-set/recall.ts) | Yes | None |
+| Summary | [auto.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/session/compaction/auto.ts), [flow.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/memory/compaction/flow.ts) | Yes | `context.compaction.auto` |
+| Measured facts beside it | [exact-facts.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/session/compaction/exact-facts.ts) | Yes | None |
+| No edit from memory | [stale-edit-guard.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/memory/compaction/stale-edit-guard.ts) | Yes | None |
+| Lessons across sessions | [guardian-gate.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/memory/guardian-gate.ts), [lesson-use.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/memory/lesson-use.ts) | Yes | `context.memory.enabled` |
+| Map of your home folder | [home-map.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/context/home-map.ts) | No | `context.homeMap.enabled` |
 
-These rules cover the main agent. A worker keeps its context small with [a guard of its own](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/context/worker/pressure.ts).
+These rules cover the main agent. A worker keeps its context small with [a guard of its own](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/context/worker/pressure.ts).
 
 ## What is known so far
 
-The repository holds a [replay bench](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/scripts/evals/working-set-replay/run.ts). It takes a recorded or generated session, applies each rule and counts what a later step still needed. It also runs a random rule and one that knows the future, so you can see how much room is left.
+The repository holds a [replay bench](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/scripts/evals/working-set-replay/run.ts). It takes a recorded or generated session, applies each rule and counts what a later step still needed. It also runs a random rule and one that knows the future, so you can see how much room is left.
 
 We ran it on the three generated sets at 0.9.18. With the smallest window the rules were nearly level. With the two larger ones, `structural-v2` kept more of what later steps went back to than age alone, and age alone rewrote less of the cache. Neither wins on both counts.
 
@@ -6700,7 +6716,7 @@ Open `/context` during a [long task](https://pancode.dev/tutorials/keep-long-cod
 
 ## Take part
 
-[Suggest a task](https://github.com/panmorphic/pancode/issues) where an old result matters later, or [contribute a rule or a case](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/CONTRIBUTING.md) to the replay bench. Two questions sit next to this one: [which facts survive a summary](https://pancode.dev/research/context-and-retrieval.html) and [whether a lesson prevents a repeat mistake](https://pancode.dev/research/proactive-memory.html).
+[Suggest a task](https://github.com/panmorphic/pancode/issues) where an old result matters later, or [contribute a rule or a case](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/CONTRIBUTING.md) to the replay bench. Two questions sit next to this one: [which facts survive a summary](https://pancode.dev/research/context-and-retrieval.html) and [whether a lesson prevents a repeat mistake](https://pancode.dev/research/proactive-memory.html).
 
 ---
 
@@ -6765,7 +6781,7 @@ What a good tolerance is for a given solver, and whether agents drift past it mo
 
 ## Take part
 
-[Propose a public reference case](https://github.com/panmorphic/pancode/issues) or [contribute a check](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/CONTRIBUTING.md) that catches a known numerical error. The [accounting page](https://pancode.dev/research/accounting.html) explains how PanCode notices that a check is out of date.
+[Propose a public reference case](https://github.com/panmorphic/pancode/issues) or [contribute a check](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/CONTRIBUTING.md) that catches a known numerical error. The [accounting page](https://pancode.dev/research/accounting.html) explains how PanCode notices that a check is out of date.
 
 ---
 
@@ -6825,11 +6841,11 @@ Finding the rule again doesn't mean it survived the summary. It means it was wri
 
 ## Where this lives in the source
 
-[ledger-extract.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/memory/compaction/ledger-extract.ts) keeps your sentences, [exact-facts.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/session/compaction/exact-facts.ts) measures the files, and [stale-edit-guard.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/memory/compaction/stale-edit-guard.ts) refuses the blind edit. All three are on by default and have no switch. `context.compaction.auto` turns automatic summaries off.
+[ledger-extract.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/memory/compaction/ledger-extract.ts) keeps your sentences, [exact-facts.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/session/compaction/exact-facts.ts) measures the files, and [stale-edit-guard.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/memory/compaction/stale-edit-guard.ts) refuses the blind edit. All three are on by default and have no switch. `context.compaction.auto` turns automatic summaries off.
 
 ## Take part
 
-[Report a lost constraint](https://github.com/panmorphic/pancode/issues) with a public fixture, or [contribute a test](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/CONTRIBUTING.md) that checks the output. The page on [what leaves the prompt first](https://pancode.dev/research/memory.html) covers the step before a summary.
+[Report a lost constraint](https://github.com/panmorphic/pancode/issues) with a public fixture, or [contribute a test](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/CONTRIBUTING.md) that checks the output. The page on [what leaves the prompt first](https://pancode.dev/research/memory.html) covers the step before a summary.
 
 ---
 
@@ -6877,8 +6893,8 @@ Check the answer against the source yourself. `pancode usage report` shows wheth
 
 ## Where this lives in the source
 
-[consult.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/system-one/points/consult.ts), [judge-screen.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/system-one/points/judge-screen.ts) and [triage.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/system-one/points/triage.ts) hold the three uses. [systemone.ts](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/src/domains/system-one/engines/systemone.ts) talks to a server that offers `POST /v1/systemone`, so you can bring your own model. PanCode ships none, and no training data.
+[consult.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/system-one/points/consult.ts), [judge-screen.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/system-one/points/judge-screen.ts) and [triage.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/system-one/points/triage.ts) hold the three uses. [systemone.ts](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/system-one/engines/systemone.ts) talks to a server that offers `POST /v1/systemone`, so you can bring your own model. PanCode ships none, and no training data.
 
 ## Take part
 
-[Suggest a search](https://github.com/panmorphic/pancode/issues) with a known answer that needs a function body, or [contribute a filter test](https://github.com/panmorphic/pancode/blob/902a74413683dafbe8c8542c736eead237af19a2/CONTRIBUTING.md). Keep the settings names in mind when you write scripts: they may change between releases.
+[Suggest a search](https://github.com/panmorphic/pancode/issues) with a known answer that needs a function body, or [contribute a filter test](https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/CONTRIBUTING.md). Keep the settings names in mind when you write scripts: they may change between releases.
