@@ -80,8 +80,8 @@ export interface RunEffectsRecorder {
 	start(toolCallId: string, toolName: string, args: Record<string, unknown> | undefined): void;
 	finish(toolCallId: string, failed: boolean, result?: unknown, fact?: CallFact): void;
 	snapshot(): RunEffects;
-	/** Launch ids of passing checks that still speak for this workspace, not dispatch summaries or stale runs. */
-	currentCheckCalls(): readonly string[];
+	/** Checks that still speak for this workspace, not dispatch summaries or stale runs. */
+	currentCheckCalls: ReturnType<typeof createFactFold>["currentCheckCalls"];
 	checkFreshness(): CheckFreshness;
 	readonly gitHelpers: boolean;
 }

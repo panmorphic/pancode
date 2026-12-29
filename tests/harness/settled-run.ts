@@ -11,6 +11,7 @@ import { fixtureEnvelope } from "./receipt.js";
 import type { WorkerTelemetryContext } from "../../src/core/telemetry/context.js";
 import { workerAgent } from "../../src/core/telemetry/context.js";
 import { telemetryRunDirectory } from "../../src/core/telemetry/paths.js";
+import type { WithheldChecks } from "../../src/core/telemetry/run-schemas.js";
 import type { RunUsageFacts } from "../../src/domains/dispatch/run-call-usage.js";
 import { finishRunResult, runSettledRecord, settleFinishedRun } from "../../src/domains/dispatch/run-settlement.js";
 import type { RunResultDraft } from "../../src/domains/dispatch/types.js";
@@ -21,7 +22,7 @@ export async function writeSettledRun(
 	stateDir: string,
 	draft: RunResultDraft,
 	usage?: RunUsageFacts,
-	options: { assess?: boolean } = {},
+	options: { assess?: boolean; withheldChecks?: WithheldChecks } = {},
 ): Promise<void> {
 	const context: WorkerTelemetryContext =
 		draft.sessionId === null
@@ -43,6 +44,7 @@ export async function writeSettledRun(
 				processExitCode: draft.exitCode,
 				frameType: null,
 				usage,
+				...(options.withheldChecks ? { withheldChecks: options.withheldChecks } : {}),
 			},
 		).settlement;
 		const result = await writer.storeObject("run-result", settlement.result);

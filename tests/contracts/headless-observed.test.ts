@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { formatHeadlessObservedLine, observeHeadlessRun } from "../../src/cli/modes/headless-observed.js";
 import { runHeadlessMainAgent } from "../../src/cli/modes/print.js";
+import type { WithheldChecks } from "../../src/core/telemetry/run-schemas.js";
+import { mergeGateVerdict } from "../../src/domains/dispatch/merge-gate.js";
 import type { RunEnvelope } from "../../src/domains/dispatch/types.js";
 import { inspectRunEvidence } from "../../src/domains/evidence/run-evidence.js";
 import { formatTrustSummary } from "../../src/domains/evidence/trust-projection.js";
@@ -214,7 +216,7 @@ async function headlessRun(
 	calls: ReadonlyArray<StubCall> = WROTE_THEN_FAILED_CHECK,
 	snapshot: object | null = null,
 	sessionEntries?: ReadonlyArray<object>,
-	workers?: { runs: RunEnvelope[]; afterCall?: (id: string) => void },
+	workers?: { runs: RunEnvelope[]; afterCall?: (id: string) => void; verify?: string[] },
 ): Promise<{ code: number; stdout: string; stderr: string }> {
 	const entries: object[] = [{ kind: "message", role: "user", payload: {} }];
 	const producer = createCallFactProducer({ cwd: process.cwd() });
@@ -285,6 +287,15 @@ async function headlessRun(
 				prompt: "fix it",
 				mode,
 				readEntries: () => entries,
+				...(workers?.verify
+					? {
+							verify: {
+								checks: workers.verify.map((command, index) => ({ id: `accept-${index}`, command })),
+								timeoutMs: 5000,
+								credited: () => new Set(),
+							},
+						}
+					: {}),
 				...(workers
 					? {
 							dispatch: {
@@ -317,7 +328,9 @@ test("headless delivery needs a checked merge of the sealed commit or a later me
 		git("init", "-q", "-b", "main");
 		git("config", "user.name", "Fixture");
 		git("config", "user.email", "fixture@example.invalid");
-		git("commit", "-qm", "base", "--allow-empty");
+		writeFileSync("package.json", JSON.stringify({ scripts: { test: "node --test", lint: "eslint ." } }));
+		git("add", "package.json");
+		git("commit", "-qm", "base");
 		const base = git("rev-parse", "HEAD");
 		git("switch", "-qc", "worker");
 		writeFileSync("result.js", "export const value = 1;\n");
@@ -329,6 +342,7 @@ test("headless delivery needs a checked merge of the sealed commit or a later me
 			id: string,
 			outcomeCode: "merge_withheld" | "host_verification_rejected" | null,
 			path = "result.js",
+			gate?: WithheldChecks,
 		) => {
 			const run = fixtureEnvelope(id);
 			run.task = id;
@@ -342,26 +356,40 @@ test("headless delivery needs a checked merge of the sealed commit or a later me
 				run.startedAt = "2026-06-25T12:00:07.000Z";
 				run.endedAt = "2026-06-25T12:00:08.000Z";
 			}
-			await writeSettledRun(join(env.dir, "state"), {
-				...fixtureReceiptDraft(run),
-				outcome: outcomeCode ? "failed" : "succeeded",
-				...(outcomeCode ? { outcomeCode } : {}),
-				exitCode: outcomeCode ? 1 : 0,
-				worktree: {
-					path: join(workspace, id),
+			const withheldChecks =
+				gate &&
+				mergeGateVerdict({
+					assurance: gate.kind === "requested" ? "unverified" : "compromised",
+					contract: { kind: "mutation-report" },
 					branch: "worker",
-					root: process.cwd(),
-					base,
-					commit: outcomeCode ? commit : git("rev-parse", "HEAD"),
-					changedPaths: [path],
-					diffHash: null,
-					apply: outcomeCode ? "preserve" : "merge",
-					applied: !outcomeCode,
+					output: JSON.stringify({ declaredChecks: gate.kind === "requested" ? gate.names : [], validations: [] }),
+					failedChecks: gate.kind === "failed" ? gate.names : [],
+				})?.withheldChecks;
+			await writeSettledRun(
+				join(env.dir, "state"),
+				{
+					...fixtureReceiptDraft(run),
+					outcome: outcomeCode ? "failed" : "succeeded",
+					...(outcomeCode ? { outcomeCode } : {}),
+					exitCode: outcomeCode ? 1 : 0,
+					worktree: {
+						path: join(workspace, id),
+						branch: "worker",
+						root: process.cwd(),
+						base,
+						commit: outcomeCode ? commit : git("rev-parse", "HEAD"),
+						changedPaths: [path],
+						diffHash: null,
+						apply: outcomeCode ? "preserve" : "merge",
+						applied: !outcomeCode,
+					},
 				},
-			});
+				undefined,
+				withheldChecks ? { withheldChecks } : {},
+			);
 			return run;
 		};
-		const failed = await worker("withheld", "merge_withheld");
+		const failed = await worker("withheld", "merge_withheld", "result.js", { kind: "failed", names: ["pnpm test"] });
 		const dispatch: StubCall = ["d", "dispatch", "dispatch", "error", { agent: "coder", task: "fix" }];
 		const check: StubCall = ["test", "bash", "execute", "ok", { command: "npm test" }];
 		const run = (runs: RunEnvelope[], calls: StubCall[], afterCall?: (id: string) => void) =>
@@ -374,6 +402,31 @@ test("headless delivery needs a checked merge of the sealed commit or a later me
 		strictEqual((await run([failed], [])).code, 1, "a merge alone");
 		const landed = await run([failed], [check]);
 		strictEqual(landed.code, 0, landed.stderr);
+		const lint: StubCall = ["lint", "bash", "execute", "ok", { command: "npm run lint" }];
+		strictEqual((await run([failed], [lint])).code, 1, "lint cannot answer a failed suite");
+		const red: StubCall = ["red", "bash", "execute", "error", { command: "pnpm test" }];
+		strictEqual((await run([failed], [check, red])).code, 1, "a failed rerun overrides an alias pass");
+		const unrecorded = await worker("unrecorded", "merge_withheld");
+		strictEqual((await run([unrecorded], [check])).code, 1, "missing gate evidence is not a match");
+		const lintWorker = await worker("needs-lint", "merge_withheld", "result.js", {
+			kind: "failed",
+			names: ["npm run lint"],
+		});
+		const mixed = await run([failed, lintWorker], [check]);
+		strictEqual(mixed.code, 1);
+		match(mixed.stderr, /1 dispatched worker\(s\) did not deliver: needs-lint/u);
+		strictEqual((await run([failed, lintWorker], [check, lint])).code, 0);
+		const asked = await worker("asked", "merge_withheld", "result.js", {
+			kind: "requested",
+			names: ["node --test", "npm test (full suite) — intentionally not run"],
+		});
+		strictEqual((await run([asked], [check])).code, 0, "the declared package script runs node --test");
+		strictEqual((await run([asked], [lint])).code, 1);
+		const narrowed: StubCall = ["v", "verify", "execute", "ok", { check: "test", args: ["only.test.js"] }];
+		strictEqual((await run([failed], [narrowed])).code, 1, "a narrower verify call is not a suite pass");
+		const acceptance = (verify: string[]) => headlessRun("text", [dispatch], null, undefined, { runs: [failed], verify });
+		strictEqual((await acceptance(["true", "false"])).code, 1, "one acceptance pass cannot settle the gate");
+		strictEqual((await acceptance(["true", "true"])).code, 0);
 		const verified = await run([failed], [["verify", "verify", "execute", "ok", { check: "test" }]]);
 		strictEqual(verified.code, 0, verified.stderr);
 		strictEqual((await run([failed], [["red", "bash", "execute", "error", { command: "npm test" }]])).code, 1);

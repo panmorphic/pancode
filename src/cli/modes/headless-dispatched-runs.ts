@@ -1,17 +1,24 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { join } from "node:path";
 import { withoutRepositoryEnv } from "../../core/internal-git.js";
 import { gitExecFileSync } from "../../core/internal-git-run.js";
 import { checkoutHead, repositoryRoot } from "../../core/project-root.js";
 import { telemetryRunDirectory } from "../../core/telemetry/paths.js";
+import type { WithheldChecks } from "../../core/telemetry/run-schemas.js";
 import { sleep } from "../../core/timers.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { runRecordEnded } from "../../core/views/run-lifecycle.js";
+import { reportedCheckCommand, settledByObservedPass } from "../../domains/agents/result-contract-builder-report.js";
 import type { DispatchContract } from "../../domains/dispatch/contract.js";
 import { withoutLandCardClause } from "../../domains/dispatch/merge-gate.js";
 import { type RunCallUsage, runUsageFromCallRecords } from "../../domains/dispatch/run-call-usage.js";
+import { verifyCheckIdentity } from "../../domains/dispatch/run-findings.js";
 import type { RunEnvelope, RunOutcome } from "../../domains/dispatch/types.js";
+import { parsePackageJson } from "../../domains/safety/checks/toolchain.js";
+import { declaredCheckRuns, shellAndSegments } from "../../domains/safety/declared-checks.js";
+import { packageScriptId } from "../../domains/safety/finish-entries.js";
 import { readCallJournalSync } from "../../domains/telemetry/call-journal.js";
 import { READ_MODEL_FOLD } from "../../domains/telemetry/read-model/primitives.js";
 import { readVerifiedRun } from "../../domains/telemetry/run-record.js";
@@ -224,6 +231,7 @@ function sealedWork(run: RunEnvelope, stateDir: string) {
 		return {
 			root: tree.root,
 			commit: tree.commit,
+			withheldChecks: tree.withheldChecks,
 			applied: record.settled.worktree?.applied === true && tree.landing?.changed !== false,
 			landedCommit: tree.landing?.after ?? tree.commit,
 			paths: new Set(tree.changedPaths),
@@ -262,10 +270,58 @@ function replacesWork(original: SealedWork, replacement: SealedWork | null, head
 	return containsCommit(original.root, head, replacement.landedCommit);
 }
 
+/** Only whole, successful project scripts can stand for an unrun command inside them. */
+function postMergeChecks(stats: HeadlessMainAgentRunStats, launched: ReadonlyMap<string, string>, commit: string) {
+	const outcomes = new Map<string, boolean>();
+	const scripts = new Map<string, string>();
+	for (const call of stats.runEffects.currentCheckCalls()) {
+		if (launched.get(call.id) !== commit) continue;
+		// A catalog id is not proof of a package script of the same name. Match the resolved command instead.
+		const verify = call.tool === ToolNames.Verify;
+		const narrowed = verify && verifyCheckIdentity(call.args) !== verifyCheckIdentity({ check: call.args?.check });
+		const record = (key: string) => outcomes.set(key, call.passed && outcomes.get(key) !== false);
+		for (const key of verify ? call.keys.slice(1) : call.keys) {
+			record(key);
+			const script = packageScriptId(key);
+			if (call.passed && script && !/^bun\s+test\b/u.test(key)) scripts.set(key, script);
+		}
+		if (!narrowed) {
+			if (verify && call.keys[0]) record(`verify ${call.keys[0]}`);
+			for (const check of call.declared) if (!check.session) record(`verify ${check.id}`);
+		}
+	}
+	const cwd = process.cwd();
+	let manifest: ReturnType<typeof parsePackageJson> | undefined;
+	return (checks: WithheldChecks) =>
+		checks.names.every((name) => {
+			if (checks.kind === "failed") return settledByObservedPass(name, outcomes);
+			// A worker may annotate its request, e.g. "npm test (full suite) — intentionally not run ...".
+			const requested = name.split(/\s+[—–]\s+/u, 1)[0]?.trim() ?? "";
+			if (settledByObservedPass(requested, outcomes)) return true;
+			if (!scripts.size) return false;
+			const segments = shellAndSegments(reportedCheckCommand(requested));
+			if (!segments) return false;
+			manifest ??= parsePackageJson(join(cwd, "package.json"), cwd);
+			if (!manifest.ok) return false;
+			for (const [command, id] of scripts) {
+				if (!settledByObservedPass(command, outcomes)) continue;
+				const body = manifest.scripts[id];
+				if (
+					typeof body === "string" &&
+					shellAndSegments(body) &&
+					declaredCheckRuns(body, cwd, [{ id, segments, cwd, session: false }]).length > 0
+				)
+					return true;
+			}
+			return false;
+		});
+}
+
 /** A pass before a manual merge cannot certify it. Pin HEAD at launch, not at collection or turn end. */
 export function trackDispatchChecks(stats: HeadlessMainAgentRunStats) {
 	const launched = new Map<string, string>();
 	let verifyHead: string | null = null;
+	let requestedCount = 0;
 	const head = () => {
 		const root = repositoryRoot(process.cwd());
 		return root === null ? null : (checkoutHead(root) ?? verifyBaseOf(root)?.commit ?? null);
@@ -288,7 +344,8 @@ export function trackDispatchChecks(stats: HeadlessMainAgentRunStats) {
 				for (const step of call.planStepIds) launched.set(`${id}:${step}`, commit);
 			} else launched.set(id, commit);
 		},
-		startVerify(settlement: DispatchedRunsSettlement) {
+		startVerify(settlement: DispatchedRunsSettlement, count: number) {
+			requestedCount = count;
 			if (settlement.undelivered.some((run) => run.outcomeCode === "merge_withheld")) verifyHead = head();
 		},
 		/** Only the parent's delivery decision changes. The worker's sealed failure remains in dispatch.runs. */
@@ -305,7 +362,7 @@ export function trackDispatchChecks(stats: HeadlessMainAgentRunStats) {
 				return work.get(run) ?? null;
 			};
 			let final: ReturnType<typeof verifyBaseOf> | undefined;
-			let checked: boolean | undefined;
+			let passed: ReturnType<typeof postMergeChecks> | undefined;
 			const superseded: RunEnvelope[] = [];
 			const succeeded = settlement.runs.filter((run) => run.outcome === "succeeded");
 			settlement.undelivered = settlement.undelivered.filter((failed) => {
@@ -338,11 +395,17 @@ export function trackDispatchChecks(stats: HeadlessMainAgentRunStats) {
 					superseded.push(failed);
 					return false;
 				}
-				if (failed.outcomeCode !== "merge_withheld") return true;
-				checked ??=
-					(verifyHead === commit && verify?.some((check) => check.passed)) ||
-					stats.runEffects.currentCheckCalls().some((id) => launched.get(id) === commit);
-				if (!checked || !containsCommit(root, commit, original.commit)) return true;
+				if (failed.outcomeCode !== "merge_withheld" || !original.withheldChecks?.names.length) return true;
+				const accepted =
+					verifyHead === commit &&
+					requestedCount > 0 &&
+					verify?.length === requestedCount &&
+					verify.every((check) => check.passed);
+				if (!accepted) {
+					passed ??= postMergeChecks(stats, launched, commit);
+					if (!passed(original.withheldChecks)) return true;
+				}
+				if (!containsCommit(root, commit, original.commit)) return true;
 				stats.mergedTaskWorktrees++;
 				return false;
 			});

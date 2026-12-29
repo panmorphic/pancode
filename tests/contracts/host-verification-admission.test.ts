@@ -28,6 +28,7 @@ import { inspectRunEvidence } from "../../src/domains/evidence/run-evidence.js";
 import { createCallFactProducer } from "../../src/domains/safety/call-fact-producer.js";
 import { resolveVerifyCall } from "../../src/domains/safety/checks/resolve.js";
 import { createSessionCodeConsent } from "../../src/domains/safety/session-code-consent.js";
+import { readVerifiedRun } from "../../src/domains/telemetry/run-record.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { builtin } from "../../src/tools/builtin-tool-catalog.js";
 import { createDispatchTool } from "../../src/tools/dispatch.js";
@@ -1350,6 +1351,11 @@ describe("host checks whose package manager is missing (#102)", () => {
 
 			const kept = await dispatch();
 			strictEqual(kept.outcomeCode, "merge_withheld");
+			const stateDir = process.env.PANCODE_STATE_DIR;
+			ok(stateDir);
+			const stored = readVerifiedRun(stateDir, kept.runId)?.result;
+			ok(stored?.state === "resolved");
+			deepStrictEqual(stored.value.worktree?.withheldChecks, { kind: "requested", names: ["verify test"] });
 			match(kept.outcomeDetail ?? "", WHY);
 			strictEqual(readFileSync(join(root, "input.txt"), "utf8"), "change 1\n");
 			const branch = kept.worktree?.branch ?? "";

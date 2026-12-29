@@ -234,7 +234,7 @@ function hasOnlyNarrowedScriptOutcome(outcomes: ReadonlyMap<string, boolean>, sc
  * `npm`/`pnpm`/`yarn run <script>` equivalence with identical forwarded arguments). Never clears when any matching
  * key is `false`; distinct arguments and workspace selectors stay distinct.
  */
-function settledByObservedPass(name: string, outcomes: ReadonlyMap<string, boolean> | undefined): boolean {
+export function settledByObservedPass(name: string, outcomes: ReadonlyMap<string, boolean> | undefined): boolean {
 	if (outcomes === undefined || outcomes.size === 0) return false;
 	const exact = observedValidationCommand(name);
 	if (exact.length === 0) return false;

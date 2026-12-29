@@ -733,6 +733,14 @@ export const LandingReceiptSchema = Type.Object(
 	closed,
 );
 export type LandingReceipt = Static<typeof LandingReceiptSchema>;
+const WithheldChecksSchema = Type.Object(
+	{
+		kind: vocabulary(["failed", "requested"]),
+		names: Type.Array(Type.String(), { minItems: 1 }),
+	},
+	closed,
+);
+export type WithheldChecks = Static<typeof WithheldChecksSchema>;
 export const RunResultObjectSchema = Type.Object(
 	{
 		version: Type.Literal(1),
@@ -767,6 +775,8 @@ export const RunResultObjectSchema = Type.Object(
 					changedPaths: Type.Optional(Type.Array(Type.String())),
 					deletedPaths: Type.Optional(Type.Array(Type.String())),
 					commit: Type.Optional(Type.String()),
+					/** The check obligations of this merge gate, not a reading of its bounded diagnostic. */
+					withheldChecks: Type.Optional(WithheldChecksSchema),
 					/** Absent when nothing was applied, and on runs settled before it was recorded. */
 					landing: Type.Optional(LandingReceiptSchema),
 					reason: Type.Optional(Type.String()),
