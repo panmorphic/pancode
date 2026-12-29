@@ -618,6 +618,8 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 			req.taskWorktree?.root ?? req.cwd ?? process.cwd(),
 			true,
 			lifecycle.readOnly,
+			undefined,
+			req.taskWorktreeBase === undefined ? undefined : req.taskWorktree?.base,
 		);
 		assertFleetProjectAuthority(project, lifecycle.readOnly, req.taskWorktree !== undefined);
 		if (project.kind === "independent" && req.taskWorktree) remoteReturn = { host, worktree: req.taskWorktree };

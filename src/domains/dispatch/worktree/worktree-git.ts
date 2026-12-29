@@ -32,11 +32,15 @@ export function git(root: string, args: string[], options: GitOptions = {}): str
  * carries execFileSync's `status`, `stdout`, `stderr` and `code` (`ETIMEDOUT`, `ENOBUFS`), so {@link gitFailureReason}
  * reads both alike. `execFile` cannot serve: it drops `detached` and leaves stdin open.
  */
-export function gitBytesAsync(root: string, args: string[], options: GitOptions = {}): Promise<Buffer> {
+export function gitBytesAsync(
+	root: string,
+	args: string[],
+	options: GitOptions & { input?: string } = {},
+): Promise<Buffer> {
 	const maxBuffer = options.maxBuffer ?? 1024 * 1024;
 	return new Promise((resolve, reject) => {
 		const child = gitSpawn(["-C", root, ...args], {
-			stdio: ["ignore", "pipe", "pipe"],
+			stdio: [options.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
 			...TOOL_SESSION_SPAWN,
 			env: dropHostTerminalEnv(withoutRepositoryEnv(options.env)),
 		});
@@ -58,6 +62,10 @@ export function gitBytesAsync(root: string, args: string[], options: GitOptions 
 		const stderr: Buffer[] = [];
 		child.stdout?.on("data", collect(stdout));
 		child.stderr?.on("data", collect(stderr));
+		if (options.input !== undefined) {
+			child.stdin?.on("error", () => stop("EPIPE"));
+			child.stdin?.end(options.input);
+		}
 		child.on("error", (error) => {
 			clearTimeout(timer);
 			reject(error);

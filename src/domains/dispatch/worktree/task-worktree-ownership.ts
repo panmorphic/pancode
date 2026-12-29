@@ -44,6 +44,7 @@ export function assertOwnership(worktree: TaskWorktree): Record<string, unknown>
 		marker.runId !== worktree.runId ||
 		marker.branch !== worktree.branch ||
 		marker.base !== worktree.base ||
+		marker.startCommit !== worktree.startCommit ||
 		marker.ownerToken !== worktree.ownerToken ||
 		marker.path !== worktree.path
 	) {

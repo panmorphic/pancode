@@ -144,9 +144,10 @@ export interface DispatchRequest extends JobSpec {
 		parent?: string;
 		branch: string;
 		base: string;
+		startCommit?: string;
 		ownerToken: string;
 	};
-	/** Host-only base commit for sequential/pipeline worktree chaining; never model-authored. */
+	/** Host-only checkout commit at batch admission, or the predecessor tip for a chained worktree. */
 	taskWorktreeBase?: string;
 	/** Host-only root operator HEAD commit that a chained stage's branch lands against; never model-authored. */
 	taskWorktreeLandBase?: string;
@@ -356,6 +357,8 @@ export interface DispatchPreparationOptions {
 	deadlineAt?: number;
 	/** One of several members admitted at once; its siblings' runs count into its wait for a slot. */
 	batched?: boolean;
+	/** Shared only by sibling admissions. A queued writer must not start from a sibling's later merge. */
+	worktreeBases?: Map<string, string>;
 	/** A parallel batch's shared-prefix groups, keyed by prefix; absent outside a staggered batch. */
 	prefixGroups?: Map<string, DispatchPrefixGroup>;
 }

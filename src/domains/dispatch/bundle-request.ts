@@ -30,6 +30,8 @@ import {
 	cleanupAccountedTaskWorktree,
 	createAsyncCheckoutRootLookup,
 	createTaskWorktree,
+	gitHeadCommit,
+	WORKTREE_UNBORN_HEAD_MESSAGE,
 } from "./worktree/task-worktree.js";
 import { keptTaskWorktreeDetail } from "./worktree/task-worktree-preview.js";
 import { prepareWorktreeRootAsync } from "./worktree/worktree-root.js";
@@ -210,6 +212,14 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 			(needsWorktree ?? placedInOwnWorktree(req, checkoutRoot))
 		)
 			req = { ...req, worktree: true };
+		if (req.worktree && !req.taskWorktree && !req.taskWorktreeBase && preparation?.worktreeBases) {
+			const root = checkoutRoot(req.cwd ?? process.cwd());
+			if (!root) throw new DispatchAdmissionError("worktree_non_git_checkout");
+			const base = preparation.worktreeBases.get(root) ?? gitHeadCommit(root);
+			if (!base) throw new DispatchAdmissionError(WORKTREE_UNBORN_HEAD_MESSAGE);
+			preparation.worktreeBases.set(root, base);
+			req = { ...req, taskWorktreeBase: base };
+		}
 		if (req.runIdHint === undefined && req.worktree !== true) req = { ...req, runIdHint: newRunId() };
 		// DESIGN 4.5: the run's wall clock starts when it gets its capacity slot, while queue waits (writer set and
 		// capacity admission) stay bounded from this call. Record any hard deadline the call already carries (explicit
@@ -391,7 +401,7 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 				try {
 					// No commit accounted for anything: a fresh worktree holds its base and no untracked file.
 					const kept = cleanupAccountedTaskWorktree(createdWorktree, {
-						commit: createdWorktree.base,
+						commit: createdWorktree.startCommit ?? createdWorktree.base,
 						untracked: new Map(),
 					});
 					if (kept !== null) {

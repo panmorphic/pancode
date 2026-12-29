@@ -532,20 +532,21 @@ export async function verifyReturnedCommit(input: {
 	runGit?: DeliveryGitRunner;
 }): Promise<Set<string>> {
 	const { worktree, ref, tip } = input;
+	const base = worktree.startCommit ?? worktree.base;
 	const read = (args: string[], label: string) =>
 		requireGit(input.runGit ?? defaultDeliveryGitRunner, worktree.root, args, label);
-	const range = `${worktree.base}..${tip}`;
+	const range = `${base}..${tip}`;
 	const [refOid, mergeBase, merges] = await Promise.all([
 		read(["rev-parse", "--verify", ref], "ref-verify"),
-		read(["merge-base", worktree.base, tip], "merge-base"),
+		read(["merge-base", base, tip], "merge-base"),
 		read(["rev-list", "--merges", "-1", range], "no-merges"),
 	]);
 	if (refOid.trim() !== tip) throw new Error("SSH work return: imported ref does not match expected tip");
-	if (mergeBase.trim() !== worktree.base)
+	if (mergeBase.trim() !== base)
 		throw new Error("SSH work return: returned commit does not descend from approved baseline");
 	if (merges.trim()) throw new Error("SSH work return: merge commits are not supported; preserved");
 	const [diff, history] = await Promise.all([
-		read(["diff", "--no-renames", "--name-only", "-z", worktree.base, tip], "diff-names"),
+		read(["diff", "--no-renames", "--name-only", "-z", base, tip], "diff-names"),
 		read(["log", "--format=", "--name-only", "-z", "--no-renames", range], "history-names"),
 	]);
 	const net = new Set(diff.split("\0").filter(Boolean));
@@ -583,7 +584,8 @@ async function importStagedWorkBundle(input: StagedWorkInput): Promise<ImportSta
 	if (manifest.deliveryId !== input.deliveryId) {
 		throw new Error("SSH work return: WorkManifest deliveryId disagrees with delivery");
 	}
-	if (manifest.baseCommit !== policy.baseCommit || manifest.baseCommit !== worktree.base) {
+	const base = worktree.startCommit ?? worktree.base;
+	if (manifest.baseCommit !== policy.baseCommit || manifest.baseCommit !== base) {
 		throw new Error("SSH work return: WorkManifest baseCommit disagrees with approved baseline");
 	}
 	if (manifest.branch !== policy.branch || manifest.branch !== worktree.branch) {
@@ -603,19 +605,19 @@ async function importStagedWorkBundle(input: StagedWorkInput): Promise<ImportSta
 
 	// This is a pre-import screen, not a substitute for the guard beside the later checkout write.
 	const [verifiedBase, local, localPorcelain] = await Promise.all([
-		requireGit(runGit, worktree.root, ["rev-parse", "--verify", `${worktree.base}^{commit}`], "base-verify"),
+		requireGit(runGit, worktree.root, ["rev-parse", "--verify", `${base}^{commit}`], "base-verify"),
 		runGitStepsAsync(taskWorktreeHeadSteps(worktree)),
 		requireGit(runGit, worktree.path, STATUS_ARGS, "local-status"),
 	]);
-	if (verifiedBase.trim() !== worktree.base) {
+	if (verifiedBase.trim() !== base) {
 		throw new Error("SSH work return: local repository missing approved baseline commit");
 	}
 
 	if (!local.ok) throw new Error(local.detail);
 	const localHead = local.commit;
-	const expectedTip = manifest.tip ?? worktree.base;
+	const expectedTip = manifest.tip ?? base;
 	const alreadyAtTip = manifest.tip !== null && localHead === manifest.tip;
-	if (localHead !== worktree.base && !alreadyAtTip) {
+	if (localHead !== base && !alreadyAtTip) {
 		throw new Error("SSH work return: local task worktree HEAD moved from approved baseline; preserved");
 	}
 	const allowedOutputPaths = new Set(
@@ -774,7 +776,7 @@ async function importStagedWorkBundle(input: StagedWorkInput): Promise<ImportSta
 
 	return {
 		ref: fetchedRef,
-		base: worktree.base,
+		base,
 		tip: expectedTip,
 		hasGitChanges: manifest.tip !== null,
 		changedPaths,
@@ -800,12 +802,11 @@ async function importStagedWorkBundle(input: StagedWorkInput): Promise<ImportSta
  */
 async function applyOrReconcileStagedWork(
 	input: StagedWorkInput,
-	{ tip, ref }: ImportStagedWorkBundleResult,
+	{ base, tip, ref }: ImportStagedWorkBundleResult,
 ): Promise<ApplyOrReconcileStagedWorkResult> {
 	const io = resolveHomeDeliveryIo(input.io);
 	const runGit = input.runGit ?? defaultDeliveryGitRunner;
 	const { worktree, manifest } = input;
-	const base = worktree.base;
 	const policyDigest = sha256Hex(canonicalDeliveryJson(input.policy));
 
 	const existing = readApplyIntent(input.stateDir, input.runId);

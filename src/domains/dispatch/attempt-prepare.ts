@@ -97,10 +97,12 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 			const { ledger, ref, member } = attempt.ledgerSeat;
 			attempt.directives = createDirectiveRecorder({ ledger, collective: ref.collective, member });
 		}
+		const remoteTree = attempt.remoteReturn?.worktree;
 		buildSpec = () =>
 			buildDispatchWorkerSpec(
 				{
-					req,
+					// An independent host returns only this stage's delta. The home claim keeps the chain's landing base.
+					req: remoteTree?.startCommit ? { ...req, taskWorktree: { ...remoteTree, base: remoteTree.startCommit } } : req,
 					...(sharedStoreGrant !== null ? { sharedStoreGrant } : {}),
 					...(ledgerMember !== undefined ? { ledgerMember } : {}),
 					role: lifecycle.runRole,

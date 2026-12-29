@@ -85,7 +85,10 @@ export interface TaskWorktree {
 	 */
 	parent?: string;
 	branch: string;
+	/** Operator commit the whole chain lands against. */
 	base: string;
+	/** A chained stage starts at its predecessor's tip and returns only changes beyond that tip. */
+	startCommit?: string;
 	/**
 	 * Branch the source checkout had checked out at dispatch. A merge lands only
 	 * while that branch is still checked out. Absent when HEAD was detached, and
@@ -299,6 +302,7 @@ export async function createTaskWorktree(
 		parent,
 		branch,
 		base: resolvedLandBase,
+		...(resolvedBase !== resolvedLandBase ? { startCommit: resolvedBase } : {}),
 		...(sourceBranch.length > 0 ? { sourceBranch } : {}),
 		ownerToken: randomBytes(16).toString("hex"),
 	};

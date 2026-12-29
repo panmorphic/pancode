@@ -93,7 +93,8 @@ export async function fastForwardReturnedWork(
 ): Promise<void> {
 	const head = checkTaskWorktreeHead(worktree);
 	if (!head.ok) throw new Error(head.detail);
-	if (head.commit !== worktree.base) throw new Error("SSH work return: task branch moved before import; preserved");
+	if (head.commit !== (worktree.startCommit ?? worktree.base))
+		throw new Error("SSH work return: task branch moved before import; preserved");
 	const busy = gitOperationInProgress(git(worktree.path, ["rev-parse", "--absolute-git-dir"]));
 	if (busy !== null) throw new Error(`SSH work return: a ${busy} is in progress; preserved`);
 	const { args, undo } = prepareCheckoutMerge(worktree.path, head.commit, target, ["--ff-only"]);

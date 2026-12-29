@@ -113,6 +113,7 @@ export async function dispatchBatch(
 	const member: DispatchPreparationOptions = {
 		...preparation,
 		batched: reqs.length > 1,
+		...(reqs.length > 1 ? { worktreeBases: preparation?.worktreeBases ?? new Map<string, string>() } : {}),
 		...(prefixGroups ? { prefixGroups } : {}),
 		signal: preparation?.signal ? AbortSignal.any([preparation.signal, refused.signal]) : refused.signal,
 	};
