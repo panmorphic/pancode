@@ -138,7 +138,7 @@ export function coordinatorDispatchParameters() {
 		tasks: Type.Optional(
 			Type.Array(
 				Type.Object({
-					host: Type.Optional(Type.String({ description: "Worker machine for this task, e.g. mini or local." })),
+					host: Type.Optional(Type.String({ description: "Worker machine for this task: fleet host id or local." })),
 					route: Type.Optional(Type.String({ description: "Model for this task: connection/model." })),
 					agent: Type.Optional(Type.String()),
 					task: Type.String(),
