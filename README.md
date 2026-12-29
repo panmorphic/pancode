@@ -97,10 +97,10 @@ npm install -g @panmorphic/pancode
 
 After updating an npm installation, run `pancode upgrade --post-install` to refresh installed components and extension permissions.
 
-From source, build the v0.9.18 release:
+From source, build the v0.9.19 release:
 
 ```bash
-git clone --branch v0.9.18 https://github.com/panmorphic/pancode.git
+git clone --branch v0.9.19 https://github.com/panmorphic/pancode.git
 cd pancode
 corepack enable pnpm
 pnpm run install:local
