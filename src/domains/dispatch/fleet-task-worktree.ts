@@ -22,10 +22,11 @@ import {
 	type TaskWorktree,
 } from "./worktree/task-worktree.js";
 import { loadKeptTaskWorktree, taskWorktreeHoldsWork } from "./worktree/task-worktree-claims.js";
+import { checkTaskWorktreeHead } from "./worktree/task-worktree-ownership.js";
 import type { TaskWorktreePreview } from "./worktree/task-worktree-preview.js";
 import { WORKTREE_COMMIT_REFUSED } from "./worktree/task-worktree-reasons.js";
 import { dropStepStart, keepStepStart, restartSteps } from "./worktree/task-worktree-step.js";
-import { gitFailureReason } from "./worktree/worktree-git.js";
+import { gitAsync, gitFailureReason } from "./worktree/worktree-git.js";
 import {
 	allowedWorktreeParents,
 	prepareWorktreeRootAsync,
@@ -80,6 +81,31 @@ export async function openFleetTaskWorktree(input: FleetTaskWorktreeInput): Prom
 	const resolved = await prepareWorktreeRootAsync({ setting, projectRoot: root, remoteEligible: input.remoteEligible });
 	if (resolved.notice !== undefined) input.onNotice?.(`fleet ${input.fleetRootId} task worktree: ${resolved.notice}`);
 	return createTaskWorktree(root, input.fleetRootId, undefined, "preserve", resolved.parent);
+}
+
+const pendingCheckpoints = new Map<string, Promise<string>>();
+
+/** Pin preceding local steps for SSH without committing or merging anything in the operator's checkout. */
+export function fleetStepBase(worktree: TaskWorktree): Promise<string> {
+	const pending = pendingCheckpoints.get(worktree.ownerToken);
+	if (pending) return pending;
+	const checkpoint = (async () => {
+		const head = checkTaskWorktreeHead(worktree);
+		if (!head.ok) throw new Error(head.detail);
+		if (!(await gitAsync(worktree.path, ["status", "--porcelain", "--untracked-files=all"]))) return head.commit;
+		// Code steps have no per-file write record, just as at the fleet's final preserve.
+		const receipt = await applyTaskWorktree({
+			worktree,
+			apply: "preserve",
+			commitMessage: `Fleet ${worktree.runId} before remote step`,
+			authoredPaths: null,
+		});
+		if (receipt.reason || !receipt.commit)
+			throw new Error(receipt.detail ?? receipt.reason ?? "could not pin the playbook worktree for SSH");
+		return receipt.commit;
+	})().finally(() => pendingCheckpoints.delete(worktree.ownerToken));
+	pendingCheckpoints.set(worktree.ownerToken, checkpoint);
+	return checkpoint;
 }
 
 /**
@@ -176,21 +202,17 @@ export async function keepFleetTaskWorktree(
 ): Promise<FleetKeptWorktree | null> {
 	const { fleetRootId } = run;
 	try {
-		if (!taskWorktreeHoldsWork(worktree, true)) {
-			if (run.resumeRootId !== null) {
-				settleTaskWorktree(worktree);
-				onNotice?.(
-					run.resumeRootId === fleetRootId
+		if (run.resumeRootId === null ? discardIdleTaskWorktree(worktree) : !taskWorktreeHoldsWork(worktree, true)) {
+			if (run.resumeRootId !== null) settleTaskWorktree(worktree);
+			onNotice?.(
+				run.resumeRootId === null
+					? `fleet ${fleetRootId} changed nothing; removed its task worktree`
+					: run.resumeRootId === fleetRootId
 						? `fleet ${fleetRootId} stopped before it changed anything; kept its task worktree ${worktree.path} for fleet run --resume ${fleetRootId}`
 						: `fleet ${fleetRootId} ended before starting; kept task worktree ${worktree.path} for fleet run --resume ${run.resumeRootId}`,
-					"progress",
-				);
-				return null;
-			}
-			if (discardIdleTaskWorktree(worktree)) {
-				onNotice?.(`fleet ${fleetRootId} changed nothing; removed its task worktree`, "progress");
-				return null;
-			}
+				"progress",
+			);
+			return null;
 		}
 		let accounted: TaskWorktreePreview | undefined;
 		let settled: Partial<NonNullable<RunResult["worktree"]>> = {};

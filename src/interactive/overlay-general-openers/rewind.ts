@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { GLYPH } from "../../core/glyphs.js";
 import { repositoryRoot } from "../../core/project-root.js";
 import { shellCommandOnlyReads } from "../../core/read-only-calls.js";
-import type { RewindPlan, WorkspaceSnapshots } from "../../domains/workspace-snapshots/index.js";
+import type { RewindPlan, WorkspaceSnapshots } from "../../domains/session/index.js";
 import type { OverlayHandle } from "../../engine/tui.js";
 import { loopLabel } from "../../session-control/loop-command.js";
 import {

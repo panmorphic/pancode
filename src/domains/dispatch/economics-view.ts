@@ -5,8 +5,8 @@
  * and the spend admission counts, and these shape what the caller may see. Nothing here reads a file or the network.
  */
 
-import { quotaReadingFromSnapshot } from "../quota/reading.js";
-import type { UsageSnapshot } from "../quota/types.js";
+import type { UsageSnapshot } from "../providers/index.js";
+import { quotaReadingFromSnapshot } from "../providers/index.js";
 import { BUDGET_USED_PCT_UNIT, type BudgetEconomicsView, type BudgetPoolView } from "./contract.js";
 import type { RunLimits } from "./run-limits.js";
 

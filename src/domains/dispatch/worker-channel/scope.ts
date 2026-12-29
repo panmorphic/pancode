@@ -34,6 +34,8 @@ export interface WorkerChannelScope {
 	bulkPauses: number;
 	bulkDiscarding: boolean;
 	bulkOverflowed: boolean;
+	/** Only while the process has exited and its pipes still carry evidence. */
+	onDrainProgress?: () => void;
 	announceAccepted: boolean;
 	announceFailed: boolean;
 	attestation: WorkerAttestation | null;

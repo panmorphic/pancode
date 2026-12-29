@@ -123,6 +123,19 @@ export type { PassiveLocalCandidate } from "./probe/passive-local.js";
 export { readModelListJson, readPassiveLocalModels } from "./probe/passive-local.js";
 export { probeOpenAICompatReasoningControl } from "./probe/reasoning.js";
 export {} from "./probe/reasoning-cache.js";
+export { createQuotaCache, DEFAULT_QUOTA_CACHE_TTL_MS, type QuotaCache } from "./quota/cache.js";
+export * from "./quota/index.js";
+export { observedQuota, observedQuotaReadings, STREAM_QUOTA_TTL_MS } from "./quota/observed.js";
+export { quotaReadingFingerprint, quotaReadingFromSnapshot } from "./quota/reading.js";
+export { buildQuotaProviders, quotaProviderIdForRuntime } from "./quota/registry.js";
+export { primaryWindow } from "./quota/severity.js";
+export {
+	type CacheEntry,
+	quotaSharedStatePath,
+	readSharedQuotaState,
+	type SharedQuotaState,
+} from "./quota/shared-state.js";
+export type { QuotaProvider, UsageSnapshot } from "./quota/types.js";
 export { getRuntimeRegistry } from "./registry.js";
 export {
 	type ResolvedModelRef,

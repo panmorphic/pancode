@@ -5,7 +5,7 @@
  * are its assessment's, journaled as evidence.assessed (src/domains/evidence/assessment.ts, #434).
  */
 
-import type { CallFact, TurnAuthoredCheckSummary } from "../../core/call-fact.js";
+import { type CallFact, checkRevision, type TurnAuthoredCheckSummary } from "../../core/call-fact.js";
 import { canonicalJsonStrict } from "../../core/canonical-json.js";
 import { sha256Hex } from "../../core/hash.js";
 import { OBSERVED_COMMAND_PREFIX } from "../../core/telemetry/trust-vocabulary.js";
@@ -178,10 +178,6 @@ export function typedValidationFactsFromVerifyCalls(
 			),
 		);
 	return facts;
-}
-
-function checkRevision(fact: CallFact): number {
-	return fact.changes.kind === "none" ? fact.revision : (fact.revisionAfter ?? fact.revision);
 }
 
 /** Typed validation facts (`tool:verify` and `command:*`) from parent-verified CallFacts on `finalRevision`. */

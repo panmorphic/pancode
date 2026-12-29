@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 /** The dispatch board store: telemetry runs and fleet plans folded into ordered board rows. */
-import { type FactMetric, factRef } from "../core/telemetry/dto-refs.js";
+import { factRef } from "../core/telemetry/dto-refs.js";
 import { fleetNodeTaskBrief } from "../domains/dispatch/fleet-node-prompt.js";
 import type { TelemetryContract, TelemetryRunSummary, TelemetryView } from "../domains/telemetry/contract.js";
 import { withCouncilSiblings } from "./dispatch-board-items.js";
@@ -14,6 +14,7 @@ import {
 	type DispatchBoardStatus,
 	type DispatchRunUsage,
 	isTerminalStatus,
+	runRecordUsage,
 	STATUS_ORDER,
 } from "./dispatch-row-model.js";
 import { createFleetPlanRuns, type FleetPlanRuns, type FleetPlanRunView } from "./fleet-plan-runs.js";
@@ -82,25 +83,6 @@ function toRow(
 
 const UNAVAILABLE: DispatchRunUsage = { kind: "unavailable" };
 const PENDING: DispatchRunUsage = { kind: "pending" };
-const runUsages = new WeakMap<TelemetryView, Map<string, DispatchRunUsage>>();
-
-/** Each run the bound session references, read once per view: the read model folds, the board only looks up. */
-function runUsagesOf(view: TelemetryView): Map<string, DispatchRunUsage> {
-	let usages = runUsages.get(view);
-	if (usages) return usages;
-	usages = new Map();
-	for (const run of view.runs()) {
-		const quantity = (metric: FactMetric) => view.quantity(factRef({ scope: "run", owner: run.runId, metric }));
-		const prompt = quantity("prompt");
-		const output = quantity("output");
-		usages.set(
-			run.runId,
-			prompt && output ? { kind: "ready", prompt, output, total: run.tokens, usd: run.usd } : PENDING,
-		);
-	}
-	runUsages.set(view, usages);
-	return usages;
-}
 
 const runTtfts = new WeakMap<TelemetryView, Map<string, string | null>>();
 
@@ -125,8 +107,12 @@ function dispatchRunTtft(view: TelemetryView | null | undefined, runId: string):
 }
 
 /** A run's usage in one telemetry view: unavailable without a view, pending until the view's session references it. */
-export function dispatchRunUsage(view: TelemetryView | null | undefined, runId: string): DispatchRunUsage {
-	return view ? (runUsagesOf(view).get(runId) ?? PENDING) : UNAVAILABLE;
+export function dispatchRunUsage(
+	view: TelemetryView | null | undefined,
+	runId: string,
+	record = view?.run(runId),
+): DispatchRunUsage {
+	return record ? runRecordUsage(record) : view ? PENDING : UNAVAILABLE;
 }
 
 const FLEET_PLAN_ROW_STATUS: Record<FleetPlanRunView["state"], DispatchBoardStatus> = {
@@ -344,7 +330,8 @@ export function createDispatchBoardStore(
 					(b.finishedAtMs ?? b.startedAtMs) - (a.finishedAtMs ?? a.startedAtMs),
 			)
 			.map((run) => {
-				const live = dispatchRunUsage(view, run.runId);
+				const telemetry = view?.run(run.runId) ?? null;
+				const live = dispatchRunUsage(view, run.runId, telemetry);
 				const usage = isTerminalStatus(run.status) ? settledUsage(run.runId, live) : live;
 				const row = toRow(run, current.generatedAt, usage, dispatchRunTtft(view, run.runId));
 				const fromEarlierSession =
@@ -355,9 +342,9 @@ export function createDispatchBoardStore(
 				return {
 					...row,
 					...(fromEarlierSession ? { earlier: true as const } : ownerMark(row, activeSession)),
-					telemetry: view?.run(run.runId) ?? null,
+					telemetry,
 					...(row.status === "running"
-						? { routeFirstOutput: routeFirstOutput(view, row.connectionId, row.wireModelId, "worker") }
+						? { routeFirstOutput: () => routeFirstOutput(view, row.connectionId, row.wireModelId, "worker") }
 						: {}),
 				};
 			});
@@ -392,7 +379,7 @@ export function createDispatchBoardStore(
 					? row
 					: {
 							...row,
-							usage: dispatchRunUsage(target.view, row.runId),
+							usage: runRecordUsage(telemetry),
 							ttft: dispatchRunTtft(target.view, row.runId),
 							telemetry,
 						};

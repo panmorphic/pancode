@@ -84,9 +84,14 @@ interface StandingEntry extends Omit<StandingPassRecord, "check"> {
 	mutatedSelf?: boolean;
 	sequence: number;
 	callId?: string | undefined;
+	launchId?: string;
 	dispatch?: boolean;
 	receiptKeys: string[];
 	receiptLabel?: string | undefined;
+}
+
+function currentWorkspaceCheck(entry: StandingEntry): boolean {
+	return entry.sealed && entry.fresh === true && !entry.outsideCwd;
 }
 
 const effectiveBase = (root: string, args: Record<string, unknown> | undefined) =>
@@ -381,6 +386,7 @@ export function createFactFold(options: FactFoldOptions) {
 				mutatedSelf: mutated,
 				sequence,
 				callId: input.id,
+				launchId: fact.of ?? input.id,
 				tool: effectiveTool,
 				args: effectiveArgs,
 				result: input.result,
@@ -498,6 +504,21 @@ export function createFactFold(options: FactFoldOptions) {
 			for (const entry of capabilityEntries(list)) addEntry(entry, foldedEntries++);
 		},
 		currentMutationCount: () => mutationCount,
+		currentCheckCalls: () =>
+			[...entries.values()].flatMap((entry) =>
+				entry.launchId !== undefined && currentWorkspaceCheck(entry)
+					? [
+							{
+								id: entry.launchId,
+								passed: entry.passed,
+								tool: entry.tool,
+								args: entry.args,
+								keys: entry.receiptKeys,
+								declared: entry.declared,
+							},
+						]
+					: [],
+			),
 		read() {
 			const all = [...entries.values()];
 			const redIds = new Set(all.flatMap((e) => (!e.passed && e.checkId ? [e.checkId] : [])));
@@ -524,7 +545,7 @@ export function createFactFold(options: FactFoldOptions) {
 			for (const e of sealed) {
 				for (const k of e.receiptKeys) checkOutcomes.set(k, e.passed);
 				if (e.tool !== ToolNames.Verify) validationOutcomes.set(e.name, e.passed);
-				if (e.passed && e.fresh && !e.outsideCwd) {
+				if (e.passed && currentWorkspaceCheck(e)) {
 					for (const check of e.declared) validationCommands.add(check.id);
 					if (e.receiptLabel) validationCommands.add(e.receiptLabel);
 				}

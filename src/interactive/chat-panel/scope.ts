@@ -14,7 +14,7 @@
 import type { OutputStyle } from "../../core/defaults.js";
 import type { TelemetryView } from "../../domains/telemetry/contract.js";
 import type { ChatPanelOptions } from "../chat-panel.js";
-import type { TranscriptEntry, UserTurnStatus, WorkerTranscriptEntry } from "../chat-transcript-model.js";
+import type { ToolSegment, TranscriptEntry, UserTurnStatus, WorkerTranscriptEntry } from "../chat-transcript-model.js";
 import type { TranscriptDetailPolicy } from "../transcript-detail.js";
 import type { EntryRun, EntryRuns } from "../transcript-runs.js";
 import type { createChatCache } from "./cache.js";
@@ -62,11 +62,9 @@ export interface ChatPanelScope {
 	/** The latest settled receipt eligible for the turn's post-settlement prewarm record. */
 	lastSettledReceipt: Extract<TranscriptEntry, { role: "assistant" }> | null;
 	readonly liveReplayBlocks: Set<() => boolean>;
-	/**
-	 * Every tool-call id a segment in `transcript` has carried since the last reset. An id outside it has no segment
-	 * to find, so a new call skips the whole-transcript owner scan that made a replay quadratic in its calls.
-	 */
-	readonly toolCallIds: Set<string>;
+	/** Only these entries can have unfinished segments or an interim receipt at the next settlement. */
+	readonly openAssistants: Set<Extract<TranscriptEntry, { role: "assistant" }>>;
+	readonly toolOwners: Map<string, { segment: ToolSegment; entry: Extract<TranscriptEntry, { role: "assistant" }> }>;
 	dirty: boolean;
 	/**
 	 * A viewport-first re-layout under way (`deferRelayout`): runs laid out at an earlier key stay while idle steps lay

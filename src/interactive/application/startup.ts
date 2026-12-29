@@ -217,11 +217,14 @@ export function createAppStartup(scope: ApplicationScope) {
 	const sessionId = () => deps.session?.current()?.id ?? deps.chat.getSessionId();
 	const pollResumablePlans = () =>
 		void (async () => {
-			scope.resumablePlans = [];
+			// A park or a newer poll supersedes this one even if the same session is reattached.
+			const pending: NonNullable<ApplicationScope["resumablePlans"]> = [];
+			scope.resumablePlans = pending;
 			await deps.dispatch.awaitStartupRecovery?.();
+			if (startupAbort.signal.aborted || scope.resumablePlans !== pending) return;
 			const sid = sessionId();
 			const found = await findResumablePlans(sid, process.cwd());
-			if (startupAbort.signal.aborted || sid !== sessionId()) return;
+			if (startupAbort.signal.aborted || scope.resumablePlans !== pending || sid !== sessionId()) return;
 			scope.resumablePlans = found;
 			for (const item of found)
 				appendNotice("info", `Interrupted ${item.summary}. Press Enter to continue.`, busNoticeSink);

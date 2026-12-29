@@ -206,7 +206,7 @@ A workspace snapshot lets a call that can be undone run without an ask. With `sa
 Read-only runs take none.
 
 - **Content.** Tracked files and untracked files that are not ignored. Ignored files, untracked files over 16 MiB and nested repositories are left out and listed. HEAD and up to 64 stash entries are pinned, and a branch delete pins the branch tips, so `git gc` keeps them.
-- **Place.** `refs/pancode/snapshots/<session>/<n>`, with state in `<stateDir>/snapshots/<session>/`. Your index, HEAD and branches are never touched. A session keeps its 50 newest snapshots, and sessions idle for 14 days are pruned ([store.ts](../../src/domains/workspace-snapshots/store.ts)).
+- **Place.** `refs/pancode/snapshots/<session>/<n>`, with state in `<stateDir>/snapshots/<session>/`. Your index, HEAD and branches are never touched. A session keeps its 50 newest snapshots, and sessions idle for 14 days are pruned ([store.ts](../../src/domains/session/workspace-snapshots/store.ts)).
 - **Failure.** An ordinary call still runs and its result says `no snapshot: <reason>`. A call admitted only because a snapshot would undo it is refused under `snapshot-required`.
 
 `/rewind` lists the session's snapshots, previews a restore and restores files only. It takes a snapshot first, so a rewind can be rewound, and it prints, never runs, the commands that bring back a moved or deleted ref. `/tree` rewinds the conversation. The steps are in [Undoing file changes with /rewind](../guide/commands-and-modes.md#undoing-file-changes-with-rewind).

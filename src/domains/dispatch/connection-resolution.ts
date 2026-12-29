@@ -138,10 +138,6 @@ export interface ResolvedConnection {
 	resolutionWarnings?: string[];
 }
 
-function capabilityInfoForConnection(providers: ProvidersContract, connectionId: string): CapabilityFlags | null {
-	return providers.list().find((entry) => entry.connection.id === connectionId)?.capabilities ?? null;
-}
-
 /**
  * API families whose wire protocol carries tool calls. Membership is a property
  * of the protocol, not of any one model: every server speaking one of these can
@@ -281,16 +277,10 @@ export function dispatchRouteLayers(
 
 export type TargetVerdict = { ok: true; value: TargetEvaluation } | { ok: false; reason: string };
 
-interface TargetEvaluation {
-	connection: ConnectionDescriptor;
-	runtime: RuntimeDescriptor;
-	wireModelId: string;
-	thinkingLevel: ThinkingLevel;
+interface TargetEvaluation extends LiveRouteCandidate {
 	capabilities: CapabilityFlags | null;
-	modelCapabilities: CapabilityFlags | null;
 	toolsCapabilityExplicit: boolean | null;
 	runtimeResolution: ResolvedRuntimeConnection;
-	effectivePricing: EffectivePricing;
 	resolutionWarnings: string[];
 }
 
@@ -368,11 +358,12 @@ function evaluateNativeTarget(
 	return {
 		ok: true,
 		value: {
+			target,
 			connection,
 			runtime,
 			wireModelId,
 			thinkingLevel: resolved.connection.effectiveThinkingLevel,
-			capabilities: capabilityInfoForConnection(providers, connection.id),
+			capabilities: status?.capabilities ?? null,
 			modelCapabilities,
 			toolsCapabilityExplicit: explicitToolCapability(providers, connection, wireModelId, status),
 			runtimeResolution: resolved.connection,
@@ -430,7 +421,7 @@ export function resolveDispatchRoute(
 		unusable(target, _spec, origin) {
 			const namedForCall = origin?.scope === "call";
 			const key = formatRouteTarget(target);
-			const shared = JSON.stringify([target, namedForCall]);
+			const shared = namedForCall ? `call:${key}` : `default:${key}`;
 			const result =
 				options.verdicts?.get(shared) ??
 				evaluateNativeTarget(target, req, providers, { applyRequestModelOverrides, namedForCall });
@@ -464,15 +455,7 @@ export function resolveDispatchRoute(
 				allEvaluated = false;
 				break;
 			}
-			candidates.push({
-				target,
-				connection: evalResult.connection,
-				runtime: evalResult.runtime,
-				wireModelId: evalResult.wireModelId,
-				thinkingLevel: evalResult.thinkingLevel,
-				modelCapabilities: evalResult.modelCapabilities,
-				effectivePricing: evalResult.effectivePricing,
-			});
+			candidates.push(evalResult);
 		}
 		if (allEvaluated) {
 			resolution = options.live.order({ spec: role, resolution, candidates });

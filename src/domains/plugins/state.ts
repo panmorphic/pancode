@@ -4,6 +4,7 @@
 import { cpSync, existsSync, lstatSync, readdirSync, renameSync, rmdirSync, rmSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { startedUnderPancodeAgent } from "../../core/agent-environment.js";
 import { recordLifecycleReceipt } from "../../core/hub-receipts.js";
 import { hubRevokedMessage, revokedHubDigests } from "../../core/hub-revocations.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
@@ -16,11 +17,11 @@ import type { EgressPresetName } from "../../core/sandbox/types.js";
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
 import type { ExtensionInstallOptions, ExtensionInstallResult, ExtensionModelAssignment } from "../extensions/types.js";
+import type { HubEntryKind } from "../hub/index.js";
 import { evaluatePancodeCompatibility } from "./compatibility.js";
 import { readPluginManifest } from "./discovery.js";
 import { outsidePluginDiscoveryPass } from "./discovery-pass.js";
 import { isExtensionId, loadManifestFromRoot } from "./extension-discovery.js";
-import type { HubEntryKind } from "./hub-types.js";
 import {
 	assertPackageBase,
 	assertUnchangedInstallState,
@@ -51,6 +52,7 @@ import {
 } from "./listing.js";
 import { extensionBaseDir, packageBaseDir, pluginBaseDir, pluginDataDir } from "./paths.js";
 import type {
+	PackageLineApprovals,
 	PluginDiagnostic,
 	PluginDiagnosticCode,
 	PluginExpectedCopy,
@@ -142,6 +144,8 @@ export function observePluginCopy(
 		tree,
 		enabled: !state.disabled.includes(key),
 		...(saved ? { recordedDigest: saved.contentDigest, kind: saved.kind, trust: saved.trust, origin: saved.origin } : {}),
+		...(saved?.allow ? { allow: saved.allow } : {}),
+		...(saved?.envelopeDigest ? { envelopeDigest: saved.envelopeDigest } : {}),
 	};
 }
 
@@ -193,7 +197,11 @@ function refuseBrokenDependents(
 }
 
 export function installExtension(sourcePath: string, options: ExtensionInstallOptions = {}): ExtensionInstallResult {
-	const { plugin, ...rest } = installPlugin(sourcePath, { ...options, expectedKind: "extension" });
+	const { plugin, ...rest } = installPlugin(sourcePath, {
+		approvals: { program: true },
+		...options,
+		expectedKind: "extension",
+	});
 	return { ...rest, ...(plugin?.extension ? { extension: plugin.extension } : {}) };
 }
 
@@ -419,9 +427,11 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 						: (options.trust ?? previous?.trust ?? "trusted");
 			const recordedSource = options.source ?? origin.source;
 			const requiredBy = isExtension ? undefined : (options.requiredBy ?? previous?.requiredBy);
-			// The staged manifest is the one whose bytes were just digested, so the envelope recorded is the one installed.
+			// The staged manifest is the one whose bytes were just digested, so approvals bind what was installed.
 			// An assigned model stays while the package still asks for one: each call checks its route again.
 			const assignedServices = staged.extension?.runtimeV2?.services?.model ? previous?.services : undefined;
+			const allow = approvedLines(staged, target, options.approvals);
+			const approvedEnvelope = allow.program ? envelope : undefined;
 			state.installed[stateKey] = {
 				kind,
 				// Unchanged content keeps its date, so a no-op update keeps the trust of the plugin's servers.
@@ -431,7 +441,8 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 				contentDigest: digest,
 				trust,
 				publisher,
-				...(envelope ? { envelopeDigest: envelope } : {}),
+				...(approvedEnvelope ? { envelopeDigest: approvedEnvelope } : {}),
+				...(Object.keys(allow).length > 0 ? { allow } : {}),
 				...(assignedServices ? { services: assignedServices } : {}),
 				...(requiredBy?.length ? { requiredBy } : {}),
 				...(!isExtension && previous?.egressPresetsAdded?.length
@@ -446,7 +457,7 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 				id,
 				version ?? null,
 				digest,
-				envelope ?? null,
+				approvedEnvelope ?? null,
 				scope,
 				recordedSource,
 				options.lifecycle,
@@ -496,13 +507,19 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 		return {
 			...(plugin ? { plugin } : {}),
 			contentDigest: digest,
+			...(state.installed[stateKey]?.allow ? { allow: state.installed[stateKey].allow } : {}),
 			...(moved && preserveBackup ? { recovery: { packageBackup: backup } } : {}),
 			diagnostics,
 		};
 	});
 }
 
-function setEnabled(id: string, enabled: boolean, options: PluginMutationOptions): PluginMutationResult {
+export function changePluginState(
+	id: string,
+	operation: "allow" | "enable" | "disable",
+	options: PluginMutationOptions & Pick<PluginInstallOptions, "approvals">,
+): PluginMutationResult {
+	const enabled = operation !== "disable";
 	const isExtension = options.kind === "extension";
 	const noun = isExtension ? "extension" : "plugin";
 	if (!isPackageId(id, options.kind)) return errResult(`invalid ${noun} id`);
@@ -520,13 +537,28 @@ function setEnabled(id: string, enabled: boolean, options: PluginMutationOptions
 		if (enabled && (!entry.valid || !entry.compatible))
 			throw new Error(`${noun} ${id} cannot be enabled: ${entry.diagnostics.map((item) => item.message).join("; ")}`);
 		if (!isExtension && !enabled && entry.enabled) refuseBrokenDependents(cwd, { scope, id, operation: "disable" });
+		const saved = state.installed[stateKey];
+		let grants: Pick<PluginMutationResult, "contentDigest" | "allow"> = {};
+		if (isExtension && enabled && options.approvals && saved) {
+			if (entry.trustBlocked) throw new Error(`${noun} ${id} requires workspace trust before approval`);
+			const reviewed = readPackageManifest(entry.rootPath);
+			if (!reviewed.candidate.valid || reviewed.candidate.contentDigest !== saved.contentDigest)
+				throw new Error(`${noun} ${id} files changed on disk since install; inspect drift before allowing`);
+			const allow = { ...saved.allow, ...approvedLines(reviewed, entry.rootPath, options.approvals) };
+			saved.allow = allow;
+			if (allow.program && reviewed.envelope) saved.envelopeDigest = reviewed.envelope;
+			grants = { contentDigest: saved.contentDigest, allow };
+		}
+		if (operation === "allow") {
+			if (entry.trustBlocked || !entry.enabled) throw new Error(`${noun} ${id} must be trusted and enabled first`);
+			if (grants.allow) writeInstallState(scope, cwd, state, bytes, invalid);
+			return { ...grants, diagnostics: [] };
+		}
 		state.disabled = state.disabled.filter((value) => value !== stateKey);
 		if (!enabled) state.disabled.push(stateKey);
 		writeInstallState(scope, cwd, state, bytes, invalid);
-		const updated = listInstalledPackages(cwd, listOpts).find((item) => item.id === id);
-		const saved = state.installed[stateKey];
 		emitReceipt(
-			enabled ? "enable" : "disable",
+			operation,
 			entry.kind ?? options.kind ?? "plugin",
 			id,
 			entry.version,
@@ -536,14 +568,9 @@ function setEnabled(id: string, enabled: boolean, options: PluginMutationOptions
 			saved?.source ?? entry.rootPath,
 			options.lifecycle,
 		);
-		return { ...(updated ? { plugin: updated } : {}), diagnostics: [] };
+		return { ...grants, diagnostics: [] };
 	});
 }
-
-export const enablePlugin = (id: string, options: PluginMutationOptions = {}): PluginMutationResult =>
-	setEnabled(id, true, options);
-export const disablePlugin = (id: string, options: PluginMutationOptions = {}): PluginMutationResult =>
-	setEnabled(id, false, options);
 
 function mutateRecord(
 	scope: PluginScope,
@@ -596,6 +623,21 @@ export function assignExtensionModel(
 		);
 		return { diagnostics: [] };
 	});
+}
+
+function approvedLines(
+	{ candidate, extension }: ReturnType<typeof readPackageManifest>,
+	root: string,
+	grant: PluginInstallOptions["approvals"],
+): PackageLineApprovals {
+	if (!grant || startedUnderPancodeAgent()) return {};
+	const runtime = extension?.runtimeV2;
+	const program = extension && (runtime || extension.capabilities || lexists(path.join(root, "hooks.yaml")));
+	return {
+		...(program && grant.program && candidate.contentDigest ? { program: candidate.contentDigest } : {}),
+		...(runtime?.permissions.net && grant.network ? { network: true } : {}),
+		...(grant.model && (runtime?.services?.model || runtime?.services?.embedding) ? { model: true } : {}),
+	};
 }
 
 /**

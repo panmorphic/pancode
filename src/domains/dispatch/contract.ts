@@ -144,9 +144,10 @@ export interface DispatchRequest extends JobSpec {
 		parent?: string;
 		branch: string;
 		base: string;
+		startCommit?: string;
 		ownerToken: string;
 	};
-	/** Host-only base commit for sequential/pipeline worktree chaining; never model-authored. */
+	/** Host-only checkout commit at batch admission, or the predecessor tip for a chained worktree. */
 	taskWorktreeBase?: string;
 	/** Host-only root operator HEAD commit that a chained stage's branch lands against; never model-authored. */
 	taskWorktreeLandBase?: string;
@@ -159,11 +160,10 @@ export interface DispatchRequest extends JobSpec {
 	/** A skill of the recipe this run is not offered (`arena --without skill:<name>`). Set by a contest only. */
 	withoutSkill?: string;
 	/**
-	 * The task worktree a `worktree` playbook runs every step in, and the checkout it was cut from. The step does not
-	 * own it, so nothing lands through this: a sandboxed step borrows that checkout's installed dependencies, as a
-	 * dispatch's own task worktree does. Set by the fleet run only; never model-authored.
+	 * The playbook owns this worktree. An SSH step uses a child task worktree and returns into this one, never
+	 * into the source checkout. Set by the fleet run only; never model-authored.
 	 */
-	fleetWorktree?: { root: string; path: string };
+	fleetWorktree?: NonNullable<DispatchRequest["taskWorktree"]>;
 	/** Run identity allocated before task worktree creation. Model arguments cannot author it. */
 	runIdHint?: string;
 	/**
@@ -356,6 +356,8 @@ export interface DispatchPreparationOptions {
 	deadlineAt?: number;
 	/** One of several members admitted at once; its siblings' runs count into its wait for a slot. */
 	batched?: boolean;
+	/** Shared only by sibling admissions. A queued writer must not start from a sibling's later merge. */
+	worktreeBases?: Map<string, string>;
 	/** A parallel batch's shared-prefix groups, keyed by prefix; absent outside a staggered batch. */
 	prefixGroups?: Map<string, DispatchPrefixGroup>;
 }

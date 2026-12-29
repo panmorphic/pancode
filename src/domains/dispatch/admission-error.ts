@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import type { AbortReason } from "./contract.js";
 import { WriterSetBusyError } from "./writer-set.js";
 
 /** A dispatch request was refused during admission: no worker started and no model was called. */
@@ -15,11 +16,20 @@ export class DispatchAdmissionError extends Error {
 /** A queued assignment was intentionally canceled before it acquired capacity. */
 export class AdmissionCanceledError extends Error {
 	readonly code = "admission_canceled" as const;
+	readonly reason: AbortReason | undefined;
 
-	constructor(message = "dispatch: canceled before a worker slot opened") {
-		super(message);
+	constructor(reason?: string | AbortReason) {
+		const message = typeof reason === "string" ? reason : reason?.detail;
+		super(message ?? "dispatch: canceled before a worker slot opened");
 		this.name = "AdmissionCanceledError";
+		this.reason = typeof reason === "string" ? undefined : reason;
 	}
+}
+
+/** A batch can have live workers and queued members when one signal wakes them all. */
+export function admissionAbortReason(signal: AbortSignal | undefined): AbortReason | undefined {
+	const stop = signal?.reason;
+	return stop instanceof AdmissionCanceledError ? stop.reason : undefined;
 }
 
 /** The shared plan returned this member's still-held slot before its worker started. */

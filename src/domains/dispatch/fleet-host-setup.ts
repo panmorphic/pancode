@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { resolve } from "node:path";
 import type { FleetHostSettings } from "../../core/defaults.js";
-import { shellQuote } from "../../core/shell-quote.js";
+import { effectiveSettings } from "../../core/settings-layers.js";
 import {
 	describeFleetHostCheckout,
 	describeFleetHostSync,
@@ -11,9 +11,19 @@ import {
 	prepareFleetHostCheckout,
 	prepareFleetHostSync,
 } from "./fleet-host-checkout.js";
-import { describeFleetHostInstall, executeFleetHostInstall, prepareFleetHostInstall } from "./fleet-host-install.js";
-import { fleetHost, removeFleetHost, sameMachineConflict, sameMachineHolder, testFleetHost } from "./fleet-hosts.js";
-import type { FleetPreflightRecord } from "./fleet-preflight.js";
+import {
+	describeFleetHostInstall,
+	executeFleetHostInstall,
+	packFleetClient,
+	prepareFleetHostInstall,
+} from "./fleet-host-install.js";
+import { fleetHost, removeFleetHost, testFleetHost } from "./fleet-hosts.js";
+import {
+	type FleetPreflightRecord,
+	fleetMachineClaims,
+	runFleetHostPreflight,
+	setupManagesEntry,
+} from "./fleet-preflight.js";
 
 type FleetHostSetupOutcome = "ready" | "previewed" | "needs-attention" | "unreachable";
 
@@ -28,6 +38,26 @@ interface FleetHostSetupOptions {
 	/** Test seam for the SSH client binary. */
 	sshBinary?: string;
 	write: (line: string) => void;
+	batch?: ReturnType<typeof fleetSetupBatch>;
+}
+
+/** A setup sweep reserves each machine before changing it, and packs the running client at most once. */
+export function fleetSetupBatch(hosts: ReadonlyArray<FleetHostSettings>) {
+	let client: ReturnType<typeof packFleetClient> | undefined;
+	return {
+		claim: fleetMachineClaims(hosts),
+		prepare(host: FleetHostSettings) {
+			client ??= packFleetClient();
+			return prepareFleetHostInstall(host, client);
+		},
+		async cleanup() {
+			// The per-host caller already reported a pack failure and packFleetClient cleaned up its directory.
+			await client?.then(
+				(pkg) => pkg.cleanup(),
+				() => undefined,
+			);
+		},
+	};
 }
 
 interface FleetHostSetupResult {
@@ -38,22 +68,6 @@ interface FleetHostSetupResult {
 	recorded: boolean;
 	/** On a preview, one line per change setup would make on the host, for a confirm card too short for the details. */
 	steps?: string[];
-}
-
-const MANAGED_CLI_PATH_RE = /^\/.*\/workers\/[0-9a-f]{64}\/node_modules\/\.bin\/pancode$/u;
-const CONTROL_CHARS = /\p{Cc}/u;
-
-/** Entries setup may replace: the remote PATH default and installs that setup itself made. */
-function setupManagesEntry(host: FleetHostSettings): boolean {
-	const entry = host.pancodeEntry?.trim();
-	if (entry === undefined || entry === "" || entry === "pancode worker") return true;
-	if (!entry.endsWith(" worker")) return false;
-	const cliPart = entry.slice(0, -" worker".length);
-	if (cliPart.length < 2 || !cliPart.startsWith("'") || !cliPart.endsWith("'")) return false;
-	const unquoted = cliPart.slice(1, -1).replaceAll("'\\''", "'");
-	if (shellQuote(unquoted) !== cliPart) return false;
-	if (CONTROL_CHARS.test(unquoted)) return false;
-	return MANAGED_CLI_PATH_RE.test(unquoted);
 }
 
 function destination(host: FleetHostSettings): string {
@@ -72,11 +86,11 @@ function copyIdDestination(host: FleetHostSettings): string {
  */
 export async function setupFleetHost(id: string, options: FleetHostSetupOptions): Promise<FleetHostSetupResult> {
 	const projectRoot = resolve(options.projectRoot ?? process.cwd());
-	const host = fleetHost(id);
+	const host = fleetHost(id, projectRoot);
 	const write = options.write;
 	write(`${id}: checking ${destination(host)} over SSH`);
 	const ssh = options.sshBinary !== undefined ? { sshBinary: options.sshBinary } : {};
-	const probe = await testFleetHost(id, projectRoot, { record: false, verifyProject: false, ...ssh });
+	const probe = await runFleetHostPreflight(host, projectRoot, ssh);
 	if (!probe.checks.reachable) {
 		write(`  ${probe.detail ?? "unreachable"}`);
 		const detail = probe.detail ?? "";
@@ -101,10 +115,12 @@ export async function setupFleetHost(id: string, options: FleetHostSetupOptions)
 		return { outcome: "unreachable", record: probe, recorded: false };
 	}
 	// Installing on a machine another host holds would only end in a failed check.
-	const twin = sameMachineHolder(id, probe.machine);
-	if (twin !== null) {
+	const claim = options.batch?.claim ?? fleetMachineClaims(effectiveSettings(undefined, projectRoot).fleet.hosts);
+	const conflict = claim(id, probe.machine);
+	if (conflict !== null) {
+		const { twin } = conflict;
 		probe.ok = false;
-		probe.detail = sameMachineConflict(id, probe.machine);
+		probe.detail = conflict.detail;
 		if (options.added === true) {
 			removeFleetHost(id);
 			write(`  host '${id}' is the same machine as host '${twin}', so setup did not keep the '${id}' entry it added.`);
@@ -120,11 +136,8 @@ export async function setupFleetHost(id: string, options: FleetHostSetupOptions)
 		return { outcome: "needs-attention", record: probe, recorded: false };
 	}
 	const needsInstall = !probe.checks.pancodePresent || !probe.checks.versionMatch;
-	if (needsInstall && !setupManagesEntry(fleetHost(id))) {
+	if (needsInstall && !setupManagesEntry(host)) {
 		write(`  ${probe.detail ?? "the worker entry does not run this build"}`);
-		write(
-			`  This host uses a custom fleet.hosts[].pancodeEntry, which setup does not replace. Point it at this build, or remove the entry so setup can manage the install, then run 'pancode fleet hosts setup ${id}'.`,
-		);
 		return { outcome: "needs-attention", record: probe, recorded: false };
 	}
 	const indent = (text: string) =>
@@ -133,7 +146,7 @@ export async function setupFleetHost(id: string, options: FleetHostSetupOptions)
 			.map((line) => `  ${line}`)
 			.join("\n");
 	if (needsInstall || !probe.checks.pathParity) write(`  ${probe.detail ?? "the host does not run this build"}`);
-	const install = needsInstall ? await prepareFleetHostInstall(id) : null;
+	const install = needsInstall ? await (options.batch?.prepare(host) ?? prepareFleetHostInstall(host)) : null;
 	let checkout: Awaited<ReturnType<typeof prepareFleetHostCheckout>> | null = null;
 	let sync: Awaited<ReturnType<typeof prepareFleetHostSync>> = null;
 	try {
@@ -175,8 +188,7 @@ export async function setupFleetHost(id: string, options: FleetHostSetupOptions)
 			write("  Installed and version-verified.");
 		}
 		if (plannedCheckout !== null) {
-			// A refused or failed clone is this host's finding; the recorded check below still runs, and setup --all
-			// goes on to the next host.
+			// A refused or failed clone is this host's finding; the recorded check below still runs.
 			try {
 				await executeFleetHostCheckout(plannedCheckout);
 				write(`  Created ${plannedCheckout.root} at commit ${plannedCheckout.head.slice(0, 8)}.`);
@@ -195,7 +207,7 @@ export async function setupFleetHost(id: string, options: FleetHostSetupOptions)
 			}
 		}
 	} finally {
-		install?.cleanup();
+		if (!options.batch) install?.cleanup();
 		if (checkout !== null && !("refusal" in checkout)) checkout.cleanup();
 		if (sync !== null && !("refusal" in sync)) sync.cleanup();
 	}

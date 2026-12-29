@@ -11,16 +11,11 @@ import type { PancodeSettings } from "../../core/config.js";
 import { GLYPH } from "../../core/glyphs.js";
 import { flushHarnessProfile } from "../../core/harness-profile.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
-import { deriveTurnEndLabel, formatDoubtReturnMessage, type TurnEnd } from "../../core/turn-end.js";
+import { formatDoubtReturnMessage } from "../../core/turn-end.js";
 import { isRecord } from "../../core/type-guards.js";
 import type { ThinkingLevel } from "../../domains/providers/index.js";
 import type { OpenPointsEntry, SessionEntry } from "../../domains/session/entries.js";
-import {
-	foldOpenPoints,
-	formatOpenPointsLine,
-	openPointsForTurnEnd,
-	visibleQuestions,
-} from "../../domains/session/open-points.js";
+import { foldOpenPoints, formatOpenPointsLine, openPointsForTurnEnd } from "../../domains/session/open-points.js";
 import { activePath } from "../../domains/session/tree/active-path.js";
 import { isKeyRelease, type KeyId, TuiAltScreen, wrapTextWithAnsi } from "../../engine/tui.js";
 import { autonomyRank } from "../../lib/autonomy/autonomy.js";
@@ -29,8 +24,8 @@ import { isManagedRemoteTabSession } from "../../lib/herdr/remote-tab-host.js";
 import { isPantermControlAvailable } from "../../lib/panterm/control.js";
 import { directPantermWorkspacePaneId } from "../../lib/panterm/workspace-recovery.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
-import type { TurnOutcomeRecord } from "../../lib/turn-control/index.js";
 import type { VoiceSlashAction } from "../../session-control/slash-command-types.js";
+import { turnEntryIndex, visibleTurnRecord } from "../../session-control/turn-record.js";
 import { resumeDispatchPlan } from "../../tools/dispatch-detach.js";
 import type { ApplicationInputResult } from "../application-controller.js";
 import { toggleContextBoard } from "../context-board.js";
@@ -55,16 +50,16 @@ import { isPointerPress } from "../terminal-reports.js";
 import { REPORT_OFFER_NOTICE_KEY } from "./overlays.js";
 import type { ApplicationScope } from "./scope.js";
 
-function turnRecordLines(end: TurnEnd, branch: readonly SessionEntry[]): string[] {
+function turnRecordLines(branch: readonly SessionEntry[]): string[] {
+	const record = visibleTurnRecord(branch);
+	if (!record) return ["No turn record yet."];
+	const { end, points, questions, label } = record;
 	const { terminal, claim, reply, assessment, effects, outstanding } = end;
-	const points = openPointsForTurnEnd(branch, end.id);
-	const effectiveQuestions = visibleQuestions(end, points);
-	const label = deriveTurnEndLabel({ ...end, outstanding: { ...outstanding, questions: effectiveQuestions } });
 	const lines = [`Turn ${end.id} (${label}) · ${terminal.kind}${terminal.cause ? `: ${terminal.cause}` : ""}`];
 	const list = (label: string, items?: readonly string[]) => {
 		if (items?.length) lines.push(`${label}: ${items.join("; ")}`);
 	};
-	const row = reply.kind === "ref" ? branch.find((e) => e.turnId === reply.turnId) : null;
+	const row = reply.kind === "ref" ? branch[turnEntryIndex(branch, reply.turnId)] : null;
 	const text = row?.kind === "message" && isRecord(row.payload) ? row.payload.text : null;
 	lines.push(
 		`reply: ${reply.kind === "ref" ? reply.turnId : reply.reason}${typeof text === "string" ? ` · ${text.slice(0, 120)}` : ""}`,
@@ -83,13 +78,9 @@ function turnRecordLines(end: TurnEnd, branch: readonly SessionEntry[]): string[
 	lines.push(
 		`effects: ${effects.kind}${effects.kind !== "none" && effects.paths ? ` · ${effects.paths.join(", ")}` : ""}`,
 	);
-	for (const entry of branch) {
-		if (entry.kind !== "custom" || entry.customType !== "turnOutcome") continue;
-		const outcome = entry.data as TurnOutcomeRecord | null;
-		if (outcome?.turnEnd?.id !== end.id) continue;
-		const start = branch.findIndex((e) => e.turnId === outcome.turnId);
-		const last = branch.findIndex((e) => e.turnId === entry.parentTurnId);
-		if (start < 0 || last <= start) break;
+	const start = turnEntryIndex(branch, record.turnId);
+	const last = turnEntryIndex(branch, record.parentTurnId);
+	if (start >= 0 && last > start) {
 		for (const fact of callFactsIn(branch.slice(start + 1, last + 1))) {
 			const check = fact.check;
 			if (check)
@@ -97,9 +88,8 @@ function turnRecordLines(end: TurnEnd, branch: readonly SessionEntry[]): string[
 					`check: ${check.name}: ${fact.delivery === "ran" ? fact.outcome : fact.delivery}${check.authored.length ? " (self)" : check.independent ? " (independent)" : ""}`,
 				);
 		}
-		break;
 	}
-	list("questions", effectiveQuestions);
+	list("questions", questions);
 	if (points !== null) {
 		const decisions = points.items
 			.filter((item) => item.kind === "decision")
@@ -820,12 +810,10 @@ function createOpenPointsOpener(
 ): () => void {
 	const { deps, tui } = scope;
 	const { footer, keybindings } = scope.appPresentation;
-	const readBranchOpenPoints = (): OpenPointsEntry[] => {
-		if (!deps.session?.current()) return [];
-		return foldOpenPoints(
-			activePath(deps.readSessionEntries?.() ?? deps.session.readEntries(), deps.session.leafId() ?? undefined),
-		);
-	};
+	const readBranch = () =>
+		deps.session?.current()
+			? activePath(deps.readSessionEntries?.() ?? deps.session.readEntries(), deps.session.leafId() ?? undefined)
+			: [];
 	const commitResolution = (
 		{ entry, item }: OpenPointTarget,
 		status: "answered" | "kept" | "changed",
@@ -834,7 +822,7 @@ function createOpenPointsOpener(
 		if (!deps.session || !deps.recordOperatorDecision) {
 			throw new Error("decision board is unavailable in this session");
 		}
-		const latest = readBranchOpenPoints().find((row) => row.turnEndId === entry.turnEndId);
+		const latest = openPointsForTurnEnd(readBranch(), entry.turnEndId);
 		const current = latest?.items.find((point) => point.id === item.id);
 		if (!latest || current?.status !== "open" || current.quote !== item.quote) {
 			throw new Error("This point is no longer open on this branch.");
@@ -858,10 +846,16 @@ function createOpenPointsOpener(
 		tui.requestRender();
 	};
 	return () => {
-		if (!readBranchOpenPoints().some((row) => row.items.length > 0)) {
+		let initial: OpenPointsEntry[] | undefined = foldOpenPoints(readBranch());
+		if (!initial.some((row) => row.items.length > 0)) {
 			notify("info", "No open questions or unconfirmed decisions on this branch.", "openpoints");
 			return;
 		}
+		const readBranchOpenPoints = () => {
+			const rows = initial ?? foldOpenPoints(readBranch());
+			initial = undefined;
+			return rows;
+		};
 		scope.overlayLifecycle.openOpenPointsOverlayState(() =>
 			openOpenPointsOverlay(tui, readBranchOpenPoints, {
 				onAnswer: (target, answer) => commitResolution(target, "answered", answer),
@@ -870,6 +864,65 @@ function createOpenPointsOpener(
 				onClose: () => scope.overlayLifecycle.closeOverlay(),
 			}),
 		);
+	};
+}
+
+export function createWorkerStop(scope: ApplicationScope, isStreaming: () => boolean) {
+	const { deps, tui } = scope;
+	const { footer, notify } = scope.appPresentation;
+	const { canStopWork, cancelActiveRun } = scope.appOverlays;
+	const { detachedBatchWake } = scope.appTurnSources;
+	const clearStop = (stopped = false): false => {
+		if (!scope.workerStop) return false;
+		clearTimeout(scope.workerStop.timer);
+		delete scope.workerStop;
+		if (stopped) notify("info", "Workers stopped.", "escape-workers");
+		footer.refresh();
+		tui.requestRender();
+		return false;
+	};
+	const unsubscribe = deps.bus.subscribe("session.parked", () => {
+		clearStop();
+	});
+	return {
+		handleEscape(pressed: boolean): boolean {
+			if (!pressed) return clearStop();
+			if (!canStopWork()) {
+				clearStop();
+				return true;
+			}
+			const sessionId = deps.session?.current()?.id ?? deps.chat.getSessionId();
+			const turnId = deps.chat.activeTurnId();
+			if (scope.workerStop?.sessionId === sessionId && Date.now() - scope.workerStop.at <= APPLICATION_DOUBLE_TAP_MS) {
+				const { stop, turnId: armedTurn } = scope.workerStop;
+				clearStop(true);
+				stop();
+				// A later turn, including a wake after the original dispatch, never belonged to this gesture.
+				if (turnId !== null && turnId === armedTurn && deps.chat.turnPhase().kind !== "idle") cancelActiveRun();
+				return true;
+			}
+			// A delayed expiry callback must not disarm a new pair of presses.
+			clearStop();
+			const workers = deps.backgroundWork?.backgroundDispatch?.(sessionId);
+			if (!workers) return false;
+			const timer = setTimeout(clearStop, APPLICATION_DOUBLE_TAP_MS).unref();
+			scope.workerStop = {
+				at: Date.now(),
+				sessionId,
+				turnId: workers.converted ? turnId : null,
+				stop: workers.stop,
+				timer,
+			};
+			footer.refresh();
+			tui.requestRender();
+			if (workers.converted) setTimeout(() => detachedBatchWake.poke(), 150).unref();
+			// Only a conversion freed the turn. Otherwise let this same Esc interrupt it, leaving the workers armed.
+			return workers.converted || !isStreaming();
+		},
+		dispose() {
+			unsubscribe();
+			clearTimeout(scope.workerStop?.timer);
+		},
 	};
 }
 
@@ -896,7 +949,7 @@ export function createAppInput(scope: ApplicationScope) {
 		stopLivePromptsCache,
 		commandClipboard,
 	} = scope.appPresentation;
-	const { eventProjection, recordFeature, openOperatorWaits, cancelOperatorWaits } = scope.appProjection;
+	const { eventProjection, recordFeature, hasOperatorWaits, cancelOperatorWaits } = scope.appProjection;
 	const { steerReceipts, editorSubmit, interactiveTickers, suspendTerminalAsync } = scope.appEditor;
 	const {
 		cancelSelectedDispatch,
@@ -1037,26 +1090,15 @@ export function createAppInput(scope: ApplicationScope) {
 	// An external SIGTSTP (kill -TSTP, a job-control stop) suspends as Ctrl+Z does, so the terminal leaves raw,
 	// mouse and keyboard-protocol modes first and gets them back on fg. Pi listens only while the TUI owns the terminal.
 	if (process.platform !== "win32") tui.setSuspendSignalHandler(suspendProcess);
-	let workerStop: { at: number; stop: () => void; timer: ReturnType<typeof setTimeout> } | null = null;
-	const clearStop = (stopped = false): false => {
-		if (!workerStop) return false;
-		clearTimeout(workerStop.timer);
-		workerStop = null;
-		scope.workerStopArmed = false;
-		if (stopped) notify("info", "Workers stopped.", "escape-workers");
-		footer.refresh();
-		tui.requestRender();
-		return false;
-	};
-	const hasStoppableCommand = () => editorSubmit.hasActiveEditorBash() || openOperatorWaits().length > 0;
+	// A settling turn has nothing left to stop, so Esc and Ctrl+C go back to the draft and the exit.
+	const isStreaming = () =>
+		!["idle", "settling"].includes(deps.chat.turnPhase().kind) || (operatorExtensions?.busy ?? false);
+	const workerStop = createWorkerStop(scope, isStreaming);
+	const hasStoppableCommand = () => editorSubmit.hasActiveEditorBash() || hasOperatorWaits();
 	const openTurnRecord = (): void => {
-		const end = deps.chat.lastTurnEnd?.();
-		const lines = end
-			? turnRecordLines(
-					end,
-					activePath(deps.readSessionEntries?.() ?? deps.session?.readEntries() ?? [], deps.session?.leafId() ?? undefined),
-				)
-			: ["No turn record yet."];
+		const lines = turnRecordLines(
+			activePath(deps.readSessionEntries?.() ?? deps.session?.readEntries() ?? [], deps.session?.leafId() ?? undefined),
+		);
 		const sink = scope.appPresentation.busNoticeSink;
 		sink.appendReplayBlock((width) =>
 			lines.flatMap((line, index) =>
@@ -1209,32 +1251,15 @@ export function createAppInput(scope: ApplicationScope) {
 		handleInlineSteerInput,
 		// The same Esc and Ctrl+C that stop a local command stop an attachment read and a command waiting on its workers.
 		cancelActiveEditorBash: () => editorSubmit.cancelActiveEditorBash() || cancelOperatorWaits(),
-		// A settling turn has nothing left to stop, so Esc and Ctrl+C go back to the draft and the exit.
-		isStreaming: () => !["idle", "settling"].includes(deps.chat.turnPhase().kind) || (operatorExtensions?.busy ?? false),
+		isStreaming,
 		cancelActiveRun,
-		handleEscape: (pressed) => {
-			if (!pressed) return clearStop();
-			if (workerStop && Date.now() - workerStop.at <= APPLICATION_DOUBLE_TAP_MS) {
-				const { stop } = workerStop;
-				clearStop(true);
-				stop();
-				if (deps.chat.turnPhase().kind !== "idle") cancelActiveRun();
-				return true;
-			}
-			const stop = deps.backgroundWork?.backgroundDispatch?.();
-			if (!stop) return false;
-			scope.workerStopArmed = `Workers still running ${GLYPH.sep} Esc again stops them`;
-			const timer = setTimeout(clearStop, APPLICATION_DOUBLE_TAP_MS).unref();
-			workerStop = { at: Date.now(), stop, timer };
-			footer.refresh();
-			tui.requestRender();
-			setTimeout(() => detachedBatchWake.poke(), 150).unref();
-			return true;
-		},
+		handleEscape: workerStop.handleEscape,
 		continueInterruptedPlan() {
-			const item = scope.resumablePlans?.shift();
+			if (deps.chat.turnPhase().kind !== "idle") return false;
+			const item = scope.resumablePlans?.[0];
 			if (!item || item.record.dispatch.sessionId !== (deps.session?.current()?.id ?? deps.chat.getSessionId()))
 				return false;
+			scope.resumablePlans?.shift();
 			notify("info", `Continuing ${item.record.fleet} (${item.replayed.size} kept).`, "dispatch:resume");
 			footer.refresh();
 			tui.requestRender();
@@ -1278,6 +1303,7 @@ export function createAppInput(scope: ApplicationScope) {
 				deps.chat.dispose();
 			},
 			disposeSubscriptions: () => {
+				workerStop.dispose();
 				clearTimeout(scope.updateTimer);
 				updateAbort.abort();
 				clearTimeout(scope.operatorTimer);

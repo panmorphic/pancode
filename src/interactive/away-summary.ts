@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import path from "node:path";
-import { type CallFact, isCallFact } from "../core/call-fact.js";
+import { standingCallChecks } from "../core/call-fact.js";
 import type { TurnEnd, TurnEndRunningHandle } from "../core/turn-end.js";
 import { selfSentHeading } from "../core/turn-origin.js";
 import { isRecord } from "../core/type-guards.js";
@@ -10,6 +10,7 @@ import { countNoun } from "../core/views/count-words.js";
 import { activePath, openPointsForTurnEnd, type SessionEntry, visibleQuestions } from "../domains/session/index.js";
 import { wrapTextWithAnsi } from "../engine/tui.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
+import { recordedTurn } from "../session-control/turn-record.js";
 import { CARD_CALLOUT_MAX_WIDTH, CARD_GUTTER } from "./card.js";
 import { GLYPH, type PancodeToken, pancodeTheme, rule } from "./theme/index.js";
 
@@ -31,23 +32,6 @@ interface AwaySummary {
 	readonly questions: readonly string[];
 	readonly approvals: readonly string[];
 	readonly running: readonly TurnEndRunningHandle[];
-}
-
-function isTurnEnd(v: unknown): v is TurnEnd {
-	return (
-		isRecord(v) &&
-		typeof v.id === "string" &&
-		isRecord(v.terminal) &&
-		typeof v.terminal.kind === "string" &&
-		isRecord(v.effects) &&
-		typeof v.effects.kind === "string" &&
-		isRecord(v.assessment) &&
-		Array.isArray(v.assessment.facts) &&
-		isRecord(v.outstanding) &&
-		Array.isArray(v.outstanding.questions) &&
-		Array.isArray(v.outstanding.approvals) &&
-		Array.isArray(v.outstanding.handles)
-	);
 }
 
 function userKind(entry: SessionEntry): "operator" | "away" | "queued" | "other" {
@@ -81,29 +65,28 @@ export function readAwaySummary(
 		const kind = userKind(e);
 		if (kind === "operator") break;
 		if (kind === "away") firstAway = i;
-		if (e.kind === "custom" && e.customType === "turnOutcome" && isRecord(e.data)) {
-			const { turnId, turnEnd } = e.data;
-			if (typeof turnId === "string" && !turnEnds.has(turnId) && isTurnEnd(turnEnd)) turnEnds.set(turnId, turnEnd);
-		}
+		const record = recordedTurn(e);
+		if (record && !turnEnds.has(record.turnId)) turnEnds.set(record.turnId, record.end);
 	}
 	if (firstAway < 0) return null;
 
-	const awayTurns: Array<{ end: TurnEnd; calls: CallFact[] }> = [];
+	const awayTurns: Array<{ end: TurnEnd; calls: SessionEntry[] }> = [];
 	const seen = new Set<string>();
-	let current: { end: TurnEnd; calls: CallFact[] } | null = null;
+	let current: (typeof awayTurns)[number] | null = null;
 	for (let i = firstAway; i < target; i += 1) {
 		const row = branch[i] as SessionEntry;
 		if (row.kind !== "message") continue;
 		if (row.role === "user") {
-			if (userKind(row) === "queued") continue;
-			const end = turnEnds.get(row.turnId);
+			const kind = userKind(row);
+			if (kind === "queued") continue;
+			const end = kind === "away" ? turnEnds.get(row.turnId) : undefined;
 			current = end !== undefined && !seen.has(end.id) ? { end, calls: [] } : null;
 			if (current !== null) {
 				seen.add(current.end.id);
 				awayTurns.push(current);
 			}
-		} else if (row.role === "tool_result" && current !== null && isRecord(row.payload) && isCallFact(row.payload.fact)) {
-			current.calls.push(row.payload.fact);
+		} else if (row.role === "tool_result" && current !== null) {
+			current.calls.push(row);
 		}
 	}
 	if (awayTurns.length === 0) return null;
@@ -122,21 +105,7 @@ export function readAwaySummary(
 		if (end.terminal.kind !== "completed") stopped += 1;
 		if (end.effects.kind === "unknown") filesUnknown = true;
 		if (end.effects.kind !== "none") for (const file of end.effects.paths ?? []) files.add(file);
-		let revision = 0;
-		const turnChecks = new Map<string, { name: string; passed: boolean }>();
-		const observe = (call: CallFact): void => {
-			if (call.steps) for (const step of call.steps) observe(step);
-			const after = call.revisionAfter ?? call.revision;
-			if (after > revision) {
-				turnChecks.clear();
-				revision = after;
-			}
-			if (!call.check || call.delivery !== "ran") return;
-			if (call.revision < revision && !(call.changes.kind !== "none" && after === revision && call.check.settled)) return;
-			if (call.check.settled)
-				turnChecks.set(call.check.identity, { name: call.check.name, passed: call.outcome === "passed" });
-		};
-		for (const call of calls) observe(call);
+		const { checks: turnChecks } = standingCallChecks(calls);
 		let turnFailed = 0;
 		for (const [id, entry] of turnChecks) {
 			checks.set(id, entry);

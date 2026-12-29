@@ -8,10 +8,12 @@ import { fleetRootResultNotSavedMessage } from "../domains/dispatch/fleet-root-r
 import type { FleetRunLauncher } from "../domains/dispatch/fleet-run-launcher.js";
 import {
 	type DetachedBatchNudgeView,
+	detachedBatchReady,
 	openDetachedBatchViews,
 	uncollectedFleetRootViews,
 } from "../domains/dispatch/nudges/dispatch-nudge.js";
 import { dispatchOwnerOf, dispatchOwnership } from "../domains/dispatch/ownership.js";
+import { countRunOutcomes } from "../domains/dispatch/report-words.js";
 import { WRITE_ROOTS_GRANT_TOOL } from "../domains/dispatch/write-root-requests.js";
 import { jobIsComplete } from "../domains/scheduling/index.js";
 import { TASK_TERMINAL_STATES } from "../lib/mailbox/envelope.js";
@@ -79,7 +81,6 @@ export interface DetachedBatchWake {
 	dispose(): void;
 }
 
-const finished = (v: DetachedBatchNudgeView) => v.total > 0 && v.terminal >= v.total;
 const viewLabel = (v: DetachedBatchNudgeView, done: boolean) =>
 	v.id.startsWith(BACKGROUND_SHELL_PREFIX)
 		? `${v.id}: ${done ? "finished" : "running"}`
@@ -111,16 +112,11 @@ function workWakeItem(
 	const commands = ready.filter((v) => v.id.startsWith(BACKGROUND_SHELL_PREFIX)).length;
 	const batches = ready.filter((v) => !v.id.startsWith(BACKGROUND_SHELL_PREFIX));
 	const runs = batches.reduce((s, v) => s + v.total, 0);
-	const ended = (canceled: boolean) =>
-		batches
-			.flatMap((v) => Object.entries(v.terminalOutcomes ?? {}))
-			.filter(([o]) => o !== "succeeded" && (o === "canceled") === canceled)
-			.reduce((s, [, n]) => s + n, 0);
 	const facts: string[] = [];
 	if (runs) {
 		const parts = [`${countNoun(runs, "background run")} finished`];
-		if (ended(false)) parts.push(`${ended(false)} failed`);
-		if (ended(true)) parts.push(`${ended(true)} canceled`);
+		const counts = countRunOutcomes(batches.flatMap((batch) => Object.entries(batch.terminalOutcomes ?? {})));
+		for (const [state, count] of Object.entries(counts)) if (count) parts.push(`${count} ${state}`);
 		facts.push(parts.join(", "));
 	}
 	if (commands) facts.push(`${countNoun(commands, "background command")} finished`);
@@ -129,8 +125,7 @@ function workWakeItem(
 	if (decisions.length)
 		facts.push(`${countNoun(decisions.length, "worker request waits", "worker requests wait")} for Panos's decision`);
 	const results: string[] = [];
-	if (ready.length)
-		results.push("Results are collected into this turn ([Collected] above). Act on them without polling status.");
+	if (ready.length) results.push("Use [Collected] if present; do not poll status.");
 	for (const v of unsaved) results.push(`Warning: ${fleetRootResultNotSavedMessage(v.id, v.resultNotSaved)}`);
 	if (decisions.length)
 		results.push(
@@ -170,7 +165,7 @@ export function createDetachedBatchWake(deps: DetachedBatchWakeDeps): DetachedBa
 				return [
 					...deps
 						.openBatches()
-						.filter((v) => v.resultNotSaved === undefined && !finished(v))
+						.filter((v) => v.resultNotSaved === undefined && !detachedBatchReady(v))
 						.map((v) => viewLabel(v, false)),
 					...(deps.stillRunningExtra?.() ?? []),
 				];
@@ -208,8 +203,8 @@ export function createDetachedBatchWake(deps: DetachedBatchWakeDeps): DetachedBa
 		for (const id of [...watching]) if (!open.has(id)) watching.delete(id);
 		const pending = new Set(decisions.map((d) => d.id));
 		for (const id of [...decisionWakes.keys()]) if (!pending.has(id)) decisionWakes.delete(id);
-		for (const v of views) if (v.resultNotSaved === undefined && !finished(v)) watching.add(v.id);
-		const ready = views.filter((v) => v.resultNotSaved === undefined && finished(v) && watching.has(v.id));
+		for (const v of views) if (v.resultNotSaved === undefined && !detachedBatchReady(v)) watching.add(v.id);
+		const ready = views.filter((v) => detachedBatchReady(v) && watching.has(v.id));
 		const unsaved = views.filter((v) => v.resultNotSaved !== undefined && watching.has(v.id));
 		const fresh = decisions.filter(
 			({ id, batchId }) =>

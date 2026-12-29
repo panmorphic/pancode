@@ -22,11 +22,11 @@ import {
 	createRouteQuotaDenial,
 	DispatchEngineUnavailableError,
 } from "../../domains/dispatch/index.js";
-import { expandSubmitText } from "../../domains/hub/submit-expansion.js";
 import { pickerRowsForJobs, routeTableOptions } from "../../domains/providers/index.js";
 import type { SessionEntry } from "../../domains/session/entries.js";
 import { resumedSessionRoute } from "../../domains/session/resumed-route.js";
 import { probeWorkspaceAsync, WORKSPACE_PROBE_REUSE_MS } from "../../domains/session/workspace/index.js";
+import { expandSubmitText } from "../../domains/skills/submit-expansion.js";
 import { effectiveYoloConfinement } from "../../lib/autonomy/autonomy.js";
 import { resizeImage } from "../../lib/image/image-resize.js";
 import { redactAllSecrets } from "../../lib/secrets/redact.js";
@@ -234,11 +234,11 @@ export async function runAcpSurface(
 		bus,
 		report: (line) => process.stderr.write(`[pancode:acp] ${line}\n`),
 	});
-	let acpQuotaService: import("../../domains/quota/service.js").QuotaService | undefined;
+	let acpQuotaService: import("../../domains/providers/quota/service.js").QuotaService | undefined;
 	let acpQuotaRead: Promise<void> | undefined;
 	const refreshAcpQuota = (): Promise<void> => {
 		acpQuotaRead ??= (async () => {
-			const { createQuotaService } = await import("../../domains/quota/service.js");
+			const { createQuotaService } = await import("../../domains/providers/quota/service.js");
 			acpQuotaService ??= createQuotaService();
 			await acpQuotaService.read();
 		})().finally(() => {

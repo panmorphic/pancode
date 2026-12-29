@@ -94,9 +94,14 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 	 * (blocked at admission, or cut off by an abort) so the ledger never leaves a running line counting past the turn's
 	 * end, and clear `pending` everywhere so no earlier entry keeps rendering live thinking or status.
 	 */
-	const closeRunEntries = (aborted: boolean): void => {
-		for (const entry of transcript) {
-			if (entry.role !== "assistant") continue;
+	const closeRunEntries = (aborted: boolean, interrupted = false): void => {
+		for (const entry of scope.openAssistants) {
+			// A retry or a replay cut off before agent_end must never reveal an interim receipt as a spurious Done.
+			if (interrupted && entry.turnUsage !== undefined && entry.turnUsage.outcome === undefined) {
+				invalidateEntryCache(entry);
+				delete entry.turnUsage;
+				liveReceipts.delete(entry);
+			}
 			for (const seg of entry.segments) {
 				if (seg.kind === "tool" && !seg.finished) {
 					invalidateEntryCache(entry);
@@ -112,11 +117,13 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 				entry.messageStartSegmentIndex = undefined;
 			}
 		}
+		scope.openAssistants.clear();
 		// An entry opened for a message that never showed anything renders no rows, yet it would still draw a separator.
 		for (let tail = transcript.at(-1); tail?.role === "assistant"; tail = transcript.at(-1)) {
 			if (tail.turnUsage !== undefined || tail.models?.length) break;
 			if (tail.segments.some((segment) => segment.kind !== "text" || segment.text.trim().length > 0)) break;
 			transcript.pop();
+			scope.cache.movedFrom(transcript.length);
 			entryRenderCache.delete(tail);
 			runs.truncate(transcript.length);
 		}
@@ -160,7 +167,7 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 			const row = turnRetryRow(transcript);
 			const from = Math.max(
 				scope.runStartIndex ?? runStartFallback(transcript, transcript.length),
-				row === null ? 0 : transcript.lastIndexOf(row) + 1,
+				row === null ? 0 : scope.cache.entryIndex(row) + 1,
 			);
 			const last = lastAssistantIndex(transcript, { withOutput: true, from }) ?? lastAssistantIndex(transcript, { from });
 			// A worker's card hangs under the call that spawned it, so a run stopped there closes under the card, not between
@@ -194,9 +201,9 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 				// A done the host's seal lowered reads as what it assessed, as the footer says it (FX-38). The seal is live only:
 				// a live settle takes it and journals what it lowered beside the timing, and a replay reads that journal, never
 				// the seal, so a resumed receipt states the end state the live one did.
-				const lowered =
-					replayed === undefined ? loweredCompletion(options.getTurnCompletion?.()) : (replayed.assessed ?? null);
-				const doubt = replayed === undefined ? (options.getTurnDoubt?.() ?? null) : (replayed.doubt ?? null);
+				const completion = replayed === undefined ? options.getTurnCompletion?.() : null;
+				const lowered = replayed === undefined ? loweredCompletion(completion) : (replayed.assessed ?? null);
+				const doubt = completion?.doubts ? options.formatTurnDoubt?.(completion.doubts) : replayed?.doubt;
 				const openPoints = replayed?.openPoints ?? null;
 				const commandsLeft =
 					replayed !== undefined
@@ -230,7 +237,7 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 					...(scope.runMovedTo !== undefined ? { movedTo: scope.runMovedTo } : {}),
 					...(ending === null ? {} : { ending }),
 					...(commandsLeft > 0 ? { commandsLeft } : {}),
-					...(doubt !== null && doubt.length > 0 ? { doubt } : {}),
+					...(doubt ? { doubt } : {}),
 					...(openPoints !== null && openPoints.length > 0 ? { openPoints } : {}),
 					outcome:
 						run.outcome ??
@@ -274,8 +281,11 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 						segment.kind === "tool" && (segment.name === "dispatch" || dispatchGroups.has(segment.id)) ? [segment.id] : [],
 					);
 				// A replay reads which workers ran past the turn's end from their recorded spans.
-				const outlived = (state: WorkerEntryState): boolean =>
-					replayed === undefined ? state.pending : replayed.workersOutlived?.has(state.runId) === true;
+				const outlived = (state: WorkerEntryState): boolean => {
+					if (replayed === undefined) return state.pending;
+					const end = replayed.workerEnds?.get(state.runId);
+					return end !== undefined && endedAtMs !== undefined && end > endedAtMs;
+				};
 				followWorkers(
 					target,
 					workerCalls,
@@ -292,12 +302,7 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 				liveReceipts.delete(sibling);
 			}
 		}
-		scope.runStartIndex = undefined;
-		scope.runColdReasons = [];
-		scope.runTurnId = undefined;
-		scope.runRetries = 0;
-		scope.runProviderWaits = 0;
-		scope.runMovedTo = undefined;
+		resetRun();
 		const runWasAborted = messages.some(
 			(message) =>
 				message && typeof message === "object" && (message as { stopReason?: unknown }).stopReason === "aborted",
@@ -313,5 +318,15 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 		}
 	};
 
-	return { noteRunRetries, closeRunEntries, settleRun };
+	function resetRun(): void {
+		scope.runStartIndex = undefined;
+		scope.runColdReasons = [];
+		scope.runTurnId = undefined;
+		scope.runAwaitingRetry = false;
+		scope.runRetries = 0;
+		scope.runProviderWaits = 0;
+		scope.runMovedTo = undefined;
+	}
+
+	return { noteRunRetries, closeRunEntries, settleRun, resetRun };
 }

@@ -10,7 +10,7 @@ import { GLYPH } from "../core/glyphs.js";
 import type { BuiltinToolName } from "../core/tool-names.js";
 import type { BoardViewSource } from "../core/views/board-source.js";
 import type { BoardViewDocument } from "../core/views/board-view.js";
-import { boardFactViews } from "../domains/board-facts/index.js";
+import { boardFactViews } from "../domains/session/index.js";
 import type { ArtifactProvider, ViewArtifact } from "./view-artifacts.js";
 
 interface BoardViewContext {

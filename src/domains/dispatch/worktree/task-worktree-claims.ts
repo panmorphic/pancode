@@ -90,6 +90,8 @@ function readTaskClaims(canonical: string, allowedParents: ReadonlyArray<string>
 			marker.branch !== `pancode/task/${runId}` ||
 			typeof marker.base !== "string" ||
 			!/^[0-9a-f]{40,64}$/u.test(marker.base) ||
+			(marker.startCommit !== undefined &&
+				(typeof marker.startCommit !== "string" || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u.test(marker.startCommit))) ||
 			(existsSync(path) && !isCanonicalWorktreePathInside(pathParent, path))
 		) {
 			continue;
@@ -121,6 +123,7 @@ function claimedWorktree(root: string, claim: TaskClaim): TaskWorktree {
 		parent: dirname(claim.path),
 		branch: claim.branch,
 		base: claim.base,
+		...(typeof claim.marker.startCommit === "string" ? { startCommit: claim.marker.startCommit } : {}),
 		...(typeof sourceBranch === "string" && sourceBranch.length > 0 ? { sourceBranch } : {}),
 		ownerToken,
 	};
@@ -163,21 +166,24 @@ function* removalHeadSteps(worktree: TaskWorktree, tip: string | null): GitSteps
 export function workHeldBy(claim: TaskWorktree, unrecorded = false): string | null {
 	try {
 		const tip = git(claim.root, ["rev-parse", "--verify", `refs/heads/${claim.branch}`]);
-		const commits = Number.parseInt(git(claim.root, ["rev-list", "--count", `${claim.base}..${tip}`]), 10);
+		const commits =
+			tip === claim.base ? 0 : Number.parseInt(git(claim.root, ["rev-list", "--count", `${claim.base}..${tip}`]), 10);
 		if (!Number.isSafeInteger(commits)) return "its commits could not be counted";
 		if (commits > 0) {
 			return existsSync(claim.path)
 				? `${commits} commit(s) beyond its base`
 				: `${commits} commit(s) beyond its base (its working tree is gone)`;
 		}
-		// Gone with a tmpfs root at reboot: whatever was uncommitted went with it.
-		if (!existsSync(claim.path)) return null;
-		const dirty = git(claim.path, WORKING_TREE_STATUS);
-		if (dirty.length > 0) return `${dirty.split("\n").length} uncommitted path(s)`;
-		runGitSteps(removalHeadSteps(claim, tip));
+		const present = existsSync(claim.path);
+		if (present) {
+			const dirty = git(claim.path, WORKING_TREE_STATUS);
+			if (dirty.length > 0) return `${dirty.split("\n").length} uncommitted path(s)`;
+			runGitSteps(removalHeadSteps(claim, tip));
+		}
+		// A tmpfs root can be gone at reboot while the failed step's only copy is still in the shared refs.
 		const aside = putAsideRefs(claim);
 		if (aside.length > 0) return `the work of a step that did not succeed, put aside as ${aside.join(", ")}`;
-		const ignored = unrecorded ? ignoredAuthoredPaths(claim.path, null) : [];
+		const ignored = present && unrecorded ? ignoredAuthoredPaths(claim.path, null) : [];
 		if (ignored.length === 0) return null;
 		return `${ignored.length} path(s) Git ignores: ${ignored.slice(0, 10).join(", ")}${ignored.length > 10 ? ` and ${ignored.length - 10} more` : ""}`;
 	} catch (error) {
@@ -455,7 +461,6 @@ export async function pruneMergedTaskWorktrees(
 		// Most settled claims hold unmerged work and stop here; the listing only ever keeps a claim, never clears one.
 		if (unmerged.has(`refs/heads/${claim.branch}`)) continue;
 		try {
-			if (existsSync(claim.path) && (await gitAsync(claim.path, WORKING_TREE_STATUS)).length !== 0) continue;
 			const branch = await gitAsync(canonical, ["rev-parse", "--verify", "--quiet", `refs/heads/${claim.branch}`]).catch(
 				missingOrUnknown,
 			);
@@ -465,6 +470,8 @@ export async function pruneMergedTaskWorktrees(
 			if (!(await runGitStepsAsync(mergedAndCleanSteps(canonical, claim, tip)))) continue;
 			// The removal forces, so what permits it is read again beside it, with nothing able to run in between.
 			if (!runGitSteps(mergedAndCleanSteps(canonical, claim, tip))) continue;
+			// A stopped run may have no accounting, and ignored files can arrive after settlement.
+			if (existsSync(claim.path) && ignoredAuthoredPaths(claim.path, null).length > 0) continue;
 			if (tip !== null && git(canonical, ["rev-parse", "--verify", `refs/heads/${claim.branch}`]) !== tip)
 				throw new Error(`the task branch moved from ${tip} during pruning`);
 			removeTaskClaim(canonical, claim, tip !== null);

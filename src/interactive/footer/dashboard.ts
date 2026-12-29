@@ -23,7 +23,6 @@ import type { Notification } from "./notifications.js";
 import type { FooterTelemetry } from "./spend.js";
 import {
 	type FooterChoice,
-	footerChoices,
 	footerFacts,
 	footerMoves,
 	openFooterFacts,
@@ -103,8 +102,6 @@ export interface FooterDashboardRenderState {
 	backgroundShells?: ReadonlyArray<BackgroundShell>;
 	/** Route readiness data for idle blocker/fault display on Row 1. */
 	readiness?: HarnessRouteReadinessData | null;
-	/** Timestamp of the most recent parent turn that settled cleanly (`end_turn`). */
-	lastCleanTurnSettledAt?: number | null;
 }
 
 export interface FooterDashboardPanel extends Omit<FooterPanel, "view"> {
@@ -310,14 +307,19 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 			};
 			cachedProjected = uiKey !== null ? { snapshot, second, uiKey, state: current } : null;
 		}
-		const said = footerFacts(current);
 		const room = openRoom(width);
-		choices = room === null ? [] : footerChoices(current);
-		lastTimeKind = room === null && footerMoves(said) ? "step" : hasTimed ? "second" : "none";
-		const lines =
-			room === null
-				? renderFooterRows(said, now, width)
-				: renderOpenFooterRows(openFooterFacts(current, chosenNow()), width, room);
+		lastTimeKind = hasTimed ? "second" : "none";
+		let lines: string[];
+		if (room === null) {
+			choices = [];
+			const said = footerFacts(current);
+			if (footerMoves(said)) lastTimeKind = "step";
+			lines = renderFooterRows(said, now, width);
+		} else {
+			const said = openFooterFacts(current, deps.hasDraft?.() === true ? null : chosenId);
+			choices = said.choices;
+			lines = renderOpenFooterRows(said, width, room);
+		}
 		lastComposedHeight = Math.max(1, lines.length);
 		// Report combined footer stack height (alert + fleet band + deck + status line) so docks above size accurately.
 		deps.onHeightChange?.(lastComposedHeight);

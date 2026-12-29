@@ -26,9 +26,9 @@ const BACKLOG_STEP_CHANGES = 16;
 const WORKER_SPEND_LAG_MS = 5_000;
 
 export function createChatReceipts(scope: ChatPanelScope) {
-	const { options, workerEntries, dispatchGroups, liveReceipts, now } = scope;
+	const { options, dispatchGroups, liveReceipts, now } = scope;
 	const { invalidateEntryCache, releaseEntryRun, markDirty } = scope.cache;
-	const { telemetryShown } = scope.workers;
+	const { refreshTelemetry } = scope.workers;
 	/**
 	 * Regular-mode scrollback receipts whose spend was read and pre-rendered into `entryRenderCache`, held back from
 	 * releasing their runs until the backlog finishes (or a view/layout/transcript change flushes them) so `TuiMainScreen`
@@ -173,13 +173,7 @@ export function createChatReceipts(scope: ChatPanelScope) {
 		if (view === scope.receiptView && !fleetOwnedChanged) return false;
 		const flushed = flushDeferred();
 		scope.receiptView = view;
-		for (const entry of workerEntries.values()) {
-			const shown = telemetryShown(entry.state, view);
-			if (shown === entry.telemetryShown) continue;
-			entry.telemetryShown = shown;
-			invalidateEntryCache(entry);
-			scope.dirty = true;
-		}
+		refreshTelemetry(view, fleetOwned);
 		backlog = [];
 		// A view still merging its cold read holds a partial session; its turns are read once it has merged.
 		if (view === null || view.seeding) return flushed;
@@ -203,11 +197,16 @@ export function createChatReceipts(scope: ChatPanelScope) {
 		if (view !== null && !view.seeding) readReceipt(entry, view);
 	};
 	const countWorkers = (calls: ReadonlyArray<string>): TurnWorkerCounts => {
-		const cards = calls.flatMap((id) => dispatchGroups.get(id) ?? []).map((card) => card.state);
-		const running = cards.filter((card) => card.pending).length;
-		const ended = (outcome: string) => cards.filter((card) => !card.pending && card.result?.outcome === outcome).length;
-		const canceled = ended("canceled");
-		return { total: cards.length, running, canceled, failed: cards.length - running - canceled - ended("succeeded") };
+		const counts = { total: 0, running: 0, canceled: 0, failed: 0 };
+		for (const id of calls) {
+			for (const { state } of dispatchGroups.get(id) ?? []) {
+				counts.total++;
+				if (state.pending) counts.running++;
+				else if (state.result?.outcome === "canceled") counts.canceled++;
+				else if (state.result?.outcome !== "succeeded") counts.failed++;
+			}
+		}
+		return counts;
 	};
 	/** A settled run's receipt answers for the workers of `calls`; `outlived` when one was still running at its end. */
 	const followWorkers = (entry: Receipt, calls: ReadonlyArray<string>, outlived: boolean): void => {

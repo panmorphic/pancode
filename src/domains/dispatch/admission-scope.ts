@@ -15,7 +15,7 @@ import { prepareSharedStoreGrant, type SharedStoreGrant } from "../../core/store
 import { isBuiltinToolName, isMcpToolName, type ToolName, ToolNames } from "../../core/tool-names.js";
 import type { AgentRecipe } from "../agents/recipe.js";
 import { isHoareResultContract } from "../agents/result-contract-types.js";
-import { type AgentSpec, assertAgentSpecPolicy, isReadOnlyExplorer, normalizeAgentSpec } from "../agents/spec.js";
+import { type AgentSpec, assertAgentSpecPolicy, isReadOnlyExplorer } from "../agents/spec.js";
 import type { ActionClass } from "../safety/action-classifier.js";
 import type { SafetyContract } from "../safety/contract.js";
 import type { ScopeSpec } from "../safety/scope.js";
@@ -23,7 +23,6 @@ import type { WorkerMcpAttestation } from "../safety/worker-permit.js";
 import { openStoreBackend } from "../store/index.js";
 import { admit } from "./admission.js";
 import type { DispatchRequest } from "./contract.js";
-import { dispatchResultContract } from "./execution-role.js";
 import { requestedWriteNone } from "./obligation.js";
 import { type DispatchPathScope, resolveDispatchPathScope } from "./path-scope.js";
 import type { DispatchRequestOrigin, RunHostIdentity } from "./types.js";
@@ -215,11 +214,11 @@ export function resolveDispatchAdmissionStage(
 	recipe: AgentRecipe,
 	safety: SafetyContract,
 	pathScope: DispatchPathScope,
-	run: { noMcp: boolean } = { noMcp: false },
+	run: { noMcp: boolean; spec: AgentSpec; contract: AgentSpec["resultContract"] | undefined },
 ): DispatchAdmissionStage {
 	const candidateTools = (recipe.tools ?? []).filter((tool) => !(run.noMcp && isMcpToolName(tool))) as ToolName[];
 	const allowedTools = applyToolProfile(candidateTools, req.toolProfile);
-	const spec = normalizeAgentSpec(recipe);
+	const { spec } = run;
 	assertAgentSpecPolicy(spec);
 	if (run.noMcp) {
 		const needsMcp = spec.toolRequirements.required.find((requirement) =>
@@ -292,7 +291,7 @@ export function resolveDispatchAdmissionStage(
 		const readOnly = requestedWriteNone({
 			readOnly: req.readOnly,
 			capabilityClass: spec.capabilityClass,
-			hoareContract: isHoareResultContract(dispatchResultContract(req, recipe)),
+			hoareContract: isHoareResultContract(run.contract),
 			resultContractKind: recipe.resultContract?.kind,
 		});
 		const treeRoot = req.taskWorktree?.path ?? req.cwd ?? process.cwd();

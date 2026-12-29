@@ -11,15 +11,12 @@
  * (`result unavailable`), never a reason to take down a render or a wire frame.
  */
 
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { ownerState } from "../../core/process-identity.js";
+import { existsSync } from "node:fs";
 import type { RunEvidenceV1, RunTelemetryV1 } from "../../core/telemetry/dto.js";
 import { TELEMETRY_DTO_VERSION } from "../../core/telemetry/dto-refs.js";
 import type { Fact } from "../../core/telemetry/fact.js";
 import type { LandingReceipt } from "../../core/telemetry/run-schemas.js";
 import { OBSERVED_COMMAND_PREFIX } from "../../core/telemetry/trust-vocabulary.js";
-import { runRecordWord } from "../../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { reviewFindings, unrunVerifierCheck } from "../agents/result-contract-gate.js";
 import { type GateReview, readRunGateIndex, readRunTrust } from "../evidence/run-trust.js";
@@ -32,21 +29,38 @@ import { reviewFindingsWords } from "./failure-headline.js";
 import { hostCheckNotRunNote } from "./host-verification-note.js";
 import { readRunLanding } from "./run-directory-records.js";
 import { readRunFeed } from "./run-feed.js";
-import { openRunRegistry } from "./state.js";
+import { runRowState } from "./run-rows.js";
+import { openRunRegistry, readLedgerSnapshot } from "./state.js";
 import type { RunEnvelope } from "./types.js";
 import { cloneValidationGrounding } from "./validation-grounding.js";
 import { landedMergeText } from "./workspace-mutation.js";
 
 export type RunResultContract = "pass" | "fail" | "not-reached" | "unmeasured";
 
-/** Result kinds whose parsed envelopes have a dedicated transcript presentation. */
-export type RunPresentedResultContract =
-	| "debugger-report"
-	| "verifier-report"
-	| "review-verdict"
-	| "research-report"
-	| "world-knowledge-report"
-	| "scout-report";
+/** ACP and the evidence DTO expose a fixed vocabulary, independent of transcript presentation. */
+const WIRE_RESULT_CONTRACTS = [
+	"debugger-report",
+	"verifier-report",
+	"review-verdict",
+	"research-report",
+	"world-knowledge-report",
+	"scout-report",
+] as const;
+
+const PRESENTED_RESULT_CONTRACTS = [
+	...WIRE_RESULT_CONTRACTS,
+	"mutation-report",
+	"artifact-report",
+	"council-ballot",
+	"judge-verdict",
+	"provenance-report",
+	"oracle-report",
+] as const;
+export type RunPresentedResultContract = (typeof PRESENTED_RESULT_CONTRACTS)[number];
+
+function wireContractKind(kind: RunPresentedResultContract | undefined) {
+	return WIRE_RESULT_CONTRACTS.find((wire) => wire === kind) ?? null;
+}
 
 /**
  * Terminal facts a finished run reports. Every unit is optional and reported
@@ -128,15 +142,6 @@ export interface RunResultFacts extends RunResultSummary {
 function factValue(fact: Fact<number>): number | undefined {
 	return fact.kind === "measured" || fact.kind === "estimated" ? fact.value : undefined;
 }
-
-const PRESENTED_RESULT_CONTRACTS: ReadonlyArray<RunPresentedResultContract> = [
-	"debugger-report",
-	"verifier-report",
-	"review-verdict",
-	"research-report",
-	"world-knowledge-report",
-	"scout-report",
-];
 
 /** The kind sits inside the validator source id, which the settled record carries. */
 function contractKindOf(sourceId: string | undefined): RunPresentedResultContract | undefined {
@@ -485,26 +490,6 @@ export function taskLanding(runId: string): LandingReceipt | null {
 	return sealed?.changed === true ? sealed : null;
 }
 
-/**
- * The subset of a `runs.json` row replay needs once a run has not settled: whether the run is still open, and, if
- * the ledger closed it early, the closing row's own explanation.
- */
-function findRunRow(runId: string, stateDir: string): RunEnvelope | null {
-	const path = join(stateDir, "runs.json");
-	if (!existsSync(path)) return null;
-	try {
-		const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
-		if (!Array.isArray(parsed)) return null;
-		for (const entry of parsed) {
-			if (typeof entry === "object" && entry !== null && (entry as { id?: unknown }).id === runId)
-				return entry as RunEnvelope;
-		}
-		return null;
-	} catch {
-		return null;
-	}
-}
-
 const optionalString = (value: unknown): string | undefined =>
 	typeof value === "string" && value.length > 0 ? value : undefined;
 
@@ -520,17 +505,18 @@ export const ABANDONED_RUN_DETAIL = "abandoned: orchestrator exited before the r
 export function readRunResultFactsForReplay(runId: string, stateDir = pancodeStateDir()): RunResultFacts | null {
 	const settled = readRunResultFacts(runId, stateDir);
 	if (settled !== null) return settled;
-	const row = findRunRow(runId, stateDir);
-	if (row === null) return null;
-	if (row.endedAt === null || row.endedAt === undefined) {
+	const row = readLedgerSnapshot(null, stateDir).runs.find((entry) => entry.id === runId);
+	if (!row) return null;
+	const { ended, phase } = runRowState(row);
+	if (!ended || phase === "orphaned") {
 		// A resumed transcript is drawn before startup recovery closes this row, and nothing redraws it afterwards. An SSH
 		// run may be delivered again, so only recovery can say how that one ended.
-		if (row.host?.kind !== "ssh" && row.owner !== undefined && ownerState(row.owner) === "gone")
+		if (row.host?.kind !== "ssh" && phase === "orphaned")
 			return { outcome: "stalled", abandonedDetail: ABANDONED_RUN_DETAIL };
 		return { outcome: "running", stillRunning: true };
 	}
 	const abandonedDetail = optionalString(row.outcomeDetail);
-	return { outcome: runRecordWord(row), ...(abandonedDetail !== undefined ? { abandonedDetail } : {}) };
+	return { outcome: phase, ...(abandonedDetail !== undefined ? { abandonedDetail } : {}) };
 }
 
 /**
@@ -542,7 +528,7 @@ interface RunResultWireFacts {
 	runId: string;
 	outcome: string | null;
 	contract: RunResultContract | null;
-	contractKind: RunPresentedResultContract | null;
+	contractKind: (typeof WIRE_RESULT_CONTRACTS)[number] | null;
 	trust: string | null;
 	validation: string | null;
 	tokens: number | null;
@@ -575,7 +561,7 @@ export function runResultWireFacts(runId: string, facts: RunResultFacts | null):
 		runId: runId,
 		outcome: facts.outcome,
 		contract: facts.contract ?? null,
-		contractKind: facts.contractKind ?? null,
+		contractKind: wireContractKind(facts.contractKind),
 		trust: facts.trust ? trustStateWord("artifactIntegrity", facts.trust.artifactIntegrity.state) : null,
 		validation:
 			facts.reviewFindings !== undefined
@@ -654,7 +640,7 @@ function sealedChecks(run: SettledRun): Sealed {
 				? null
 				: contract === null || contract === undefined
 					? "unmeasured"
-					: { ...contract, kind: contractKindOf(contract.sourceId) ?? null },
+					: { ...contract, kind: wireContractKind(contractKindOf(contract.sourceId)) },
 		responseSchema: settled.quality ? { ...settled.quality.responseSchema } : null,
 		validationGrounding: settled.validationGrounding ? cloneValidationGrounding(settled.validationGrounding) : null,
 	};

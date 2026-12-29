@@ -7,7 +7,6 @@ import { parseCouncilReport } from "../domains/agents/index.js";
 import { NEVER_STARTED_WORDS, workerFailureHeadline } from "../domains/dispatch/failure-headline.js";
 import { truncateToWidth, visibleWidth } from "../engine/tui.js";
 import { sanitizeCallTargetText, sanitizeMultilineDisplayText } from "../lib/call-target/call-target.js";
-import { redactStreamingSecretString } from "../lib/secrets/redaction.js";
 import { COUNCIL_SYNTHESIS_LABEL } from "../session-control/council.js";
 import { rowNeedsInput } from "./activity-marks.js";
 import type { CouncilGroupView, CouncilMemberView } from "./council-grid.js";
@@ -24,11 +23,13 @@ import {
 	terminalDetail,
 } from "./dispatch-row-model.js";
 import {
-	councilAnswerGist,
 	councilCollectedWords,
+	councilMemberAnswerLines,
 	councilSynthesisLines,
 	exactWorkerAnswerObject,
-	presentWorkerContractAnswer,
+	liveWorkerAnswerText,
+	presentSettledWorkerAnswer,
+	workerPreviewLines,
 } from "./renderers/worker-answer.js";
 import type { PancodeTheme, PancodeToken } from "./theme/index.js";
 import { animationStep, formatConnectionLabel, GLYPH } from "./theme/index.js";
@@ -45,17 +46,21 @@ function councilMemberTail(row: DispatchBoardRow): string {
 	if (progress === undefined) return "";
 	// A synthesis tail the report reader could not take whole is a cut piece of JSON; the record holds it readably.
 	if (row.council?.label === COUNCIL_SYNTHESIS_LABEL && /^\s*[{[]/u.test(progress.tailText)) return "";
-	const presented = presentWorkerContractAnswer(
-		progress.tailText,
-		row.resultContract,
-		progress.droppedLines === 0 && progress.droppedBytes === 0,
-		progress.settled,
-	);
-	if (presented !== null) return presented.lines.join("\n");
-	// A settled member whose typed answer the full presenter could not take still reads as words, never as raw JSON.
-	if (progress.settled === true && exactWorkerAnswerObject(progress.tailText) !== null)
-		return councilAnswerGist(progress.tailText);
-	return redactStreamingSecretString(progress.tailText, progress.completed === true);
+	if (progress.settled && progress.droppedLines === 0 && progress.droppedBytes === 0) {
+		const object = exactWorkerAnswerObject(progress.tailText);
+		if (object !== null) {
+			const presented = presentSettledWorkerAnswer(progress.tailText, row.resultContract, {
+				complete: true,
+				sealVerified: row.trust?.axes.artifactIntegrity === "verified",
+				commit: row.commitPlacement,
+				object,
+			});
+			const lines = presented?.lines ?? councilMemberAnswerLines(object);
+			if (lines !== null) return lines.join("\n");
+		}
+	}
+	const text = liveWorkerAnswerText(progress.tailText, progress.completed === true);
+	return workerPreviewLines(text, row.runId, progress.settled).join("\n");
 }
 
 /**

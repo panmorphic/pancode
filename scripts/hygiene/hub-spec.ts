@@ -12,12 +12,12 @@ import { readFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { isAlias, isCollection, isMap, isScalar, type Node, parseDocument, Scalar, visit } from "yaml";
 import { ALL_TOOL_NAMES, isMcpToolName } from "../../src/core/tool-names.js";
-import { splitToolList } from "../../src/domains/hub/common-loader.js";
+import { PLUGIN_SCHEMA } from "../../src/domains/plugins/discovery.js";
+import { splitToolList } from "../../src/domains/skills/common-loader.js";
 import {
 	ALLOWED_SKILL_FRONTMATTER_FIELDS,
 	PANCODE_SKILL_METADATA_KEYS,
-} from "../../src/domains/hub/skills/skill-metadata.js";
-import { PLUGIN_SCHEMA } from "../../src/domains/plugins/discovery.js";
+} from "../../src/domains/skills/skills/skill-metadata.js";
 import { collectFiles, fail, root } from "./context.js";
 
 const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;

@@ -1,0 +1,589 @@
+// SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type TestContext, test } from "node:test";
+import { runFleetHosts } from "../../src/cli/fleet-hosts.js";
+import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
+import { sha256Hex } from "../../src/core/hash.js";
+import { readPancodeVersion } from "../../src/core/package-root.js";
+import { installedBuildId } from "../../src/core/running-build.js";
+import { taskWorktreeClaimParent } from "../../src/core/task-worktree-claim.js";
+import { returnStagedWork } from "../../src/domains/dispatch/delivery-return.js";
+import { type HomeDeliveryRecord, homeDeliveryPaths } from "../../src/domains/dispatch/delivery-state.js";
+import { freeHostNotice, remoteJobsByHost } from "../../src/domains/dispatch/delivery-status.js";
+import { compileExecutionPlan } from "../../src/domains/dispatch/execution-plan.js";
+import { prepareFleetChangeReturn } from "../../src/domains/dispatch/fleet-change-return.js";
+import { addFleetHost } from "../../src/domains/dispatch/fleet-hosts.js";
+import { readFleetPreflightRecords, runFleetHostPreflight } from "../../src/domains/dispatch/fleet-preflight.js";
+import { verifyFleetProject } from "../../src/domains/dispatch/fleet-project-verification.js";
+import { executeFleetRun } from "../../src/domains/dispatch/fleet-run.js";
+import {
+	createFleetPlacementPreviewResolver,
+	createFleetPlacementResolver,
+} from "../../src/domains/dispatch/placement.js";
+import { newRunId } from "../../src/domains/dispatch/state.js";
+import type { WorkerTransport } from "../../src/domains/dispatch/transport.js";
+import { buildWorkReturnPolicy } from "../../src/domains/dispatch/worker-spec.js";
+import {
+	applyTaskWorktree,
+	createTaskWorktree,
+	recordTaskWorktreeRemote,
+	settleTaskWorktree,
+	taskWorktreeRemote,
+} from "../../src/domains/dispatch/worktree/task-worktree.js";
+import {
+	loadKeptTaskWorktree,
+	pruneMergedTaskWorktrees,
+	recoverTaskWorktrees,
+} from "../../src/domains/dispatch/worktree/task-worktree-claims.js";
+import { claimPathFor } from "../../src/domains/dispatch/worktree/task-worktree-ownership.js";
+import { runDoctorFleetChecks } from "../../src/domains/install/doctor/fleet.js";
+import { createFleetRegistry } from "../../src/domains/scheduling/cluster.js";
+import { generateReceiptKeyPair } from "../../src/lib/worker-wire/delivery-codec.js";
+import { makeDispatchBundle, observedReadEvents } from "../harness/dispatch.js";
+import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
+import { isolatePancodeEnv } from "../harness/scratch-env.js";
+
+test("a confirmed spool receipt does not release the host of a held worktree", async () => {
+	const stateDir = mkdtempSync(join(tmpdir(), "fleet-held-"));
+	const runId = "held-worktree";
+	const paths = homeDeliveryPaths(stateDir, runId);
+	mkdirSync(paths.runDir, { recursive: true, mode: 0o700 });
+	const rootDigest = "a".repeat(64);
+	const delivery: HomeDeliveryRecord = {
+		version: 1,
+		runId,
+		deliveryId: "b".repeat(32),
+		attempt: 0,
+		sessionId: null,
+		project: { id: runId, root: stateDir, kind: "git-worktree", baseline: null },
+		host: {
+			id: "mini",
+			address: "mini.invalid",
+			port: null,
+			user: null,
+			identityFile: null,
+			pancodeEntry: "pancode worker",
+			hostKeyFingerprint: null,
+			machineFingerprint: null,
+			workerCommandId: "pancode worker",
+		},
+		attestation: null,
+		specDigest: "c".repeat(64),
+		limits: {
+			version: 1,
+			context: { workShare: 0.75, noteShare: 0.65 },
+			time: { wallMs: 0, deadlineAt: 0, handbackAt: 0, responseMs: 0 },
+			tools: { ceiling: 0 },
+			retries: { max: 0 },
+			refusals: 0,
+			depth: 1,
+		},
+		deadlineMs: null,
+		cancelRequested: false,
+		tokenRef: "token.enc",
+		keyRef: "receipt-key.pem",
+		receiptPublicKey: generateReceiptKeyPair().publicKeyBase64,
+		stageDir: "stage",
+		bulkSeq: 1,
+		controlSeq: 0,
+		inboxSeq: 0,
+		workSeq: 1,
+		seedRef: "stage/seed.enc",
+		finalMetaRef: "stage/meta.json",
+		rootDigest,
+		work: {
+			policyRef: "stage/return.enc",
+			intentRef: "apply-intent.json",
+			state: "held",
+			unaccountedWork: false,
+			unreturnedCount: 0,
+		},
+		phase: "confirmed",
+		settlementDigest: "d".repeat(64),
+		sealDigest: "e".repeat(64),
+		receipt: { state: "confirmed", root: rootDigest, confirmedAtMs: 1000 },
+		reasonCode: null,
+		revision: 7,
+	};
+	const save = () => writeFileSync(paths.deliveryPath, JSON.stringify(delivery), { mode: 0o600 });
+	save();
+	strictEqual(freeHostNotice(runId, stateDir), null);
+	const job = (await remoteJobsByHost(stateDir)).jobs.get("mini")?.[0];
+	strictEqual(job?.safeToStop, false);
+	match(job?.status ?? "", /keep the remote checkout for recovery/);
+	delivery.work.state = "applied";
+	save();
+	strictEqual(freeHostNotice(runId, stateDir), "This job no longer needs mini");
+	strictEqual((await remoteJobsByHost(stateDir)).jobs.get("mini")?.[0]?.safeToStop, true);
+});
+
+function git(root: string, ...args: string[]): string {
+	return execFileSync("git", ["-C", root, "-c", "user.name=test", "-c", "user.email=t@example.invalid", ...args], {
+		encoding: "utf8",
+		stdio: ["ignore", "pipe", "pipe"],
+	}).trim();
+}
+
+function independentCheckouts() {
+	const dir = mkdtempSync(join(tmpdir(), "fleet-waves-"));
+	const root = join(dir, "project");
+	git(dir, "init", "-q", "-b", "main", root);
+	git(root, "commit", "--allow-empty", "-qm", "base");
+	const base = git(root, "rev-parse", "HEAD");
+	const ssh = join(dir, "ssh");
+	// Execute the real remote command against a separate clone at the host's version of the same path.
+	writeFileSync(
+		ssh,
+		`#!/usr/bin/env node
+const fs = require("node:fs"), cp = require("node:child_process");
+const [host, command] = process.argv.slice(-2);
+const root = ${JSON.stringify(root)}, remote = ${JSON.stringify(dir)} + "/" + host;
+const mapped = command.replaceAll(root, remote);
+if (command.startsWith("git-upload-pack ")) process.exit(cp.spawnSync("git", ["upload-pack", remote], {stdio:"inherit"}).status ?? 1);
+let input;
+if (command.startsWith("node -e ")) {
+  const bytes = fs.readFileSync(0), boundary = bytes.indexOf(10);
+  input = Buffer.concat([Buffer.from(bytes.subarray(0, boundary).toString().replaceAll(root, remote)), bytes.subarray(boundary)]);
+}
+const result = cp.spawnSync("sh", ["-c", mapped], { input, stdio: ["pipe", "inherit", "inherit"] });
+process.exit(result.status ?? 1);
+`,
+		{ mode: 0o700 },
+	);
+	const clone = (id: string) => {
+		const host = { id, host: `${id}.invalid` };
+		const path = join(dir, host.host);
+		git(dir, "clone", "--no-local", "-q", root, path);
+		return { host, path };
+	};
+	return { dir, root, base, ssh, clone };
+}
+
+test("SSH playbook steps use the project preflight and carry their changes through a local code step", {
+	skip: process.platform === "win32",
+}, async (t) => {
+	const env = await isolatePancodeEnv();
+	t.after(() => env.restore());
+	const { dir, root, clone } = independentCheckouts();
+	process.env.PATH = `${dir}:${process.env.PATH}`;
+	writeFileSync(join(root, "target.txt"), "original");
+	git(root, "add", "target.txt");
+	git(root, "commit", "-qm", "fixture");
+	const { host, path } = clone("mini");
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	settings.safety.autonomy = "yolo";
+	settings.safety.sandbox = "auto";
+	settings.fleet.retry.maxRetries = 0;
+	settings.fleet.hosts = [{ ...host, maxWorkers: 2 }];
+	settings.connections = [{ id: "fixture", runtime: "openai", defaultModel: "model" }];
+	settings.routes = { coder: { to: "fixture/model", host: ["mini"] } };
+	const fleet = createFleetRegistry(() => settings.fleet.hosts);
+	const ctx = dispatchStubContext({ settings, scheduling: { fleet } });
+	const agents = ctx.getContract("agents");
+	ok(agents);
+	const starts: string[] = [];
+	const transport: WorkerTransport = {
+		kind: "ssh",
+		host: { ...host, kind: "ssh" },
+		spawn(spec) {
+			const tree = spec.taskWorktree;
+			ok(tree);
+			strictEqual(tree.path, join(taskWorktreeClaimParent(root), tree.runId));
+			strictEqual(loadKeptTaskWorktree(root, tree.runId)?.kind, "running");
+			const remote = tree.path.replace(root, path);
+			const file = join(remote, "target.txt");
+			starts.push(readFileSync(file, "utf8"));
+			writeFileSync(file, starts.length === 1 ? "draft" : "fixed");
+			return {
+				pid: null,
+				heartbeatAt: { current: Date.now(), monotonic: 0 },
+				promise: Promise.resolve({ exitCode: 0, signal: null }),
+				events: (async function* () {
+					yield* observedReadEvents("target.txt");
+					yield {
+						type: "message_end",
+						message: {
+							role: "assistant",
+							stopReason: "stop",
+							content: JSON.stringify({
+								completion: { state: "done", limitations: [], unverified: [] },
+								mutatedPaths: ["target.txt"],
+								validations: [],
+							}),
+						},
+					};
+				})(),
+				abort() {},
+			};
+		},
+	};
+	const placement = {
+		getSettings: () => settings,
+		fleet,
+		transportForHost: () => transport,
+		hostSandbox: () => ({ available: true, backend: "bwrap" as const, reason: null, network: null }),
+		preflightVerdict: (_host: unknown, project: string) => ({
+			ok: project === root,
+			current: true,
+			reason: `not preflighted: ${project}`,
+		}),
+	};
+	const bundle = makeDispatchBundle(ctx, {
+		previewHost: createFleetPlacementPreviewResolver(placement),
+		resolveHost: createFleetPlacementResolver(placement),
+	});
+	const agent = (id: string, dependencies: string[]) =>
+		({
+			id,
+			task: id,
+			dependencies,
+			agentId: "coder",
+			scope: "workspace",
+			executionRole: "builder",
+			expectedResultContract: "mutation-report",
+			requestedAuthority: "workspace-edit",
+			approvedAuthority: "workspace-edit",
+		}) as const;
+	const plan = compileExecutionPlan({
+		topology: "fleet",
+		isolation: "worktree",
+		rootTask: "edit",
+		maxWorkers: 1,
+		onFailure: "stop",
+		steps: [
+			agent("build", []),
+			{ kind: "code", id: "stamp", commandId: "stamp", scope: "workspace", dependencies: ["build"] },
+			agent("repair", ["stamp"]),
+		],
+	});
+	const stamp = {
+		id: "stamp",
+		argv: [process.execPath, "-e", `require('node:fs').appendFileSync('target.txt',' stamped')`],
+		cwd: "",
+		timeoutMs: 10000,
+		env: [],
+		description: "stamp",
+	};
+	let kept = "";
+	const notes: string[] = [];
+	await bundle.extension.start();
+	try {
+		const outcome = await executeFleetRun({
+			plan,
+			workspaceRoot: root,
+			fleetRootId: newRunId(),
+			playbookName: "remote",
+			agents,
+			settings,
+			commands: { version: 1, path: join(root, "commands.yaml"), commands: new Map([["stamp", stamp]]) },
+			attributionEnabled: false,
+			dispatch: bundle.contract,
+			onWorktreeKept: (tree) => {
+				kept = tree.path;
+			},
+			onNotice: (text) => notes.push(text),
+			onStepSettled: (step) => notes.push(step.failureReason ?? step.run?.outcomeDetail ?? step.stepId),
+		});
+		strictEqual(outcome.cleanRun, true, notes.join("\n"));
+		strictEqual(starts.join(","), "original,draft stamped");
+		strictEqual(readFileSync(join(kept, "target.txt"), "utf8"), "fixed");
+		strictEqual(readFileSync(join(root, "target.txt"), "utf8"), "original");
+		strictEqual(readFileSync(join(path, "target.txt"), "utf8"), "original");
+		strictEqual(git(kept, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory"), "");
+		git(root, "merge", "--ff-only", git(kept, "rev-parse", "HEAD"));
+		await pruneMergedTaskWorktrees(root);
+		strictEqual(existsSync(kept), false);
+	} finally {
+		await bundle.extension.stop?.();
+	}
+});
+
+test("recovery finds a crashed step and its host claim even when the idle playbook tree goes first", {
+	skip: process.platform === "win32",
+}, async (t) => {
+	const env = await isolatePancodeEnv();
+	t.after(() => env.restore());
+	const { root, base } = independentCheckouts();
+	const fleet = await createTaskWorktree(root, "fleet-parent", base, "preserve");
+	const step = await createTaskWorktree(root, "step-child", base, "merge", undefined, undefined, fleet);
+	const remote = { hostId: "mini", commit: base, untracked: sha256Hex("") };
+	recordTaskWorktreeRemote(step, remote);
+	writeFileSync(join(step.path, "unfinished.txt"), "preserve");
+	for (const tree of [fleet, step]) {
+		const claim = claimPathFor(root, tree.runId);
+		const marker = JSON.parse(readFileSync(claim, "utf8"));
+		marker.owner.pid = 2_147_483_647;
+		writeFileSync(claim, JSON.stringify(marker));
+	}
+	const recovered = recoverTaskWorktrees(root);
+	strictEqual(recovered.removed.includes(fleet.runId), true);
+	strictEqual(recovered.preserved[0]?.runId, step.runId);
+	strictEqual(readFileSync(join(step.path, "unfinished.txt"), "utf8"), "preserve");
+	strictEqual(taskWorktreeRemote(root, step.runId)?.hostId, "mini");
+	const kept = loadKeptTaskWorktree(root, step.runId);
+	ok(kept?.kind === "kept");
+	strictEqual(kept.worktree.sourceBranch, fleet.branch);
+});
+
+test("three isolated hosts receive the predecessor tip and return only their own stage", {
+	skip: process.platform === "win32",
+}, async (t) => {
+	const env = await isolatePancodeEnv();
+	t.after(() => env.restore());
+	const { dir, root, base, ssh, clone } = independentCheckouts();
+	process.env.PATH = `${dir}:${process.env.PATH}`;
+	const hosts = ["one", "two", "three"].map(clone);
+	let start = base;
+	for (const [index, { host, path }] of hosts.entries()) {
+		const runId = `stage-${index}`;
+		const worktree = await createTaskWorktree(root, runId, start, "preserve", undefined, base);
+		strictEqual((await verifyFleetProject(host, root, true, false, ssh, base)).kind, "independent");
+		await prepareFleetChangeReturn(host, worktree);
+		const remote = worktree.path.replace(root, path);
+		strictEqual(git(remote, "rev-parse", "HEAD"), start);
+		strictEqual(git(path, "rev-parse", "HEAD"), base, "the host's main checkout never moves");
+		for (let i = 0; i < index; i++) strictEqual(readFileSync(join(remote, `${i}.txt`), "utf8"), `stage ${i}`);
+		const file = `${index}.txt`;
+		const data = `stage ${index}`;
+		writeFileSync(join(remote, file), data);
+		git(remote, "add", file);
+		git(remote, "commit", "-qm", data);
+		const tip = git(remote, "rev-parse", "HEAD");
+		const bundle = join(dir, `${runId}.bundle`);
+		git(remote, "bundle", "create", bundle, `refs/heads/${worktree.branch}`, `^${start}`);
+		const bundleBytes = readFileSync(bundle);
+		const writeRoots = [join(worktree.path, file)];
+		const policy = buildWorkReturnPolicy({ taskWorktree: { ...worktree, base: start }, writeRoots });
+		const deliveryId = String(index + 1).repeat(32);
+		const returned = await returnStagedWork({
+			stateDir: join(env.dir, "state"),
+			runId,
+			deliveryId,
+			rootDigest: sha256Hex(bundleBytes),
+			worktree,
+			writeRoots,
+			protectedPaths: [],
+			policy,
+			bundleBytes,
+			filePayloads: new Map(),
+			manifest: {
+				version: 1,
+				deliveryId,
+				baseCommit: start,
+				branch: worktree.branch,
+				tip,
+				bundle: { bytes: bundleBytes.length, sha256: sha256Hex(bundleBytes) },
+				entries: [{ path: file, source: "git", kind: "add", mode: 0o100644, bytes: data.length, sha256: sha256Hex(data) }],
+				complete: true,
+				unaccountedWork: false,
+				unreturned: [],
+			},
+		});
+		strictEqual(returned.work.state, "applied");
+		strictEqual(git(worktree.path, "rev-parse", "HEAD"), tip);
+		const last = index === hosts.length - 1;
+		const settled = await applyTaskWorktree({ worktree, apply: last ? "merge" : "preserve", authoredPaths: null });
+		strictEqual(settled.commit, tip);
+		strictEqual(settled.applied, last);
+		if (!last) settleTaskWorktree(worktree);
+		start = tip;
+	}
+	strictEqual(git(root, "rev-parse", "HEAD"), start);
+	for (const index of hosts.keys()) strictEqual(readFileSync(join(root, `${index}.txt`), "utf8"), `stage ${index}`);
+});
+
+test("a later independent worktree verifies at batch admission, not a sibling's new HEAD", {
+	skip: process.platform === "win32",
+}, async (t) => {
+	const env = await isolatePancodeEnv();
+	t.after(() => env.restore());
+	const { root, base, ssh, clone } = independentCheckouts();
+	const { host, path } = clone("late");
+	const verify = () => verifyFleetProject(host, root, true, false, ssh, base);
+	const first = await createTaskWorktree(root, "first", base);
+	writeFileSync(join(first.path, "first.txt"), "one");
+	const firstReceipt = await applyTaskWorktree({ worktree: first, apply: "merge", authoredPaths: null });
+	strictEqual(firstReceipt.applied, true, firstReceipt.detail ?? firstReceipt.reason);
+	strictEqual((await verifyFleetProject(host, root, true, false, ssh)).kind, "unverified");
+	strictEqual((await verify()).kind, "independent");
+	const later = await createTaskWorktree(root, "later", base);
+	strictEqual(existsSync(join(later.path, "first.txt")), false);
+	writeFileSync(join(later.path, "later.txt"), "two");
+	const laterReceipt = await applyTaskWorktree({ worktree: later, apply: "merge", authoredPaths: null });
+	strictEqual(laterReceipt.applied, true, laterReceipt.detail ?? laterReceipt.reason);
+	strictEqual(readFileSync(join(root, "first.txt"), "utf8"), "one");
+	strictEqual(readFileSync(join(root, "later.txt"), "utf8"), "two");
+	writeFileSync(join(root, "dirty"), "local");
+	strictEqual((await verify()).kind, "unverified");
+	git(root, "add", "dirty");
+	git(root, "commit", "-qm", "local");
+	writeFileSync(join(path, "dirty"), "remote");
+	strictEqual((await verify()).kind, "unverified");
+	git(path, "add", "dirty");
+	git(path, "commit", "-qm", "remote");
+	strictEqual((await verify()).kind, "unverified");
+});
+
+test("one SSH preflight keeps connection credentials out of the version command, argv and record", {
+	skip: process.platform === "win32",
+}, async () => {
+	const root = mkdtempSync(join(tmpdir(), "fleet-preflight-"));
+	const sshBinary = join(root, "ssh");
+	writeFileSync(
+		sshBinary,
+		`#!/bin/sh
+export HOME=$(dirname "$0")
+export XDG_STATE_HOME="$HOME"
+printf 'call\\n' >> "$HOME/calls"
+printf '%s\\n' "$@" >> "$HOME/argv"
+for command do :; done
+export NODE_OPTIONS="--require=\\"$HOME/listing.cjs\\""
+exec sh -c "pancode() { :; }; $command"
+`,
+		{ mode: 0o700 },
+	);
+	writeFileSync(
+		join(root, "listing.cjs"),
+		`global.fetch = async (_, options) => new Response(JSON.stringify({ data: [{ id: 'm' }] }), {
+			status: options.headers.authorization === 'Bearer fixture-token' ? 200 : 401,
+		});`,
+	);
+	const record = await runFleetHostPreflight(
+		{
+			id: "gpu",
+			host: "gpu.invalid",
+			pancodeVersionCommand: `cat > "$HOME/version-stdin"; echo 0.0.1`,
+		},
+		root,
+		{
+			sshBinary,
+			connections: [
+				{
+					id: "fixture",
+					runtimeId: "openai",
+					url: "https://fixture.invalid",
+					wireModelId: "m",
+					listing: "openai",
+					headers: { authorization: "Bearer fixture-token" },
+				},
+			],
+		},
+	);
+	strictEqual(record.connections[0]?.modelAvailable, "true");
+	strictEqual(readFileSync(join(root, "version-stdin"), "utf8"), "");
+	doesNotMatch(readFileSync(join(root, "argv"), "utf8"), /fixture-token/);
+	doesNotMatch(JSON.stringify(record), /fixture-token/);
+	strictEqual(readFileSync(join(root, "calls"), "utf8"), "call\n");
+	strictEqual(record.ok, false);
+	match(record.detail ?? "", /version mismatch .*pancode fleet hosts setup gpu --yes/);
+});
+
+async function hostSweepFixture(t: TestContext) {
+	const home = await isolatePancodeEnv();
+	const cwd = process.cwd();
+	t.after(() => {
+		process.chdir(cwd);
+		home.restore();
+	});
+	process.chdir(mkdtempSync(join(tmpdir(), "fleet-empty-")));
+	process.env.PATH = `${home.dir}:${process.env.PATH}`;
+	writeFileSync(
+		join(home.dir, "ssh"),
+		`#!/bin/sh
+dir=$(dirname "$0")
+while [ "$1" != -- ]; do shift; done
+if [ "$2" = away.invalid ] && [ ! -e "$dir/$2" ]; then
+  tries=0
+  while [ ! -f "$dir/state/fleet-preflight.json" ] && [ "$tries" -lt 200 ]; do
+    sleep 0.025
+    tries=$((tries+1))
+  done
+  [ ! -f "$dir/state/fleet-preflight.json" ] || touch "$dir/overlap"
+  exit 255
+fi
+case "$3" in
+  *pancode-preflight/*)
+    printf '%s\\n' pancode-preflight/1 cwd=ok state=ok "machine=$(cat "$dir/$2")" pancode=${readPancodeVersion()} build=${installedBuildId() ?? ""}
+    ;;
+  *) exec sh -c "$3" ;;
+esac
+`,
+		{ mode: 0o700 },
+	);
+	for (const id of ["away", "ready"]) addFleetHost({ id, host: `${id}.invalid`, maxWorkers: 1 });
+	writeFileSync(join(home.dir, "ready.invalid"), "1234567890abcdef");
+	return home.dir;
+}
+
+test("setup --all records a ready host while a peer is away; doctor keeps the existing machine holder", {
+	skip: process.platform === "win32",
+}, async (t) => {
+	const dir = await hostSweepFixture(t);
+	strictEqual(await runFleetHosts(["setup", "--all"]), 1);
+	strictEqual(existsSync(join(dir, "overlap")), true);
+	strictEqual(readFleetPreflightRecords()[0]?.hostId, "ready");
+	writeFileSync(join(dir, "away.invalid"), "1234567890abcdef");
+	await runDoctorFleetChecks(".", { fix: true });
+	const records = readFleetPreflightRecords();
+	strictEqual(records.find((r) => r.hostId === "ready")?.ok, true);
+	match(records.find((r) => r.hostId === "away")?.detail ?? "", /same machine as host 'ready'/);
+});
+
+test("a single doctor sweep admits two aliases that exchanged machines", {
+	skip: process.platform === "win32",
+}, async (t) => {
+	const dir = await hostSweepFixture(t);
+	writeFileSync(join(dir, "away.invalid"), "fedcba0987654321");
+	const sweep = async () => {
+		await runDoctorFleetChecks(".", { fix: true });
+		const records = readFleetPreflightRecords();
+		strictEqual(records.length, 2);
+		for (const record of records) strictEqual(record.ok, true, record.detail ?? record.hostId);
+		return new Map(records.map((record) => [record.hostId, record.machine]));
+	};
+	const before = await sweep();
+	writeFileSync(join(dir, "away.invalid"), "1234567890abcdef");
+	writeFileSync(join(dir, "ready.invalid"), "fedcba0987654321");
+	const after = await sweep();
+	strictEqual(after.get("away"), before.get("ready"));
+	strictEqual(after.get("ready"), before.get("away"));
+});
+
+test("project verification ignores login banners, checks filters before shared storage and removes its marker", {
+	skip: process.platform === "win32",
+}, async () => {
+	const root = mkdtempSync(join(tmpdir(), "fleet-project-"));
+	const git = (...args: string[]) => execFileSync("git", args, { cwd: root });
+	git("init", "-q");
+	git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-q", "--allow-empty", "-m", "root");
+	const bin = mkdtempSync(join(tmpdir(), "fleet-login-"));
+	const ssh = join(bin, "ssh");
+	const host = { id: "remote", host: "remote.invalid" };
+	writeFileSync(
+		ssh,
+		`#!/bin/sh
+echo shared=yes
+echo clean=yes
+for command do :; done
+exec sh -c "$command"
+`,
+		{ mode: 0o700 },
+	);
+	strictEqual((await verifyFleetProject(host, root, true, true, ssh)).kind, "independent");
+	writeFileSync(join(root, "untracked"), "dirty");
+	strictEqual((await verifyFleetProject(host, root, true, true, ssh)).kind, "unverified");
+	strictEqual((await verifyFleetProject(host, root, true, false, ssh)).kind, "shared");
+	git("config", "filter.fixture.clean", "cat");
+	const refused = await verifyFleetProject(host, root, true, false, ssh);
+	strictEqual(refused.kind, "unverified");
+	match(refused.reason ?? "", /executable filter/);
+	strictEqual(
+		readdirSync(root).some((file) => file.includes("pancode-fleet-probe")),
+		false,
+	);
+});

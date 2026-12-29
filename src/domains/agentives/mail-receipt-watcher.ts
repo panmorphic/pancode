@@ -8,12 +8,13 @@
  * and delivers one non-interrupting host notice for late refusals or unconfirmed delivery.
  */
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { UNTRUSTED_CONTENT_BANNER } from "../../core/untrusted-content.js";
 import { addressedSession, type SessionAddress } from "../../lib/mailbox/envelope.js";
 import {
 	awaitReceipt,
 	listOutboxPairs,
-	mailRoute,
+	localEnvelopePending,
 	RETURN_ROUTE_HOST_ID,
 	readReceipt,
 	routedOutboxForPair,
@@ -21,7 +22,7 @@ import {
 	UNCONFIRMED_DELIVERY_REASON,
 } from "../../lib/mailbox/store.js";
 import type { MailDelivery } from "./mail-host.js";
-import type { MailLine } from "./mail-lines.js";
+import type { MailState } from "./mail-lines.js";
 import { displayAddress } from "./mail-remote.js";
 
 const SWEEP_INTERVAL_MS = 30_000;
@@ -66,6 +67,8 @@ export interface ReceiptWatcherDeps {
 	mailRoot: string;
 	pollMs: number;
 	isClosed(): boolean;
+	pendingLocalReceipts: MailState["pendingLocalReceipts"];
+	retryLocalReceipt(id: string): boolean;
 	/** Persist terminal acceptance in the sender's ledger (serial + flush); throw on failure to retry. */
 	onAccepted(envelopeId: string): Promise<void>;
 	/**
@@ -79,17 +82,16 @@ export interface ReceiptWatcherDeps {
 }
 
 export interface ReceiptWatcher {
-	/** Poll one in-flight envelope's receipt in the background until it settles or the host closes. */
+	/** Watch one in-flight envelope's receipt until it settles or the host closes. */
 	watch(receiverId: string, envelopeId: string, hostId?: string): void;
 	/** Reconcile all pinned routed `out` envelopes and active outboxes at boot without requiring a surviving route. */
-	reconcileAtBoot(lines: readonly MailLine[]): Promise<void>;
-	/** Cancel every pending receipt poll timer. */
+	reconcileAtBoot(state: MailState): Promise<void>;
+	/** Cancel every pending receipt wait. */
 	cancel(): void;
 }
 
 export function createReceiptWatcher(deps: ReceiptWatcherDeps): ReceiptWatcher {
-	const timers = new Map<string, NodeJS.Timeout>();
-	const active = new Set<string>();
+	const active = new Map<string, AbortController>();
 	let lastSweepMs = 0;
 
 	const maybeSweep = (): void => {
@@ -104,49 +106,49 @@ export function createReceiptWatcher(deps: ReceiptWatcherDeps): ReceiptWatcher {
 	};
 
 	const cancel = (): void => {
-		for (const timer of timers.values()) clearTimeout(timer);
-		timers.clear();
+		for (const controller of active.values()) controller.abort();
 		active.clear();
 	};
 
 	const watch = (receiverId: string, envelopeId: string, hostId?: string): void => {
-		if (deps.isClosed() || timers.has(envelopeId) || active.has(envelopeId)) return;
-		const schedule = (): void => {
-			if (deps.isClosed() || timers.has(envelopeId)) return;
-			const timer = setTimeout(poll, deps.pollMs);
-			timer.unref();
-			timers.set(envelopeId, timer);
-		};
-		const poll = (): void => {
-			timers.delete(envelopeId);
-			if (deps.isClosed()) return;
-			active.add(envelopeId);
-			maybeSweep();
-			void awaitReceipt(receiverId, envelopeId, 0, deps.mailRoot, deps.sessionId)
-				.then(async (receipt) => {
-					if (deps.isClosed()) return;
-					if (receipt === null) {
-						schedule();
-						return;
+		if (deps.isClosed() || active.has(envelopeId)) return;
+		const controller = new AbortController();
+		const { signal } = controller;
+		active.set(envelopeId, controller);
+		const wait = async (): Promise<void> => {
+			while (!signal.aborted && !deps.isClosed()) {
+				maybeSweep();
+				try {
+					// The sender can stop after flushing out but before posting. Only the original, host-authored
+					// local terminal receipt is replayable; never replay a message, assignment or routed payload.
+					if (
+						deps.pendingLocalReceipts.has(envelopeId) &&
+						!localEnvelopePending(receiverId, envelopeId, deps.mailRoot) &&
+						!readReceipt(receiverId, envelopeId, deps.mailRoot) &&
+						!deps.retryLocalReceipt(envelopeId)
+					) {
+						await delay(deps.pollMs, undefined, { ref: false, signal });
+						continue;
 					}
+					const receipt = await awaitReceipt(receiverId, envelopeId, deps.pollMs, deps.mailRoot, deps.sessionId, signal);
+					if (signal.aborted || deps.isClosed()) return;
+					if (receipt === null) continue;
 					if (receipt.status === "accepted") {
 						await deps.onAccepted(envelopeId);
-						return;
-					}
-					await deps.onLateRefusal(envelopeId, receipt.reason ?? "refused", hostId);
-				})
-				.catch(() => {
-					// Transient read or ledger flush failure; retry while the host remains open.
-					if (!deps.isClosed()) schedule();
-				})
-				.finally(() => {
-					active.delete(envelopeId);
-				});
+					} else await deps.onLateRefusal(envelopeId, receipt.reason ?? "refused", hostId);
+					return;
+				} catch {
+					// A receipt already on disk would otherwise spin on a transient ledger flush failure.
+					await delay(deps.pollMs, undefined, { ref: false, signal }).catch(() => undefined);
+				}
+			}
 		};
-		schedule();
+		void wait().finally(() => {
+			if (active.get(envelopeId) === controller) active.delete(envelopeId);
+		});
 	};
 
-	const reconcileAtBoot = async (lines: readonly MailLine[]): Promise<void> => {
+	const reconcileAtBoot = async (state: MailState): Promise<void> => {
 		if (deps.isClosed()) return;
 		try {
 			sweepMailRoutes(deps.mailRoot);
@@ -155,10 +157,8 @@ export function createReceiptWatcher(deps: ReceiptWatcherDeps): ReceiptWatcher {
 			// Best-effort sweep before reconciling.
 		}
 
-		const settledIds = new Set<string>();
-		for (const line of lines) {
-			if (line.rec.kind === "accepted" || line.rec.kind === "refused") settledIds.add(line.rec.id);
-		}
+		const pending = [...state.outMeta.values()].filter(({ id }) => !state.outDecisions.has(id));
+		if (!pending.length) return;
 
 		// Snapshot every outbox pair belonging to this sender BEFORE reading receipts so concurrent
 		// settlement cannot hide a receipt between scanning outboxes and reading receipts.
@@ -171,40 +171,29 @@ export function createReceiptWatcher(deps: ReceiptWatcherDeps): ReceiptWatcher {
 			}
 		}
 
-		const seenOut = new Set<string>();
 		const toWatch: Array<{ peerId: string; id: string; hostId?: string }> = [];
 
-		for (const line of lines) {
+		for (const { id, to, via } of pending) {
 			if (deps.isClosed()) return;
-			if (line.rec.kind !== "out") continue;
-			const { id, to } = line.rec.env;
-			if (settledIds.has(id) || seenOut.has(id)) continue;
-			seenOut.add(id);
-
 			const peerId = addressedSession(to);
-			const isPinnedRouted = line.rec.via !== undefined;
-			const pinnedSide =
-				line.rec.via === undefined ? undefined : line.rec.via.hostId === RETURN_ROUTE_HOST_ID ? "return" : "lead";
+			if (state.pendingLocalReceipts.has(id)) {
+				watch(peerId, id);
+				continue;
+			}
+			const isPinnedRouted = via !== undefined;
+			const pinnedSide = via === undefined ? undefined : via.hostId === RETURN_ROUTE_HOST_ID ? "return" : "lead";
 			const inOutbox =
 				pinnedSide !== undefined
 					? outboxByPeerSide.get(`${peerId}\n${pinnedSide}`)?.has(id) === true
 					: outboxByPeerSide.get(`${peerId}\nlead`)?.has(id) === true ||
 						outboxByPeerSide.get(`${peerId}\nreturn`)?.has(id) === true;
-			const hasRoute =
-				isPinnedRouted ||
-				inOutbox ||
-				mailRoute(peerId, deps.sessionId, deps.mailRoot, "lead") !== null ||
-				mailRoute(peerId, deps.sessionId, deps.mailRoot, "return") !== null;
-			if (!hasRoute) continue;
+			const hostId = via !== undefined && via.hostId !== RETURN_ROUTE_HOST_ID ? via.hostId : deps.hostIdFor(id, to);
 
-			const hostId =
-				line.rec.via !== undefined && line.rec.via.hostId !== RETURN_ROUTE_HOST_ID
-					? line.rec.via.hostId
-					: deps.hostIdFor(id, to);
-
-			// Read receipts WITHOUT requiring a surviving route.
+			// A dead local receiver's unread mail or expiry receipt survives the sender's restart too.
+			const localPending = !isPinnedRouted && !inOutbox && localEnvelopePending(peerId, id, deps.mailRoot);
 			const receipt = readReceipt(peerId, id, deps.mailRoot);
 			if (receipt !== null) {
+				if (!isPinnedRouted && !inOutbox && receipt.status === "accepted") continue;
 				try {
 					if (receipt.status === "accepted") {
 						await deps.onAccepted(id);
@@ -217,7 +206,7 @@ export function createReceiptWatcher(deps: ReceiptWatcherDeps): ReceiptWatcher {
 				continue;
 			}
 
-			if (inOutbox) {
+			if (inOutbox || localPending) {
 				toWatch.push({ peerId, id, ...(hostId !== undefined ? { hostId } : {}) });
 				continue;
 			}

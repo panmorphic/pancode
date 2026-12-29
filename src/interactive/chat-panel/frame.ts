@@ -949,7 +949,7 @@ function entryInRegularScrollback(
 	entry: TranscriptEntry,
 ): boolean {
 	if (frame === null) return false;
-	const index = scope.transcript.lastIndexOf(entry);
+	const index = scope.cache.entryIndex(entry);
 	if (index < 0) return false;
 	const span = entryRows(layout, index);
 	if (span === null || span.end >= frame.cutoff) return false;
@@ -966,7 +966,7 @@ function stageScrollbackRender(
 ): void {
 	const { options, transcript, entryRenderCache, now } = scope;
 	entryRenderCache.delete(entry);
-	const index = transcript.lastIndexOf(entry);
+	const index = scope.cache.entryIndex(entry);
 	if (scope.prerender !== null && index >= 0 && index < scope.prerender.next) scope.prerender.next = index;
 	if (frame === null || index < 0 || !entryIsStable(entry) || index < transcript.length - ENTRY_RENDER_CACHE) return;
 	const nowMs = now();

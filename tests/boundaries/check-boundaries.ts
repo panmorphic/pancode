@@ -645,7 +645,7 @@ const COMPOSITION_ROOT_FORBIDDEN_MODULES: ReadonlyArray<string> = [
 	"src/domains/memory/observations.ts",
 	"src/domains/telemetry/call-scope.ts",
 	"src/domains/telemetry/call-facts.ts",
-	"src/domains/quota/observed.ts",
+	"src/domains/providers/quota/observed.ts",
 	"src/domains/store/workspace-signal.ts",
 	"src/engine/ai.ts",
 ];
@@ -1284,7 +1284,7 @@ function staticValueImportClosure(entry: string): Map<string, string | null> {
 /**
  * Orchestrator-only modules the worker must not load statically (rule 2b):
  * every domain bundle (`extension.ts`), the heavy modules only the
- * orchestrator's composition reaches, and the MCP client, hub and plugin
+ * orchestrator's composition reaches, and the MCP client, hub, skills and plugin
  * code a worker loads only when it admits an MCP server.
  */
 function isWorkerDeniedModule(relative: string): boolean {
@@ -1297,6 +1297,7 @@ function isWorkerDeniedModule(relative: string): boolean {
 		relative.startsWith("src/domains/context/wiki/") ||
 		relative.startsWith("src/domains/mcp/") ||
 		relative.startsWith("src/domains/hub/") ||
+		relative.startsWith("src/domains/skills/") ||
 		relative.startsWith("src/domains/plugins/") ||
 		relative === "src/core/settings-controls.ts"
 	);

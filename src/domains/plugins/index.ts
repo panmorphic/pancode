@@ -1,6 +1,18 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-export { bundledPluginCatalog } from "./catalog.js";
+export {
+	bundledHubIndexPath,
+	bundledPluginCatalog,
+	fetchPluginCommit,
+	fetchPluginSource,
+	githubOwnerOf,
+	HUB_PUBLISHER_PATTERN,
+	type PluginCatalogEntry,
+	parsePluginGithubSource,
+	pluginLocalPath,
+	readPluginCatalog,
+	validateHubCatalog,
+} from "./catalog.js";
 export { evaluatePancodeCompatibility, isSemanticVersion, satisfiesSemVerRange } from "./compatibility.js";
 export {
 	PLUGIN_EXTENSION_KEY,
@@ -18,30 +30,6 @@ export {
 	parseExtensionManifest,
 } from "./extension-discovery.js";
 export {
-	clipAtWord,
-	HUB_DOMAIN_LABELS,
-	HUB_DOMAINS,
-	HUB_ENTRY_KINDS,
-	HUB_INDEX_MAX_BYTES,
-	HUB_LINEAGE_KINDS,
-	HUB_LINEAGE_LABELS,
-	type HubAuditState,
-	type HubCatalogEntry,
-	type HubCategory,
-	type HubComponentKind,
-	type HubDomain,
-	type HubEntryKind,
-	type HubLineage,
-	type HubLineageKind,
-	type HubProvidedResource,
-	type HubRequirementRef,
-	type HubTier,
-	isHubAuditState,
-	isHubComponentKind,
-	isHubDomain,
-	isHubKind,
-} from "./hub-types.js";
-export {
 	assertPackageBase,
 	auditPluginInstallRecords,
 	type DroppedInstallRecord,
@@ -51,9 +39,10 @@ export {
 	readPluginInstallState,
 	reportInvalidInstallRecordsAsRows,
 } from "./install-store.js";
-export { pluginContentDigest, pluginContentDigestWithCapture } from "./integrity.js";
+export { pluginContentDigest, pluginContentDigestWithCapture, pluginServerFilesDigest } from "./integrity.js";
 export {
 	type ExtensionSessionOverlay,
+	extensionProgramDigest,
 	type InstalledExtensionRecord,
 	listExtensionEntries,
 	listExtensionRecords,
@@ -82,8 +71,7 @@ export { validateSkin } from "./skin-schema.js";
 export { type OfferedStarter, offeredStarters } from "./starters.js";
 export {
 	assignExtensionModel,
-	disablePlugin,
-	enablePlugin,
+	changePluginState,
 	installExtension,
 	installPlugin,
 	observePluginCopy,
@@ -95,6 +83,7 @@ export {
 	withPluginScopeLock,
 } from "./state.js";
 export type {
+	ForeignPluginFormat,
 	InstalledPlugin,
 	PluginCandidate,
 	PluginDiagnostic,

@@ -18,15 +18,21 @@ export {
 	type McpToolListing,
 } from "./client.js";
 export {
+	isPinnedCorePlugin,
+	loadPluginMcpFile,
 	MCP_CONFIG_CAPS,
 	MCP_CONFIG_VERSION,
 	type McpConfigLoadResult,
 	type McpPathArgumentAccess,
+	type McpServerDeclaration,
 	type McpServerEntryScript,
+	type McpServerScope,
 	type McpToolPathArguments,
 	mcpConfigPaths,
+	mcpServerDigest,
 	mcpServerFileArguments,
 	parseMcpConfigText,
+	pluginCredentialRoutes,
 	pluginServerRevocation,
 } from "./config.js";
 export {
@@ -124,6 +130,7 @@ export {
 } from "./resources.js";
 export {
 	type McpAttestedSkill,
+	type McpRecordedSkill,
 	readMcpSkillCatalog,
 	writeMcpSkillCatalog,
 } from "./skill-catalog.js";
@@ -165,16 +172,19 @@ export {
 	canonicalProjectRoot,
 	currentMcpSkillApproval,
 	currentMcpSurfaceApproval,
+	inspectPluginMcpTrust,
 	judgeMcpSkillApproval,
 	MCP_TRUST_ACTION_CLASSES,
 	type McpSkillApprovalStatus,
 	type McpTrustActionClass,
 	type McpTrustOptions,
 	mcpSkillApprovalsFor,
+	type PluginServerReview,
 	type ResolvedMcpServer,
 	resolveMcpServers,
 	revokeMcpSkill,
 	revokeMcpUserTrust,
 	trustMcpServer,
+	trustPluginMcpServers,
 	untrustMcpServer,
 } from "./trust.js";

@@ -131,6 +131,7 @@ export async function syncExtensionBinaries(
 			entry.compatible &&
 			entry.enabled &&
 			!entry.trustBlocked &&
+			!entry.consentPending &&
 			(entry.runtimeV2?.binaries?.length ?? 0) > 0,
 	);
 	const copy = copies.find((entry) => entry.effective) ?? copies[0];

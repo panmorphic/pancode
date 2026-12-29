@@ -11,6 +11,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, rmSync }
 import path from "node:path";
 import { writeDiagnostic } from "../../core/diagnostics.js";
 import { sha256Hex } from "../../core/hash.js";
+import { isHubKind, isHubRequirementRef } from "../../core/hub-catalog.js";
 import { readPublisher } from "../../core/package-publisher.js";
 import { isPluginId } from "../../core/plugin-id.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
@@ -19,8 +20,8 @@ import { EGRESS_PRESET_NAMES, type EgressPresetName } from "../../core/sandbox/t
 import { tryWithStateFileLockSync } from "../../core/state-file-lock.js";
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeConfigDir, pancodeConfigPath, pancodeStateDir, pancodeStatePath } from "../../core/xdg.js";
+import type { HubEntryKind } from "../hub/index.js";
 import { isExtensionId } from "./extension-discovery.js";
-import { type HubEntryKind, isHubKind, isHubRequirementRef } from "./hub-types.js";
 import { pluginContentDigest } from "./integrity.js";
 import { extensionBaseDir, packageBaseDir, pluginBaseDir } from "./paths.js";
 import { FOREIGN_PACKAGE_FORMATS, type PluginInstallRecord, type PluginScope } from "./types.js";
@@ -164,6 +165,17 @@ function validateServices(value: unknown): void {
 		"services.model.sessionTokens must be a positive whole number",
 	);
 }
+function validateAllow(value: unknown): void {
+	must(isRecord(value), "allow must be an object");
+	const allowedKeys = new Set(["program", "network", "model"]);
+	for (const key of Object.keys(value)) must(allowedKeys.has(key), `allow.${key} is not a known approval line`);
+	must(
+		value.program === undefined || (typeof value.program === "string" && SHA256_RE.test(value.program)),
+		"allow.program must be a SHA-256 digest",
+	);
+	for (const flag of ["network", "model"] as const)
+		must(value[flag] === undefined || value[flag] === true, `allow.${flag} must be true when present`);
+}
 function readInstallRecord(key: string, entry: unknown): PluginInstallRecord {
 	const parsed = parseInstallStateKey(key);
 	must(isInstallStateKey(key), "the id is not a valid package id");
@@ -188,6 +200,7 @@ function readInstallRecord(key: string, entry: unknown): PluginInstallRecord {
 			(typeof entry.envelopeDigest === "string" && SHA256_RE.test(entry.envelopeDigest)),
 		"envelopeDigest must be a SHA-256 digest",
 	);
+	if (entry.allow !== undefined) validateAllow(entry.allow);
 	if (entry.services !== undefined) validateServices(entry.services);
 	must(
 		entry.requiredBy === undefined || (Array.isArray(entry.requiredBy) && entry.requiredBy.every(isHubRequirementRef)),

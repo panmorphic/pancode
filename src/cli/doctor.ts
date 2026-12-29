@@ -84,7 +84,7 @@ import {
 	observeHostCapacityFacts,
 	resolveLocalConcurrency,
 } from "../domains/scheduling/local-capacity.js";
-import { workspaceSnapshotRepositoryPresent } from "../domains/workspace-snapshots/store.js";
+import { workspaceSnapshotRepositoryPresent } from "../domains/session/workspace-snapshots/store.js";
 import { type AutonomyLevel, effectiveYoloConfinement } from "../lib/autonomy/autonomy.js";
 import { droppedScratchRoots, effectiveScratchRoots } from "../lib/scratch-roots/scratch-roots.js";
 import {

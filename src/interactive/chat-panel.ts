@@ -24,7 +24,6 @@ import { createChatToolEvents } from "./chat-panel/tool-events.js";
 import { createChatWorkers } from "./chat-panel/workers.js";
 import { changeSettledCall } from "./chat-tool-rows.js";
 import {
-	findToolSegmentOwner,
 	type LiveTextRender,
 	type ReplayBlockRenderer,
 	type TranscriptEntry,
@@ -49,8 +48,8 @@ export interface ReplayedRunFacts {
 	humanWaitMs?: number;
 	/** Epoch ms of the run's terminal ledger entry; absent when the ledger recorded no usable time. */
 	endedAtMs?: number;
-	/** The runs of the workers whose start entry and receipt end them after `endedAtMs`. */
-	workersOutlived?: ReadonlySet<string>;
+	/** Shared replay index; each receipt checks only the workers its calls actually started. */
+	workerEnds?: ReadonlyMap<string, number>;
 	/** What the host's seal lowered a declared `done` to, as the live settle journaled it; absent if the claim stood. */
 	assessed?: LoweredCompletion;
 	/** The run's background commands that were still running at its end, as the live settle journaled them. */
@@ -179,8 +178,8 @@ export interface ChatPanelOptions {
 	fleetOwnsLiveProgress?: () => boolean;
 	/** The host's seal of the turn that just ended: what `finish` claimed beside what the turn's facts assessed. */
 	getTurnCompletion?: () => SealedCompletion | null;
-	/** Standing doubt line from the host's turn seal, or null when nothing stood. */
-	getTurnDoubt?: () => string | null;
+	/** Format only this turn's standing doubt, never the previous turn's while waiting for a seal. */
+	formatTurnDoubt?: (doubts: readonly string[]) => string | null;
 	/** Whether a command that went to the background, by its `sh-<n>` id, is still running. */
 	isCommandRunning?: (id: string) => boolean;
 	/** The telemetry read model's live view, whose turn quantities each turn's receipt reads (#434 §11.3). */
@@ -317,7 +316,6 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 	const liveReceipts = new Set<Extract<TranscriptEntry, { role: "assistant" }>>();
 	/** The `isLive` of each replay block still reporting live, so the frame after one settles is never a cache hit. */
 	const liveReplayBlocks = new Set<() => boolean>();
-	const toolCallIds = new Set<string>();
 	/**
 	 * Each stable entry keeps its render for the last few layout keys (width,
 	 * height budget, style). Alt+O cycles three styles, and holding one render
@@ -386,7 +384,8 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 			return toolEvents;
 		},
 		liveReplayBlocks,
-		toolCallIds,
+		openAssistants: new Set(),
+		toolOwners: new Map(),
 		get runSettle() {
 			return runSettle;
 		},
@@ -404,7 +403,7 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 	const cache = createChatCache(scope);
 	const { markDirty, invalidateEntryCache, clearRenderCaches } = cache;
 	const workers = createChatWorkers(scope);
-	const { telemetryShown, markSettledDispatch, findSpawningCall, workerInsertionIndex } = workers;
+	const { markSettledDispatch, findSpawningCall, workerInsertionIndex } = workers;
 	const receipts = createChatReceipts(scope);
 	const { forgetPromptRecall } = receipts;
 	const segments = createChatSegments(scope);
@@ -447,7 +446,7 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 				liveReplayBlocks.add(() => {
 					if (status() === "pending") return true;
 					if (status() === "queued") {
-						const at = transcript.lastIndexOf(entry);
+						const at = cache.entryIndex(entry);
 						const behind = at >= 0 ? transcript[at + 1] : undefined;
 						if (behind !== undefined) invalidateEntryCache(behind);
 					}
@@ -465,6 +464,7 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 			const state = placed.result?.stillRunning === true ? (options.adoptLiveWorker?.(placed.runId) ?? placed) : placed;
 			const existing = workerEntries.get(state.assignmentId);
 			if (existing !== undefined) {
+				workers.following.add(existing);
 				// The reducer mutated the same state object this entry already holds,
 				// so nothing is re-linked; only the cached render is now stale.
 				invalidateEntryCache(existing);
@@ -486,8 +486,9 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 				role: "worker",
 				state,
 				at: stamp(),
-				telemetryShown: telemetryShown(state, options.getTelemetry?.() ?? null),
+				telemetryShown: "",
 			};
+			workers.refreshWorker(entry, options.getTelemetry?.() ?? null, options.fleetOwnsLiveProgress?.() === true);
 			workerEntries.set(state.assignmentId, entry);
 			const groupKey = workerGroupKey(state);
 			if (groupKey !== undefined) {
@@ -507,7 +508,7 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 				changeSettledCall(parent.segment);
 				invalidateEntryCache(parent.entry);
 			}
-			const at = workerInsertionIndex(state);
+			const at = workerInsertionIndex(parent);
 			if (at === null) appendRow(entry);
 			else insertEntryAt(at, entry);
 			markSettledDispatch(state.parentToolCallId);
@@ -550,21 +551,18 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 		},
 		reset(): void {
 			transcript.length = 0;
+			cache.movedFrom(0);
 			scope.lastSettledReceipt = null;
 			liveReceipts.clear();
 			liveReplayBlocks.clear();
-			toolCallIds.clear();
+			scope.openAssistants.clear();
+			scope.toolOwners.clear();
 			scope.receiptView = null;
-			scope.runTurnId = undefined;
+			runSettle.resetRun();
 			scope.runStartedAt = undefined;
 			scope.pendingPrompt = undefined;
-			scope.runStartIndex = undefined;
-			scope.runAwaitingRetry = false;
-			scope.runRetries = 0;
-			scope.runProviderWaits = 0;
-			scope.runMovedTo = undefined;
-			scope.runColdReasons = [];
 			workerEntries.clear();
+			workers.following.clear();
 			dispatchGroups.clear();
 			receipts.reset();
 			queueTail.reset();
@@ -580,35 +578,14 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 				timestampMs !== undefined && Number.isFinite(timestampMs) && timestampMs > 0 ? timestampMs : undefined;
 		},
 		closeInterruptedReplay(): void {
-			let changed = false;
-			for (const entry of transcript) {
-				if (entry.role !== "assistant") continue;
-				// Closing an unsettled replayed entry without dropping its interim receipt would
-				// reveal `outcome ?? "Done"` as a spurious `✓ Done` once `pending` clears.
-				if (entry.turnUsage !== undefined && entry.turnUsage.outcome === undefined) {
-					invalidateEntryCache(entry);
-					delete entry.turnUsage;
-					liveReceipts.delete(entry);
-					changed = true;
-				}
-				if (entry.pending || entry.segments.some((seg) => seg.kind === "tool" && !seg.finished)) {
-					changed = true;
-				}
-			}
-			scope.runStartIndex = undefined;
-			scope.runColdReasons = [];
-			scope.runTurnId = undefined;
-			scope.runAwaitingRetry = false;
-			scope.runRetries = 0;
-			scope.runProviderWaits = 0;
-			scope.runMovedTo = undefined;
-			if (!changed) return;
+			runSettle.resetRun();
+			if (scope.openAssistants.size === 0) return;
 			scope.lastSettledReceipt = null;
-			runSettle.closeRunEntries(false);
+			runSettle.closeRunEntries(false, true);
 			markDirty();
 		},
 		markToolReplayed(toolCallId: string): void {
-			const owner = findToolSegmentOwner(transcript, toolCallId);
+			const owner = scope.toolOwners.get(toolCallId);
 			if (!owner || owner.segment.finished) return;
 			invalidateEntryCache(owner.entry);
 			owner.segment.replayed = true;

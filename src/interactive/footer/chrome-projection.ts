@@ -118,7 +118,6 @@ export function projectFooterRenderState(
 		notices: notices.live,
 		status: activity.status,
 		dispatchRows: work.liveRows,
-		lastCleanTurnSettledAt: work.lastCleanTurnSettledAt,
 		telemetry: footerTelemetry(telemetry.view),
 		tick: frame,
 		now: ui.now,

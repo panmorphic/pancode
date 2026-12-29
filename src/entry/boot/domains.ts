@@ -16,8 +16,7 @@ import type { WorktreeBootRecovery } from "../../domains/dispatch/boot-recovery.
 import { renderFleetInventory, renderFleetObservations } from "../../domains/dispatch/fleet-inventory.js";
 import { createDispatchDomainModule } from "../../domains/dispatch/module.js";
 import { createExtensionsDomainModule } from "../../domains/extensions/module.js";
-import { createHubDomainModule } from "../../domains/hub/module.js";
-import { loadSkills } from "../../domains/hub/skills/loader.js";
+import { getMarketplaceSkills } from "../../domains/hub/index.js";
 import { InteropDomainModule } from "../../domains/interop/module.js";
 import { withDispatchMemory } from "../../domains/memory/dispatch-section.js";
 import { MemoryRuntime } from "../../domains/memory/index.js";
@@ -35,9 +34,11 @@ import type { ProtectedArtifactState } from "../../domains/safety/protected-arti
 import type { SafetyJudgeSeat } from "../../domains/safety/safety-judge.js";
 import { unattendedWindowMs } from "../../domains/safety/unattended.js";
 import { createSchedulingDomainModule } from "../../domains/scheduling/module.js";
+import { createWorkspaceSnapshots } from "../../domains/session/index.js";
 import { SessionDomainModule } from "../../domains/session/module.js";
+import { createSkillsDomainModule } from "../../domains/skills/module.js";
+import { loadSkills } from "../../domains/skills/skills/loader.js";
 import { createTelemetryDomain } from "../../domains/telemetry/module.js";
-import { createWorkspaceSnapshots } from "../../domains/workspace-snapshots/index.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import type { BUILTIN_SLASH_COMMANDS } from "../../session-control/slash-commands.js";
 import { toolPromptHintsForNames } from "../../tools/builtin-tool-catalog.js";
@@ -216,17 +217,6 @@ export async function loadBootDomains(input: BootDomainsInput) {
 			PluginsDomainModule,
 			createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
 			createAgentsDomainModule({ loadSkills }),
-			createHubDomainModule({
-				reservedPromptNames: new Set(BUILTIN_SLASH_COMMANDS.map((entry) => entry.name)),
-				skills: () => ({
-					disableDiscovery: options.noSkills === true || options.headless?.noSkills === true,
-					...(options.skillPaths && options.skillPaths.length > 0
-						? { explicitSkillPaths: options.skillPaths }
-						: options.headless?.skillPaths && options.headless.skillPaths.length > 0
-							? { explicitSkillPaths: options.headless.skillPaths }
-							: {}),
-				}),
-			}),
 			// Live probes exercise this session's chat model once the effective view
 			// exists (wired in orchestrator.ts alongside dispatch); until then, the shared snapshot.
 			createProvidersDomainModule({ getSettings: () => cells.effectiveSettingsForDispatch?.() }),
@@ -244,6 +234,17 @@ export async function loadBootDomains(input: BootDomainsInput) {
 				},
 			}),
 			middlewareDomain.module,
+			createSkillsDomainModule(getMarketplaceSkills, {
+				reservedPromptNames: new Set(BUILTIN_SLASH_COMMANDS.map((entry) => entry.name)),
+				skills: () => ({
+					disableDiscovery: options.noSkills === true || options.headless?.noSkills === true,
+					...(options.skillPaths && options.skillPaths.length > 0
+						? { explicitSkillPaths: options.skillPaths }
+						: options.headless?.skillPaths && options.headless.skillPaths.length > 0
+							? { explicitSkillPaths: options.headless.skillPaths }
+							: {}),
+				}),
+			}),
 			InteropDomainModule,
 			createPromptsDomainModule({
 				fleetInventory: renderFleetInventory,

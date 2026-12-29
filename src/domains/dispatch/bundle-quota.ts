@@ -4,18 +4,35 @@
 import { codexAccountScope } from "../../core/codex-account.js";
 import { mainRoute } from "../../core/route-layers.js";
 import { resolveAuthConnection, resolveRuntimeAuthConnection } from "../providers/auth/index.js";
-import type { ConnectionDescriptor, ProvidersContract, RuntimeDescriptor } from "../providers/index.js";
-import { createQuotaCache, DEFAULT_QUOTA_CACHE_TTL_MS, type QuotaCache } from "../quota/cache.js";
-import { credentialFingerprint, windowAppliesToModel, windowAtWarning } from "../quota/index.js";
-import { observedAnthropicQuota, observedCodexQuota, STREAM_QUOTA_TTL_MS } from "../quota/observed.js";
-import { buildQuotaProviders, quotaProviderIdForRuntime } from "../quota/registry.js";
-import { quotaSharedStatePath, readSharedQuotaState, type SharedQuotaState } from "../quota/shared-state.js";
-import type { QuotaProvider, UsageSnapshot } from "../quota/types.js";
+import type {
+	ConnectionDescriptor,
+	ProvidersContract,
+	QuotaProvider,
+	RuntimeDescriptor,
+	UsageSnapshot,
+} from "../providers/index.js";
+import {
+	buildQuotaProviders,
+	type CacheEntry,
+	createQuotaCache,
+	credentialFingerprint,
+	DEFAULT_QUOTA_CACHE_TTL_MS,
+	observedAnthropicQuota,
+	observedCodexQuota,
+	type QuotaCache,
+	quotaProviderIdForRuntime,
+	quotaSharedStatePath,
+	readSharedQuotaState,
+	type SharedQuotaState,
+	STREAM_QUOTA_TTL_MS,
+	windowAppliesToModel,
+	windowAtWarning,
+} from "../providers/index.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { ROUTE_QUOTA_POLL_WAIT_MS } from "./bundle-support.js";
 import type { BudgetPoolView } from "./contract.js";
 import { budgetPoolView } from "./economics-view.js";
-import { freshQuotaDenial } from "./quota-denial.js";
+import { type FreshQuotaDenial, freshQuotaDenial } from "./quota-denial.js";
 import type { LiveQuotaFact } from "./route-smart-order.js";
 
 /**
@@ -69,53 +86,18 @@ function evaluateQuotaSnapshot(
 	const ageMs = nowMs - fetchedMs;
 	if (!Number.isFinite(fetchedMs) || !Number.isFinite(ageMs) || ageMs < 0 || ageMs >= ttlMs) return null;
 
-	const denial = freshQuotaDenial(snapshot, nowMs, ttlMs);
-	if (denial !== null) {
-		const bindingWindow =
-			denial.window === null
-				? undefined
-				: snapshot.windows.find((w) => w.label === denial.window || w.key === denial.window);
-		const windowApplicable = bindingWindow === undefined || windowAppliesToModel(bindingWindow, wireModelId);
-		if (windowApplicable && futureResetMs(denial.resetsAt, nowMs) !== null) {
-			const pct =
-				denial.usedPct !== null && Number.isFinite(denial.usedPct) && denial.usedPct >= 0 && denial.usedPct <= 100
-					? denial.usedPct
-					: undefined;
-			return {
-				state: "denied",
-				...(pct !== undefined ? { usedPct: pct } : {}),
-				fetchedMs,
-				source,
-				hardDenial: source === "poll",
-			};
-		}
+	const denial = freshQuotaDenial(snapshot, nowMs, ttlMs, wireModelId, source);
+	if (denial !== null && denial.resetsAt !== null) {
+		const pct = denial.usedPct;
+		return {
+			state: "denied",
+			...(pct !== null && Number.isFinite(pct) && pct >= 0 && pct <= 100 ? { usedPct: pct } : {}),
+			fetchedMs,
+			source,
+			hardDenial: source === "poll",
+		};
 	}
-
-	// An explicit in-band denial without utilization windows (or non-ok header rejection) still qualifies with a binding future reset.
-	if (source === "stream" && snapshot.access === "denied") {
-		const deniedWindows = snapshot.windows.filter((w) => w.access === "denied");
-		const applicableDenied = deniedWindows.filter((w) => windowAppliesToModel(w, wireModelId));
-		if (deniedWindows.length === 0 || applicableDenied.length > 0) {
-			const windowResets = applicableDenied
-				.map((w) => futureResetMs(w.resetsAt, nowMs))
-				.filter((ms): ms is number => ms !== null);
-			const poolReset = futureResetMs(snapshot.resetsAt, nowMs);
-			if (windowResets.length > 0 || (deniedWindows.length === 0 && poolReset !== null)) {
-				const maxPct = applicableDenied.reduce<number | undefined>((best, w) => {
-					if (!Number.isFinite(w.usedPct) || w.usedPct < 0 || w.usedPct > 100) return best;
-					return best === undefined ? w.usedPct : Math.max(best, w.usedPct);
-				}, undefined);
-				return {
-					state: "denied",
-					...(maxPct !== undefined ? { usedPct: maxPct } : {}),
-					fetchedMs,
-					source,
-					hardDenial: false,
-				};
-			}
-		}
-		return null;
-	}
+	if (source === "stream" && snapshot.access === "denied") return null;
 
 	if (snapshot.status !== "ok") return null;
 
@@ -157,6 +139,25 @@ export interface LiveQuotaLookupOptions {
 	sharedStatePath?: string;
 }
 
+/** An adapter reads the runtime's login, never a different profile named by a connection. */
+function quotaIdentity(connection: ConnectionDescriptor, runtime: RuntimeDescriptor) {
+	const providerId = quotaProviderIdForRuntime(runtime.id);
+	if (providerId === null) return { reason: `runtime ${runtime.id} reports no quota` };
+	const authProviderId = resolveRuntimeAuthConnection(runtime).providerId;
+	if (resolveAuthConnection(connection, runtime).providerId !== authProviderId)
+		return { reason: "the route spends a credential the quota reader does not read" };
+	return { providerId, authProviderId };
+}
+
+function sharedEntry(state: SharedQuotaState, providerId: string): CacheEntry | undefined {
+	const entry = state.entries.get(providerId);
+	return entry?.snapshot.providerId === providerId ? entry : undefined;
+}
+
+function matchesCredential(entry: CacheEntry, scope: string | null | undefined): boolean {
+	return typeof scope === "string" && scope.length > 0 && scope === entry.scope;
+}
+
 /**
  * The last usage poll any process shared for the login a route spends now, or null when it is older than `maxAgeMs` or
  * was made with another credential. Reads the shared cache file and local credentials only: never the network, a
@@ -167,7 +168,6 @@ export function createSharedPollReader(
 	maxAgeMs = DEFAULT_QUOTA_CACHE_TTL_MS,
 ): (connection: ConnectionDescriptor, runtime: RuntimeDescriptor) => UsageSnapshot | null {
 	const { providers, nowMs } = options;
-	const sharedPath = options.sharedStatePath ?? quotaSharedStatePath();
 	let sharedState: SharedQuotaState | undefined;
 	let adapters: ReadonlyArray<QuotaProvider> | undefined;
 	const scopeCache = new Map<string, string | null>();
@@ -186,7 +186,7 @@ export function createSharedPollReader(
 	const getSharedState = (): SharedQuotaState => {
 		if (sharedState === undefined) {
 			try {
-				sharedState = readSharedQuotaState(sharedPath, nowMs);
+				sharedState = readSharedQuotaState(options.sharedStatePath ?? quotaSharedStatePath(), nowMs);
 			} catch {
 				sharedState = { entries: new Map(), misses: new Map() };
 			}
@@ -196,11 +196,11 @@ export function createSharedPollReader(
 
 	const localScopeFor = (
 		provider: QuotaProvider,
-		providerId: string,
+		authProviderId: string,
 		connection: ConnectionDescriptor,
 		runtime: RuntimeDescriptor,
 	): string | null => {
-		const authProviderId = resolveAuthConnection(connection, runtime).providerId;
+		const providerId = provider.id;
 		const cacheKey = `${provider.id}\0${runtime.id}\0${connection.id}\0${authProviderId}`;
 		if (scopeCache.has(cacheKey)) return scopeCache.get(cacheKey) ?? null;
 
@@ -213,8 +213,7 @@ export function createSharedPollReader(
 				(runtime.id === "openai-codex" && providerId === "codex")
 			) {
 				const status = providers.auth.statusForConnection(connection, runtime);
-				const defaultAuthProviderId = resolveRuntimeAuthConnection(runtime).providerId;
-				if (status.source === "stored-oauth" && status.providerId === defaultAuthProviderId) {
+				if (status.source === "stored-oauth" && status.providerId === authProviderId) {
 					const stored = providers.auth.getStored(status.providerId);
 					if (stored?.type === "oauth" && typeof stored.access === "string" && stored.access.length > 0) {
 						scope = credentialFingerprint(providerId, stored.access);
@@ -230,17 +229,17 @@ export function createSharedPollReader(
 	};
 
 	return (connection, runtime) => {
-		const providerId = quotaProviderIdForRuntime(runtime.id);
-		if (providerId === null) return null;
 		try {
-			if (resolveAuthConnection(connection, runtime).providerId !== resolveRuntimeAuthConnection(runtime).providerId)
-				return null;
-			const provider = getAdapters().find((candidate) => candidate.id === providerId);
-			const entry = getSharedState().entries.get(providerId);
-			if (provider === undefined || entry === undefined || entry.snapshot.providerId !== providerId) return null;
+			const identity = quotaIdentity(connection, runtime);
+			if (identity.providerId === undefined) return null;
+			const entry = sharedEntry(getSharedState(), identity.providerId);
+			if (entry === undefined || !entry.scope) return null;
 			const ageMs = nowMs - entry.storedAtMs;
-			if (!(ageMs >= 0 && ageMs < maxAgeMs) || !entry.scope) return null;
-			return entry.scope === localScopeFor(provider, providerId, connection, runtime) ? entry.snapshot : null;
+			if (!(ageMs >= 0 && ageMs < maxAgeMs)) return null;
+			const provider = getAdapters().find((candidate) => candidate.id === identity.providerId);
+			if (provider === undefined) return null;
+			const scope = localScopeFor(provider, identity.authProviderId, connection, runtime);
+			return matchesCredential(entry, scope) ? entry.snapshot : null;
 		} catch {
 			// An unreadable credential matches no reading.
 			return null;
@@ -300,21 +299,37 @@ export function createQuotaPolling(rt: DispatchRuntime) {
 	const { options } = rt;
 	const { getEffectiveSettings, now, providers } = rt.core;
 
+	const adapterFor = (providerId: string) =>
+		(options?.quotaProviders ?? buildQuotaProviders)().find((candidate) => candidate.id === providerId);
+
 	/** The quota adapter that reads the credential a route spends now, or why none does. */
 	function routeQuotaProvider(connection: ConnectionDescriptor, runtime: RuntimeDescriptor): QuotaProvider | string {
-		const providerId = quotaProviderIdForRuntime(runtime.id);
-		if (providerId === null) return `runtime ${runtime.id} reports no quota`;
-		if (resolveAuthConnection(connection, runtime).providerId !== resolveRuntimeAuthConnection(runtime).providerId)
-			return "the route spends a credential the quota reader does not read";
-		return (
-			(options?.quotaProviders ?? buildQuotaProviders)().find((candidate) => candidate.id === providerId) ??
-			`no quota reader for ${providerId} here`
-		);
+		const identity = quotaIdentity(connection, runtime);
+		if (identity.providerId === undefined) return identity.reason;
+		return adapterFor(identity.providerId) ?? `no quota reader for ${identity.providerId} here`;
 	}
 
 	/** The credential a quota adapter reads now: undefined when it names none, null when it cannot be read. */
 	async function quotaCredentialScope(provider: QuotaProvider): Promise<string | null | undefined> {
 		return provider.credentialScope === undefined ? undefined : await provider.credentialScope().catch(() => null);
+	}
+
+	/** Admission rechecks the live credential after preparation. A preview's cached identity cannot authorize a run. */
+	async function admissionQuotaDenial(
+		connection: ConnectionDescriptor,
+		runtime: RuntimeDescriptor,
+		wireModelId: string,
+	): Promise<FreshQuotaDenial | null> {
+		const { providerId } = quotaIdentity(connection, runtime);
+		if (providerId === undefined) return null;
+		const nowMs = now();
+		const entry = sharedEntry(readSharedQuotaState(quotaSharedStatePath(), nowMs), providerId);
+		if (!entry?.scope) return null;
+		const denial = freshQuotaDenial(entry.snapshot, nowMs, DEFAULT_QUOTA_CACHE_TTL_MS, wireModelId);
+		if (denial === null) return null;
+		const provider = adapterFor(providerId);
+		if (provider === undefined || !matchesCredential(entry, await quotaCredentialScope(provider))) return null;
+		return denial;
 	}
 
 	/**
@@ -328,24 +343,11 @@ export function createQuotaPolling(rt: DispatchRuntime) {
 		nowMs: number,
 	): BudgetPoolView | string {
 		const shared = readSharedQuotaState(quotaSharedStatePath(), nowMs);
-		const entry = shared.entries.get(provider.id);
+		const entry = sharedEntry(shared, provider.id);
 		if (entry === undefined) return "no cached quota reading";
-		if (scope === null || scope === undefined || entry.scope !== scope)
-			return "no quota reading for the route's current credential";
+		if (!matchesCredential(entry, scope)) return "no quota reading for the route's current credential";
 		const view = budgetPoolView(entry.snapshot, nowMs, DEFAULT_QUOTA_CACHE_TTL_MS, "poll");
 		return view.status === "reading" ? view : view.reason;
-	}
-
-	/**
-	 * The newest quota this process's own requests on the route reported in band, under the credential the route spends
-	 * now: a Codex stream event for the request's ChatGPT account, Anthropic headers for the OAuth profile (#423).
-	 */
-	function streamedRouteQuota(
-		connection: ConnectionDescriptor,
-		runtime: RuntimeDescriptor,
-		nowMs: number,
-	): { snapshot: UsageSnapshot; source: BudgetPoolView["source"] } | null {
-		return streamedRouteQuotaFor(providers, connection, runtime, nowMs, false);
 	}
 
 	/** The running usage poll per quota adapter and credential, and when it began: its wait bound runs from there. */
@@ -453,7 +455,7 @@ export function createQuotaPolling(rt: DispatchRuntime) {
 			const shared = hold(sharedRouteQuota(provider, scope, now()));
 			if (shared !== null) return shared;
 		}
-		const streamed = streamedRouteQuota(connection, runtime, now());
+		const streamed = streamedRouteQuotaFor(providers, connection, runtime, now(), false);
 		if (streamed !== null) {
 			const view = budgetPoolView(streamed.snapshot, now(), STREAM_QUOTA_TTL_MS, streamed.source);
 			const fresh = hold(view.status === "reading" ? view : view.reason);
@@ -470,6 +472,7 @@ export function createQuotaPolling(rt: DispatchRuntime) {
 	}
 
 	return {
+		admissionQuotaDenial,
 		chatQuotaRoute,
 		primeRouteQuota,
 		routeQuotaPool,

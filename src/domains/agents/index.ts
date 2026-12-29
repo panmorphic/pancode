@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+export { parseFrontmatter } from "./frontmatter.js";
 export {
 	cachedFrontmatterParser,
 	keepFrontmatterCacheInMemory,
@@ -20,9 +22,11 @@ export {
 	PlaybookCommandRegistryMissingError,
 	parsePlaybook,
 	playbookCommandsFor,
+	playbookPromptVariables,
 	playbookStepBoundaries,
 	projectPlaybooksDir,
 	renderPlaybookPrompt,
+	resolvePlaybookReferences,
 	validatePlaybookCommands,
 	validatePlaybookGraph,
 } from "./playbook.js";
@@ -32,8 +36,9 @@ export {
 	pluginResourceComponents,
 	resolvePluginReferences,
 } from "./plugin-references.js";
+export { type AgentRecipe, recipeIdFromPath } from "./recipe.js";
 export { parseAgentRecipeSchema } from "./recipe-schema.js";
-export { discoverAgentRecipes } from "./registry.js";
+export { type AgentRecipeDiagnostic, discoverAgentRecipes } from "./registry.js";
 export type { OracleResult } from "./result-contract.js";
 export { parseOracleResult } from "./result-contract.js";
 export type { CouncilReport } from "./result-contract-council.js";
@@ -47,6 +52,7 @@ export {
 export { parseVerifierResult } from "./result-contract-gate.js";
 export type { AgentSpec } from "./spec.js";
 export {
+	type AgentAudience,
 	assertAgentSpecPolicy,
 	externalDelegationSpec,
 	isReadOnlyShadow,

@@ -11,11 +11,10 @@ import { type ApplyIntentRecord, readApplyIntent, recordDeliveryLandingIntent } 
 import { updateHomeDeliveryRecord } from "./delivery-state.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { lifecycleMergeRoots } from "./envelope-stage.js";
-import { grade } from "./grading.js";
 import { mergeCardCauseNote } from "./merge-card.js";
 import { landCardClause, partialResultDetail, taskWorktreeCommitMessage } from "./merge-gate.js";
 import { accountUnappliedTaskWorktree, snapshotUnappliedTaskWorktree } from "./run-finish.js";
-import type { RunResultDraft } from "./types.js";
+import type { RunOutcomeCode, RunResultDraft } from "./types.js";
 import { heldLandCardPin, landHeldTaskBranch } from "./worktree/task-land.js";
 import {
 	applyTaskWorktree,
@@ -35,14 +34,16 @@ export async function landAttemptWorktree(
 	const { getProtectedArtifactState } = rt.core;
 	const { options } = rt;
 	let worktreeReceipt: RunResultDraft["worktree"];
-	let worktreeDiscarded = settling.worktreeDiscarded;
-	let claimReleased = settling.claimReleased;
-	let landingFailure = settling.landingFailure;
-	let operatorMerged = settling.operatorMerged;
+	let worktreeDiscarded = false;
+	// A discard that removed the worktree but not the branch releases the claim too: nothing is left to guard.
+	let claimReleased = false;
+	let landingFailure: { code: RunOutcomeCode | null; detail: string } | null = null;
+	let operatorMerged = false;
+	// Automatic cleanup removes nothing beyond what the last apply pass accounted for.
+	let accounted: TaskWorktreePreview | undefined;
 	const { activeRun, lifecycle, req } = attempt;
 	const {
 		appliedResultContract,
-		applyGrade,
 		assuranceFact,
 		assuranceHeld,
 		authoredPaths,
@@ -50,25 +51,22 @@ export async function landAttemptWorktree(
 		capturedOutput,
 		detailNotes,
 		failedVerification,
-		gradeContract,
+		graded,
 		gradeFacts,
 		hostVerification,
-		landingAttempted,
 		mergeGateInput,
-		mergeWithheld,
 		notedDetail,
 		observedRunEffects,
-		onAccounted,
 		refusedPackageChecks,
 		resultValidation,
-		withheldDetail,
 		withheldVerdict,
 	} = settling;
+	const mergeWithheld = withheldVerdict !== null;
 
 	if (
 		req.taskWorktree !== undefined &&
 		!activeRunAborted(activeRun.state) &&
-		(settling.finalOutcome === "succeeded" || failedVerification || cappedPartial || assuranceHeld)
+		(graded.outcome === "succeeded" || failedVerification || cappedPartial || assuranceHeld)
 	) {
 		const authorship =
 			appliedResultContract !== null && resultValidation?.conformance !== "fail"
@@ -96,7 +94,7 @@ export async function landAttemptWorktree(
 			);
 		const commitAgentId = lifecycle.runRole === "builder" ? lifecycle.recipe?.id : undefined;
 		const sshDelivery = attempt.worker.delivery;
-		const verifiedDelivery = sshDelivery?.getVerifiedMeta() ?? null;
+		const { verifiedDelivery } = settling;
 		let existingDeliveryIntent: ApplyIntentRecord | null = null;
 		if (sshDelivery !== undefined) {
 			try {
@@ -141,13 +139,16 @@ export async function landAttemptWorktree(
 		if (apply === "merge") moveActiveRun(activeRun, { type: "seal" });
 		worktreeReceipt = await applyTaskWorktree({
 			worktree: req.taskWorktree,
+			...(req.fleetWorktree ? { fleetWorktree: req.fleetWorktree } : {}),
 			apply,
 			protectedPaths,
 			commitMessage: taskCommitMessage,
 			...(commitAgentId !== undefined ? { agentId: commitAgentId } : {}),
 			authoredPaths,
 			...lifecycleMergeRoots(lifecycle.envelope),
-			onAccounted,
+			onAccounted: (entry) => {
+				accounted = entry;
+			},
 		});
 		worktreeReceipt = withStrayWrites(worktreeReceipt, req.taskWorktree, observedRunEffects.mutatedPaths);
 		if (worktreeReceipt.reason === WORKTREE_COMMIT_REFUSED) {
@@ -158,7 +159,7 @@ export async function landAttemptWorktree(
 					code: "merge_withheld",
 					detail: `merge withheld: ${withheldVerdict?.reason ?? "its report"}; ${worktreeReceipt.detail}`,
 				};
-			else if (settling.finalOutcome !== "succeeded") attempt.failureMessage = notedDetail() ?? attempt.failureMessage;
+			else if (graded.outcome !== "succeeded") attempt.failureMessage = notedDetail() ?? attempt.failureMessage;
 		} else if (worktreeReceipt.reason !== undefined) {
 			landingFailure = {
 				code: null,
@@ -200,9 +201,7 @@ export async function landAttemptWorktree(
 					// The apply pass's own post-commit snapshot is what the receipt reports; a fresh
 					// one taken now would silently cover a file that arrived in between (D12).
 					preview =
-						settling.accounted?.commit === previewedCommit
-							? settling.accounted
-							: previewTaskWorktree(req.taskWorktree, previewedCommit);
+						accounted?.commit === previewedCommit ? accounted : previewTaskWorktree(req.taskWorktree, previewedCommit);
 				} catch (previewError) {
 					// Without the record no card is built, so nothing can remove the worktree unguarded.
 					reportDispatchDiagnostic(`preview task worktree ${req.taskWorktree.runId}`, previewError);
@@ -212,12 +211,16 @@ export async function landAttemptWorktree(
 			// does, so the card learns of them here and withholds Merge. A surface
 			// with no operator never builds a card, so it pays for no git call.
 			const worktreeRoot = req.taskWorktree.root;
+			const destination = req.fleetWorktree?.path ?? worktreeRoot;
 			let previewedProtected: string[] | null = null;
 			if (previewedCommit !== undefined && options?.operatorAsk?.available() === true) {
 				try {
-					previewedProtected = protectedPathsChangedByWorktreeBranch(worktreeRoot, previewedCommit, protectedPaths).map(
-						(path) => relative(worktreeRoot, path) || path,
-					);
+					previewedProtected = protectedPathsChangedByWorktreeBranch(
+						worktreeRoot,
+						previewedCommit,
+						protectedPaths,
+						req.fleetWorktree ? `refs/heads/${req.fleetWorktree.branch}` : "HEAD",
+					).map((path) => relative(worktreeRoot, path) || path);
 				} catch (protectedError) {
 					// Without the check a Merge offer could land a protected path.
 					reportDispatchDiagnostic(`protected paths of ${req.taskWorktree.runId}`, protectedError);
@@ -225,17 +228,13 @@ export async function landAttemptWorktree(
 			}
 			// What the card shows is what Land is bound to: this tip, onto this destination at this head.
 			const asksCard =
-				(mergeWithheld ? withheldVerdict !== null : true) &&
-				preview !== undefined &&
-				previewedProtected !== null &&
-				(worktreeReceipt.changedPaths?.length ?? 0) > 0;
-			const landPin =
-				asksCard && previewedCommit !== undefined ? heldLandCardPin(req.taskWorktree.root, previewedCommit) : null;
+				preview !== undefined && previewedProtected !== null && (worktreeReceipt.changedPaths?.length ?? 0) > 0;
+			const landPin = asksCard && previewedCommit !== undefined ? heldLandCardPin(destination, previewedCommit) : null;
 			const card =
 				asksCard && previewedProtected !== null
 					? await rt.grants.askWithheldMerge(activeRun, {
 							branch: req.taskWorktree.branch,
-							destination: landPin?.destination ?? mergeDestination(req.taskWorktree.root),
+							destination: landPin?.destination ?? mergeDestination(destination),
 							changedPaths: worktreeReceipt.changedPaths ?? [],
 							reason: cardReason,
 							workerFailedChecks: mutationReportFailures(
@@ -280,18 +279,19 @@ export async function landAttemptWorktree(
 				// fleet land's checks, so no sandboxed agent ever needs to run it.
 				try {
 					// A live claim reads as a running task to fleet land; the closing settle repeats this harmlessly.
-					await options?.checkoutSnapshot?.(req.taskWorktree.root).catch(() => undefined);
+					await options?.checkoutSnapshot?.(destination).catch(() => undefined);
 					if (activeRunAborted(activeRun.state)) throw new Error("run canceled before landing");
 					moveActiveRun(activeRun, { type: "seal" });
 					settleTaskWorktree(req.taskWorktree, preview);
 					const landed = await landHeldTaskBranch({
 						worktree: req.taskWorktree,
+						...(req.fleetWorktree ? { fleetWorktree: req.fleetWorktree } : {}),
 						preview,
 						shown: landPin,
 						protectedPaths: landProtectedPaths,
 						...(commitAgentId !== undefined ? { agentId: commitAgentId } : {}),
 					});
-					settling.accounted = preview;
+					accounted = preview;
 					operatorMerged = true;
 					const mergeSummary =
 						landed.landed !== null
@@ -336,7 +336,7 @@ export async function landAttemptWorktree(
 				}
 			}
 			if (card?.choice !== "land") {
-				let withheld = withheldDetail ?? notedDetail() ?? "merge withheld";
+				let withheld = withheldVerdict?.detail ?? notedDetail() ?? "merge withheld";
 				if (worktreeDiscarded) {
 					withheld = `merge withheld: ${withheldVerdict?.reason ?? "its report"}; the operator discarded branch ${req.taskWorktree.branch} and its worktree`;
 					worktreeReceipt = {
@@ -372,26 +372,24 @@ export async function landAttemptWorktree(
 	}
 	// The landing is the last rule: its words already carry the notes made before it.
 	const preLandingDetail = notedDetail();
-	if (landingAttempted) {
+	if (req.taskWorktree !== undefined) {
 		if (mergeGateInput !== null)
 			gradeFacts.assurance = { ...assuranceFact, ...(operatorMerged ? { operatorAccepted: true } : {}) };
 		gradeFacts.landing = { failure: landingFailure };
-		applyGrade(grade(gradeContract, gradeFacts));
+		settling.regrade();
 	}
-	settling.finalDetail = landingFailure !== null ? settling.finalDetail : preLandingDetail;
-	if (landingFailure !== null) attempt.failureMessage = settling.finalDetail ?? attempt.failureMessage;
+	if (landingFailure === null) graded.detail = preLandingDetail;
+	else attempt.failureMessage = graded.detail ?? attempt.failureMessage;
 	if (req.taskWorktree !== undefined && worktreeReceipt === undefined) {
 		worktreeReceipt = snapshotUnappliedTaskWorktree(req.taskWorktree, req.apply ?? "merge");
-		settling.accounted ??= accountUnappliedTaskWorktree(req.taskWorktree, authoredPaths);
+		accounted ??= accountUnappliedTaskWorktree(req.taskWorktree, authoredPaths);
 		// An already failed run whose HEAD also moved says so, so the
 		// operator knows the preserved branch lacks the work (F5).
 		if (worktreeReceipt.detail !== undefined) {
-			settling.finalDetail = [settling.finalDetail, worktreeReceipt.detail].filter(Boolean).join("; ");
-			attempt.failureMessage = settling.finalDetail;
+			graded.detail = [graded.detail, worktreeReceipt.detail].filter(Boolean).join("; ");
+			attempt.failureMessage = graded.detail;
 		}
 	}
-	settling.worktreeReceipt = worktreeReceipt;
-	settling.claimReleased = claimReleased;
 	const sshDeliveryAfterLand = attempt.worker.delivery;
 	if (sshDeliveryAfterLand !== undefined && req.taskWorktree !== undefined) {
 		let currentIntentPhase: ApplyIntentRecord["phase"] | null = null;
@@ -437,4 +435,5 @@ export async function landAttemptWorktree(
 			reportDispatchDiagnostic(`sync delivery work state ${attempt.envelope.id}`, deliveryErr);
 		}
 	}
+	return { worktreeReceipt, claimReleased, accounted };
 }

@@ -14,11 +14,7 @@ import { pancodeConfigPath } from "../../core/xdg.js";
 import { sanitizeMultilineDisplayText } from "../../lib/call-target/call-target.js";
 import { isSecretArgKey, redactSecretString, redactUrlCredentials } from "../../lib/secrets/redaction.js";
 import { withFrontmatterCache } from "../agents/index.js";
-import { validateHubEntry } from "../hub/hub-validation.js";
-import { loadPromptTemplates } from "../hub/prompts/loader.js";
-import { bareSkillIdentity, bareSkillManifest } from "../hub/skills/bare-skill.js";
-import { normalizedSkillHash } from "../hub/skills/content-hash.js";
-import { loadSkills } from "../hub/skills/loader.js";
+import { validateHubEntry } from "../hub/index.js";
 import { mcpOriginOf } from "../mcp/index.js";
 import {
 	installPlugin,
@@ -31,6 +27,13 @@ import {
 	readPluginManifest,
 } from "../plugins/index.js";
 import type { ForeignPluginFormat, InstalledPlugin, PluginExpectedCopy, PluginOrigin } from "../plugins/types.js";
+import {
+	bareSkillIdentity,
+	bareSkillManifest,
+	loadPromptTemplates,
+	loadSkills,
+	normalizedSkillHash,
+} from "../skills/index.js";
 import {
 	convertedResource,
 	detectForeignPlugin,

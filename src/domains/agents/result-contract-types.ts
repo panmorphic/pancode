@@ -121,6 +121,8 @@ export interface StructuredHelperResult {
 	kind: InternalHelperResultKind;
 	/** Validated task content, never an authority grant or a host verification claim. */
 	data: Record<string, unknown>;
+	/** Diagnostic names only; the host stores these beside the output, never inside task content. */
+	droppedFields?: string[];
 }
 
 export interface ResultContractValidation {

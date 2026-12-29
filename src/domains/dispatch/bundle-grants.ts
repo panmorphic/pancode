@@ -180,6 +180,9 @@ function authoringRecipeId(
 		: undefined;
 }
 
+const heldAskRefusal = (holder: string, runId: string): string =>
+	`the ask is held by session ${holder} (run '${runId}'); only that session can answer it. /resume ${holder} to answer it`;
+
 export function createGrantDesk(rt: DispatchRuntime) {
 	const { context, options } = rt;
 	const { getEffectiveSettings, getProtectedArtifactState, now, withLiveAutonomy } = rt.core;
@@ -256,6 +259,7 @@ export function createGrantDesk(rt: DispatchRuntime) {
 		ref: string;
 		cwd: string;
 		signal?: AbortSignal;
+		onLanding?: () => void;
 		agentId?: string;
 	}): Promise<DispatchLandOutcome> => {
 		const refused = (why: string): DispatchLandOutcome => ({
@@ -322,6 +326,9 @@ export function createGrantDesk(rt: DispatchRuntime) {
 			await options?.checkoutSnapshot?.(input.cwd).catch(() => undefined);
 			const remote = taskWorktreeRemote(landing.root, landing.runId);
 			const landAgentId = input.agentId ?? authoringRecipeId(rt.core.agents, runRecord, landing);
+			// Cancellation can win while the card, checkout lock or snapshot is pending, never after merge starts.
+			if (input.signal?.aborted) return { ...refused("canceled before landing"), branch: plan.branch };
+			input.onLanding?.();
 			const result = await executeTaskLand(landing, landAgentId === undefined ? {} : { agentId: landAgentId });
 			recordRunLanding(landing.runId, result.landing);
 			const stayed = await releaseKeptRemoteTaskWorktree(landing.worktree, remote);
@@ -570,8 +577,6 @@ export function createGrantDesk(rt: DispatchRuntime) {
 	const dropAdoptedAsks = (runId: string): void => {
 		for (const [requestId, adopted] of adoptedAsks) if (adopted.runId === runId) adoptedAsks.delete(requestId);
 	};
-	const heldAskRefusal = (holder: string, runId: string): string =>
-		`the ask is held by session ${holder} (run '${runId}'); only that session can answer it. /resume ${holder} to answer it`;
 	/** Sessions a fork parked, whose brokered asks wait for the fork's open to adopt or revoke them. */
 	const forkParkedSessionIds: Array<string | null> = [];
 	/** The current session adopts every brokered ask an ancestor left pending, so its main agent and card see them. */

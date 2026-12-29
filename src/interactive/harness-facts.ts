@@ -46,7 +46,6 @@ import type { ContextOccupancyFacts } from "./footer/context-rail.js";
 import type { Notification } from "./footer/notifications.js";
 import type { CompactionRailFacts, ShellSettlement, VoiceChromeState } from "./footer/widgets.js";
 import type { QuotaProviders } from "./quota-view.js";
-import { finishedTurn } from "./status/index.js";
 
 const IDLE_AGENT_STATUS: AgentStatus = {
 	phase: "idle",
@@ -129,11 +128,7 @@ interface HarnessContextFacts {
 }
 
 interface HarnessWorkFacts {
-	readonly dispatchRows: ReadonlyArray<DispatchBoardRow>;
 	readonly liveRows: ReadonlyArray<DispatchBoardRow>;
-	/** Not drawn: a change here moves the revision the unread failure count is cached by. */
-	readonly settledWorkerRows: ReadonlyArray<DispatchBoardRow>;
-	readonly lastCleanTurnSettledAt: number | null;
 	readonly loops: ReadonlyArray<JobRecord>;
 	readonly taskBoard: TaskBoardSnapshot | null;
 	/** Operator inbox tasks waiting for this session: open, or handed here or to no session. */
@@ -189,7 +184,6 @@ export interface HarnessFactsProducers {
 		| undefined;
 	getContextLedger?: () => ContextLedger | null;
 	getContextActivity?: () => HarnessContextActivity;
-	getDispatchRows?: () => ReadonlyArray<DispatchBoardRow>;
 	getLiveDispatchRows?: () => ReadonlyArray<DispatchBoardRow>;
 	getSettledWorkerRows?: () => ReadonlyArray<DispatchBoardRow>;
 	getLoops?: () => ReadonlyArray<JobRecord>;
@@ -243,9 +237,7 @@ export interface HarnessFactsSource {
 	contextOccupancy(): ContextOccupancyFacts;
 	loops(): ReadonlyArray<JobRecord>;
 	taskBoard(): TaskBoardSnapshot | null;
-	liveDispatchRows(): ReadonlyArray<DispatchBoardRow>;
 	settledWorkerRows(): ReadonlyArray<DispatchBoardRow>;
-	lastCleanTurnSettledAt(): number | null;
 	/** Lightweight O(1) stamp of the current connection's availability/health for idle chrome memoization. */
 	connectionHealthKey(): string;
 	route(): HarnessRouteFacts;
@@ -447,10 +439,7 @@ function sameSnapshotData(prev: HarnessFactsSnapshot, next: Omit<HarnessFactsSna
 		prev.context.toolSchemaTokens === next.context.toolSchemaTokens &&
 		sameRecord(prev.context.breakdown, next.context.breakdown) &&
 		sameLedger(prev.context.ledger, next.context.ledger) &&
-		sameArray(prev.work.dispatchRows, next.work.dispatchRows) &&
 		sameArray(prev.work.liveRows, next.work.liveRows) &&
-		sameArray(prev.work.settledWorkerRows, next.work.settledWorkerRows) &&
-		prev.work.lastCleanTurnSettledAt === next.work.lastCleanTurnSettledAt &&
 		sameArray(prev.work.loops, next.work.loops) &&
 		prev.work.taskBoard === next.work.taskBoard &&
 		prev.work.operatorInboxWaiting === next.work.operatorInboxWaiting &&
@@ -659,50 +648,12 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 		};
 	};
 
-	let observedSessionId: string | null = producers.getSessionInfo?.()?.id ?? null;
-	let observedCleanSummary: TurnSummary | null = null;
-	let lastCleanTurnSettledAt: number | null = null;
-	const syncCleanTurnSettledAt = (): number | null => {
-		const sid = producers.getSessionInfo?.()?.id ?? null;
-		if (sid !== observedSessionId) {
-			observedSessionId = sid;
-			observedCleanSummary = null;
-			lastCleanTurnSettledAt = null;
-		}
-		const st = producers.getAgentStatus?.();
-		const finished = st ? finishedTurn(st) : null;
-		if (
-			finished?.stopReason === "stop" &&
-			finished !== observedCleanSummary &&
-			typeof st?.settledAt === "number" &&
-			st.settledAt > 0
-		) {
-			observedCleanSummary = finished;
-			lastCleanTurnSettledAt = st.settledAt;
-		}
-		return lastCleanTurnSettledAt;
-	};
-
-	const liveDispatchRows = (): ReadonlyArray<DispatchBoardRow> =>
-		producers.getLiveDispatchRows?.() ?? producers.getDispatchRows?.() ?? [];
-	const settledWorkerRows = (): ReadonlyArray<DispatchBoardRow> => producers.getSettledWorkerRows?.() ?? [];
-
-	const work = (): HarnessWorkFacts => {
-		const liveRows = liveDispatchRows();
-		const dispatchRows =
-			producers.getDispatchRows !== undefined && producers.getLiveDispatchRows !== undefined
-				? producers.getDispatchRows()
-				: liveRows;
-		return {
-			dispatchRows,
-			liveRows,
-			settledWorkerRows: settledWorkerRows(),
-			lastCleanTurnSettledAt: syncCleanTurnSettledAt(),
-			loops: producers.getLoops?.() ?? [],
-			taskBoard: producers.getTaskBoard?.() ?? null,
-			operatorInboxWaiting: producers.getOperatorInboxWaiting?.() ?? 0,
-		};
-	};
+	const work = (): HarnessWorkFacts => ({
+		liveRows: producers.getLiveDispatchRows?.() ?? [],
+		loops: producers.getLoops?.() ?? [],
+		taskBoard: producers.getTaskBoard?.() ?? null,
+		operatorInboxWaiting: producers.getOperatorInboxWaiting?.() ?? 0,
+	});
 
 	const routeReadiness = (): HarnessRouteReadinessData | null => {
 		const settings = producers.getSettings?.();
@@ -790,9 +741,7 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 		contextOccupancy,
 		loops,
 		taskBoard,
-		liveDispatchRows,
-		settledWorkerRows,
-		lastCleanTurnSettledAt: syncCleanTurnSettledAt,
+		settledWorkerRows: () => producers.getSettledWorkerRows?.() ?? [],
 		connectionHealthKey,
 		route,
 		thinking,

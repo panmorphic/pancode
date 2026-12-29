@@ -3,6 +3,7 @@
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { sha256Hex } from "../../core/hash.js";
+import { type HubRequirementRef, isHubComponentKind, isHubKind, isHubRequirementRef } from "../../core/hub-catalog.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { isPluginId } from "../../core/plugin-id.js";
 import type { EgressPresetName } from "../../core/sandbox/types.js";
@@ -10,7 +11,6 @@ import { EGRESS_PRESET_NAMES } from "../../core/sandbox/types.js";
 import { isRecord } from "../../core/type-guards.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { evaluatePancodeCompatibility, isSemanticVersion } from "./compatibility.js";
-import { type HubRequirementRef, isHubComponentKind, isHubKind, isHubRequirementRef } from "./hub-types.js";
 import { pluginContentDigestWithCapture } from "./integrity.js";
 import type {
 	PancodePluginConfiguration,
@@ -335,13 +335,6 @@ export function readPluginManifest(root: string): PluginCandidate {
 		const bytes = digest.captured.get("plugin.json");
 		if (!bytes) throw new Error("plugin.json must be a regular file at the plugin root");
 		const manifest = parsePluginManifest(bytes.toString("utf8"), resolved);
-		if (existsSync(path.join(resolved, "mcp.json")))
-			diagnostics.push({
-				type: "warning",
-				message:
-					"MCP servers in mcp.json become plugin-scope declarations once the plugin is installed and enabled; none runs until the operator trusts it with pancode mcp trust <id>",
-				path: path.join(resolved, "mcp.json"),
-			});
 		return {
 			path: resolved,
 			manifestPath,

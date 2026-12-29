@@ -22,9 +22,9 @@ import type { HubRevocation } from "../../src/core/hub-revocations.js";
 import { safeResourceWrite } from "../../src/core/safe-resource-write.js";
 import { HUB_ENTRY_KINDS } from "../../src/core/views/hub-words.js";
 import { keepFrontmatterCacheInMemory } from "../../src/domains/agents/index.js";
+import type { HubDomain, HubLineage, HubRequirementRef } from "../../src/domains/hub/hub-types.js";
 import { validateHubEntry } from "../../src/domains/hub/hub-validation.js";
 import { type HubCatalogBaseline, validateHubCatalog } from "../../src/domains/plugins/catalog.js";
-import type { HubDomain, HubLineage, HubRequirementRef } from "../../src/domains/plugins/hub-types.js";
 import { buildPluginServers } from "./build-plugin-servers.js";
 import { generateClaudeMcpFiles, generateHubMarketplace, REMOTE_SOURCE_URL } from "./generate-hub-marketplace.js";
 import {

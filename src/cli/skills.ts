@@ -1,13 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { resolve } from "node:path";
-import {
-	knownSkillNames,
-	loadSkills,
-	type Skill,
-	skillAuthoringDiagnostics,
-	skillCatalogValidity,
-} from "../domains/hub/index.js";
+import { knownSkillNames } from "../domains/hub/index.js";
+import { loadSkills, type Skill, skillAuthoringDiagnostics, skillCatalogValidity } from "../domains/skills/index.js";
 import { formatColumns } from "./argv.js";
 
 /** Format discovered skills (plus any trailing rows such as inactive copies) as the standard 6-column admission table. */

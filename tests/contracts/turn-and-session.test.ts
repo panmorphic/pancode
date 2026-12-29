@@ -53,11 +53,7 @@ import { createUnbackedWorkerClaimRegistration } from "../../src/domains/dispatc
 import { createExplorationNudgeRegistrations } from "../../src/domains/dispatch/nudges/scout-nudge.js";
 import { recoverAbandonedRuns } from "../../src/domains/dispatch/orphan-recovery.js";
 import { appendRunFeed, flushRunFeed, readRunFeed, runFeedPath } from "../../src/domains/dispatch/run-feed.js";
-import {
-	openRunTelemetry,
-	sealTerminalRunJournal,
-	settleOrphanedRunJournal,
-} from "../../src/domains/dispatch/run-telemetry.js";
+import { openRunTelemetry, sealTerminalRunJournal } from "../../src/domains/dispatch/run-telemetry.js";
 import { openRunRegistry } from "../../src/domains/dispatch/state.js";
 import { createExtensionRuntimeHookBridge } from "../../src/domains/extensions/runtime-hook-bridge.js";
 import type { CompactResult } from "../../src/domains/memory/compaction/types.js";
@@ -87,6 +83,7 @@ import {
 	resumeSessionState,
 	startSession,
 } from "../../src/domains/session/manager.js";
+import { openPointsCounts } from "../../src/domains/session/open-points.js";
 import {
 	reconcilePendingProtectedArtifacts,
 	stagePendingProtectedArtifact,
@@ -130,12 +127,14 @@ import {
 	sessionPaths,
 } from "../../src/engine/session.js";
 import { relayStream } from "../../src/engine/stream-relay.js";
+import { stripTerminalSequences } from "../../src/engine/tui.js";
 import type { AgentEvent, AgentMessage } from "../../src/engine/types.js";
 import { createThrashOutcome } from "../../src/engine/worker-thrash-outcome.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { bootRoutePins } from "../../src/entry/boot/settings.js";
 import { buildExtensionPromptGate } from "../../src/entry/extension-runtime-hooks.js";
 import { createSessionSettingsView } from "../../src/entry/session-settings-view.js";
+import { createChatPanel } from "../../src/interactive/chat-panel.js";
 import { liveRecordPath } from "../../src/lib/heartbeat/heartbeat.js";
 import { SessionLiveError } from "../../src/lib/heartbeat/live-owner.js";
 import type { TurnOutcomeRecord } from "../../src/lib/turn-control/index.js";
@@ -143,6 +142,7 @@ import { classifyTurnEnding } from "../../src/session-control/chat-loop/messages
 import type { CreateChatLoopDeps, PromptSubmitInput } from "../../src/session-control/chat-loop.js";
 import { subscribeLoopGuardStop } from "../../src/session-control/loop-guard-interrupt.js";
 import { createTurnOutcomeCollector } from "../../src/session-control/turn-outcome-collector.js";
+import { visibleTurnRecord } from "../../src/session-control/turn-record.js";
 import { createTurnRecovery, type TurnRecoveryDeps } from "../../src/session-control/turn-recovery.js";
 import {
 	type AgentRuntime,
@@ -227,6 +227,77 @@ function scriptedAgent(
 }
 
 describe("turn-outcome-settlement", () => {
+	it("aborting a turn stops tool clocks on both sides of a transcript notice", async () => {
+		let now = 1_000;
+		const panel = createChatPanel({ now: () => now, getOutputStyle: () => "detailed" });
+		panel.applyEvent({ type: "agent_start" });
+		const start = (toolCallId: string) =>
+			panel.applyEvent({ type: "tool_execution_start", toolName: "bash", toolCallId, args: { command: "sleep 60" } });
+		start("first");
+		panel.applyEvent({ type: "notice", surface: "transcript", level: "info", text: "Between commands" });
+		start("second");
+		now += 2_000;
+		panel.applyEvent({ type: "agent_end", messages: [fauxAssistantMessage("", { stopReason: "aborted" })] });
+		const calls = panel.inspectionArtifacts().filter((artifact) => artifact.toolName === "bash");
+		strictEqual(calls.length, 2);
+		const rows = () => Promise.all(calls.map(async (call) => (await call.load()).lines.map(stripTerminalSequences)));
+		const stopped = await rows();
+		now += 20_000;
+		deepStrictEqual(await rows(), stopped);
+	});
+
+	it("a late cancelled outcome and a sibling's answer cannot replace the selected branch's open question", () => {
+		const timestamp = new Date().toISOString();
+		const end = (id: string) => ({
+			id,
+			terminal: { kind: "completed" },
+			reply: { kind: "ref", turnId: "reply" },
+			effects: { kind: "none" },
+			claim: { kind: "none", reason: "watched" },
+			assessment: { status: "settled", facts: [], verdict: "unknown" },
+			outstanding: { questions: ["Guess?"], approvals: [], handles: [] },
+		});
+		const points = (parentTurnId: string, status: "open" | "answered"): SessionEntry => ({
+			kind: "openPoints",
+			turnId: status,
+			timestamp,
+			parentTurnId,
+			turnEndId: "end",
+			userTurnId: "user",
+			items: [{ id: "q", kind: "question", quote: "Ready?", summary: "Ready?", status }],
+		});
+		const entries: readonly SessionEntry[] = Object.freeze<SessionEntry[]>([
+			{ kind: "message", role: "user", turnId: "user", timestamp, parentTurnId: null, payload: {} },
+			{ kind: "message", role: "assistant", turnId: "reply", timestamp, parentTurnId: "user", payload: {} },
+			{
+				kind: "custom",
+				customType: "turnOutcome",
+				turnId: "result",
+				timestamp,
+				parentTurnId: "reply",
+				data: { turnId: "user", turnEnd: end("end") },
+			},
+			points("reply", "open"),
+			{ kind: "message", role: "user", turnId: "left", timestamp, parentTurnId: "reply", payload: {} },
+			points("left", "answered"),
+			{ kind: "message", role: "user", turnId: "right", timestamp, parentTurnId: "reply", payload: {} },
+			{
+				kind: "custom",
+				customType: "turnOutcome",
+				turnId: "late",
+				timestamp,
+				parentTurnId: "user",
+				data: { turnId: "old", turnEnd: { ...end("old"), terminal: { kind: "cancelled" } } },
+			},
+		]);
+		const left = activePath(entries, "left");
+		const right = activePath(entries, "right");
+		strictEqual(visibleTurnRecord(left)?.label, "answered");
+		deepStrictEqual(visibleTurnRecord(right)?.questions, ["Ready?"]);
+		strictEqual(openPointsCounts(left).questions, 0);
+		strictEqual(openPointsCounts(right).questions, 1);
+		strictEqual(visibleTurnRecord(activePath(entries, "reply"))?.label, "asking");
+	});
 	for (const continuation of [false, true])
 		it(
 			continuation
@@ -2342,9 +2413,9 @@ describe("session durability boundary", () => {
 		strictEqual(reopened.get(run.id)?.status, "dead");
 		strictEqual(reopened.get(run.id)?.outcome, "stalled");
 		ok(reopened.get(run.id)?.endedAt !== null);
-		const [unsettled] = recovered.unsettled;
+		const [unsettled] = recovered.unsealed;
 		strictEqual(unsettled?.runId, run.id);
-		if (unsettled) await settleOrphanedRunJournal(directory, unsettled.settlement);
+		if (unsettled) await sealTerminalRunJournal(directory, unsettled.settlement);
 		const settled = (await readCallJournal(directory)).records.filter(({ record }) => record.k === "run.settled");
 		strictEqual(settled.length, 1);
 		strictEqual((settled[0]?.record.data as { terminalReason?: string }).terminalReason, "stalled");
@@ -2436,8 +2507,8 @@ describe("session durability boundary", () => {
 		const recovered = recoverAbandonedRuns(reopened);
 		strictEqual(recovered.abandoned, 1);
 		const row = reopened.get(run.id);
-		const [unsettled] = recovered.unsettled;
-		ok(row?.endedAt && unsettled);
+		const [unsettled] = recovered.unsealed;
+		ok(row?.endedAt && unsettled?.settlement);
 		ok(Date.parse(row.endedAt) > Date.parse(run.startedAt), "the end is the journal's last display row");
 		const { usage, totalTokens, apiCalls, pricing, callIds, endedAt } = unsettled.settlement.facts;
 		deepStrictEqual(row.spend, { usage, totalTokens, apiCalls, pricing });
@@ -2449,7 +2520,7 @@ describe("session durability boundary", () => {
 			`priced part ${usd.measured + usd.estimated} (abs tol 1e-9)`,
 		);
 		strictEqual(usd.unknownCount, 1);
-		await settleOrphanedRunJournal(directory, unsettled.settlement);
+		await sealTerminalRunJournal(directory, unsettled.settlement);
 		const journaled = (await readCallJournal(directory)).records.find(({ record }) => record.k === "run.settled");
 		deepStrictEqual((journaled?.record.data as { callIds?: unknown }).callIds, callIds);
 	});

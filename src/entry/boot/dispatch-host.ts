@@ -16,8 +16,7 @@ import { renderFleetInventory, renderFleetObservations } from "../../domains/dis
 import { createDispatchDomainModule } from "../../domains/dispatch/module.js";
 import { configureRunEventJournal } from "../../domains/dispatch/run-event-journal.js";
 import { createExtensionsDomainModule } from "../../domains/extensions/module.js";
-import { HubDomainModule } from "../../domains/hub/module.js";
-import { loadSkills } from "../../domains/hub/skills/loader.js";
+import { getMarketplaceSkills } from "../../domains/hub/index.js";
 import { ensurePancodeState } from "../../domains/install/index.js";
 import { InteropDomainModule } from "../../domains/interop/module.js";
 import { readServedPlugins } from "../../domains/plugins/index.js";
@@ -36,6 +35,8 @@ import {
 	appendProtectedArtifactRegistryEvent,
 	protectedArtifactEntriesForCurrentSession,
 } from "../../domains/session/protected-artifact-recording.js";
+import { createSkillsDomainModule } from "../../domains/skills/module.js";
+import { loadSkills } from "../../domains/skills/skills/loader.js";
 import { createTelemetryDomainModule } from "../../domains/telemetry/module.js";
 import { toolPromptHintsForNames } from "../../tools/builtin-tool-catalog.js";
 import { retentionPruners } from "../retention-pruners.js";
@@ -128,12 +129,12 @@ export async function bootDispatchHost(options: BootDispatchHostOptions): Promis
 		PluginsDomainModule,
 		createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
 		createAgentsDomainModule({ loadSkills }),
-		HubDomainModule,
 		ProvidersDomainModule,
 		createTelemetryDomainModule(options.telemetryRetention === false ? {} : { retention: retentionPruners }),
 		SessionDomainModule,
 		createContextDomainModule(contextOptions),
 		workerHooks.middlewareModule,
+		createSkillsDomainModule(getMarketplaceSkills),
 		InteropDomainModule,
 		createPromptsDomainModule({
 			fleetInventory: renderFleetInventory,

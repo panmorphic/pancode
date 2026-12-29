@@ -11,8 +11,8 @@ import { formatRouteSetAutocompleteDescription } from "../../core/views/route-se
 import { listPlaybooks } from "../../domains/agents/playbook.js";
 import { isUserVisibleAgent } from "../../domains/agents/spec.js";
 import { homeMapFolderCompletions } from "../../domains/context/index.js";
-import { mcpPromptSlashRows } from "../../domains/hub/submit-expansion.js";
 import { thinkingLevelDisplayWord } from "../../domains/providers/index.js";
+import { mcpPromptSlashRows } from "../../domains/skills/submit-expansion.js";
 import type { FileReferenceCompletionSource } from "../file-reference-completion.js";
 import { createFileReferenceCompletionSource } from "../file-reference-completion.js";
 import { resolveThinkingCapability } from "../interactive-slash-runtime.js";

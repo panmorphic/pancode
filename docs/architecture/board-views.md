@@ -4,7 +4,7 @@ What the Board shows, when it records, and the two JSON formats behind it: a vie
 
 ## Why the Board says "Nothing recorded yet"
 
-A session records figures and datasets only after you open a Board view in it for the first time. Until then, Data and Chart say `Nothing recorded yet. A session records the figures and datasets its turns produce from the turn after its board first opened.` What earlier turns made is not added later ([collector.ts](../../src/domains/board-facts/collector.ts)). Experiment does not depend on that: it reads the project's [fact files](#board-fact-files), from every session.
+A session records figures and datasets only after you open a Board view in it for the first time. Until then, Data and Chart say `Nothing recorded yet. A session records the figures and datasets its turns produce from the turn after its board first opened.` What earlier turns made is not added later ([collector.ts](../../src/domains/session/board-facts/collector.ts)). Experiment does not depend on that: it reads the project's [fact files](#board-fact-files), from every session.
 
 ## The core views
 
@@ -18,7 +18,7 @@ Opening a row shows that dataset, figure or run alone.
 
 ## What the session store records
 
-After a turn, the main session notes which data and image files the turn touched, in `board-facts.json` in the session's directory ([store.ts](../../src/domains/board-facts/store.ts)). It holds paths, column names and types, row and null counts, sizes, times and up to 500 characters of a query, never cell values.
+After a turn, the main session notes which data and image files the turn touched, in `board-facts.json` in the session's directory ([store.ts](../../src/domains/session/board-facts/store.ts)). It holds paths, column names and types, row and null counts, sizes, times and up to 500 characters of a query, never cell values.
 
 - **Found through:** the paths of file tools, scripts and notebooks a command ran, paths on the command line and in those scripts, the `data` tool, MCP calls that name a data file, and DuckDB queries. When a command, `run_script` or a worker may have written files, PanCode also looks through the working directory for up to 1.5 seconds, 20,000 entries and 8 levels.
 - **File types:** `.csv`, `.tsv`, `.parquet`, `.xlsx`, `.xls`, `.jsonl`, `.feather`; `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`; image outputs of notebooks up to 32 MiB.
@@ -74,7 +74,7 @@ A source of a view is a `BoardViewSource` with `id`, `title` and `load(arg?)` ([
 
 ## Board fact files
 
-A script reports what PanCode cannot see, such as a dataset's grain or a model's score, by writing one JSON file per fact into the folder named by `PANCODE_BOARD_FACTS`. Every command of the main session gets that variable and may write there; a dispatched worker gets neither, so a script writes only when it is set. The folder is `board/projects/<key>/facts/` in PanCode's state directory ([fact-files.ts](../../src/domains/board-facts/fact-files.ts)), so facts outlive the session and stay out of the project. The `grain_report.py` script and the `modelling` skill of `plugin:data-analytics` write such files.
+A script reports what PanCode cannot see, such as a dataset's grain or a model's score, by writing one JSON file per fact into the folder named by `PANCODE_BOARD_FACTS`. Every command of the main session gets that variable and may write there; a dispatched worker gets neither, so a script writes only when it is set. The folder is `board/projects/<key>/facts/` in PanCode's state directory ([fact-files.ts](../../src/domains/session/board-facts/fact-files.ts)), so facts outlive the session and stay out of the project. The `grain_report.py` script and the `modelling` skill of `plugin:data-analytics` write such files.
 
 ```json
 {

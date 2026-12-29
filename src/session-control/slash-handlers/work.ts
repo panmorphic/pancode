@@ -146,6 +146,7 @@ export const WORK_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 						{
 							onAdmission: start.resolve,
 							dispatch: ctx.dispatch,
+							beginStoppable: ctx.beginStoppable,
 							...(ctx.getDecisionBoard ? { getDecisionBoard: ctx.getDecisionBoard } : {}),
 							...(ctx.getAgentRoleFacts ? { getAgentRoleFacts: ctx.getAgentRoleFacts } : {}),
 							io: ctx.io,

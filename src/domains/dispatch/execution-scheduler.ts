@@ -83,11 +83,6 @@ export interface ExecutionWriteBoundaryOutcome {
 	/** Operator-facing message naming the paths and the declaration. */
 	detail: string | null;
 }
-export interface ExecutionPlanAdmission {
-	step: ExecutionPlanAgentStep;
-	costUpperBoundUsd: number;
-	hostId: string;
-}
 
 /**
  * How a loop ended.
@@ -161,8 +156,9 @@ export interface ExecutionSchedulerAdapter {
 	fleetRoot?: { id: string; resumedFrom: string | null };
 	/** Prior collective or root this resumed plan continues when not owned by a fleet root. */
 	resumedFrom?: string;
-	preflight(step: ExecutionPlanAgentStep): ExecutionPlanAdmission;
-	reserve(plan: ExecutionPlan, admissions: ReadonlyArray<ExecutionPlanAdmission>): { ownerId: string };
+	reserve(plan: ExecutionPlan, steps: ReadonlyArray<ExecutionPlanAgentStep>): { ownerId: string };
+	/** The initial whole-plan reservation is held; later splices do not announce a new run. */
+	onReserved?(): void;
 	run(
 		step: ExecutionPlanAgentStep,
 		handoffs: ReadonlyArray<ExecutionHandoff>,
@@ -176,7 +172,13 @@ export interface ExecutionSchedulerAdapter {
 		/** Aborted when the plan stops, including while nested work is launching. */
 		signal?: AbortSignal,
 		upstream?: ExecutionStepResult,
-	): Promise<{ assignmentId: string; result: Promise<ExecutionStepResult> }>;
+	): Promise<{
+		assignmentId: string;
+		/** Registration and start callbacks run only after the scheduler owns the assignment. */
+		result(): Promise<ExecutionStepResult>;
+		drainAfterFailure?(): Promise<void>;
+		finish?(): void;
+	}>;
 	/**
 	 * Execute a deterministic step. It takes no reservation because it holds no
 	 * worker capacity lease. Required only for plans that contain code steps.
@@ -713,8 +715,7 @@ export async function executePlan(
 	// are outside admission entirely: they reserve nothing and spawn no worker.
 	// Loop attempts are admitted up front too, because the bound is the ceiling
 	// an operator approved and a repair must never be admitted mid-run.
-	const admissions = agentSteps.map((step) => adapter.preflight(step));
-	const reservation = adapter.reserve(run.plan, admissions);
+	const reservation = adapter.reserve(run.plan, agentSteps);
 	const reservationOwners = new Set([reservation.ownerId]);
 	const reservationByStep = new Map(agentSteps.map((step) => [step.id, reservation.ownerId]));
 	const running = new Map<string, { assignmentId: string | null; canceled: boolean }>();
@@ -793,8 +794,7 @@ export async function executePlan(
 				for (const id of preReserved.stepIds) reservationByStep.set(id, preReserved.ownerId);
 			}
 		} else if (additions.length > 0) {
-			const newAdmissions = additions.map((addition) => adapter.preflight(addition));
-			const additionalReservation = adapter.reserve(spliced, newAdmissions);
+			const additionalReservation = adapter.reserve(spliced, additions);
 			reservationOwners.add(additionalReservation.ownerId);
 			for (const addition of additions) reservationByStep.set(addition.id, additionalReservation.ownerId);
 		}
@@ -864,22 +864,31 @@ export async function executePlan(
 		const id = handle.assignmentId;
 		owned.assignmentId = id;
 		const synthetic = id.startsWith("canceled-");
-		if (!synthetic) {
-			memberIds.add(id);
-			if (ledger) adapter.collectives?.bindRun(`${ledger.ledger}:${ledger.collective}`, id);
-		}
-		if (stopped) cancelOne(owned);
-		else if (editedCancelledSteps.has(step.id) || restartingSteps.has(step.id)) cancelOne(owned, LIVE_EDIT_CANCEL);
 		try {
-			const result = await handle.result;
+			if (!synthetic) {
+				memberIds.add(id);
+				if (ledger) adapter.collectives?.bindRun(`${ledger.ledger}:${ledger.collective}`, id);
+			}
+			if (stopped) cancelOne(owned);
+			else if (editedCancelledSteps.has(step.id) || restartingSteps.has(step.id)) cancelOne(owned, LIVE_EDIT_CANCEL);
+			const result = await handle.result();
 			if (!owned.canceled) return result;
 			canceledSteps.add(step.id);
 			return { ...result, succeeded: false, failureReason: result.failureReason ?? "execution plan cancelled this step" };
+		} catch (error) {
+			// Abort all peers before awaiting a shared batch or a worker whose registration failed.
+			fail(error);
+			await handle.drainAfterFailure?.();
+			throw error;
 		} finally {
-			if (!synthetic) {
-				await adapter.drainMember?.(id);
-				memberIds.delete(id);
-				adapter.collectives?.unbindRun(id);
+			try {
+				if (!synthetic) {
+					await adapter.drainMember?.(id);
+					memberIds.delete(id);
+					adapter.collectives?.unbindRun(id);
+				}
+			} finally {
+				handle.finish?.();
 			}
 		}
 	};
@@ -959,6 +968,7 @@ export async function executePlan(
 	};
 
 	try {
+		adapter.onReserved?.();
 		const opened = await openPlanLedger(run.plan, agentSteps, replayed, adapter);
 		if (typeof opened === "string") {
 			ledgerUnavailable = opened;

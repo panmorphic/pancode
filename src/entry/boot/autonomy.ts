@@ -15,24 +15,14 @@ import { turnAllowsTool } from "../../core/turn-constraints.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { autonomyCeilingRefusal, launchAutonomyRefusal, yoloRootRefusal } from "../../core/yolo-host.js";
 import type { ConfigContract } from "../../domains/config/contract.js";
-import type { HubContract } from "../../domains/hub/contract.js";
-import {
-	discoverMarketplaceSkills,
-	installedSkillNames,
-	installSkill,
-	suggestableSkills,
-} from "../../domains/hub/index.js";
+import { discoverMarketplaceSkills, installSkill } from "../../domains/hub/index.js";
 import {
 	type CapabilityGate,
 	type CapabilityMatch,
 	capabilityCorpus,
 } from "../../domains/middleware/capability-gate.js";
 import type { MiddlewareRegistrar } from "../../domains/middleware/contract.js";
-import {
-	createMarketplaceOfferRegistration,
-	createMiddlewareToolChoiceControl,
-	createSkillsReminderRegistration,
-} from "../../domains/middleware/index.js";
+import { createMiddlewareToolChoiceControl } from "../../domains/middleware/index.js";
 import type { PromptsContract } from "../../domains/prompts/contract.js";
 import type { ProvidersContract } from "../../domains/providers/index.js";
 import { modelLoadAllowanceMs } from "../../domains/providers/index.js";
@@ -53,8 +43,15 @@ import {
 import { createInternalGitPolicy } from "../../domains/safety/internal-git-policy.js";
 import { SAFETY_JUDGE_CONSECUTIVE_BLOCKS, type SafetyJudgeSeat } from "../../domains/safety/safety-judge.js";
 import type { SessionContract } from "../../domains/session/contract.js";
+import { consumePendingRewindNote } from "../../domains/session/index.js";
+import type { SkillsContract } from "../../domains/skills/contract.js";
+import {
+	createMarketplaceOfferRegistration,
+	createSkillsReminderRegistration,
+	installedSkillNames,
+	suggestableSkills,
+} from "../../domains/skills/index.js";
 import type { SystemOne } from "../../domains/system-one/types.js";
-import { consumePendingRewindNote } from "../../domains/workspace-snapshots/index.js";
 import {
 	type AutonomyLevel,
 	admissionAutonomy,
@@ -108,7 +105,7 @@ interface BootAutonomyInput {
 	options: BootOptions;
 	prompts: PromptsContract | undefined;
 	providers: ProvidersContract;
-	resources: HubContract | undefined;
+	resources: SkillsContract | undefined;
 	safety: SafetyContract;
 	session: SessionContract | undefined;
 	cells: BootAutonomyCells;

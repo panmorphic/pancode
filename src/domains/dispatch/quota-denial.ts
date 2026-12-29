@@ -10,9 +10,8 @@
  * read as unlimited either: it simply does not bind admission. Nothing here reads a file or the network.
  */
 
-import { quotaDenial } from "../quota/pool-reading.js";
-import { quotaReadingFromSnapshot } from "../quota/reading.js";
-import type { UsageSnapshot } from "../quota/types.js";
+import type { UsageSnapshot } from "../providers/index.js";
+import { quotaDenial, quotaReadingFromSnapshot, windowAppliesToModel } from "../providers/index.js";
 
 export interface FreshQuotaDenial {
 	providerId: string;
@@ -32,8 +31,16 @@ export interface FreshQuotaDenial {
  * fetched within `ttlMs` and not ahead of the clock; a denial whose reset has passed no longer binds. The binding
  * window is the one S5b's `quotaDenial` names: the window the provider denied, else one it measured full.
  */
-export function freshQuotaDenial(snapshot: UsageSnapshot, nowMs: number, ttlMs: number): FreshQuotaDenial | null {
-	if (snapshot.status !== "ok" || snapshot.stale === true || snapshot.fetchedAt === null) return null;
+export function freshQuotaDenial(
+	snapshot: UsageSnapshot,
+	nowMs: number,
+	ttlMs: number,
+	wireModelId: string,
+	source: "poll" | "stream" = "poll",
+): FreshQuotaDenial | null {
+	// Rejected inference headers are a quota observation even when the inference itself failed.
+	if (snapshot.access !== "denied" || (source === "poll" && snapshot.status !== "ok")) return null;
+	if (snapshot.stale === true || snapshot.fetchedAt === null) return null;
 	const fetchedMs = Date.parse(snapshot.fetchedAt);
 	const ageMs = nowMs - fetchedMs;
 	if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs >= ttlMs) return null;
@@ -44,10 +51,14 @@ export function freshQuotaDenial(snapshot: UsageSnapshot, nowMs: number, ttlMs: 
 		ageMs,
 	};
 	const reading = quotaReadingFromSnapshot(snapshot, new Date(fetchedMs).toISOString(), ttlMs);
-	const denial = quotaDenial(reading, nowMs);
+	const denial = quotaDenial(reading, nowMs, (window) => windowAppliesToModel(window, wireModelId));
 	if (denial === null || !denial.fresh) return null;
 	const binding = denial.window;
-	const window = binding === null ? undefined : snapshot.windows.find((entry) => entry.key === binding.key);
+	const window =
+		binding === null
+			? undefined
+			: (snapshot.windows.find((entry) => entry.key === binding.key) ??
+				snapshot.allowances?.find((entry) => entry.key === binding.key));
 	// The reading keeps only canonical resets, so judge the reset the provider supplied: dropping a past or malformed
 	// one would read as "no reset" and bind.
 	const supplied = window?.resetsAt ?? snapshot.resetsAt ?? null;
@@ -56,7 +67,7 @@ export function freshQuotaDenial(snapshot: UsageSnapshot, nowMs: number, ttlMs: 
 	return {
 		...evidence,
 		window: binding === null ? null : (binding.label ?? binding.key),
-		usedPct: window?.usedPct ?? null,
+		usedPct: window && "usedPct" in window && typeof window.usedPct === "number" ? window.usedPct : null,
 		resetsAt,
 	};
 }

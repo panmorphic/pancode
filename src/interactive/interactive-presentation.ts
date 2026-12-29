@@ -6,11 +6,11 @@ import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
 import type { AgentsContract } from "../domains/agents/contract.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
-import type { HubContract } from "../domains/hub/index.js";
-import type { McpSubmitReader } from "../domains/hub/submit-expansion.js";
 import type { ProvidersContract } from "../domains/providers/index.js";
 import type { SessionContract, TaskBoardSnapshot } from "../domains/session/index.js";
 import type { ThreadLinks } from "../domains/session/thread-contract.js";
+import type { SkillsContract } from "../domains/skills/index.js";
+import type { McpSubmitReader } from "../domains/skills/submit-expansion.js";
 import type { TelemetryContract, TelemetryRunReaderBinder } from "../domains/telemetry/index.js";
 import type { UserTasksStore } from "../domains/user-tasks/store.js";
 import type { UserTasksInboxWatcher } from "../domains/user-tasks/watch.js";
@@ -89,7 +89,7 @@ export interface InteractivePresentationDeps {
 	/** Pending boot submissions remain visible until serial admission removes them. */
 	bootPending?: Component;
 	getSettings?: () => Readonly<PancodeSettings>;
-	resources?: Pick<HubContract, "skillsForDisplay" | "promptsForDisplay">;
+	resources?: Pick<SkillsContract, "skillsForDisplay" | "promptsForDisplay">;
 	/** MCP prompts as slash rows, `@<id>:` resource completion and prompt argument values. */
 	mcpSubmit?: McpSubmitReader;
 	agents?: Pick<AgentsContract, "listSpecs">;
@@ -202,7 +202,6 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 		sessionId,
 		bumpFacts: undefined,
 		loopSnapshot: [],
-		failureReview: undefined,
 		tickersStopped: false,
 		lastTurnSummary: null,
 		localBashStartedAt: null,
@@ -248,6 +247,7 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 	const loopsStage = createPresentationLoops(scope);
 	const { resetLoopJobs } = loopsStage;
 	let telemetrySnapshot: PresentationScope["telemetrySnapshot"];
+	let footer!: FooterDashboardPanel;
 	const panelsStage = createPresentationPanels(scope);
 	const {
 		banner,
@@ -263,7 +263,6 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 		recordChatEvent,
 		statusController,
 	} = panelsStage;
-	let footer!: FooterDashboardPanel;
 	const factsStage = createPresentationFacts(scope);
 	const { announceTaskMemorySeedOffer, dismissContextBootstrapNotices, harnessFacts, notifications, notify } =
 		factsStage;

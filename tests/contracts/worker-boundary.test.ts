@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { deepStrictEqual, doesNotMatch, match, ok, rejects, strictEqual, throws } from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -674,8 +675,8 @@ describe("worker channel facts", () => {
 		return script;
 	};
 
-	const baseSshAttestation = (spec: WorkerSpec, pid: number) => {
-		const unknown = { known: false };
+	const baseSshAttestation = (spec: WorkerSpec, pid: number): WorkerAttestation => {
+		const unknown = { known: false } as const;
 		return {
 			...approvedIdentityForSpec(spec),
 			protocolVersion: WORKER_PROTOCOL_VERSION,
@@ -694,6 +695,76 @@ describe("worker channel facts", () => {
 			},
 		};
 	};
+
+	// A reattached SSH process can exit before Node delivers the last bytes from its pipes.
+	function exitedChannel() {
+		const stdout = new PassThrough();
+		const child = Object.assign(new EventEmitter(), { stdout, unref() {} });
+		const worker = spawnWorkerProcess(
+			"ssh",
+			[],
+			bulkFixtureSpec,
+			{
+				attachHandshake: { initialFrame: {}, attestation: baseSshAttestation(bulkFixtureSpec, 515151) },
+				monotonicNow: Date.now,
+			},
+			{ take: () => child as unknown as ChildProcess, discard() {} },
+		);
+		child.emit("exit", 0, null);
+		return { worker, stdout, close: () => child.emit("close", 0, null) };
+	}
+
+	it("keeps a final SSH evidence frame split across slow reads after exit", async (t) => {
+		t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+		const { worker, stdout, close } = exitedChannel();
+		t.mock.timers.tick(1_500);
+		stdout.write('{"type":"tool_execution_end",');
+		t.mock.timers.tick(1_500);
+		stdout.end('"toolCallId":"last"}\n');
+		close();
+		const received = [];
+		for await (const frame of worker.events) received.push(frame);
+		deepStrictEqual(received, [{ type: "tool_execution_end", toolCallId: "last" }]);
+		const result = await worker.promise;
+		strictEqual(result.exitCode, 0, result.stderrTail);
+		strictEqual(result.evidenceIncomplete, undefined);
+	});
+
+	it("counts consumer progress while a full evidence queue holds stdout paused after exit", async (t) => {
+		t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+		const { worker, stdout, close } = exitedChannel();
+		stdout.write('{"type":"tool_execution_end"}\n'.repeat(WORKER_EVENT_QUEUE_MAX_FRAMES + 1));
+		ok(worker.bulkLaneStats?.().paused);
+		let count = 0;
+		for await (const _frame of worker.events) {
+			count++;
+			if (count < 4) t.mock.timers.tick(1_200);
+			if (count === WORKER_EVENT_QUEUE_MAX_FRAMES + 1) close();
+		}
+		strictEqual(count, WORKER_EVENT_QUEUE_MAX_FRAMES + 1);
+		strictEqual((await worker.promise).exitCode, 0);
+	});
+
+	it("fails closed on an idle SSH pipe and caps a continuously trickling one", async (t) => {
+		t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+		const idle = exitedChannel();
+		const busy = exitedChannel();
+		for (let second = 1; second <= 10; second++) {
+			t.mock.timers.tick(1_000);
+			if (second === 2) ok(idle.stdout.destroyed);
+			if (second < 10) {
+				ok(!busy.stdout.destroyed);
+				busy.stdout.write('{"type":"tool_execution_end"}\n');
+			}
+		}
+		for (const { worker, stdout } of [idle, busy]) {
+			ok(stdout.destroyed);
+			const result = await worker.promise;
+			strictEqual(result.exitCode, 1);
+			strictEqual(result.processCleanup?.pipeDrainIncomplete, true);
+			match(result.evidenceIncomplete ?? "", /orchestrator did not read worker stdout within/u);
+		}
+	});
 
 	const relayWorkerBody = (remoteState: string, dropFlag: string, disconnectLine: string): string =>
 		[

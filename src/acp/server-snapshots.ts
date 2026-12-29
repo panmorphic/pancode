@@ -6,7 +6,7 @@
  */
 
 import { pancodeStateDir } from "../core/xdg.js";
-import type { RewindKept, RewindRef } from "../domains/workspace-snapshots/index.js";
+import type { RewindKept, RewindRef } from "../domains/session/index.js";
 import type { RewindSession } from "../session-control/rewind-session.js";
 import { AcpRequestError } from "./errors.js";
 import type { PancodeAcpServerOptions } from "./server-options.js";

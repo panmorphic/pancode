@@ -18,15 +18,15 @@ import {
 	resolveModelDestination,
 } from "../safety/information-flow.js";
 import { createRunEffectsRecorder, gitRunsConfiguredHelpersAsync } from "../safety/run-effects.js";
+import { admissionAbortReason } from "./admission-error.js";
 import { workerHasNetworkPosture } from "./admission-scope.js";
 import { type AttemptLedgerSeat, followSeat } from "./attempt-ledger.js";
 import type { DriverSpawned, PreparedAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
-import { LOCAL_RUN_HOST } from "./bundle-support.js";
 import { connectionToolCapability } from "./connection-resolution.js";
 import type { DispatchPrefixGroup } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
-import { type createWorkerOutputCapture, workerOutputCaptureBytes } from "./event-pump.js";
+import type { createWorkerOutputCapture } from "./event-pump.js";
 import { dispatchResultContract } from "./execution-role.js";
 import { prepareFleetChangeReturn } from "./fleet-change-return.js";
 import { readFleetPreflightRecords } from "./fleet-preflight.js";
@@ -102,7 +102,7 @@ function buildSshDeliveryContext(
 	const workReturn =
 		remoteReturn !== undefined && req.taskWorktree !== undefined && attempt.spec.envelope.write.mode !== "none"
 			? buildWorkReturnPolicy({
-					taskWorktree: req.taskWorktree,
+					taskWorktree: attempt.spec.taskWorktree ?? req.taskWorktree,
 					writeRoots: attempt.spec.envelope.write.roots,
 					protectedPaths,
 					...(req.intent?.expectedOutputs !== undefined && req.intent.expectedOutputs.length > 0
@@ -116,7 +116,7 @@ function buildSshDeliveryContext(
 			id: req.taskWorktree?.runId ?? req.runIdHint ?? "workspace",
 			root: req.taskWorktree?.root ?? lifecycle.cwd,
 			kind: req.taskWorktree !== undefined ? "git-worktree" : "workspace",
-			baseline: req.taskWorktree?.base ?? checkoutBaseline?.cleanHead ?? null,
+			baseline: attempt.spec.taskWorktree?.base ?? checkoutBaseline?.cleanHead ?? null,
 		},
 		attempt: req.lineage?.attempt ?? 0,
 		...(workReturn !== undefined ? { workReturn } : {}),
@@ -214,9 +214,8 @@ function openNativeRunSeat(
 export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedAttempt) {
 	const { context } = rt;
 	const { monotonicNow, now, spawnWorker } = rt.core;
-	let checkoutBaseline = attempt.checkoutBaseline;
 	let worker: SpawnedWorker;
-	let heldFollower = attempt.heldFollower;
+	let heldFollower = false;
 	let prefixLeader: DispatchPrefixGroup | undefined;
 	const {
 		abortSubmit,
@@ -245,10 +244,9 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 	let gitHelpers: boolean;
 
 	try {
-		if (checkoutBaselineTaken !== null) checkoutBaseline = await checkoutBaselineTaken;
+		attempt.checkoutBaseline = checkoutBaselineTaken === null ? null : await checkoutBaselineTaken;
 		preparation?.signal?.throwIfAborted();
-		attempt.host = placement?.host ?? LOCAL_RUN_HOST;
-		const sshDeliveryContext = buildSshDeliveryContext(rt, attempt, checkoutBaseline);
+		const sshDeliveryContext = buildSshDeliveryContext(rt, attempt, attempt.checkoutBaseline);
 		const spawnOptions = {
 			cwd: lifecycle.cwd,
 			now,
@@ -321,7 +319,8 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 			req.runIdHint ?? "",
 		);
 		if (prefixClaim?.role === "leader") prefixLeader = prefixClaim.group;
-		if (remoteReturn) await prepareFleetChangeReturn(remoteReturn.host, remoteReturn.worktree);
+		if (remoteReturn)
+			await prepareFleetChangeReturn(remoteReturn.host, remoteReturn.worktree, remoteReturn.fleetWorktree);
 		gitHelpers = await gitHelpersAnswer;
 		preparation?.signal?.throwIfAborted();
 		// Each live worker of one head takes its own provider session id on its capacity lease, so every process on this
@@ -384,9 +383,14 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 			const onTurnAbort = (): void => {
 				if (attempt.followerWorker !== null) return;
 				const runId = attempt.envelope?.id;
-				if (runId !== undefined && rt.runs.active.has(runId)) rt.contract.contract.abort(runId);
+				// The guard wakes admissions before it visits live ids. This may be the first (and binding) stop.
+				const reason = admissionAbortReason(turnSignal);
+				if (runId !== undefined && rt.runs.active.has(runId)) rt.contract.contract.abort(runId, reason);
 				else
-					rt.control.recordCancellation(runId !== undefined ? rt.control.controlRootOf(runId) : launch.lease.assignmentId);
+					rt.control.recordCancellation(
+						runId !== undefined ? rt.control.controlRootOf(runId) : launch.lease.assignmentId,
+						reason,
+					);
 			};
 			turnSignal?.addEventListener("abort", onTurnAbort, { once: true });
 			worker = startAfterPrefixHold(
@@ -562,7 +566,7 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 	// validated against; a conforming result never arrives clipped.
 	const helperContract = dispatchResultContract(req, lifecycle.recipe);
 	const outputCaptureOptions: Parameters<typeof createWorkerOutputCapture>[0] = {
-		maxBytes: workerOutputCaptureBytes(helperContract),
+		contract: helperContract ?? null,
 		...(attempt.spec.helperResult === true &&
 		acceptsOutcomeCodeEvents &&
 		(helperContract?.kind === "mutation-report" ||
@@ -571,18 +575,15 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 		helperContract &&
 		(INTERNAL_HELPER_RESULT_KINDS as readonly string[]).includes(helperContract.kind)
 			? {
-					helperResult: {
-						contract: helperContract,
-						validate: (data: unknown) =>
-							validateStructuredHelperResult({
-								contract: helperContract,
-								data,
-								cwd: lifecycle.cwd,
-								networkAllowed: workerHasNetworkPosture(lifecycle.admission),
-								observedRunEffects: runEffects.snapshot(),
-								filesystem: nodeResultContractFilesystem(),
-							}).structured,
-					},
+					validateHelper: (data: unknown) =>
+						validateStructuredHelperResult({
+							contract: helperContract,
+							data,
+							cwd: lifecycle.cwd,
+							networkAllowed: workerHasNetworkPosture(lifecycle.admission),
+							observedRunEffects: runEffects.snapshot(),
+							filesystem: nodeResultContractFilesystem(),
+						}).structured,
 				}
 			: {}),
 	};
@@ -636,9 +637,7 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 		...(holdPermission ? { holdPermission } : {}),
 		outputCaptureOptions,
 	};
-	attempt.checkoutBaseline = checkoutBaseline;
 	attempt.worker = worker;
-	attempt.heldFollower = heldFollower;
 	attempt.prefixLeader = prefixLeader;
 	return {
 		spawned,

@@ -52,7 +52,7 @@ import { UNSANDBOXED_REASON_REQUIRED_CODE } from "../../src/domains/safety/unsan
 import {
 	createWorkspaceSnapshots,
 	type WorkspaceSnapshotOutcome,
-} from "../../src/domains/workspace-snapshots/store.js";
+} from "../../src/domains/session/workspace-snapshots/store.js";
 import { createLoopGuardRegistration } from "../../src/engine/loop-guard.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { effectiveScratchRoots } from "../../src/lib/scratch-roots/scratch-roots.js";

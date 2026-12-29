@@ -29,6 +29,7 @@ import {
 	budgetExemptRoute,
 	conservativeRouteAdmissionEstimateUsd,
 	fleetBoardFields,
+	LOCAL_RUN_HOST,
 } from "./bundle-support.js";
 import type { ProbeClaim } from "./bundle-types.js";
 import type { DispatchAdmissionObserver, DispatchPreparationOptions, DispatchRequest } from "./contract.js";
@@ -38,6 +39,7 @@ import { dispatchResultContract } from "./execution-role.js";
 import type { FleetChangeReturn } from "./fleet-change-return.js";
 import { assertFleetProjectAuthority, verifyFleetProject } from "./fleet-project-verification.js";
 import type { BatchVerificationGate } from "./host-verification.js";
+import { dispatchProjectRoot } from "./placement.js";
 import { routeAroundCoolingConnection } from "./retry-route-plan.js";
 import { type RouteResolutionSummary, routeResolutionSummary } from "./route-decision.js";
 import { createRunCallUsage } from "./run-call-usage.js";
@@ -319,7 +321,6 @@ export async function acquireAttemptLaunch(rt: DispatchRuntime, attempt: OpenedA
 	const req = admission.req;
 	attempt.req = req;
 	attempt.host = admission.host;
-	attempt.routeResolution = admission.routeResolution;
 	await rt.capacity.rebindReservationSlot(
 		req,
 		admission.host.id,
@@ -369,13 +370,15 @@ export async function acquireAttemptLaunch(rt: DispatchRuntime, attempt: OpenedA
 			}
 		: undefined;
 	const callUsage = telemetryContext ? createRunCallUsage(telemetryContext) : undefined;
-	const closeRunJournal = async () => {
+	let closing: Promise<void> | undefined;
+	const close = async () => {
 		try {
 			await attempt.runJournal?.close();
 		} finally {
 			await attempt.parentJournal?.release();
 		}
 	};
+	const closeRunJournal = () => (closing ??= close());
 	if (telemetryContext) {
 		try {
 			attempt.runJournal = await openRunTelemetry(
@@ -545,7 +548,7 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 	await rt.budget.assertNoFreshQuotaDenial(
 		lifecycle.connection.connection,
 		lifecycle.connection.runtime,
-		`${lifecycle.connection.connection.id}/${lifecycle.connection.wireModelId}`,
+		lifecycle.connection.wireModelId,
 	);
 	// Only skip metered admission for faux native workers when PANCODE_WORKER_FAUX=1 actually selects the
 	// local engine faux model (engine/worker-run/spec.ts:146-166); never exempt remote, CLI, or SDK workers (#90).
@@ -613,12 +616,19 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 		if (!host) throw new Error("dispatch: host configuration disappeared before project verification");
 		const project = await verifyFleetProject(
 			host,
-			req.taskWorktree?.root ?? req.cwd ?? process.cwd(),
+			dispatchProjectRoot(req),
 			true,
 			lifecycle.readOnly,
+			undefined,
+			req.fleetWorktree?.base ?? (req.taskWorktreeBase === undefined ? undefined : req.taskWorktree?.base),
 		);
 		assertFleetProjectAuthority(project, lifecycle.readOnly, req.taskWorktree !== undefined);
-		if (project.kind === "independent" && req.taskWorktree) remoteReturn = { host, worktree: req.taskWorktree };
+		if (project.kind === "independent" && req.taskWorktree)
+			remoteReturn = {
+				host,
+				worktree: req.taskWorktree,
+				...(req.fleetWorktree ? { fleetWorktree: req.fleetWorktree } : {}),
+			};
 	}
 	const effectiveRoute = {
 		agentId: req.agentId,
@@ -637,7 +647,7 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 	if (placement?.reroutes !== undefined && placement.reroutes.length > 0) {
 		req = { ...req, reroutes: [...placement.reroutes] };
 	}
-	const placed = placement?.host ?? { id: "local", kind: "local" };
+	const placed = placement?.host ?? LOCAL_RUN_HOST;
 	const carriedSummaryMatches =
 		req.routeResolution !== undefined &&
 		req.routeResolution.target.connection === lifecycle.connection.connection.id &&
@@ -744,11 +754,9 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 		},
 	};
 
-	attempt.req = req;
 	attempt.remoteReturn = remoteReturn;
 	return {
 		admission: driverAdmission,
-		steerSequence: 0,
 		lifecycle,
 		placement,
 		sharedStoreGrant,

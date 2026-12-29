@@ -13,11 +13,35 @@ import { isPluginId } from "../../core/plugin-id.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
 import { hubDomainLabel, hubLineageLabel } from "../../core/views/hub-words.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
-import { listPlaybooks, playbookPromptVariables } from "../agents/playbook.js";
-import type { AgentRecipe } from "../agents/recipe.js";
-import { type AgentRecipeDiagnostic, discoverAgentRecipes } from "../agents/registry.js";
-import type { AgentAudience } from "../agents/spec.js";
-import { bundledHubIndexPath, bundledPluginCatalog, parsePluginGithubSource } from "../plugins/catalog.js";
+import type { AgentAudience, AgentRecipe } from "../agents/index.js";
+import {
+	type AgentRecipeDiagnostic,
+	discoverAgentRecipes,
+	listPlaybooks,
+	playbookPromptVariables,
+} from "../agents/index.js";
+import type { ForeignPluginFormat, InstalledPlugin, PluginInstallRecord, PluginScope } from "../plugins/index.js";
+import {
+	assertPackageBase,
+	bundledHubIndexPath,
+	bundledPluginCatalog,
+	packageNamespace as hubNamespace,
+	installStateKey,
+	isSemanticVersion,
+	listInstalledPackages,
+	packageBaseDir,
+	parseInstallStateKey,
+	parsePluginGithubSource,
+	readPluginInstallRecord,
+	readPluginInstallState,
+	readPluginManifest,
+	readServedPlugins,
+	satisfiesSemVerRange,
+	withPluginDiscoveryPass,
+} from "../plugins/index.js";
+import type { ResourceDiagnostic } from "../skills/index.js";
+import { loadPromptTemplates, loadSkills, type PromptTemplate, type Skill } from "../skills/index.js";
+import { discoverHub } from "./hub.js";
 import type {
 	HubCatalogEntry,
 	HubComponentKind,
@@ -28,32 +52,9 @@ import type {
 	HubProvidedResource,
 	HubRequirementRef,
 	HubTier,
-} from "../plugins/index.js";
-import {
-	assertPackageBase,
-	clipAtWord,
-	type HubCategory,
-	packageNamespace as hubNamespace,
-	installStateKey,
-	isHubComponentKind,
-	isHubKind,
-	isSemanticVersion,
-	listInstalledPackages,
-	packageBaseDir,
-	parseInstallStateKey,
-	readPluginInstallRecord,
-	readPluginInstallState,
-	readPluginManifest,
-	readServedPlugins,
-	satisfiesSemVerRange,
-	withPluginDiscoveryPass,
-} from "../plugins/index.js";
-import type { ForeignPluginFormat, InstalledPlugin, PluginInstallRecord, PluginScope } from "../plugins/types.js";
-import type { ResourceDiagnostic } from "./collision.js";
-import { discoverHub } from "./hub.js";
+} from "./hub-types.js";
+import { clipAtWord, type HubCategory, isHubComponentKind, isHubKind } from "./hub-types.js";
 import { type HubValidationPrerequisite, validateHubEntry } from "./hub-validation.js";
-import { loadPromptTemplates, type PromptTemplate } from "./prompts/loader.js";
-import { loadSkills, type Skill } from "./skills/loader.js";
 
 /**
  * One body-free projection of three separate facts: catalog packages (install
@@ -77,7 +78,15 @@ export type HubOrigin =
  * nothing about whether every component inside parsed or is trusted; that is the
  * resource row's availability.
  */
-export type HubCopyState = "loadable" | "disabled" | "shadowed" | "invalid" | "incompatible" | "damaged" | "untrusted";
+export type HubCopyState =
+	| "loadable"
+	| "disabled"
+	| "shadowed"
+	| "invalid"
+	| "incompatible"
+	| "damaged"
+	| "untrusted"
+	| "pending";
 
 /** A newer catalog version, same version whose pinned bytes moved, or a newer bundled copy beside a local/imported copy. */
 export interface HubCopyUpdate {
@@ -438,6 +447,8 @@ export function hubCopyState(plugin: InstalledPlugin): HubCopyState {
 	if (!plugin.enabled) return "disabled";
 	// A project copy awaiting workspace trust is blocked, not shadowed by another copy.
 	if (plugin.trustBlocked) return "untrusted";
+	// An installed extension whose program line was refused stays on disk without running.
+	if (plugin.extension?.consentPending) return "pending";
 	if (!plugin.effective) return "shadowed";
 	return "invalid";
 }
@@ -633,6 +644,7 @@ const INACTIVE_COPY_STATES: ReadonlySet<HubCopyState> = new Set([
 	"incompatible",
 	"disabled",
 	"untrusted",
+	"pending",
 ]);
 
 /**
@@ -655,6 +667,8 @@ export function inactiveCopyRemedy(copy: Pick<HubCopy, "ref" | "scope" | "state"
 			return copy.ref.startsWith("extension:")
 				? "approve with /trust in a session, or pancode config trust plugins and then /reload"
 				: "approve with /trust in a session, or pancode config trust plugins and then /reload hub";
+		case "pending":
+			return `program is off; allow with pancode hub allow ${copy.ref} program --${copy.scope}`;
 		default:
 			return `inspect with pancode hub inspect ${copy.ref} --${copy.scope}`;
 	}

@@ -39,6 +39,7 @@ import {
 	normalizeRelayEndpoint,
 	type RelayEndpoint,
 	registeredEndpoint,
+	sameHostPin,
 } from "../../lib/mailbox/registered.js";
 import {
 	createRelayPump,
@@ -54,16 +55,16 @@ import {
 import {
 	LAUNCH_TTL_MS,
 	type MailRoute,
+	mailRoute,
 	mailRoutes,
 	readRelayRecord,
 	recordLaunchClaim,
+	refusedReceipt,
 	relayHosts,
 	removeHostRoutes,
 	removeMailRoute,
 	removeRelayRecord,
-	routedOutboxForPair,
 	settleOutboxPair,
-	settleRouted,
 	sweepMailRoutes,
 	touchMailRoutes,
 	writeMailRoute,
@@ -183,7 +184,6 @@ interface LeadRelayCtx {
 	readonly watchSubs: Map<string, PendingWatchSub>;
 	readonly activePairs: Map<string, ActiveLeadPair>;
 	readonly openingPeers: Set<string>;
-	readonly replayedDeadIds: Map<string, string>;
 	child: ChildProcessWithoutNullStreams | null;
 	ready: boolean;
 	stopped: boolean;
@@ -341,6 +341,33 @@ function isRelayWanted(ctx: LeadRelayCtx): boolean {
 	);
 }
 
+/** A denied reopen is not a transient disconnect. Do not let later sends queue on a dead route. */
+function handleDeniedPair(ctx: LeadRelayCtx, peerId: string, error: unknown): void {
+	if (!(error instanceof RelayDeniedError) || ctx.stopped || !ctx.ready) return;
+	const route = mailRoute(peerId, ctx.leadId, ctx.root, "lead");
+	if (route === null || !sameHostPin(route, ctx.pin)) return;
+	ctx.activePairs.delete(peerId);
+	const generation = ctx.generation;
+	const clearReplay = ctx.pump.replayAttempted({ localId: ctx.leadId, peerId, ...ctx.pin });
+	const finish = () => {
+		if (ctx.stopped || generation !== ctx.generation) return;
+		clearReplay?.();
+		if (!ctx.ready || ctx.activePairs.has(peerId)) return;
+		const current = mailRoute(peerId, ctx.leadId, ctx.root, "lead");
+		if (current === null || !sameHostPin(current, route) || current.createdAt !== route.createdAt) return;
+		settleOutboxPair(
+			peerId,
+			ctx.leadId,
+			`remote session ${route.peer} on ${ctx.pin.hostId} is unavailable`,
+			ctx.root,
+			"lead",
+		);
+		removeMailRoute(peerId, ctx.leadId, ctx.root, "lead");
+	};
+	if (clearReplay === null) finish();
+	else setTimeout(finish, 2_500).unref();
+}
+
 function triggerLeadPeerRenewal(ctx: LeadRelayCtx, peer: SessionAddress): void {
 	const peerId = addressedSession(peer);
 	if (!ctx.ready || ctx.stopped || ctx.openingPeers.has(peerId)) return;
@@ -360,8 +387,9 @@ function triggerLeadPeerRenewal(ctx: LeadRelayCtx, peer: SessionAddress): void {
 	ctx.openingPeers.add(peerId);
 	void ctx
 		.openPairInternal(peer, "peer", workspaceKey)
-		.catch(() => {
+		.catch((error: unknown) => {
 			ctx.activePairs.delete(peerId);
+			handleDeniedPair(ctx, peerId, error);
 		})
 		.finally(() => {
 			ctx.openingPeers.delete(peerId);
@@ -394,29 +422,7 @@ function reopenExistingLeadRoutes(ctx: LeadRelayCtx): void {
 			.then(() => {
 				if (!ctx.stopped) hooks?.onRouteReopened?.(route.peer, ctx.pin);
 			})
-			.catch((err: unknown) => {
-				if (!(err instanceof RelayDeniedError) || !ctx.ready) return;
-				const waiting = routedOutboxForPair(peerId, ctx.leadId, ctx.root, "lead");
-				for (const item of waiting) {
-					if (item.entry?.attempted === true && !ctx.replayedDeadIds.has(item.id)) {
-						ctx.replayedDeadIds.set(item.id, peerId);
-						ctx.send({ t: "mail", env: item.entry.env });
-					}
-				}
-				if (waiting.length > 0) {
-					const settleTimer = setTimeout(() => {
-						if (ctx.stopped || ctx.activePairs.has(peerId)) return;
-						settleOutboxPair(
-							peerId,
-							ctx.leadId,
-							`remote session ${route.peer} on ${ctx.pin.hostId} is unavailable`,
-							ctx.root,
-							"lead",
-						);
-					}, 2_500);
-					settleTimer.unref();
-				}
-			})
+			.catch((error: unknown) => handleDeniedPair(ctx, peerId, error))
 			.finally(() => {
 				ctx.openingPeers.delete(peerId);
 			});
@@ -642,17 +648,10 @@ function handleLeadFrame(ctx: LeadRelayCtx, frame: RelayFrame, gen: number): voi
 			if (frame.env.to !== ctx.lead || active === undefined) {
 				ctx.send({
 					t: "receipt",
-					receipt: {
-						v: 1,
-						id: frame.env.id,
-						status: "refused",
-						reason:
-							`no active authenticated mail route between ${frame.env.from} and ${frame.env.to} through ${ctx.pin.hostId}`.slice(
-								0,
-								400,
-							),
-						at: new Date().toISOString(),
-					},
+					receipt: refusedReceipt(
+						frame.env.id,
+						`no active authenticated mail route between ${frame.env.from} and ${frame.env.to} through ${ctx.pin.hostId}`,
+					),
 				});
 				return;
 			}
@@ -676,13 +675,6 @@ function handleLeadFrame(ctx: LeadRelayCtx, frame: RelayFrame, gen: number): voi
 			return;
 		}
 		case "receipt": {
-			const deadPeerId = ctx.replayedDeadIds.get(frame.receipt.id);
-			if (deadPeerId !== undefined) {
-				if (settleRouted(deadPeerId, ctx.leadId, frame.receipt, ctx.root, "lead")) {
-					ctx.replayedDeadIds.delete(frame.receipt.id);
-				}
-				return;
-			}
 			ctx.pump.receipt(frame.receipt);
 			return;
 		}
@@ -948,7 +940,6 @@ function startRelay(leadId: string, initialPin: HostPin, pending: LaunchRecord[]
 		watchSubs: new Map(),
 		activePairs: new Map(),
 		openingPeers: new Set(),
-		replayedDeadIds: new Map(),
 		child: null,
 		ready: false,
 		stopped: false,
@@ -1025,9 +1016,10 @@ function startRelay(leadId: string, initialPin: HostPin, pending: LaunchRecord[]
 				return;
 			}
 			try {
-				const active = ctx.leadRoutes().filter((route) => ctx.activePairs.has(addressedSession(route.peer)));
+				const routes = ctx.leadRoutes();
+				const active = routes.filter((route) => ctx.activePairs.has(addressedSession(route.peer)));
 				touchMailRoutes(active, root);
-				if (ctx.launches.size > 0 || ctx.leadRoutes().length > 0) ctx.save();
+				if (ctx.launches.size > 0 || routes.length > 0) ctx.save();
 			} catch {
 				// Retried later.
 			}

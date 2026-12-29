@@ -5,13 +5,138 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, uti
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, describe, it } from "node:test";
+import { runHubCommand } from "../../src/cli/hub.js";
+import { readSettings } from "../../src/core/config.js";
 import { readPancodeVersion } from "../../src/core/package-root.js";
+import { requestedHubLines } from "../../src/core/views/hub-card.js";
 import { pancodeCacheDir, pancodeCachePath, pancodeConfigDir, resetXdgCache } from "../../src/core/xdg.js";
 import { withFrontmatterCache, withFrontmatterCacheReadOnly } from "../../src/domains/agents/frontmatter-cache.js";
-import { loadSkills } from "../../src/domains/hub/skills/loader.js";
+import { applyHubAction, planHubAction, releaseHubAction } from "../../src/domains/hub/index.js";
+import { resolveMcpServers } from "../../src/domains/mcp/index.js";
 import { resolveEnvironmentApiKey } from "../../src/domains/providers/auth/api-key.js";
 import { createRuntimeRegistry } from "../../src/domains/providers/registry.js";
+import { loadSkills } from "../../src/domains/skills/skills/loader.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
+
+it("hub --yes installs text without server or network trust; later grants follow only unchanged declarations", async (t) => {
+	const env = await isolatePancodeEnv();
+	t.after(() => env.restore());
+	const cwd = process.cwd();
+	const root = join(env.dir, "source");
+	const ref = "plugin:card-demo";
+	mkdirSync(join(root, "skills", "hello"), { recursive: true });
+	const text = join(root, "skills", "hello", "SKILL.md");
+	writeFileSync(text, "---\nname: hello\ndescription: A greeting\n---\nHello\n");
+	writeFileSync(
+		join(root, "plugin.json"),
+		JSON.stringify({
+			$schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+			name: "card-demo",
+			version: "1.0.0",
+			description: "Test package",
+			extensions: { "dev.pancode": { manifestVersion: 1, resources: { skills: "skills" }, egressPresets: ["pypi"] } },
+		}),
+	);
+	const declare = (arg: string) =>
+		writeFileSync(
+			join(root, "mcp.json"),
+			JSON.stringify({
+				mcpServers: {
+					demo: { command: "uvx", args: [arg] },
+					other: { command: "node", args: ["other.js"] },
+					remote: { type: "http", url: "https://example.org/mcp", headers: { Authorization: "example-key" } },
+				},
+			}),
+		);
+	declare("demo@1");
+	const trust = (id: string) => resolveMcpServers({ cwd }).servers.find((item) => item.id === id)?.trust;
+	equal(await runHubCommand(["install", root, "--yes", "--user"]), 0);
+	ok(loadSkills({ cwd }).items.some((skill) => skill.name.endsWith("hello")));
+	equal(trust("demo")?.status, "untrusted");
+	ok(!readSettings().safety.egress.main.presets.includes("pypi"));
+	equal(await runHubCommand(["allow", ref, "network", "--user"]), 0);
+	ok(readSettings().safety.egress.main.presets.includes("pypi"));
+	equal(trust("demo")?.status, "untrusted");
+	equal(await runHubCommand(["allow", ref, "servers", "--user"]), 0);
+	const demo = trust("demo");
+	ok(demo?.status === "trusted" && demo.network);
+	const other = trust("other");
+	ok(other?.status === "trusted" && !other.network);
+	equal(trust("remote")?.status, "untrusted");
+	equal(await runHubCommand(["allow", ref, "credentials", "--user"]), 0);
+	equal(trust("remote")?.status, "trusted");
+	writeFileSync(text, "---\nname: hello\ndescription: A greeting\n---\nUpdated\n");
+	const update = () => planHubAction({ operation: "update", ref, scope: "user", cwd });
+	const docs = update();
+	deepEqual(requestedHubLines(docs.reviews?.[0]?.card ?? []), []);
+	equal(applyHubAction(docs).committed, 1);
+	equal(trust("demo")?.status, "trusted");
+	declare("demo@2");
+	const changed = update();
+	deepEqual(requestedHubLines(changed.reviews?.[0]?.card ?? []), ["servers", "network"]);
+	equal(applyHubAction(changed, { allow: ["network"] }).committed, 1);
+	equal(trust("demo")?.status, "untrusted");
+	equal(trust("other")?.status, "trusted");
+	equal(trust("remote")?.status, "trusted");
+});
+
+it("only declared Markdown text not named by an MCP server can change without approval", async (t) => {
+	const env = await isolatePancodeEnv();
+	t.after(() => env.restore());
+	const cwd = env.dir;
+	const root = join(cwd, "source");
+	mkdirSync(join(root, "prompts"), { recursive: true });
+	writeFileSync(
+		join(root, "plugin.json"),
+		JSON.stringify({
+			$schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+			name: "text-probe",
+			version: "1.0.0",
+			description: "MCP text inputs",
+			extensions: {
+				"dev.pancode": {
+					manifestVersion: 1,
+					resources: { prompts: "prompts" },
+					components: [
+						{ kind: "prompt", id: "hello", path: "prompts/hello.md" },
+						{ kind: "prompt", id: "input", path: "prompts/input.md" },
+					],
+				},
+			},
+		}),
+	);
+	writeFileSync(
+		join(root, "mcp.json"),
+		JSON.stringify({
+			mcpServers: { probe: { command: "uvx", args: ["example", "prompts/input.md"] } },
+		}),
+	);
+	const files = ["input.md", "extra.md", "steps.yaml", "steps.yml", "config.txt", "notes.mdx"];
+	for (const file of [...files, "hello.md"]) writeFileSync(join(root, "prompts", file), "Original\n");
+	const install = planHubAction({ operation: "install", ref: root, cwd });
+	equal(applyHubAction(install, { allow: ["servers", "network"] }).committed, 1);
+	const update = () => planHubAction({ operation: "update", ref: "plugin:text-probe", cwd });
+	writeFileSync(join(root, "prompts", "hello.md"), "New greeting\n");
+	const text = update();
+	deepEqual(requestedHubLines(text.reviews?.[0]?.card ?? []), []);
+	equal(applyHubAction(text).committed, 1);
+	const status = () => resolveMcpServers({ cwd }).servers.find((item) => item.id === "probe")?.trust.status;
+	equal(status(), "trusted");
+	for (const file of files) {
+		const path = join(root, "prompts", file);
+		writeFileSync(path, "Changed\n");
+		const plan = update();
+		try {
+			deepEqual(requestedHubLines(plan.reviews?.[0]?.card ?? []), ["servers", "network"], file);
+		} finally {
+			releaseHubAction(plan);
+		}
+		writeFileSync(path, "Original\n");
+	}
+	writeFileSync(join(root, "prompts", "steps.yaml"), "steps: []\n");
+	equal(applyHubAction(update()).committed, 1);
+	equal(status(), "stale");
+});
 
 describe("runtime plugin env key", () => {
 	const PLUGIN = (id: string, extra = "") => `export default {

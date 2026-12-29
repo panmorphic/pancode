@@ -1,10 +1,40 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { toolSurfaceSources, turnAllowsTool, turnDelegatesTool } from "../../core/turn-constraints.js";
+import {
+	snapshotTurnConstraints,
+	toolSurfaceSources,
+	turnAllowsTool,
+	turnDelegatesTool,
+} from "../../core/turn-constraints.js";
 import type { AgentSpec } from "../agents/index.js";
+import { DispatchAdmissionError } from "./admission-error.js";
 import type { DispatchRequest } from "./contract.js";
 
 const FITTING_AGENT_LIMIT = 5;
+
+/** Apply the parent's ceiling before either preview or launch decides the worker's grants. */
+export function constrainDispatchRequest(req: DispatchRequest): DispatchRequest {
+	const constraints = snapshotTurnConstraints(req.turnConstraints);
+	if (!constraints) return req;
+	// A task worktree is a checkout and a .git/worktrees entry in the
+	// repository, and a host verification check runs a project command
+	// unconfined; neither leaves the user's files alone.
+	if (constraints.readOnly === true && req.worktree === true && req.taskWorktree === undefined)
+		throw new DispatchAdmissionError(
+			"dispatch: this run is read-only, so it cannot create a task worktree; dispatch without worktree: true",
+		);
+	if (constraints.readOnly === true && (req.resolvedVerification?.length ?? 0) > 0)
+		throw new DispatchAdmissionError(
+			"dispatch: this run is read-only, so it cannot run host verification checks; dispatch without intent.verification or gate",
+		);
+	return {
+		...req,
+		turnConstraints: constraints,
+		...(constraints.skills === "disabled" ? { noSkills: true } : {}),
+		// A worker of a read-only run is read-only too, whatever its recipe.
+		...(constraints.readOnly === true ? { readOnly: true } : {}),
+	};
+}
 
 /**
  * Dispatchable recipes whose declared tools all sit inside the delegated

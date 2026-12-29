@@ -346,7 +346,7 @@ export function drawStone(facts: StoneFacts, cols: number, colours: StoneColours
 	// The count of what runs is the first to give way, to the question and to a notice.
 	const count = `${facts.running} running${turn[0] && "  "}`;
 	const free = near - 3 - wide([turn]) - (shortest ? visibleWidth(shortest) + 2 : 0);
-	const counts = facts.running > 0 && !small && visibleWidth(count) <= free;
+	const counts = facts.running > 0 && visibleWidth(count) <= free;
 	const beside: Run[] = [[counts ? count : "", k.ink], turn];
 	let room = near - wide(beside) - 2 - 3;
 	// The lit point says whose turn it is, so its words make room for a notice; the clock does where nothing else helps.

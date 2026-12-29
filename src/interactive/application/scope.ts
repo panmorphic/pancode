@@ -70,7 +70,13 @@ export interface ApplicationScope {
 	 * APPLICATION_DOUBLE_TAP_MS (3 s) window. Owned here for the same reason as the leader flag above.
 	 */
 	shutdownArmed: string | false;
-	workerStopArmed?: string | false;
+	workerStop?: {
+		at: number;
+		sessionId: string | null;
+		turnId: string | null;
+		stop: () => void;
+		timer: ReturnType<typeof setTimeout>;
+	};
 	resumablePlans?: import("../../domains/dispatch/fleet-resume.js").ResumableDispatchPlan[];
 	/** Active local voice state published to footer and Alt+U deck, else null. */
 	voiceState: import("../footer/widgets.js").VoiceChromeState | null;
@@ -160,7 +166,7 @@ export function operatorIdle(scope: ApplicationScope, options: OperatorIdleOptio
 			scope.editor.getText().length > 0 ||
 			scope.leaderArmed ||
 			scope.shutdownArmed ||
-			scope.workerStopArmed ||
+			scope.workerStop ||
 			scope.appExtensions.operatorExtensions?.busy === true
 		) {
 			return false;

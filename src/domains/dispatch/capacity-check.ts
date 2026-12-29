@@ -9,7 +9,7 @@
  */
 
 import { formatElapsed } from "../../core/format-time.js";
-import { type QuotaReading, quotaDenial, windowAppliesToModel } from "../quota/index.js";
+import { type QuotaReading, quotaDenial, windowAppliesToModel } from "../providers/index.js";
 
 type CapacityVerdict = "fits" | "blocked" | "unknown";
 
@@ -238,7 +238,9 @@ function allowanceAnswer(reading: QuotaReading | undefined, nowMs: number, model
 	const none = { usedPct: null, denial: null, resetsAt: null };
 	if (reading === undefined)
 		return { ...unknown("no fresh quota reading for this login"), allowance: "unknown", ...none };
-	const windows = reading.windows.filter((window) => model === undefined || windowAppliesToModel(window, model));
+	const applies = (window: QuotaReading["windows"][number]) =>
+		model === undefined || windowAppliesToModel(window, model);
+	const windows = reading.windows.filter(applies);
 	const measured = windows.flatMap((window) =>
 		window.usedPct.kind === "measured" ? [{ pct: window.usedPct.value, resetsAt: window.resetsAt ?? null }] : [],
 	);
@@ -253,10 +255,9 @@ function allowanceAnswer(reading: QuotaReading | undefined, nowMs: number, model
 		denial: null,
 		resetsAt: fullest?.resetsAt ?? reading.resetsAt ?? null,
 	};
-	const denial = quotaDenial(reading, nowMs);
+	const denial = quotaDenial(reading, nowMs, applies);
 	const lifted = denial?.resetsAt != null && Date.parse(denial.resetsAt) <= nowMs;
-	const binds = denial?.window == null || windows.some((window) => window.key === denial.window?.key);
-	if (denial?.fresh && !lifted && binds) {
+	if (denial?.fresh && !lifted) {
 		const until = denial.resetsAt === null ? "with no reset time given" : `until ${denial.resetsAt}`;
 		return {
 			...blocked(`the provider refused this account at ${denial.observedAt}, ${until}`),
@@ -283,7 +284,7 @@ function allowanceAnswer(reading: QuotaReading | undefined, nowMs: number, model
 		};
 	if (unlimited && reading.access !== "denied")
 		return { ...fits("the provider reports no limit for this account"), ...facts };
-	const refusedWindow = windows.some((window) => window.access === "denied") || (reading.access === "denied" && binds);
+	const refusedWindow = denial !== null || windows.some((window) => window.access === "denied");
 	if (reading.access === "allowed" || (fullest !== null && fullest.pct < 100 && !refusedWindow))
 		return {
 			...fits(

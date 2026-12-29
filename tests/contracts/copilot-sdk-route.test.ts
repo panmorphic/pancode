@@ -54,15 +54,15 @@ import { toContextOverflowError } from "../../src/domains/providers/errors.js";
 import { createProvidersBundle } from "../../src/domains/providers/extension.js";
 import { copilotContextTierLabel, copilotContextTierOf } from "../../src/domains/providers/index.js";
 import { resolveModelRuntimeCapabilitiesForModel } from "../../src/domains/providers/model-runtime-capabilities.js";
+import { quotaDenial } from "../../src/domains/providers/quota/pool-reading.js";
+import type { QuotaReading } from "../../src/domains/providers/quota/reading.js";
+import { copilotStreamReading } from "../../src/domains/providers/quota/reading.js";
 import { resolveRuntimeConnection } from "../../src/domains/providers/runtime-resolution.js";
 import copilotSdkRuntime, {
 	copilotTierCapabilities,
 } from "../../src/domains/providers/runtimes/copilot/copilot-sdk.js";
 import type { ConnectionDescriptor } from "../../src/domains/providers/types/connection-descriptor.js";
 import type { ProbeContext } from "../../src/domains/providers/types/runtime-descriptor.js";
-import { quotaDenial } from "../../src/domains/quota/pool-reading.js";
-import type { QuotaReading } from "../../src/domains/quota/reading.js";
-import { copilotStreamReading } from "../../src/domains/quota/reading.js";
 import type { SessionContract } from "../../src/domains/session/contract.js";
 import type { SessionEntry } from "../../src/domains/session/entries.js";
 import { createSessionBundle } from "../../src/domains/session/extension.js";
@@ -2945,7 +2945,7 @@ test("a Copilot refusal is surfaced and never retried or moved to another target
 			"failed",
 			null,
 			refused.errorMessage,
-		),
+		).failureClass,
 		"policy",
 	);
 });
@@ -3956,7 +3956,7 @@ describe("copilot worker failure", () => {
 	it("does not retry a Copilot worker that is not signed in", () => {
 		const stderrTail =
 			"[worker] agent ended with stopReason=error: GitHub Copilot is not signed in. Sign in with the official GitHub Copilot CLI (`copilot login`) or the GitHub CLI (`gh auth login`), then retry. PanCode never signs in to Copilot itself.";
-		const failureClass = classifyFailure(evidence, { exitCode: 1, signal: null, stderrTail }, "failed", null);
+		const { failureClass } = classifyFailure(evidence, { exitCode: 1, signal: null, stderrTail }, "failed", null);
 		strictEqual(decideRetry(failureClass, 0, 2).retry, false);
 	});
 });

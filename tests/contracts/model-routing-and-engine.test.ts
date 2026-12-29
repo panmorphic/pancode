@@ -24,8 +24,11 @@ import { protectedResidencyModels } from "../../src/core/residency-protection.js
 import { formatRouteTarget } from "../../src/core/routes.js";
 import { validateSettings } from "../../src/core/settings-validate.js";
 import { ToolNames } from "../../src/core/tool-names.js";
+import { pancodeStateDir } from "../../src/core/xdg.js";
 import { hostLedger, openPeerCollective } from "../../src/domains/agentives/index.js";
+import { createConnectionBreaker } from "../../src/domains/dispatch/connection-breaker.js";
 import type { DispatchPrefixGroup } from "../../src/domains/dispatch/contract.js";
+import { verifyLocalSealedDelivery } from "../../src/domains/dispatch/delivery-receipt.js";
 import {
 	claimCacheLane,
 	claimSharedPrefix,
@@ -36,12 +39,7 @@ import {
 import type { WorkerLedgerLink } from "../../src/domains/dispatch/worker-channel/ledger-pager.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispatch/worker-spawn.js";
 import { createExtensionRuntimeHookBridge } from "../../src/domains/extensions/runtime-hook-bridge.js";
-import { createResourcesLoader } from "../../src/domains/hub/loader.js";
-import {
-	expandPromptTemplateInput,
-	loadPromptTemplates,
-	promptTemplateBody,
-} from "../../src/domains/hub/prompts/loader.js";
+import { getMarketplaceSkills } from "../../src/domains/hub/index.js";
 import { createMiddlewareBundle } from "../../src/domains/middleware/extension.js";
 import type { MiddlewareHookInput } from "../../src/domains/middleware/index.js";
 import { installExtension, listInstalledExtensions, readServedPlugins } from "../../src/domains/plugins/index.js";
@@ -68,6 +66,12 @@ import {
 import { resolveRuntimeConnection, runtimeConnectionSnapshot } from "../../src/domains/providers/runtime-resolution.js";
 import litellmRuntime from "../../src/domains/providers/runtimes/protocol/litellm.js";
 import openAICompatRuntime from "../../src/domains/providers/runtimes/protocol/openai-compat.js";
+import { createResourcesLoader } from "../../src/domains/skills/loader.js";
+import {
+	expandPromptTemplateInput,
+	loadPromptTemplates,
+	promptTemplateBody,
+} from "../../src/domains/skills/prompts/loader.js";
 import { cleanupEngineSessionResources, streamSimple } from "../../src/engine/ai.js";
 import { engineStreamSimple } from "../../src/engine/api-registry.js";
 import { anthropicResponseStage } from "../../src/engine/apis/anthropic-response.js";
@@ -92,6 +96,7 @@ import { buildExtensionRuntimeHooks, evaluateWorkerHookRequest } from "../../src
 import type { LedgerPageSource } from "../../src/lib/worker-wire/protocol.js";
 import { parseWorkerHookRequest } from "../../src/lib/worker-wire/protocol.js";
 import { attemptToolRounds } from "../../src/session-control/turn-runtime/stream.js";
+import { createDispatchAbortGuard } from "../../src/tools/dispatch-call.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { forkedContext, isolateDispatchState, makeDispatchBundle, restoreDispatchState } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
@@ -639,7 +644,7 @@ describe("model tier metadata", () => {
 				path.join(project, ".pancode", "prompts", "outline.md"),
 				"---\nvariants:\n  small: Outline $1 step by step.\n---\nOutline $1.\n",
 			);
-			const loader = createResourcesLoader({ cwd: project, modelTier: () => "small" });
+			const loader = createResourcesLoader(getMarketplaceSkills, { cwd: project, modelTier: () => "small" });
 			const viaLoader = loader.expandPromptTemplate("/outline intro", project);
 			ok(viaLoader.expanded);
 			strictEqual(viaLoader.text, "Outline intro step by step.");
@@ -1124,6 +1129,74 @@ describe("engine utilities", () => {
 	});
 });
 
+test("only the probe owner can settle a half-open route, even across cooldown changes", () => {
+	let now = 0;
+	let cooldown = 100;
+	const breaker = createConnectionBreaker({ monotonicNow: () => now, cooldownMs: () => cooldown, threshold: () => 1 });
+	breaker.record("route", "first", "failure", "connection-transient");
+	strictEqual(breaker.hasBlockedRoutes(), true);
+	now += cooldown;
+	strictEqual(breaker.hasBlockedRoutes(), false);
+	strictEqual(breaker.admit("route", "probe"), null);
+	breaker.record("route", "late", "success", "");
+	strictEqual(breaker.admit("route", "competing")?.kind, "probing");
+	breaker.record("route", "probe", "failure", "connection-rate-limit");
+	deepStrictEqual(breaker.blocked("route"), { kind: "open", remainingMs: 200, reason: "connection-rate-limit" });
+	now += 200;
+	strictEqual(breaker.admit("route", "probe2"), null);
+	cooldown = 0;
+	breaker.record("route", "probe2", "failure", "connection-transient");
+	strictEqual(breaker.blocked("route"), null);
+});
+
+test("a killed worker leaves its connection available, but a provider failure opens its breaker", async () => {
+	await isolateDispatchState();
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	settings.fleet.retry.maxRetries = 0;
+	const exits: SpawnedWorkerResult[] = [
+		{
+			exitCode: 1,
+			signal: "SIGKILL",
+			evidenceIncomplete: "the worker was terminated by SIGKILL before it finished its output",
+		},
+		{ exitCode: 1, signal: null, stderrTail: "[worker] provider error: 503 Service unavailable" },
+	];
+	const bundle = makeDispatchBundle(dispatchStubContext({ settings }), {
+		monotonicNow: () => 1000,
+		spawnWorker: () => {
+			const result = exits.shift();
+			ok(result);
+			return {
+				pid: 42,
+				promise: Promise.resolve(result),
+				heartbeatAt: { current: Date.now(), monotonic: 1000 },
+				events: (async function* () {
+					yield { type: "message_start" };
+				})(),
+				abort() {},
+			};
+		},
+	});
+	await bundle.extension.start();
+	try {
+		const request = {
+			agentId: "scout",
+			executionRole: "explorer",
+			task: "Inspect the fixture.",
+			requestOrigin: "internal",
+		} as const;
+		const killed = await (await bundle.contract.dispatch(request)).finalPromise;
+		strictEqual(killed.outcome, "failed");
+		deepStrictEqual(bundle.contract.routeBreakers?.(), []);
+		const second = await (await bundle.contract.dispatch(request)).finalPromise;
+		strictEqual(second.connectionId, killed.connectionId);
+		strictEqual(bundle.contract.routeBreakers?.()[0]?.reason, "connection-transient");
+	} finally {
+		await bundle.extension.stop?.();
+		restoreDispatchState();
+	}
+});
+
 describe("prefix stagger", () => {
 	const liveTimeouts = (): number => process.getActiveResourcesInfo().filter((name) => name === "Timeout").length;
 	const clock = { now: () => 1_000, monotonicNow: () => 7 };
@@ -1264,6 +1337,48 @@ describe("prefix stagger", () => {
 		strictEqual(claimSharedPrefix(groups, "shared", "late"), null);
 	});
 
+	test("a batch timeout seals a held prefix follower with the same bound as its leader", async (t) => {
+		await isolateDispatchState();
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		settings.fleet.retry.maxRetries = 0;
+		let starts = 0;
+		const bundle = makeDispatchBundle(dispatchStubContext({ settings }), {
+			spawnWorker: () => {
+				starts++;
+				return fakeWorker().worker;
+			},
+		});
+		await bundle.extension.start();
+		try {
+			const request = {
+				agentId: "scout",
+				executionRole: "explorer" as const,
+				task: "Inspect the fixture.",
+				requestOrigin: "internal" as const,
+				...forkedContext(),
+			};
+			const turn = new AbortController();
+			const batch = await bundle.contract.dispatchBatch([request, request], { signal: turn.signal });
+			strictEqual(starts, 1);
+			t.mock.timers.enable({ apis: ["setTimeout"] });
+			const guard = createDispatchAbortGuard(bundle.contract, () => batch.assignmentIds, 1800, undefined);
+			guard.signal.addEventListener("abort", () => turn.abort(guard.signal.reason), { once: true });
+			t.mock.timers.tick(1800);
+			guard.dispose();
+			t.mock.timers.reset();
+			const results = await batch.finalPromise;
+			strictEqual(starts, 1);
+			deepStrictEqual(
+				results.map((run) => run.outcome),
+				["timed_out", "timed_out"],
+			);
+			for (const run of results) match(run.outcomeDetail ?? "", /timed out after 1800ms/);
+		} finally {
+			await bundle.extension.stop?.();
+			restoreDispatchState();
+		}
+	});
+
 	test("a held follower's run row names a live process, then its worker's pid once it starts", async () => {
 		await isolateDispatchState();
 		const spawned: Array<{ worker: SpawnedWorker; finish: () => void }> = [];
@@ -1316,6 +1431,62 @@ describe("prefix stagger", () => {
 			await batch.finalPromise.catch(() => undefined);
 		} finally {
 			for (const worker of spawned) worker.finish();
+			await bundle.extension.stop?.();
+			restoreDispatchState();
+		}
+	});
+
+	test("a held SSH follower binds its delivery to the seal before sending its receipt and releasing its claim", async () => {
+		await isolateDispatchState();
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		settings.fleet.retry.maxRetries = 0;
+		const leader = fakeWorker();
+		const events: string[] = [];
+		let starts = 0;
+		const bundle = makeDispatchBundle(dispatchStubContext({ settings }), {
+			spawnWorker: (spec) => {
+				if (++starts === 1) return leader.worker;
+				const runId = spec.telemetryContext?.runId;
+				ok(runId);
+				const stateDir = pancodeStateDir();
+				const deliveryId = "a".repeat(32);
+				const rootDigest = "b".repeat(64);
+				const follower = fakeWorker();
+				follower.worker.delivery = {
+					runId,
+					stateDir,
+					deliveryId,
+					getVerifiedMeta: () => ({ meta: { deliveryId }, rootDigest, workManifest: null }),
+					async sendSignedReceipt() {
+						const check = verifyLocalSealedDelivery(stateDir, runId, deliveryId, rootDigest);
+						events.push(check.ok ? "verified seal" : check.reason);
+						return { ok: true };
+					},
+					releaseClaim() {
+						events.push("released");
+					},
+				} as NonNullable<SpawnedWorker["delivery"]>;
+				follower.finish();
+				return follower.worker;
+			},
+		});
+		await bundle.extension.start();
+		try {
+			const request = {
+				agentId: "scout",
+				executionRole: "explorer" as const,
+				task: "Inspect the fixture.",
+				requestOrigin: "internal" as const,
+				...forkedContext(),
+			};
+			const batch = await bundle.contract.dispatchBatch([request, request]);
+			strictEqual(starts, 1, "the follower must go through the held handle");
+			leader.finish();
+			await batch.finalPromise;
+			strictEqual(starts, 2);
+			deepStrictEqual(events, ["verified seal", "released"]);
+		} finally {
+			leader.finish();
 			await bundle.extension.stop?.();
 			restoreDispatchState();
 		}

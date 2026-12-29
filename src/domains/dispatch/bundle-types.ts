@@ -19,7 +19,7 @@ import type { WorkerDecisionBinding } from "../../worker/stdin-demux.js";
 import type { AgentRecipe } from "../agents/recipe.js";
 import type { AgentAudience, AgentCapabilityClass } from "../agents/spec.js";
 import type { ConfigContract } from "../config/contract.js";
-import type { QuotaProvider } from "../quota/types.js";
+import type { QuotaProvider } from "../providers/index.js";
 import type { GitHookDriftGuard } from "../safety/hook-drift.js";
 import type { FlowRestrictionSet, WorkerFlowPolicyInput } from "../safety/information-flow.js";
 import type { ProtectedArtifactState } from "../safety/protected-artifacts.js";

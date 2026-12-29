@@ -16,23 +16,29 @@ export interface OpenPointsCounts {
 	readonly decisions: number;
 }
 
-/** Latest `openPoints` snapshot per `turnEndId`, newest first. */
-export function foldOpenPoints(entries: ReadonlyArray<SessionEntry>): OpenPointsEntry[] {
+// A frozen active path identifies one branch at one revision, including resolutions written after the reply.
+const indexes = new WeakMap<readonly SessionEntry[], ReadonlyMap<string, OpenPointsEntry>>();
+
+function openPointsIndex(entries: readonly SessionEntry[]): ReadonlyMap<string, OpenPointsEntry> {
+	const cached = indexes.get(entries);
+	if (cached) return cached;
 	const latest = new Map<string, OpenPointsEntry>();
 	for (let index = entries.length - 1; index >= 0; index -= 1) {
 		const entry = entries[index];
 		if (entry?.kind === "openPoints" && !latest.has(entry.turnEndId)) latest.set(entry.turnEndId, entry);
 	}
-	return [...latest.values()];
+	if (Object.isFrozen(entries)) indexes.set(entries, latest);
+	return latest;
+}
+
+/** Latest `openPoints` snapshot per `turnEndId`, newest first. */
+export function foldOpenPoints(entries: ReadonlyArray<SessionEntry>): OpenPointsEntry[] {
+	return [...openPointsIndex(entries).values()];
 }
 
 /** Latest `openPoints` row referring to `turnEndId`, or null when none exists on the branch. */
 export function openPointsForTurnEnd(entries: ReadonlyArray<SessionEntry>, turnEndId: string): OpenPointsEntry | null {
-	for (let index = entries.length - 1; index >= 0; index -= 1) {
-		const entry = entries[index];
-		if (entry?.kind === "openPoints" && entry.turnEndId === turnEndId) return entry;
-	}
-	return null;
+	return openPointsIndex(entries).get(turnEndId) ?? null;
 }
 
 /** Count unresolved (`status === "open"`) questions and decisions in an item list. */
@@ -51,7 +57,7 @@ export function countOpenItems(items: ReadonlyArray<OpenPointItem>): OpenPointsC
 export function openPointsCounts(entries: ReadonlyArray<SessionEntry>): OpenPointsCounts {
 	let questions = 0;
 	let decisions = 0;
-	for (const row of foldOpenPoints(entries)) {
+	for (const row of openPointsIndex(entries).values()) {
 		const counts = countOpenItems(row.items);
 		questions += counts.questions;
 		decisions += counts.decisions;

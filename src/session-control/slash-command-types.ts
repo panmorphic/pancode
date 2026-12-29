@@ -16,14 +16,7 @@ import type { DispatchContract } from "../domains/dispatch/contract.js";
 import type { AgentRoleFactsResolver } from "../domains/dispatch/execution-role.js";
 import type { InstalledExtension } from "../domains/extensions/index.js";
 import type { OperatorExtensions } from "../domains/extensions/operator-extensions.js";
-import type {
-	HubCategory,
-	HubDomain,
-	HubOperation,
-	PromptTemplate,
-	PromptTemplateExpansion,
-	ResourceList,
-} from "../domains/hub/index.js";
+import type { HubCategory, HubDomain, HubOperation } from "../domains/hub/index.js";
 import type { DoctorFinding } from "../domains/install/doctor.js";
 import type { InteropAgentId, InteropProposal, InteropReport } from "../domains/interop/index.js";
 import type { OperatorMemoryScope } from "../domains/memory/operator-statement.js";
@@ -32,6 +25,7 @@ import type { BundleRequest } from "../domains/report/bundle-flow.js";
 import type { ReportTextDuplicate, ReportTextHost } from "../domains/report/text-flow.js";
 import type { DecisionLedgerEntry } from "../domains/session/entries.js";
 import type { ShareImportPlan } from "../domains/share/index.js";
+import type { PromptTemplate, PromptTemplateExpansion, ResourceList } from "../domains/skills/index.js";
 import type { UserTaskAcceptance } from "../domains/user-tasks/acceptance.js";
 import type { UserTask, UserTaskEdit, UserTaskPlacement } from "../domains/user-tasks/store.js";
 import type { ExtensionReloadOutcome } from "../entry/extension-reload.js";
@@ -349,6 +343,7 @@ export type DispatchAdmission = "started" | "queued" | "refused";
 
 export interface HandleRunDeps {
 	dispatch: DispatchContract;
+	beginStoppable?: SlashCommandContext["beginStoppable"];
 	/**
 	 * Told once, at admission, whether the run started, was queued or never started, so a surface that answers
 	 * before the run ends (ACP) says "started" only for a run that did.
@@ -588,10 +583,10 @@ interface SessionCommandContext {
 		signal?: AbortSignal,
 	) => Promise<CouncilDispatchOutcome>;
 	/**
-	 * Open a command's wait on its workers to the operator's stop: Esc aborts `signal` until `end` runs. Absent on a
-	 * host whose stop does not reach a command.
+	 * Open a command's wait to the operator's stop. An independent worker uses the two-press Esc gesture;
+	 * a foreground command stops immediately. Absent on a host whose stop does not reach a command.
 	 */
-	beginStoppable?: () => { signal: AbortSignal; end(): void };
+	beginStoppable?: (kind?: "worker") => { signal: AbortSignal; end(): void };
 	/**
 	 * What keeps the session busy, in the words a refusal opens with, or false.
 	 * `/oracle` is refused then, never queued: the digest describes the record as

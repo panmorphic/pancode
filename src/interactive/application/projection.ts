@@ -31,6 +31,7 @@ import {
 } from "../../domains/session/index.js";
 import { operatorTypedText } from "../../domains/session/listing-scan.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
+import { recordedTurn } from "../../session-control/turn-record.js";
 import { ARCADE_PAUSED_NOTICE, openArcadeOverlay } from "../arcade-overlay.js";
 import { readAwaySummary, renderAwayBlock } from "../away-summary.js";
 import { appendNotice } from "../command-output.js";
@@ -75,12 +76,12 @@ function extractTurnForReader(active: readonly SessionEntry[], turnId: string) {
 	const recentTools: string[] = [];
 	for (let i = active.length - 1; i >= 0; i -= 1) {
 		const entry = active[i];
-		if (entry?.kind === "custom" && entry.customType === "turnOutcome") {
-			const data = entry.data as { turnId?: string; turnEnd?: TurnEnd } | null;
-			if (data?.turnId !== turnId) continue;
-			end = data.turnEnd;
-			if (!end?.id || end.terminal.kind !== "completed" || end.reply.kind !== "ref") return null;
-			parentTurnId = entry.parentTurnId;
+		if (!end) {
+			const record = recordedTurn(entry);
+			if (record?.turnId !== turnId) continue;
+			end = record.end;
+			if (end.terminal.kind !== "completed" || end.reply.kind !== "ref") return null;
+			parentTurnId = record.parentTurnId;
 		}
 		if (entry?.kind !== "message" || !isRecord(entry.payload)) continue;
 		const payload = entry.payload;
@@ -173,6 +174,7 @@ export function createAppProjection(scope: ApplicationScope) {
 				aborted: false,
 			};
 			scope.suggestionController?.onTurnStart();
+			let entries: readonly SessionEntry[] | undefined;
 			if (start.synthetic !== true) {
 				sessionTranscript.recordCommittedTurn(turnId ?? undefined);
 				if (turnId !== null && turnId !== lastAwayTurnId) {
@@ -180,7 +182,8 @@ export function createAppProjection(scope: ApplicationScope) {
 					const sessionId = deps.session?.current()?.id ?? deps.getSessionId?.() ?? null;
 					if (sessionId !== null) {
 						try {
-							const summary = readAwaySummary(sessionTranscript.readStructuredEntries(sessionId), turnId);
+							entries = sessionTranscript.readStructuredEntries(sessionId);
+							const summary = readAwaySummary(entries, turnId);
 							if (summary !== null) {
 								const cwd = deps.session?.current()?.cwd ?? process.cwd();
 								chatRenderer.mutate(() => chatPanel.appendReplayBlock((width) => renderAwayBlock(summary, width, cwd)));
@@ -191,11 +194,9 @@ export function createAppProjection(scope: ApplicationScope) {
 					}
 				}
 			}
-			sessionTranscript.refreshTurnCount();
+			sessionTranscript.refreshTurnCount(entries);
 		} else if (event.type === "queued_user_turn") {
 			if (inRun && event.kind !== "interrupt") sessionTranscript.recordCommittedTurn();
-		} else if (event.type === "message_start" && event.message.role === "assistant") {
-			sessionTranscript.refreshTurnCount();
 		} else if (event.type === "agent_end") {
 			inRun = false;
 			sessionTranscript.refreshTurnCount();
@@ -405,7 +406,7 @@ export function createAppProjection(scope: ApplicationScope) {
 								});
 								const keyLabel = keybindings.actionLabel("pancode.openpoints.open");
 								const line = formatOpenPointsLine(items, keyLabel);
-								if (line !== null) scope.appPresentation.chatPanel.setTurnOpenPoints(turnId, line);
+								scope.appPresentation.chatPanel.setTurnOpenPoints(turnId, line);
 								sessionFile.refreshOpenPoints();
 								scope.appPresentation.attachController.notifyOpenPoints(
 									result.spoken,
@@ -484,14 +485,33 @@ export function createAppProjection(scope: ApplicationScope) {
 	// never orphans the first. A huge `@file.pdf` could otherwise hold Enter for
 	// two 60 s poppler timeouts with no way out; Esc, Ctrl+C and shutdown abort
 	// it, and the status line names the file while it is read.
-	const submitExpansions = new Set<AbortController>();
+	// Attachment reads and out-of-turn commands share the same Esc, Ctrl+C and shutdown boundary.
+	const operatorWaits = new Map<AbortController, "command" | "expansion">();
+	const beginWait = (kind: "command" | "expansion") => {
+		const controller = new AbortController();
+		operatorWaits.set(controller, kind);
+		return { signal: controller.signal, end: () => void operatorWaits.delete(controller) };
+	};
+	const beginStoppable = (kind?: "worker") => {
+		if (kind !== "worker") return beginWait("command");
+		const controller = new AbortController();
+		const sessionId = deps.session?.current()?.id ?? deps.chat.getSessionId();
+		const release = deps.backgroundWork?.trackWorkerStop?.(sessionId, () => controller.abort());
+		return { signal: controller.signal, end: () => release?.() };
+	};
+	const hasOperatorWaits = () => operatorWaits.size > 0;
+	const cancelOperatorWaits = (): boolean => {
+		const waits = [...operatorWaits.keys()];
+		operatorWaits.clear();
+		for (const wait of waits) wait.abort();
+		return waits.length > 0;
+	};
 	const SUBMIT_EXPANSION_STATUS = "submit:expanding";
 	const expandSubmitCancellable = async (text: string): Promise<InteractiveSubmitExpansion> => {
-		const controller = new AbortController();
-		submitExpansions.add(controller);
+		const wait = beginWait("expansion");
 		try {
 			const expansion = await expandInteractiveSubmitAsync(text, deps.resources, process.cwd(), {
-				signal: controller.signal,
+				signal: wait.signal,
 				...(deps.mcpSubmit ? { mcp: deps.mcpSubmit } : {}),
 				onExtract: (shortPath) =>
 					notifications.add({
@@ -502,25 +522,12 @@ export function createAppProjection(scope: ApplicationScope) {
 					}),
 			});
 			// A cancel that lands after the last read still wins; the operator asked for nothing to be sent.
-			controller.signal.throwIfAborted();
+			wait.signal.throwIfAborted();
 			return expansion;
 		} finally {
-			submitExpansions.delete(controller);
-			if (submitExpansions.size === 0) notifications.dismiss(SUBMIT_EXPANSION_STATUS);
+			wait.end();
+			if (![...operatorWaits.values()].includes("expansion")) notifications.dismiss(SUBMIT_EXPANSION_STATUS);
 		}
-	};
-	// `/oracle`, `/council` and `/poll` wait on their workers outside any turn, so Esc and Ctrl+C stop them here.
-	const stoppableCommands = new Set<AbortController>();
-	const beginStoppable = (): { signal: AbortSignal; end(): void } => {
-		const controller = new AbortController();
-		stoppableCommands.add(controller);
-		return { signal: controller.signal, end: () => void stoppableCommands.delete(controller) };
-	};
-	const openOperatorWaits = () => [...submitExpansions, ...stoppableCommands].filter((wait) => !wait.signal.aborted);
-	const cancelOperatorWaits = (): boolean => {
-		const waits = openOperatorWaits();
-		for (const wait of waits) wait.abort();
-		return waits.length > 0;
 	};
 	const arcadeNeedsOperator = (): boolean =>
 		scope.overlayLifecycle?.getState() === "permission-confirm" || dockTop(tui)?.frame.dockAwaitingInput?.() === true;
@@ -581,7 +588,7 @@ export function createAppProjection(scope: ApplicationScope) {
 		recordFeature,
 		expandSubmitCancellable,
 		beginStoppable,
-		openOperatorWaits,
+		hasOperatorWaits,
 		cancelOperatorWaits,
 		noticeArcadePaused,
 		openArcadeEgg,

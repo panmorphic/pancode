@@ -85,7 +85,7 @@ export function createSessionFleetRuns(input: SessionFleetRunsInput): SessionFle
 			roleFacts,
 			...(budget ? { budget } : {}),
 			...(intent !== undefined ? { intent } : {}),
-			resolveRoute: fleetRouteResolver(dispatch.preview, roleFacts, undefined, input.toolLimits()),
+			resolveRoute: fleetRouteResolver(dispatch.preview, undefined, input.toolLimits()),
 		});
 	};
 	return {

@@ -12,6 +12,7 @@ import { WORKER_CONTEXT_SPLICE_TOKENS } from "../domains/context/worker/contract
 import { BATCH_RESULT_BYTES } from "../domains/dispatch/handback.js";
 import { DISPATCH_BRIEFING_MAX_BYTES } from "../domains/dispatch/validation.js";
 import { StringEnum } from "../engine/ai.js";
+import { parseJsonStringArg } from "./dispatch-arguments.js";
 
 /**
  * Which optional blocks of the `dispatch` argument schema a session advertises.
@@ -47,9 +48,33 @@ export function dispatchSchemaCompositionFor(fleet: FleetShape): DispatchSchemaC
 	};
 }
 
+const TARGET_FIELDS = ["host", "route"] as const;
+
+// Carry lists through the attached string schema as JSON, then restore them for canonical validation.
+function encodeTargetLists(args: Record<string, unknown>): Record<string, unknown> {
+	let encoded: Record<string, unknown> | undefined;
+	for (const key of TARGET_FIELDS) {
+		const value = args[key];
+		if (!Array.isArray(value)) continue;
+		encoded ??= { ...args };
+		encoded[key] = JSON.stringify(value);
+	}
+	return encoded ?? args;
+}
+
 /** The compact schema drops an empty or whitespace-only `task` and decodes off-schema JSON fields. */
 export const COORDINATOR_DISPATCH_ARGUMENTS = {
-	prepare: (args: Record<string, unknown>): Record<string, unknown> => args,
+	prepare(args: Record<string, unknown>): Record<string, unknown> {
+		const call = encodeTargetLists(args);
+		if (!Array.isArray(call.tasks)) return call;
+		// The permanent schema shows only the object form. Keep accepting the
+		// string shorthand that gateway describe and the canonical tool allow.
+		const tasks = call.tasks.map((item: unknown) => {
+			if (typeof item === "string") return { task: item };
+			return isRecord(item) ? encodeTargetLists(item) : item;
+		});
+		return { ...call, tasks };
+	},
 	restore(args: Record<string, unknown>): Record<string, unknown> {
 		// Fields described on demand, not attached, reach a grammar parser untyped, so it sends them as strings (cf1h-D4).
 		const fields = offSchemaFields();
@@ -82,8 +107,8 @@ export function coordinatorDispatchParameters() {
 		verification: Type.Optional(DispatchVerificationSchema),
 	});
 	return Type.Object({
-		host: Type.Optional(HostTargetSchema),
-		route: Type.Optional(RouteTargetSchema),
+		host: Type.Optional(Type.String()),
+		route: Type.Optional(Type.String()),
 		list: Type.Optional(Type.Boolean({ description: "List recipes and tools." })),
 		agent: Type.Optional(Type.String({ description: "Recipe id from Agents/list." })),
 		task: Type.Optional(
@@ -112,17 +137,14 @@ export function coordinatorDispatchParameters() {
 		// Last for the same reason: a batch stays reachable after any option a model opens with.
 		tasks: Type.Optional(
 			Type.Array(
-				Type.Union([
-					Type.String(),
-					Type.Object({
-						host: Type.Optional(HostTargetSchema),
-						route: Type.Optional(RouteTargetSchema),
-						agent: Type.Optional(Type.String()),
-						task: Type.String(),
-						briefing: Type.Optional(Type.String()),
-						intent: Type.Optional(intent),
-					}),
-				]),
+				Type.Object({
+					host: Type.Optional(Type.String({ description: "Worker machine for this task: fleet host id or local." })),
+					route: Type.Optional(Type.String({ description: "Model for this task: connection/model." })),
+					agent: Type.Optional(Type.String()),
+					task: Type.String(),
+					briefing: Type.Optional(Type.String()),
+					intent: Type.Optional(intent),
+				}),
 			),
 		),
 	});
@@ -132,6 +154,7 @@ const CouncilMemberSchema = Type.Object(
 	{
 		label: Type.Optional(Type.String({ pattern: "^[a-z][a-z0-9_-]{0,31}$" })),
 		route: Type.Optional(RouteTargetSchema),
+		host: Type.Optional(HostTargetSchema),
 		agent: Type.Optional(Type.String({ description: "Agent this member runs as; defaults to the call's agent." })),
 	},
 	{ additionalProperties: false },
@@ -259,17 +282,12 @@ let offSchema: { call: ReadonlyMap<string, TSchema>; task: ReadonlyMap<string, T
 function offSchemaFields(): { call: ReadonlyMap<string, TSchema>; task: ReadonlyMap<string, TSchema> } {
 	if (offSchema !== undefined) return offSchema;
 	const canonical = buildDispatchParameters().properties;
-	const attached: Record<string, TSchema> = coordinatorDispatchParameters().properties;
-	const taskFields = (tasks: TSchema | undefined): Record<string, TSchema> => {
-		const variants = (tasks as { items?: { anyOf?: { properties?: Record<string, TSchema> }[] } } | undefined)?.items
-			?.anyOf;
-		return variants?.find((variant) => isRecord(variant.properties))?.properties ?? {};
-	};
+	const attached = coordinatorDispatchParameters().properties;
 	const hidden = (all: Record<string, TSchema>, shown: Record<string, TSchema>) =>
 		new Map(Object.entries(all).filter(([key]) => !Object.hasOwn(shown, key)));
 	offSchema = {
 		call: hidden(canonical, attached),
-		task: hidden(taskFields(canonical.tasks), taskFields(attached.tasks)),
+		task: hidden(canonical.tasks.items.anyOf[1].properties, attached.tasks.items.properties),
 	};
 	return offSchema;
 }
@@ -281,6 +299,9 @@ export const usesOffSchemaFields = (args: Record<string, unknown>): boolean =>
 /** Decode each off-schema string whose field refuses a string and whose JSON is that field's valid value; any other stays for canonical refusal. */
 function decodeOffSchema(args: Record<string, unknown>, fields: ReadonlyMap<string, TSchema>): Record<string, unknown> {
 	const decoded = { ...args };
+	for (const key of TARGET_FIELDS) {
+		if (typeof args[key] === "string") decoded[key] = parseJsonStringArg(args[key]);
+	}
 	for (const [key, schema] of fields) {
 		const text = args[key];
 		if (typeof text !== "string" || Value.Check(schema, text)) continue;
@@ -469,8 +490,7 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 						Type.Array(CouncilMemberSchema, {
 							minItems: 2,
 							maxItems: 5,
-							description:
-								"Explicit council members, 2 to 5; set per-member route for model diversity when multiple recipes share one route.",
+							description: "Explicit council members, 2 to 5; host must be local. Set per-member route for model diversity.",
 						}),
 					),
 					synthesis: Type.Optional(StringEnum(["none", "judge", "vote"] as const, { description: "Council synthesis." })),

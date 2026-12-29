@@ -101,8 +101,8 @@ export interface CapacityStateFile {
 	version: 2;
 	draining: CapacityDrain | null;
 	leases: CapacityLease[];
-	/** Fully validated and interpreted only by reservation-store.ts. */
-	reservations: unknown[];
+	/** Validated with the leases before any reader can count or transfer a member. */
+	reservations: DispatchReservationRecord[];
 	/** Main sessions' cache lanes; absent when there are none. */
 	cacheLanes?: MainCacheLaneRecord[];
 }
@@ -129,13 +129,13 @@ function isLoopbackEndpoint(endpointKey: string): boolean {
  * endpoint is the server on the machine that runs the worker: each host's own
  * for `local`, the host itself for a named host.
  */
-export function countsInGlobalCap(host: string): boolean {
+function countsInGlobalCap(host: string): boolean {
 	return onThisHost(host);
 }
-export function countsOnThisHost(host: string, hostId: string): boolean {
+function countsOnThisHost(host: string, hostId: string): boolean {
 	return hostId !== LOCAL_HOST_ID || onThisHost(host);
 }
-export function countsOnThisEndpoint(host: string, hostId: string, endpointKey: string): boolean {
+function countsOnThisEndpoint(host: string, hostId: string, endpointKey: string): boolean {
 	return hostId !== LOCAL_HOST_ID || !isLoopbackEndpoint(endpointKey) || onThisHost(host);
 }
 function leaseOnEndpoint(lease: CapacityLease, endpointKey: string): boolean {
@@ -201,7 +201,7 @@ function validDrain(value: unknown): value is CapacityDrain {
 	);
 }
 /** The one reservation shape every current writer records; `reservation-store.ts` interprets it. */
-export function validReservationRecord(value: unknown): value is DispatchReservationRecord {
+function validReservationRecord(value: unknown): value is DispatchReservationRecord {
 	if (typeof value !== "object" || value === null) return false;
 	const record = value as Partial<DispatchReservationRecord>;
 	return (
@@ -228,6 +228,8 @@ export function validReservationRecord(value: unknown): value is DispatchReserva
 		Array.isArray(record.members) &&
 		record.members.every(
 			(member) =>
+				typeof member === "object" &&
+				member !== null &&
 				typeof member.memberId === "string" &&
 				Number.isInteger(member.wave) &&
 				typeof member.hostId === "string" &&
@@ -485,20 +487,68 @@ export function releaseCapacityLeaseAsync(leaseId: string): Promise<boolean> {
 	});
 }
 
-function reclaim(file: CapacityStateFile, nowMs: number): void {
+/** A proven-dead process cannot start its held members. An unobservable owner still gets its full TTL and clock skew. */
+export function expireReservationsUnsafe(
+	file: CapacityStateFile,
+	nowMs: number,
+	mode?: "startup" | Pick<LeaseOwner, "host" | "ownerPid" | "processBirthToken">,
+): number {
+	let expired = 0;
+	for (const [index, record] of file.reservations.entries()) {
+		if (record.status !== "active") continue;
+		if (typeof mode === "object") {
+			if (!sameLeaseOwner(record, mode)) continue;
+		} else {
+			const state = leaseOwnerState(record);
+			if (state === "unknown" && !leaseLapsed(record.expiresAt, nowMs, true)) continue;
+			// A healthy collective can outlive its planning estimate. Only boot sweeps our own previous plans.
+			if (state === "alive" && !(mode === "startup" && record.ownerPid === process.pid)) continue;
+		}
+		// Advisory readers share the parsed file. Never mutate a record in that snapshot.
+		if (expired === 0) file.reservations = file.reservations.slice();
+		expired++;
+		const settledAt = leaseInstant(nowMs);
+		file.reservations[index] = {
+			...record,
+			status: "expired",
+			settledAt,
+			members: record.members.map((member) =>
+				member.status === "released" ? member : { ...member, status: "released", releasedAt: settledAt },
+			),
+		};
+	}
+	return expired;
+}
+
+function reclaim(file: CapacityStateFile, nowMs: number): boolean {
+	const expired = expireReservationsUnsafe(file, nowMs);
+	const before = file.leases.length;
 	file.leases = file.leases.filter((lease) => leaseHeld(lease, nowMs));
-	if (file.cacheLanes === undefined) return;
+	let changed = expired > 0 || before !== file.leases.length;
+	if (file.cacheLanes === undefined) return changed;
 	const at = leaseInstant(nowMs);
 	const kept: MainCacheLaneRecord[] = [];
 	for (const record of file.cacheLanes) {
 		// A dead owner's lane becomes a hint for its conversation; a hint lasts as long as a cached prefix might, and
 		// holds no process, so it lapses at its end on every reader.
-		if (record.releasedAt === undefined && !leaseHeld(record, nowMs)) record.releasedAt = at;
-		if (record.releasedAt === undefined || Date.parse(record.releasedAt) + MAIN_CACHE_LANE_HINT_MS > nowMs)
+		if (record.releasedAt === undefined && !leaseHeld(record, nowMs)) {
+			kept.push({ ...record, releasedAt: at });
+			changed = true;
+		} else if (record.releasedAt === undefined || Date.parse(record.releasedAt) + MAIN_CACHE_LANE_HINT_MS > nowMs)
 			kept.push(record);
+		else changed = true;
 	}
 	setCacheLanes(file, kept);
+	return changed;
 }
+
+/** A transaction's private working copy. Publish reclamation with its changes, never through a second store read. */
+export function readLiveCapacityStateUnsafe(nowMs: number): CapacityStateFile {
+	const file = readCapacityStateUnsafe();
+	reclaim(file, nowMs);
+	return file;
+}
+
 function setCacheLanes(file: CapacityStateFile, records: MainCacheLaneRecord[]): void {
 	if (records.length > 0) file.cacheLanes = records;
 	else delete file.cacheLanes;
@@ -529,27 +579,56 @@ function lowestFreeCacheLane(file: CapacityStateFile, key: string, preferred?: n
 	return lane;
 }
 
+interface LaneClaim {
+	leaseId: string;
+	key: string;
+}
+
+const pendingLaneClaims = new Map<string, { claims: LaneClaim[]; lanes: Promise<Array<number | null>> }>();
+
+function assignLeaseCacheLanes(claims: readonly LaneClaim[], nowMs?: number) {
+	return updateCapacityStateAsync((file) => {
+		let changed = reclaim(file, nowMs ?? Date.now());
+		const leases = new Map(file.leases.map((lease) => [lease.leaseId, lease]));
+		const result = claims.map(({ leaseId, key }) => {
+			const lease = leases.get(leaseId);
+			if (!lease) return null;
+			if (lease.cacheLane?.key === key) return lease.cacheLane.lane;
+			lease.cacheLane = { key, lane: lowestFreeCacheLane(file, key) };
+			changed = true;
+			return lease.cacheLane.lane;
+		});
+		return { result, changed };
+	});
+}
+
 /**
  * The prompt cache lane of a worker's lease (FL-17): the lowest lane no live lease or main session of `key` holds on
  * any process sharing this state dir, kept on the lease and released with it. Null when the lease is gone.
+ *
+ * A prefix release wakes all followers together. Publish their lanes before any starts: separate optimistic writes
+ * invalidate each other, leaving each retry behind the previous SSH worker's synchronous delivery writes.
  */
 export function claimLeaseCacheLane(
 	leaseId: string,
 	key: string,
 	options: { nowMs?: number } = {},
 ): Promise<number | null> {
-	return updateCapacityStateAsync((file) => {
-		const beforeLeases = file.leases.length;
-		const beforeLanes = file.cacheLanes?.length ?? 0;
-		reclaim(file, options.nowMs ?? Date.now());
-		const reclaimed = file.leases.length !== beforeLeases || (file.cacheLanes?.length ?? 0) !== beforeLanes;
-		const lease = file.leases.find((entry) => entry.leaseId === leaseId);
-		if (lease === undefined) return { result: null, changed: reclaimed };
-		if (lease.cacheLane?.key === key) return { result: lease.cacheLane.lane, changed: reclaimed };
-		delete lease.cacheLane;
-		lease.cacheLane = { key, lane: lowestFreeCacheLane(file, key) };
-		return { result: lease.cacheLane.lane, changed: true };
-	});
+	const store = capacityStatePath();
+	const batchKey = `${store}\0${options.nowMs ?? ""}`;
+	let batch = pendingLaneClaims.get(batchKey);
+	if (!batch) {
+		const claims: LaneClaim[] = [];
+		const lanes = Promise.resolve().then(() => {
+			pendingLaneClaims.delete(batchKey);
+			if (capacityStatePath() !== store) throw new Error("dispatch: capacity store changed before lane claim");
+			return assignLeaseCacheLanes(claims, options.nowMs);
+		});
+		batch = { claims, lanes };
+		pendingLaneClaims.set(batchKey, batch);
+	}
+	const index = batch.claims.push({ leaseId, key }) - 1;
+	return batch.lanes.then((lanes) => lanes[index] ?? null);
 }
 
 interface ClaimMainCacheLaneInput {
@@ -662,9 +741,6 @@ export function activeCapacityDrainUnsafe(file: CapacityStateFile, nowMs: number
 	}
 	return file.draining;
 }
-const RESERVATION_STATUSES = new Set(["active", "released", "rolled_back", "expired"]);
-const MEMBER_STATUSES = new Set(["held", "consumed", "released"]);
-
 type OrderKey = Pick<DispatchReservationRecord, "createdAt" | "host" | "ownerPid" | "ownerId">;
 const cmpOrder = <T extends number | string>(a: T, b: T): number => (a < b ? -1 : a > b ? 1 : 0);
 const finiteOrLast = (n: number): number => (Number.isFinite(n) ? n : Number.POSITIVE_INFINITY);
@@ -682,14 +758,57 @@ export function compareReservationOrder(left: OrderKey, right: OrderKey): number
 	);
 }
 
-/**
- * Held reservation slots are capacity too, so admission must count them. The read
- * already dropped every record `validReservationRecord` rejects; this re-checks the
- * fields it counts, and still fails closed, because silently skipping a record would
- * under-count capacity and admit past the cap.
- */
-function heldReservationUsage(
-	values: ReadonlyArray<unknown>,
+interface WaveUsage {
+	waves: Map<number, number>;
+	leased: number;
+}
+
+/** A live member fills one slot of the widest outstanding wave, not one more slot beside it. */
+export function reservationPeak(
+	tasks: ReadonlyArray<{ memberId: string; wave: number; hostId: string; endpointKey?: string }>,
+	ownerHost?: string,
+	leasedByMember?: ReadonlyMap<string, CapacityLease>,
+) {
+	const global: WaveUsage = { waves: new Map(), leased: 0 };
+	const hosts = new Map<string, WaveUsage>();
+	const endpoints = new Map<string, WaveUsage>();
+	const usageFor = (counts: Map<string, WaveUsage>, key: string): WaveUsage => {
+		let usage = counts.get(key);
+		if (!usage) {
+			usage = { waves: new Map(), leased: 0 };
+			counts.set(key, usage);
+		}
+		return usage;
+	};
+	const add = (usage: WaveUsage, wave: number, leased: boolean): void => {
+		usage.waves.set(wave, (usage.waves.get(wave) ?? 0) + 1);
+		if (leased) usage.leased++;
+	};
+	for (const task of tasks) {
+		// During reroute a member can already name the next target while its lease still occupies the old one.
+		const lease = leasedByMember?.get(task.memberId);
+		const { hostId, endpointKey } = lease ?? task;
+		const host = lease?.host ?? ownerHost;
+		if (host === undefined || countsInGlobalCap(host)) add(global, task.wave, lease !== undefined);
+		if (host === undefined || countsOnThisHost(host, hostId))
+			add(usageFor(hosts, hostId), task.wave, lease !== undefined);
+		if (endpointKey !== undefined && (host === undefined || countsOnThisEndpoint(host, hostId, endpointKey)))
+			add(usageFor(endpoints, endpointKey), task.wave, lease !== undefined);
+	}
+	const remaining = ({ waves, leased }: WaveUsage) => Math.max(leased, ...waves.values()) - leased;
+	const peaks = (counts: Map<string, WaveUsage>) => {
+		const slots: Record<string, number> = {};
+		for (const [key, usage] of counts) {
+			const count = remaining(usage);
+			if (count > 0) slots[key] = count;
+		}
+		return slots;
+	};
+	return { globalSlots: remaining(global), hostSlots: peaks(hosts), endpointSlots: peaks(endpoints) };
+}
+
+export function heldReservationUsage(
+	{ reservations, leases }: Pick<CapacityStateFile, "reservations" | "leases">,
 	transferring?: { ownerId: string; memberId: string },
 ): {
 	global: number;
@@ -708,61 +827,30 @@ function heldReservationUsage(
 	const foreignOwnersByHostId = new Map<string, Set<string>>();
 	const foreignEndpointHosts = new Map<string, Set<string>>();
 	let ownHeld = false;
-	const activeRecords: Array<{
-		ownerId: string;
-		ownerPid: number;
-		host: string;
-		createdAt: string;
-		members: ReadonlyArray<unknown>;
-	}> = [];
-	const seenActiveOwners = new Set<string>();
-	for (const value of values) {
-		if (typeof value !== "object" || value === null)
-			throw new Error("dispatch capacity store has invalid reservation records");
-		const record = value as {
-			ownerId?: unknown;
-			ownerPid?: unknown;
-			host?: unknown;
-			status?: unknown;
-			members?: unknown;
-			createdAt?: unknown;
-		};
-		if (typeof record.status !== "string" || !RESERVATION_STATUSES.has(record.status) || !Array.isArray(record.members))
-			throw new Error("dispatch capacity store has invalid reservation records");
-		if (record.status !== "active") continue;
-		if (
-			typeof record.ownerId !== "string" ||
-			typeof record.host !== "string" ||
-			typeof record.createdAt !== "string" ||
-			typeof record.ownerPid !== "number" ||
-			!Number.isInteger(record.ownerPid) ||
-			record.ownerPid <= 0
-		)
-			throw new Error("dispatch capacity store has invalid reservation records");
-		if (seenActiveOwners.has(record.ownerId)) throw new Error("dispatch capacity store has invalid reservation records");
-		seenActiveOwners.add(record.ownerId);
-		activeRecords.push({
-			ownerId: record.ownerId,
-			ownerPid: record.ownerPid,
-			host: record.host,
-			createdAt: record.createdAt,
-			members: record.members,
-		});
+	const activeRecords = reservations.filter((entry) => entry.status === "active");
+	const leasedByPlan = new Map<string, Map<string, CapacityLease>>();
+	for (const lease of leases) {
+		const { reservationOwnerId, reservationMemberId } = lease;
+		if (reservationOwnerId === null || reservationMemberId === null || reservationOwnerId === transferring?.ownerId)
+			continue;
+		let members = leasedByPlan.get(reservationOwnerId);
+		if (!members) {
+			members = new Map();
+			leasedByPlan.set(reservationOwnerId, members);
+		}
+		members.set(reservationMemberId, lease);
 	}
+	const seenActiveOwners = new Set<string>();
 	// Plans take capacity in the total order of their reservation keys (DESIGN 4.5, fleet M8): a member of one plan
 	// waits only behind plans strictly ahead of it, so two plans admitted at the same millisecond never deadlock.
 	const transferringRecord =
 		transferring === undefined ? undefined : activeRecords.find((record) => record.ownerId === transferring.ownerId);
 	for (const record of activeRecords) {
+		if (seenActiveOwners.has(record.ownerId)) throw new Error("dispatch capacity store has invalid reservation records");
+		seenActiveOwners.add(record.ownerId);
 		const host = record.host;
-		const byWave = new Map<number, number>();
-		const byHostWave = new Map<string, Map<number, number>>();
-		const byEndpointWave = new Map<string, Map<number, number>>();
 		if (transferring !== undefined && record.ownerId === transferring.ownerId) {
-			const member = record.members.find(
-				(raw) =>
-					typeof raw === "object" && raw !== null && (raw as { memberId?: unknown }).memberId === transferring.memberId,
-			) as { status?: unknown; wave?: unknown } | undefined;
+			const member = record.members.find((entry) => entry.memberId === transferring.memberId);
 			// Transfer validates and consumes the member under this same lock.
 			// A retry's existing lease also carries that validated identity.
 			if (member?.status !== "consumed" || !Number.isInteger(member.wave))
@@ -774,54 +862,31 @@ function heldReservationUsage(
 			continue;
 		}
 		if (transferringRecord !== undefined && compareReservationOrder(transferringRecord, record) < 0) continue;
-		for (const raw of record.members) {
-			if (typeof raw !== "object" || raw === null)
-				throw new Error("dispatch capacity store has invalid reservation records");
-			const member = raw as { status?: unknown; wave?: unknown; hostId?: unknown; endpointKey?: unknown };
-			if (
-				typeof member.status !== "string" ||
-				!MEMBER_STATUSES.has(member.status) ||
-				!Number.isInteger(member.wave) ||
-				typeof member.hostId !== "string"
-			)
-				throw new Error("dispatch capacity store has invalid reservation records");
-			if (member.status !== "held") continue;
-			const wave = member.wave as number;
-			if (member.endpointKey !== undefined && typeof member.endpointKey !== "string")
-				throw new Error("dispatch capacity store has invalid reservation records");
-			// Waves reuse the owner's reserved slots: a plan counts at its widest wave against every other owner.
-			if (countsInGlobalCap(host)) {
-				byWave.set(wave, (byWave.get(wave) ?? 0) + 1);
-			}
-			if (countsOnThisHost(host, member.hostId)) {
-				const hostWaves = byHostWave.get(member.hostId) ?? new Map<number, number>();
-				hostWaves.set(wave, (hostWaves.get(wave) ?? 0) + 1);
-				byHostWave.set(member.hostId, hostWaves);
-			}
-			if (typeof member.endpointKey === "string" && countsOnThisEndpoint(host, member.hostId, member.endpointKey)) {
-				const endpointWaves = byEndpointWave.get(member.endpointKey) ?? new Map<number, number>();
-				endpointWaves.set(wave, (endpointWaves.get(wave) ?? 0) + 1);
-				byEndpointWave.set(member.endpointKey, endpointWaves);
-			}
-		}
-		global += Math.max(0, ...byWave.values());
-		for (const [id, waves] of byHostWave) {
-			hosts[id] = (hosts[id] ?? 0) + Math.max(0, ...waves.values());
+		if (!record.members.some((member) => member.status === "held")) continue;
+		const leased = leasedByPlan.get(record.ownerId);
+		const peak = reservationPeak(
+			record.members.filter((member) => member.status === "held" || leased?.has(member.memberId)),
+			host,
+			leased,
+		);
+		global += peak.globalSlots;
+		for (const [id, slots] of Object.entries(peak.hostSlots)) {
+			hosts[id] = (hosts[id] ?? 0) + slots;
 			if (!onThisHost(host)) {
 				const ownerHosts = foreignOwnersByHostId.get(id) ?? new Set<string>();
 				ownerHosts.add(host);
 				foreignOwnersByHostId.set(id, ownerHosts);
 			}
 		}
-		for (const [key, waves] of byEndpointWave) {
-			endpoints[key] = (endpoints[key] ?? 0) + Math.max(0, ...waves.values());
+		for (const [key, slots] of Object.entries(peak.endpointSlots)) {
+			endpoints[key] = (endpoints[key] ?? 0) + slots;
 			if (!onThisHost(host)) {
 				const ownerHosts = foreignEndpointHosts.get(key) ?? new Set<string>();
 				ownerHosts.add(host);
 				foreignEndpointHosts.set(key, ownerHosts);
 			}
 		}
-		if (byWave.size > 0 && record.ownerPid === process.pid) ownHeld = true;
+		if (peak.globalSlots > 0 && record.ownerPid === process.pid) ownHeld = true;
 	}
 	return { global, hosts, endpoints, foreignOwnersByHostId, foreignEndpointHosts, ownHeld };
 }
@@ -853,7 +918,7 @@ export function endpointCapacityHolders(endpointKey: string): EndpointCapacityHo
 		reclaim(file, Date.now());
 		return {
 			leases: file.leases.filter((lease) => leaseOnEndpoint(lease, endpointKey)).length,
-			reservations: heldReservationUsage(file.reservations).endpoints[endpointKey] ?? 0,
+			reservations: heldReservationUsage(file).endpoints[endpointKey] ?? 0,
 			foregroundStreams: foregroundStreamUsage()[endpointKey] ?? 0,
 		};
 	});
@@ -903,7 +968,7 @@ function assertCapacity(
 	limits: CapacityLimits,
 	transferring?: { ownerId: string; memberId: string },
 ): void {
-	const held = heldReservationUsage(file.reservations, transferring);
+	const held = heldReservationUsage(file, transferring);
 	const globalLeases = file.leases.filter((lease) => countsInGlobalCap(lease.host));
 	const globalUsed = globalLeases.length + held.global;
 	// The denial names the compliant next move, not just the gate. A model told
@@ -984,19 +1049,27 @@ export function withAdmissionLockSync<T>(fn: () => T, options: Pick<StateFileLoc
 		throw admissionLockRefusal(error);
 	}
 }
-/** The caller holds the capacity state lock; a throw leaves the stored state untouched. */
-export function acquireCapacityLeaseUnsafe(input: AcquireCapacityLeaseInput): CapacityLease {
+/** The caller holds the lock. Publish a grant to the pass's snapshot only once its write succeeds. */
+export function acquireCapacityLeaseUnsafe(
+	input: AcquireCapacityLeaseInput,
+	snapshot?: CapacityStateFile,
+): CapacityLease {
 	const nowMs = input.nowMs ?? Date.now();
-	const file = readCapacityStateUnsafe();
+	const file = snapshot ? { ...snapshot } : readLiveCapacityStateUnsafe(nowMs);
+	const commit = (lease: CapacityLease): CapacityLease => {
+		writeCapacityStateUnsafe(file);
+		if (snapshot) Object.assign(snapshot, file);
+		return clone(lease);
+	};
 	const letGo = input.letGo;
 	if (letGo !== undefined && letGo.size > 0) file.leases = file.leases.filter((lease) => !letGo.has(lease.leaseId));
-	reclaim(file, nowMs);
 	const drain = activeCapacityDrainUnsafe(file, nowMs);
 	if (drain !== null) throw new Error(capacityDrainRefusal("admission", drain));
-	const existing = file.leases.find((lease) => lease.assignmentId === input.assignmentId);
-	if (existing) {
+	const current = file.leases.find((lease) => lease.assignmentId === input.assignmentId);
+	if (current) {
+		const existing = clone(current);
 		if (existing.hostId !== input.hostId || existing.endpointKey !== input.endpointKey) {
-			const without = { ...file, leases: file.leases.filter((lease) => lease !== existing) };
+			const without = { ...file, leases: file.leases.filter((lease) => lease !== current) };
 			assertCapacity(
 				without,
 				input.hostId,
@@ -1011,8 +1084,8 @@ export function acquireCapacityLeaseUnsafe(input: AcquireCapacityLeaseInput): Ca
 			else existing.endpointKey = input.endpointKey;
 		}
 		Object.assign(existing, leaseRenewal(nowMs, input.ttlMs ?? LEASE_TTL_MS));
-		writeCapacityStateUnsafe(file);
-		return clone(existing);
+		file.leases = file.leases.map((lease) => (lease === current ? existing : lease));
+		return commit(existing);
 	}
 	input.onAcquiredUnderLock?.(file);
 	assertCapacity(file, input.hostId, input.endpointKey, input.limits, input.reservation);
@@ -1029,9 +1102,8 @@ export function acquireCapacityLeaseUnsafe(input: AcquireCapacityLeaseInput): Ca
 		reservationOwnerId: input.reservation?.ownerId ?? null,
 		reservationMemberId: input.reservation?.memberId ?? null,
 	};
-	file.leases.push(lease);
-	writeCapacityStateUnsafe(file);
-	return clone(lease);
+	file.leases = [...file.leases, lease];
+	return commit(lease);
 }
 export function renameCapacityLeaseAssignment(leaseId: string, assignmentId: string): CapacityLease {
 	return withStateFileLockSync(capacityStateLockPath(), () => {
@@ -1143,17 +1215,10 @@ export function capacityLeaseUsage(options?: { nowMs?: number }): {
 	return withAdmissionLockSync(() => capacityLeaseUsageUnsafe(options));
 }
 
-/** Fresh usage for async admission: wait for the same lock without blocking callbacks. */
-export function capacityLeaseUsageAsync(options?: { nowMs?: number }): Promise<ReturnType<typeof capacityLeaseUsage>> {
-	return withStateFileLockSection(capacityStateLockPath(), () => capacityLeaseUsageUnsafe(options));
-}
-
 /** The caller holds the capacity state lock for this read and any reclamation write. */
-export function capacityLeaseUsageUnsafe(options?: { nowMs?: number }): ReturnType<typeof capacityLeaseUsage> {
+function capacityLeaseUsageUnsafe(options?: { nowMs?: number }): ReturnType<typeof capacityLeaseUsage> {
 	const file = readCapacityUsageUnsafe();
-	const before = file.leases.length;
-	reclaim(file, options?.nowMs ?? Date.now());
-	if (before !== file.leases.length) writeCapacityStateUnsafe(file);
+	if (reclaim(file, options?.nowMs ?? Date.now())) writeCapacityStateUnsafe(file);
 	return leaseUsage(file.leases);
 }
 
@@ -1175,14 +1240,7 @@ export function observeCapacityUse(nowMs: number): {
 		: { version: 2, draining: null, leases: [], reservations: [] };
 	reclaim(file, nowMs);
 	const leased = leaseUsage(file.leases);
-	// The startup sweep's rule: a dead owner's plan holds nothing, and one that cannot be judged holds until its expiry.
-	const held = heldReservationUsage(
-		file.reservations.filter((record) => {
-			if (!validReservationRecord(record)) return true;
-			const state = leaseOwnerState(record);
-			return state === "unknown" ? !leaseLapsed(record.expiresAt, nowMs, true) : state === "alive";
-		}),
-	);
+	const held = heldReservationUsage(file);
 	const sum = (left: Readonly<Record<string, number>>, right: Readonly<Record<string, number>>) => {
 		const total = { ...left };
 		for (const [key, count] of Object.entries(right)) total[key] = (total[key] ?? 0) + count;
@@ -1197,7 +1255,7 @@ export function observeCapacityUse(nowMs: number): {
 	};
 }
 
-function leaseUsage(leases: ReadonlyArray<CapacityLease>): ReturnType<typeof capacityLeaseUsage> {
+export function leaseUsage(leases: ReadonlyArray<CapacityLease>): ReturnType<typeof capacityLeaseUsage> {
 	let global = 0;
 	const hosts: Record<string, number> = {};
 	const foreground = foregroundStreamUsage();
@@ -1243,7 +1301,7 @@ export function readEndpointAdvisoryUsage(options: { nowMs?: number; timeoutMs?:
 		() => {
 			const file = readCapacityUsageUnsafe();
 			reclaim(file, options.nowMs ?? Date.now());
-			const held = heldReservationUsage(file.reservations);
+			const held = heldReservationUsage(file);
 			const usage: Record<string, number> = { ...foregroundStreamUsage() };
 			for (const [key, count] of Object.entries(held.endpoints)) usage[key] = (usage[key] ?? 0) + count;
 			let ownedEndpointKey: string | null = null;

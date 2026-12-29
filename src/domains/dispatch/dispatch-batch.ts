@@ -6,7 +6,7 @@
  * Lifted from createDispatchBundle; the bundle passes dispatch, its contract and the settings reader.
  */
 
-import { AdmissionCanceledError } from "./admission-error.js";
+import { AdmissionCanceledError, admissionAbortReason } from "./admission-error.js";
 import type {
 	DispatchAdmissionObserver,
 	DispatchContract,
@@ -113,6 +113,7 @@ export async function dispatchBatch(
 	const member: DispatchPreparationOptions = {
 		...preparation,
 		batched: reqs.length > 1,
+		...(reqs.length > 1 ? { worktreeBases: preparation?.worktreeBases ?? new Map<string, string>() } : {}),
 		...(prefixGroups ? { prefixGroups } : {}),
 		signal: preparation?.signal ? AbortSignal.any([preparation.signal, refused.signal]) : refused.signal,
 	};
@@ -136,7 +137,7 @@ export async function dispatchBatch(
 			if (preparation?.detached === true) handle.finalPromise.catch(() => {});
 			else {
 				try {
-					contract.abort(handle.runId);
+					contract.abort(handle.runId, admissionAbortReason(member.signal));
 				} catch {
 					// best-effort cleanup for partially admitted batches
 				}

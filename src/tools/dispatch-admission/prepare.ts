@@ -28,7 +28,7 @@ import { renderDispatchReviewerTask } from "../../domains/dispatch/intent-requir
 import { planCardLimitsUnderTimeout } from "../../domains/dispatch/run-limits.js";
 import { parseCompeteBranch } from "../../domains/dispatch/worktree/compete-worktrees.js";
 import {
-	gitCheckoutRoot,
+	type CheckoutRootLookup,
 	gitHeadIsUnborn,
 	WORKTREE_UNBORN_HEAD_MESSAGE,
 } from "../../domains/dispatch/worktree/task-worktree.js";
@@ -43,6 +43,7 @@ import {
 	stringArg,
 	taskForbidsWritesRefusal,
 	timeoutMsArg,
+	withCouncilMemberRoute,
 } from "../dispatch-arguments.js";
 import {
 	admitCollectiveAddition,
@@ -79,6 +80,7 @@ import {
 	COMPETE_SINGLE_TASK_MESSAGE,
 	competeSelectFromArgs,
 	competeSettingsFromArgs,
+	councilRemoteHostMessage,
 	councilSettingsFromArgs,
 	REVIEW_SINGLE_TASK_MESSAGE,
 	reviewSettingsFromArgs,
@@ -88,14 +90,13 @@ function worktreeRefusal(
 	request: DispatchRequest,
 	mode: DispatchMode,
 	specs: ReturnType<DispatchToolDeps["getAgentSpecs"]>,
+	parentCheckout: string | null,
 ): string | null {
 	if (request.worktree !== true) return null;
 	if (mode === "compete")
 		return "worktree_compete_incompatible: compete gives every candidate its own worktree; drop worktree.";
-	const parentCheckout = gitCheckoutRoot(process.cwd());
 	if (parentCheckout === null)
 		return `worktree_non_git_checkout: ${noRepository(process.cwd())}, so there is nothing to branch a worktree from; drop worktree.`;
-	if (gitHeadIsUnborn(parentCheckout)) return WORKTREE_UNBORN_HEAD_MESSAGE;
 	if (specs.find((candidate) => candidate.id === request.agentId)?.capabilityClass === "read-only")
 		return `worktree_read_only_agent: ${request.agentId} writes nothing, so it takes no worktree; drop worktree from this task.`;
 	return request.cwd !== undefined && relativePathEscapes(relative(parentCheckout, resolve(request.cwd)))
@@ -128,22 +129,13 @@ function parseBatchSelect(
  * What admission of a call's normalized arguments reads from its controller. The wave notice is a live view: reserving a
  * plan sets it, and the snapshot taken after that reservation carries it.
  */
-export interface NormalizedArgumentScope {
-	readonly deps: DispatchToolDeps;
-	readonly dependencyPlans: DependencyPlanAdmission;
+export interface NormalizedArgumentScope extends DependencyPlanAdmission {
+	readonly checkoutRoot: CheckoutRootLookup;
 	readonly roleFacts: AgentRoleFactsResolver;
 	parseRequests(
 		args: Record<string, unknown>,
 		refused: ReadonlyArray<DispatchRejectedTask>,
 	): ReturnType<typeof dispatchRequestsFromArgs>;
-	shapeRejection(args: Record<string, unknown>, message: string): Record<string, unknown>;
-	trustExecution: DependencyPlanAdmission["trustExecution"];
-	sealPlan: DependencyPlanAdmission["sealPlan"];
-	preparationFailure: DependencyPlanAdmission["fail"];
-	resolvedCostCeiling: DependencyPlanAdmission["costCeilingUsd"];
-	dispatchExecutionSnapshot: DependencyPlanAdmission["dispatchExecutionSnapshot"];
-	resolveTask: DependencyPlanAdmission["resolveTask"];
-	sealReservedPlan: DependencyPlanAdmission["sealReservedPlan"];
 	readonly reservedWaveNotice: string | null;
 }
 
@@ -243,7 +235,7 @@ function resolveCouncilBatchTasks(input: {
 	deps: DispatchToolDeps;
 	openWave: (width: number) => DispatchPreviewWave | undefined;
 	resolveTask: NormalizedArgumentScope["resolveTask"];
-	shapeRejection: NormalizedArgumentScope["shapeRejection"];
+	shapeRejection: NormalizedArgumentScope["fail"];
 }):
 	| { ok: true; tasks: ResolvedDispatchPlanArtifact["tasks"]; downSeats: Array<{ label: string; reason: string }> }
 	| { ok: false; rejected: Record<string, unknown> } {
@@ -257,7 +249,7 @@ function resolveCouncilBatchTasks(input: {
 		for (const [index, member] of council.members.entries()) {
 			if (downSeats.some((seat) => seat.label === member.label)) continue;
 			const memberRequest: DispatchRequest = {
-				...base,
+				...withCouncilMemberRoute(base, member),
 				...(member.agent !== undefined ? { agentId: member.agent } : {}),
 				executionRole: "seat",
 				readOnly: true,
@@ -274,7 +266,6 @@ function resolveCouncilBatchTasks(input: {
 							resultContractOverride: councilBallotContract(base.task),
 						}
 					: {}),
-				...(member.route !== undefined ? { route: member.route } : {}),
 				gate: { role: "member", group: "plan-preview", cycle: round },
 			};
 			let task: ResolvedPlanTask;
@@ -287,7 +278,10 @@ function resolveCouncilBatchTasks(input: {
 				continue;
 			}
 			if (task.host !== "local" || task.hostKind !== "local") {
-				return { ok: false, rejected: shapeRejection(args, `council_member_remote_host: ${member.label}`) };
+				return {
+					ok: false,
+					rejected: shapeRejection(args, councilRemoteHostMessage(`members[${index}].host (${member.label})`, task.host)),
+				};
 			}
 			task.council = {
 				label: member.label,
@@ -320,7 +314,7 @@ function resolveCouncilBatchTasks(input: {
 		};
 		const judgeTask = resolveTask(judgeRequest, "synthesis", 1);
 		if (judgeTask.host !== "local" || judgeTask.hostKind !== "local") {
-			return { ok: false, rejected: shapeRejection(args, "council_member_remote_host: judge") };
+			return { ok: false, rejected: shapeRejection(args, councilRemoteHostMessage("judge.host", judgeTask.host)) };
 		}
 		judgeTask.council = {
 			label: "synthesis",
@@ -359,14 +353,12 @@ function prepareWithoutRefused(
 ): Record<string, unknown> {
 	const {
 		deps,
-		dependencyPlans,
 		roleFacts,
 		parseRequests,
-		shapeRejection,
+		fail: shapeRejection,
 		trustExecution,
 		sealPlan,
-		preparationFailure,
-		resolvedCostCeiling,
+		costCeilingUsd: resolvedCostCeiling,
 		dispatchExecutionSnapshot,
 		resolveTask,
 		sealReservedPlan,
@@ -374,12 +366,12 @@ function prepareWithoutRefused(
 	const unknownField = unknownDispatchFieldRefusal(args, deps.getSchemaComposition?.());
 	if (unknownField !== null) return shapeRejection(args, unknownField);
 	if (args.list === true) return trustExecution(args, { kind: "list" });
-	if (args.land !== undefined) return admitLandCall(dependencyPlans, args);
-	if (args.discard !== undefined) return admitDiscardCall(dependencyPlans, args);
-	const playbook = admitPlaybookCall(dependencyPlans, args);
+	if (args.land !== undefined) return admitLandCall(scope, args);
+	if (args.discard !== undefined) return admitDiscardCall(scope, args);
+	const playbook = admitPlaybookCall(scope, args);
 	if (playbook !== null) return playbook;
 	const continuation = scoutContinuationRefFromArgs(args);
-	if (!continuation.ok) return preparationFailure(args, continuation.message);
+	if (!continuation.ok) return shapeRejection(args, continuation.message);
 	if (continuation.ref !== null) {
 		try {
 			const source = loadVerifiedScoutSource({
@@ -393,9 +385,9 @@ function prepareWithoutRefused(
 				planAgentSelection: deps.dispatch.planAgentSelection,
 				costCeilingUsd: resolvedCostCeiling(),
 			});
-			return sealDependencyPlan(dependencyPlans, args, prepared);
+			return sealDependencyPlan(scope, args, prepared);
 		} catch (error) {
-			return preparationFailure(args, error);
+			return scope.fail(args, error);
 		}
 	}
 	if (args.apply_winner !== undefined) {
@@ -425,7 +417,7 @@ function prepareWithoutRefused(
 			});
 			return trustExecution(args, { kind: "apply-winner", branch, cwd });
 		} catch (error) {
-			return preparationFailure(args, error);
+			return scope.fail(args, error);
 		}
 	}
 	const parsed = parseRequests(args, refused);
@@ -446,7 +438,7 @@ function prepareWithoutRefused(
 			}
 		}
 	} catch (error) {
-		return preparationFailure(args, error);
+		return scope.fail(args, error);
 	}
 	const collective = stringArg(args, "collective");
 	if (args.collective !== undefined && collective === undefined) {
@@ -460,11 +452,11 @@ function prepareWithoutRefused(
 		return shapeRejection(args, "dispatch: admit_proposal requires collective");
 	}
 	if (collective !== undefined) {
-		return admitCollectiveAddition(dependencyPlans, args, parsed, collective, admitProposal);
+		return admitCollectiveAddition(scope, args, parsed, collective, admitProposal);
 	}
 	const dependency = dependencyTaskRefs(args);
 	if (!dependency.ok) return shapeRejection(args, dependency.message);
-	if (dependency.refs !== null) return admitDependencyPlan(dependencyPlans, args, parsed, dependency.refs);
+	if (dependency.refs !== null) return admitDependencyPlan(scope, args, parsed, dependency.refs);
 	if (
 		args.mode !== undefined &&
 		!["parallel", "sequential", "pipeline", "compete", "council"].includes(String(args.mode))
@@ -495,6 +487,7 @@ function prepareWithoutRefused(
 	const specs = deps.getAgentSpecs();
 	const notices = normalizeDispatchAdmission({
 		args,
+		walk: parsed.walk,
 		requests: parsed.requests,
 		positions: parsed.positions,
 		mode,
@@ -502,8 +495,13 @@ function prepareWithoutRefused(
 	});
 	const writesArtifact = (id: string) => specs.find((spec) => spec.id === id)?.capabilityClass === "artifact-write";
 	try {
+		const parentCheckout =
+			mode !== "compete" && parsed.requests.some((request) => request.worktree) ? scope.checkoutRoot(process.cwd()) : null;
+		const unborn = parentCheckout !== null && gitHeadIsUnborn(parentCheckout);
 		resolveEachTask(args, parsed, (request) => {
-			const refusal = taskForbidsWritesRefusal(request, writesArtifact) ?? worktreeRefusal(request, mode, specs);
+			const refusal =
+				taskForbidsWritesRefusal(request, writesArtifact) ??
+				(request.worktree && unborn ? WORKTREE_UNBORN_HEAD_MESSAGE : worktreeRefusal(request, mode, specs, parentCheckout));
 			if (refusal !== null) throw new Error(`dispatch: ${refusal}`);
 		});
 		if (mode === "parallel" && args.writers !== 1) {
@@ -518,7 +516,7 @@ function prepareWithoutRefused(
 		}
 	} catch (error) {
 		if (error instanceof RefusedTasksError) throw error;
-		return preparationFailure(args, error);
+		return scope.fail(args, error);
 	}
 	const reviewResult = reviewSettingsFromArgs(args);
 	if (!reviewResult.ok) return shapeRejection(args, reviewResult.message);
@@ -749,6 +747,6 @@ function prepareWithoutRefused(
 		);
 	} catch (error) {
 		if (error instanceof RefusedTasksError) throw error;
-		return preparationFailure(args, error);
+		return scope.fail(args, error);
 	}
 }

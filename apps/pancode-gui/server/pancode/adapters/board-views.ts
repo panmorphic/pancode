@@ -15,7 +15,7 @@ import {
 	datasetWord,
 	notebookOutputImage,
 	readBoardFactsStore,
-} from "../../../../../src/domains/board-facts/index.js";
+} from "../../../../../src/domains/session/board-facts/index.js";
 import { boardViewSources } from "../../../../../src/session-control/board-views.js";
 import {
 	BOARD_IMAGE_MAX_BYTES,

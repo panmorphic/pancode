@@ -18,10 +18,12 @@ import { randomUUID } from "node:crypto";
 import type { RouteEntryValue } from "../../core/route-layers.js";
 import type { TeamRouteTable, TeamRouting } from "../../core/session-routing.js";
 import { runInOwnTurn } from "../../core/timers.js";
+import { COMPLETION_FACT_NOTES, factsRaiseDoubt, type TurnEnd } from "../../core/turn-end.js";
 import { UNTRUSTED_CONTENT_BANNER } from "../../core/untrusted-content.js";
 import {
 	type LiveSessionView,
 	listLiveSessions,
+	liveSessionView,
 	ownerOnThisHost,
 	setSessionLiveCreator,
 } from "../../lib/heartbeat/heartbeat.js";
@@ -32,6 +34,7 @@ import {
 	type EnvelopeDraft,
 	isSessionAddress,
 	type LaunchRecord,
+	type MailReceipt,
 	parseEnvelope,
 	type SessionAddress,
 	sessionAddress,
@@ -49,18 +52,17 @@ import {
 } from "../../lib/mailbox/registered.js";
 import {
 	type ClaimedMail,
-	enqueueRoutedEnvelope,
 	forgetLaunch,
 	launchedSession,
-	type MailRoute,
+	launchUnpublished,
 	mailboxRoot,
 	mailRoute,
 	newLaunchToken,
 	type OpenMailbox,
 	openMailbox,
-	postLocalEnvelope,
 	publishLaunchClaim,
 	RETURN_ROUTE_HOST_ID,
+	readReceipt,
 	returnRouteHash,
 	routedLaunches,
 	stageLaunch,
@@ -69,10 +71,16 @@ import {
 } from "../../lib/mailbox/store.js";
 import { parseActiveToolSnapshot } from "../../lib/mailbox/watch.js";
 import { normalizeLedgerId } from "./contests.js";
-import type { AgentLedger } from "./ledger.js";
-import { createMailOps, type MailOpsPost, reachOp, resolveProvenanceTarget } from "./mail-host-ops.js";
+import {
+	createMailOps,
+	type MailOpsPost,
+	type MailOpsResult,
+	reachOp,
+	resolveProvenanceTarget,
+} from "./mail-host-ops.js";
 import {
 	applyMailLine,
+	assignedTaskIdInUse,
 	foldMail,
 	type HeldTask,
 	type MailRecord,
@@ -156,9 +164,9 @@ export interface MailHost extends AgentCommsOps {
 	/** The seam handed this task to the model. */
 	claimed(task: string): void;
 	/** Record a launch this session staged, so the child that claims it is recognised as created here. */
-	noteLaunch(line: Extract<MailRecord, { kind: "launch" }>): Promise<void>;
-	/** The turn or run that carried a task ended and the model never reported it. */
-	settled(task: string, outcome: "done" | "failed", note: string): void;
+	noteLaunch(line: Extract<MailRecord, { kind: "launch" | "launch.cancel" }>): Promise<void>;
+	/** Only the settled turn that carried the task can authorize a successful receipt. */
+	settled(task: string, end: TurnEnd | null, failure: string | null): void;
 	/** The mail waiting for this session's turn boundary, taken from the seam: each is handed over once, here. */
 	inbox(): MailDelivery[];
 	/** The session that claimed a launch this session staged, once recorded here; null after `timeoutMs`. */
@@ -190,7 +198,7 @@ interface MailHostOptions {
 	deliver(delivery: MailDelivery): void;
 	interruptTask?(task: string, notice: string): Promise<string>;
 	turnAuthoredCheckLine?(): string | null;
-	holdTaskDone?(task: string, note?: string): void;
+	holdTaskDone?(task: string): boolean;
 	takeWaiting?(): MailDelivery[];
 	/** The ids of the mail the conversation's record holds, which is the mail its model read. */
 	readMail?(): ReadonlySet<string>;
@@ -423,8 +431,14 @@ export async function prepareSessionLaunch(
 		throw new Error("the launch's first mail is not a valid envelope");
 	}
 	await host.noteLaunch({ kind: "launch", token, ...(staged === undefined ? {} : { first: staged }) });
-	if (stage === undefined) stageLaunch(record, hostMailRoots.get(host));
-	else await stage(record, hostMailRoots.get(host) ?? mailboxRoot());
+	const root = hostMailRoots.get(host) ?? mailboxRoot();
+	try {
+		if (stage === undefined) stageLaunch(record, root);
+		else await stage(record, root);
+	} catch (error) {
+		await host.noteLaunch({ kind: "launch.cancel", token });
+		throw error;
+	}
 	return { token, env: { PANCODE_MAIL_LAUNCH: token } };
 }
 
@@ -559,6 +573,17 @@ interface AdmitDecision {
 	outcome?: WithdrawOutcome;
 }
 
+function admissionReceipt(id: string, { refusal, outcome }: Pick<AdmitDecision, "refusal" | "outcome">): MailReceipt {
+	return {
+		v: 1,
+		id,
+		status: refusal === null ? "accepted" : "refused",
+		...(refusal === null ? {} : { reason: refusal }),
+		...(outcome === undefined ? {} : { outcome }),
+		at: new Date().toISOString(),
+	};
+}
+
 /**
  * Admit one claimed mailbox envelope (local or relayed).
  * Replays duplicate UUIDs faithfully without re-running `after`; enforces two-sided routed reachability and pin matching.
@@ -598,46 +623,36 @@ async function admitClaimedEnvelope(
 		};
 	}
 
-	const prior = state.inDecisions.get(envelope.id);
-	if (prior !== undefined) {
-		const meta = state.inDecisionMeta.get(envelope.id);
-		if (meta !== undefined) {
-			if (meta.from !== envelope.from || meta.kind !== envelope.kind) {
-				return {
-					envelope,
-					refusal: "envelope id collides with a prior mail from a different sender or kind",
-					added: false,
-					needsFlush: false,
-				};
-			}
-			const sameBinding =
-				meta.via === undefined
-					? claim.relayed === undefined
-					: claim.relayed !== undefined &&
-						meta.via.hostId === claim.relayed.hostId &&
-						meta.via.endpointHash === claim.relayed.endpointHash;
-			if (!sameBinding) {
-				return {
-					envelope,
-					refusal: "envelope id collides with a prior mail from a different transport binding",
-					added: false,
-					needsFlush: false,
-				};
-			}
+	const meta = state.inDecisions.get(envelope.id);
+	if (meta !== undefined) {
+		if (meta.from !== envelope.from || meta.kind !== envelope.kind) {
+			return {
+				envelope,
+				refusal: "envelope id collides with a prior mail from a different sender or kind",
+				added: false,
+				needsFlush: false,
+			};
 		}
-		const outcome: WithdrawOutcome | undefined =
-			meta?.outcome ??
-			(prior !== null || envelope.kind !== "withdraw"
-				? undefined
-				: state.withdrawn.has(envelope.body.mailId)
-					? "withdrawn"
-					: "delivered");
+		const sameBinding =
+			meta.via === undefined
+				? claim.relayed === undefined
+				: claim.relayed !== undefined &&
+					meta.via.hostId === claim.relayed.hostId &&
+					meta.via.endpointHash === claim.relayed.endpointHash;
+		if (!sameBinding) {
+			return {
+				envelope,
+				refusal: "envelope id collides with a prior mail from a different transport binding",
+				added: false,
+				needsFlush: false,
+			};
+		}
 		return {
 			envelope,
-			refusal: prior,
+			refusal: meta.refusal,
 			added: false,
 			needsFlush: false,
-			...(outcome !== undefined ? { outcome } : {}),
+			...(meta.outcome !== undefined ? { outcome: meta.outcome } : {}),
 		};
 	}
 
@@ -720,8 +735,7 @@ async function claimOwnLaunchNow(ctx: {
 	state: MailState;
 	record(rec: MailRecord): Promise<void>;
 	flushLedger(): Promise<void>;
-	admitLocalFirst(env: unknown): Promise<{ envelope: Envelope | null; added: boolean }>;
-	after(envelope: Envelope): Promise<void>;
+	admit(claim: ClaimedMail): Promise<void>;
 }): Promise<void> {
 	const token = process.env.PANCODE_MAIL_LAUNCH;
 	if (token === undefined) return;
@@ -741,122 +755,11 @@ async function claimOwnLaunchNow(ctx: {
 	publishLaunchClaim(token, ctx.sessionId, creatorId, ctx.mailRoot);
 	// Local launches deliver `first` directly from `.launch/<token>.json`; remote launches send `first` over the proven pair.
 	if (!remote && launch.first !== undefined) {
-		const admitted = await ctx.admitLocalFirst({ ...launch.first, v: 1, from: launch.createdBy, to: ctx.me });
-		if (admitted.added && admitted.envelope !== null) await ctx.after(admitted.envelope);
-	}
-}
-
-/** Fail unfinished held tasks on session shutdown and return envelopes to post/enqueue after ledger flush. */
-async function collectShutdownReceipts(ctx: {
-	state: MailState;
-	me: SessionAddress;
-	sessionId: string;
-	mailRoot: string;
-	explicitCwd: string | undefined;
-	peerLeases: Map<SessionAddress, VerifiedPeerLease>;
-	record(rec: MailRecord): Promise<void>;
-	treeOf(): CreationTree;
-	sendRefusal(tree: CreationTree, to: SessionAddress, op: ReachOp): string | null;
-}): Promise<Array<{ env: Envelope; route: MailRoute | null }>> {
-	const { state, me, sessionId, mailRoot, explicitCwd, peerLeases } = ctx;
-	const receipts: Array<{ env: Envelope; route: MailRoute | null }> = [];
-	for (const task of state.held.values()) {
-		if (TASK_TERMINAL_STATES.has(task.state)) continue;
-		const note = "the assignee session closed before the task finished";
-		await ctx.record({ kind: "task", assigner: task.assigner, taskId: task.taskId, state: "failed", note });
-		const reportTo = task.def.reportTo as SessionAddress;
-		if (!task.def.notifyOn.includes("failed") || reportTo !== task.assigner || reportTo === me) continue;
-		const via =
-			state.receivedVia.get(task.envelope) ??
-			(task.routed === true && state.creator === reportTo ? (state.creatorVia ?? undefined) : undefined);
-
-		let route: MailRoute | null = null;
-		if (via !== undefined) {
-			const side = via.hostId === RETURN_ROUTE_HOST_ID ? "return" : "lead";
-			const candidate = mailRoute(addressedSession(reportTo), sessionId, mailRoot, side);
-			if (candidate === null || candidate.hostId !== via.hostId || candidate.endpointHash !== via.endpointHash) {
-				continue;
-			}
-			if (candidate.side === "lead") {
-				const reg = registeredEndpoint(candidate.hostId);
-				if (!reg.ok || reg.value.pin.endpointHash !== candidate.endpointHash) continue;
-			}
-			const routedTree = createRoutedCreationTree({
-				me,
-				other: reportTo,
-				state,
-				route: candidate,
-				myCwd: resolveSessionCwd(sessionId, explicitCwd),
-				peerLease: peerLeases.get(reportTo),
-			});
-			if (
-				reachRefusal(
-					me,
-					reportTo,
-					kinOf(routedTree, reportTo),
-					"receipt",
-					routedTree.creatorOf(reportTo),
-					state.creator,
-				) !== null
-			) {
-				continue;
-			}
-			route = candidate;
-		} else if (ctx.sendRefusal(ctx.treeOf(), reportTo, "receipt") !== null) {
-			continue;
-		}
-
-		const parsed = parseEnvelope({
-			v: 1,
-			id: randomUUID(),
-			from: me,
-			to: reportTo,
-			kind: "task.status",
-			body: { assigner: task.assigner, taskId: task.taskId, state: "failed", note },
-			createdAt: new Date().toISOString(),
+		await ctx.admit({
+			id: launch.first.id,
+			value: { ...launch.first, v: 1, from: launch.createdBy, to: ctx.me },
+			recovered: false,
 		});
-		if (!parsed.ok) continue;
-		await ctx.record({ kind: "out", env: parsed.value, ...(via !== undefined ? { via } : {}) });
-		receipts.push({ env: parsed.value, route });
-	}
-	return receipts;
-}
-
-/**
- * Settle crashed claimed tasks and recover ready held tasks at boot.
- * Routed ready tasks already marked `handedOff` fail as interrupted rather than being injected twice.
- */
-async function recoverHeldTasksAtBoot(ctx: {
-	state: MailState;
-	move(task: HeldTask, next: MailTaskState, note?: string): Promise<{ sent: Promise<MailSendResult> } | null>;
-	record(rec: MailRecord): Promise<void>;
-	flushLedger(): Promise<void>;
-	armDeadline(task: HeldTask): void;
-	deliver(envelope: ReadableMail, task?: string): void;
-}): Promise<void> {
-	const now = Date.now();
-	for (const task of ctx.state.held.values()) {
-		if (task.state === "claimed") {
-			await ctx.move(task, "failed", "the assignee process ended before the task finished");
-			continue;
-		}
-		if (task.state !== "ready") continue;
-		if (task.deadline !== undefined && task.deadline <= now) {
-			await ctx.move(task, "timeout", `deadline ${new Date(task.deadline).toISOString()} passed`);
-			continue;
-		}
-		if (task.routed === true && task.handedOff === true) {
-			await ctx.move(task, "failed", "the assignee process ended after this routed task was handed off; not re-injected");
-			continue;
-		}
-		ctx.armDeadline(task);
-		const envelope = ctx.state.received.get(task.envelope);
-		if (envelope === undefined) continue;
-		if (task.routed === true) {
-			await ctx.record({ kind: "handoff", assigner: task.assigner, taskId: task.taskId });
-			await ctx.flushLedger();
-		}
-		ctx.deliver(envelope, taskKey(task.assigner, task.taskId));
 	}
 }
 
@@ -922,13 +825,10 @@ interface RemoteFirstManagerDeps {
 	mailRoot: string;
 	state: MailState;
 	launchWaiters: Map<string, Set<(child: SessionAddress | null) => void>>;
-	dispatchingFirstIds: Set<string>;
-	notifiedRefusals: Set<string>;
 	isClosed(): boolean;
-	serial<T>(work: () => Promise<T> | T): Promise<T>;
 	record(rec: MailRecord): Promise<void>;
 	flushWriter(): Promise<void>;
-	deliverNotice(delivery: MailDelivery): void;
+	refuseFirst(id: string, reason: string): Promise<void>;
 	forwardSettledDeps(to: SessionAddress, dependsOn: readonly string[], via?: HostPin): void;
 	getPost(): MailOpsPost | null;
 }
@@ -940,30 +840,41 @@ function createRemoteFirstManager(deps: RemoteFirstManagerDeps) {
 		mailRoot,
 		state,
 		launchWaiters,
-		dispatchingFirstIds,
-		notifiedRefusals,
 		isClosed,
-		serial,
 		record,
 		flushWriter,
-		deliverNotice,
+		refuseFirst,
 		forwardSettledDeps,
 		getPost,
 	} = deps;
+	const dispatchingFirstIds = new Set<string>();
 
-	const dispatchPendingRemoteFirst = async (entry: {
-		token: string;
-		child: SessionAddress;
-		first: NonNullable<LaunchRecord["first"]>;
-		via: HostPin;
-	}): Promise<void> => {
+	const dispatchPendingRemoteFirst = async (
+		entry: {
+			token: string;
+			child: SessionAddress;
+			first: NonNullable<LaunchRecord["first"]>;
+			via: HostPin;
+		},
+		reopen = false,
+	): Promise<void> => {
 		const postRef = getPost();
 		if (isClosed() || postRef === null) return;
 		const id = entry.first.id;
-		if (dispatchingFirstIds.has(id) || state.outMeta.has(id) || state.refusedIds.has(id)) return;
+		if (dispatchingFirstIds.has(id) || state.outMeta.has(id) || state.outDecisions.has(id)) return;
 		dispatchingFirstIds.add(id);
 		try {
 			const target = resolveProvenanceTarget(entry.child, entry.via);
+			if (target.kind === "refused") return await refuseFirst(id, target.reason);
+			if (reopen) {
+				try {
+					await openRemotePair(sessionId, entry.via.hostId, entry.child, "launch", entry.token, mailRoot);
+				} catch {
+					// Relay reconnect retries via `onRouteReopened` or next boot.
+					return;
+				}
+				if (isClosed() || !state.pendingRemoteFirsts.has(id)) return;
+			}
 			const draft: EnvelopeDraft = {
 				...entry.first,
 				to: entry.child,
@@ -971,64 +882,16 @@ function createRemoteFirstManager(deps: RemoteFirstManagerDeps) {
 			const result = await postRef(target, draft, {
 				preserveEnvelope: { id: entry.first.id, createdAt: entry.first.createdAt },
 			});
-			if (result.status !== "refused" && entry.first.kind === "task.assign") {
-				forwardSettledDeps(entry.child, entry.first.body.dependsOn, entry.via);
-			} else if (result.status === "refused") {
-				await serial(async () => {
-					if (isClosed() || state.refusedIds.has(id)) return;
-					await record({ kind: "refused", id, reason: result.reason.slice(0, 400) });
-					await flushWriter();
-				});
-				if (!notifiedRefusals.has(id) && !isClosed()) {
-					notifiedRefusals.add(id);
-					deliverNotice(
-						renderLateRefusalNotice({
-							envelopeId: id,
-							to: entry.child,
-							hostId: entry.via.hostId,
-							...(entry.first.kind === "task.assign" ? { taskId: entry.first.body.taskId } : {}),
-							reason: result.reason,
-						}),
-					);
-				}
-			}
+			if (result.status === "refused" && result.id === null) await refuseFirst(id, result.reason);
 		} finally {
 			dispatchingFirstIds.delete(id);
 		}
 	};
 
 	const recoverPendingRemoteFirsts = async (): Promise<void> => {
-		for (const pending of [...state.pendingRemoteFirsts.values()]) {
-			if (isClosed()) return;
-			const reg = registeredEndpoint(pending.via.hostId);
-			if (!reg.ok || !sameHostPin(reg.value.pin, pending.via)) {
-				const reason = !reg.ok ? reg.reason : `fleet host "${pending.via.hostId}" registration changed`;
-				await serial(async () => {
-					if (isClosed() || state.refusedIds.has(pending.first.id)) return;
-					await record({ kind: "refused", id: pending.first.id, reason: reason.slice(0, 400) });
-					await flushWriter();
-				});
-				if (!notifiedRefusals.has(pending.first.id) && !isClosed()) {
-					notifiedRefusals.add(pending.first.id);
-					deliverNotice(
-						renderLateRefusalNotice({
-							envelopeId: pending.first.id,
-							to: pending.child,
-							hostId: pending.via.hostId,
-							...(pending.first.kind === "task.assign" ? { taskId: pending.first.body.taskId } : {}),
-							reason,
-						}),
-					);
-				}
-				continue;
-			}
-			try {
-				await openRemotePair(sessionId, pending.via.hostId, pending.child, "launch", pending.token, mailRoot);
-				await dispatchPendingRemoteFirst(pending);
-			} catch {
-				// Relay reconnect retries via `onRouteReopened` or next boot.
-			}
-		}
+		await Promise.all(
+			Array.from(state.pendingRemoteFirsts.values(), (pending) => dispatchPendingRemoteFirst(pending, true)),
+		);
 	};
 
 	const resolveLaunches = async (): Promise<void> => {
@@ -1072,20 +935,49 @@ interface HeldTaskManagerDeps {
 	record(rec: MailRecord): Promise<void>;
 	flushWriter(): Promise<void>;
 	deliver(envelope: ReadableMail, task?: string, relayedKind?: "launch" | "peer"): void;
-	getPost(): MailOpsPost | null;
+	postReceipt: MailOpsResult["postReceipt"];
 	interruptTask?: (task: string, notice: string) => Promise<string>;
 	turnAuthoredCheckLine?: () => string | null;
 }
 
+function taskSettlement(key: string, end: TurnEnd | null, failure: string | null, heldNote?: string) {
+	if (!end?.mailTasks?.includes(key)) {
+		return { outcome: "failed" as const, note: failure ?? "missing settled task evidence" };
+	}
+	const { facts, status, verdict } = end.assessment;
+	const review = end.review?.status;
+	const done =
+		failure === null &&
+		end.terminal.kind === "completed" &&
+		status === "settled" &&
+		(verdict === "done" || (verdict === "unknown" && end.claim.kind === "none")) &&
+		(end.claim.kind === "none" || end.claim.state === "done") &&
+		!factsRaiseDoubt(facts) &&
+		(review === undefined || review === "passed");
+	const notes = [`turn_end=${end.id}`, ...facts.map((fact) => COMPLETION_FACT_NOTES[fact])];
+	if (failure) notes.push(failure);
+	if (review) notes.push(`checks were self-written; review ${review}`);
+	if (done && heldNote) notes.push(heldNote);
+	return { outcome: done ? ("done" as const) : ("failed" as const), note: notes.join("\n") };
+}
+
 function createHeldTaskManager(deps: HeldTaskManagerDeps) {
-	const { state, timers, isClosed, serial, record, flushWriter, deliver, getPost, interruptTask } = deps;
+	const { state, timers, isClosed, serial, record, flushWriter, deliver, interruptTask } = deps;
+	const dependents = new Map<string, Set<HeldTask>>();
+	const gates = new Set<HeldTask>();
+	const dependencySettled = (key: string): void => {
+		for (const task of dependents.get(key) ?? []) gates.add(task);
+		dependents.delete(key);
+	};
 
 	const move = async (
 		task: HeldTask,
 		next: MailTaskState,
 		note?: string,
 	): Promise<{ sent: Promise<MailSendResult> } | null> => {
+		if (TASK_TERMINAL_STATES.has(task.state)) return null;
 		const line = next === "done" ? deps.turnAuthoredCheckLine?.() : null;
+		const waiting = task.state === "waiting";
 		let trimmed = note?.slice(0, 2000);
 		if (line && !trimmed?.split("\n").includes(line))
 			trimmed = trimmed ? `${trimmed.slice(0, 1999 - line.length)}\n${line}` : line;
@@ -1097,21 +989,29 @@ function createHeldTaskManager(deps: HeldTaskManagerDeps) {
 			...(trimmed === undefined || trimmed.length === 0 ? {} : { note: trimmed }),
 		});
 		const key = taskKey(task.assigner, task.taskId);
+		if (waiting) {
+			for (const dep of task.def.dependsOn) {
+				const dependency = taskKey(task.assigner, dep);
+				const group = dependents.get(dependency);
+				group?.delete(task);
+				if (group?.size === 0) dependents.delete(dependency);
+			}
+		}
 		if (TASK_TERMINAL_STATES.has(next)) {
 			clearTimeout(timers.get(key));
 			timers.delete(key);
+			dependencySettled(key);
 		}
-		const postRef = getPost();
 		if (
 			!(TASK_RECEIPT_STATES as readonly string[]).includes(next) ||
 			!task.def.notifyOn.includes(next as TaskReceiptState) ||
-			postRef === null
+			task.def.reportTo !== task.assigner
 		) {
 			return null;
 		}
-		const reportTo = task.def.reportTo as SessionAddress;
+		const reportTo = task.assigner;
 		const via =
-			state.receivedVia.get(task.envelope) ??
+			state.inDecisions.get(task.envelope)?.via ??
 			(task.routed === true && state.creator === reportTo ? (state.creatorVia ?? undefined) : undefined);
 		const target = resolveProvenanceTarget(reportTo, via);
 		const draft: EnvelopeDraft = {
@@ -1124,9 +1024,7 @@ function createHeldTaskManager(deps: HeldTaskManagerDeps) {
 				...(trimmed === undefined || trimmed.length === 0 ? {} : { note: trimmed }),
 			},
 		};
-		const sent = postRef(target, draft);
-		void sent.catch(() => undefined);
-		return { sent };
+		return deps.postReceipt(target, draft);
 	};
 
 	const armDeadline = (task: HeldTask): void => {
@@ -1153,17 +1051,66 @@ function createHeldTaskManager(deps: HeldTaskManagerDeps) {
 					}
 				}
 				await move(current, "timeout", `deadline ${deadline} passed${stopped === null ? "" : `; ${stopped}`}`);
+				await openGates();
 			});
 		}, wait);
 		timer.unref();
 		timers.set(key, timer);
 	};
 
-	const openGates = async (): Promise<void> => {
-		const now = Date.now();
+	const track = (task: HeldTask): void => {
+		armDeadline(task);
+		if (task.state !== "waiting") return;
+		gates.add(task);
+		for (const dep of task.def.dependsOn) {
+			const key = taskKey(task.assigner, dep);
+			const group = dependents.get(key) ?? new Set<HeldTask>();
+			group.add(task);
+			dependents.set(key, group);
+		}
+	};
+
+	const handoff = async (task: HeldTask): Promise<void> => {
+		const envelope = state.received.get(task.envelope);
+		if (envelope === undefined) return;
+		if (task.routed === true) {
+			if (task.handedOff) {
+				await move(task, "failed", "the assignee process ended after this routed task was handed off; not re-injected");
+				return;
+			}
+			// Flush before model delivery so a crash never injects a routed task twice.
+			await record({ kind: "handoff", assigner: task.assigner, taskId: task.taskId });
+			await flushWriter();
+		}
+		deliver(envelope, taskKey(task.assigner, task.taskId));
+	};
+
+	const recover = async (refused: (id: string) => boolean): Promise<void> => {
 		for (const task of state.held.values()) {
+			if (TASK_TERMINAL_STATES.has(task.state)) continue;
+			// A crash between ledger admission and the receipt can leave the same task in claimed/.
+			if (refused(task.envelope)) {
+				await move(task, "failed", "mailbox recovery expired before admission was confirmed");
+				continue;
+			}
+			if (task.state === "claimed") {
+				await move(task, "failed", "the assignee process ended before the task finished");
+				continue;
+			}
+			track(task);
+			if (task.state !== "ready") continue;
+			if (task.deadline !== undefined && task.deadline <= Date.now())
+				await move(task, "timeout", `deadline ${new Date(task.deadline).toISOString()} passed`);
+			else await handoff(task);
+		}
+	};
+
+	const openGates = async (): Promise<void> => {
+		// A failed prerequisite can enqueue its own dependents, including ones seen earlier in this batch.
+		for (const task of gates) {
+			gates.delete(task);
 			if (task.state !== "waiting") continue;
-			if (task.deadline !== undefined && task.deadline <= now) {
+			if (task.deadline !== undefined && task.deadline <= Date.now()) {
 				await move(task, "timeout", `deadline ${new Date(task.deadline).toISOString()} passed`);
 				continue;
 			}
@@ -1182,18 +1129,11 @@ function createHeldTaskManager(deps: HeldTaskManagerDeps) {
 			}
 			if (pending) continue;
 			await move(task, "ready");
-			const envelope = state.received.get(task.envelope);
-			if (envelope === undefined) continue;
-			if (task.routed === true) {
-				// Record and flush `handoff` BEFORE invoking model delivery so a crash never injects a routed task twice.
-				await record({ kind: "handoff", assigner: task.assigner, taskId: task.taskId });
-				await flushWriter();
-			}
-			deliver(envelope, taskKey(task.assigner, task.taskId));
+			await handoff(task);
 		}
 	};
 
-	return { move, armDeadline, openGates };
+	return { move, track, recover, dependencySettled, openGates };
 }
 
 function registerMailHostRelayHooks(deps: {
@@ -1302,15 +1242,14 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 	const me = sessionAddress(options.sessionId);
 	const ledgerId = normalizeLedgerId(options.sessionId);
 	const mailRoot = options.root?.mailbox ?? mailboxRoot();
-	const writer = (): Promise<AgentLedger> => hostLedger(ledgerId, options.root?.ledger, options.cwd);
+	const writer = () =>
+		heldLedger(ledgerId, options.root?.ledger) ?? hostLedger(ledgerId, options.root?.ledger, options.cwd);
 	const initialMail =
 		heldLedger(ledgerId, options.root?.ledger)?.mail ?? readAgentLedgerFiles(ledgerId, options.root?.ledger).mail;
 	const state: MailState = foldMail(initialMail);
 	const peerLeases = new Map<SessionAddress, VerifiedPeerLease>();
 	const timers = new Map<string, NodeJS.Timeout>();
 	const launchWaiters = new Map<string, Set<(child: SessionAddress | null) => void>>();
-	const dispatchingFirstIds = new Set<string>();
-	const notifiedRefusals = new Set<string>();
 	const takeRoutes = (received: TeamRouteTable): string | null =>
 		received.rev < (state.team.received?.rev ?? 0)
 			? null
@@ -1339,16 +1278,15 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		const line = ledger.recordMail(rec);
 		applyMailLine(state, line);
 	};
-	const flushHeldLedger = async (): Promise<void> => {
+	const flushWriter = async (): Promise<void> => {
 		const held = heldLedger(ledgerId, options.root?.ledger);
 		if (held !== undefined) await held.flush();
 	};
-	const flushWriter = async (): Promise<void> => {
-		await (await writer()).flush();
-	};
 	const { allLive, live, treeOf, sendRefusal } = createMailTree(me, options.sessionId, state, options.cwd);
-	const nameOf = (address: SessionAddress): string | undefined =>
-		live().find((view) => view.record.id === addressedSession(address))?.record.name;
+	const nameOf = (address: SessionAddress): string | undefined => {
+		const view = liveSessionView(addressedSession(address));
+		return view !== null && !view.stale && ownerOnThisHost(view) !== "gone" ? view.record.name : undefined;
+	};
 	const deliver = (envelope: ReadableMail, task?: string, relayedKind?: "launch" | "peer"): void =>
 		options.deliver(deliveryOf(envelope, nameOf(envelope.from), me, state.creator, task, relayedKind));
 
@@ -1398,57 +1336,55 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		}
 	};
 
-	const recordAccepted = (envelopeId: string): Promise<void> =>
-		serial(async () => {
-			if (closed || closing || state.acceptedIds.has(envelopeId) || state.refusedIds.has(envelopeId)) return;
-			await record({ kind: "accepted", id: envelopeId });
-			await flushWriter();
-		});
-
-	const settleRefusal = async (
+	/** Called in the serial queue for immediate failures, foreground answers, late receipts and staged launches. */
+	const recordDecision = async (
 		envelopeId: string,
-		reason: string,
+		reason: string | null,
 		emitLateNotice: boolean,
 		hostIdHint?: string,
 	): Promise<void> => {
-		let refusedTask: { taskId: string; to: SessionAddress } | null = null;
-		let notice: MailDelivery | null = null;
-		await serial(async () => {
-			if (closed || closing || state.refusedIds.has(envelopeId) || state.acceptedIds.has(envelopeId)) return;
-			await record({ kind: "refused", id: envelopeId, reason: reason.slice(0, 400) });
-			await flushWriter();
-			const meta = state.outMeta.get(envelopeId);
-			if (meta?.kind === "task.assign" && meta.taskId !== undefined) {
-				refusedTask = { taskId: meta.taskId, to: meta.to };
-			}
-			// The agents list shows a refused route table; it starts no turn here.
-			if (emitLateNotice && !notifiedRefusals.has(envelopeId) && meta !== undefined && meta.kind !== "routes") {
-				notifiedRefusals.add(envelopeId);
-				const resolvedHostId =
-					hostIdHint !== undefined && hostIdHint !== RETURN_ROUTE_HOST_ID ? hostIdHint : hostIdFor(envelopeId, meta.to);
-				notice = renderLateRefusalNotice({
-					envelopeId,
-					to: meta.to,
-					...(resolvedHostId !== undefined ? { hostId: resolvedHostId } : {}),
-					...(meta.taskId !== undefined ? { taskId: meta.taskId } : {}),
-					reason,
-				});
-			}
-		});
-		if (refusedTask !== null) {
-			const { taskId, to } = refusedTask as { taskId: string; to: SessionAddress };
-			await forwardSettled(taskId, to, "failed", true);
-		}
-		if (notice !== null && !closed && !closing) options.deliver(notice);
+		if (closed || state.outDecisions.has(envelopeId)) return;
+		const pending = state.pendingRemoteFirsts.get(envelopeId);
+		await record(
+			reason === null
+				? { kind: "accepted", id: envelopeId }
+				: { kind: "refused", id: envelopeId, reason: reason.slice(0, 400) },
+		);
+		await flushWriter();
+		if (reason === null) return;
+		const meta = state.outMeta.get(envelopeId);
+		const taskId = meta?.taskId ?? (pending?.first.kind === "task.assign" ? pending.first.body.taskId : undefined);
+		const task = taskId === undefined ? undefined : state.assigned.get(taskId);
+		if (task?.envelope === envelopeId && task.state === "refused")
+			await forwardSettled(task.taskId, task.to, "failed", true);
+
+		// The agents list shows a refused route table; it starts no turn here.
+		const to = meta?.to ?? pending?.child;
+		if (!emitLateNotice || closing || !to || (meta?.kind ?? pending?.first.kind) === "routes") return;
+		const hostId =
+			hostIdHint !== undefined && hostIdHint !== RETURN_ROUTE_HOST_ID ? hostIdHint : hostIdFor(envelopeId, to);
+		options.deliver(
+			renderLateRefusalNotice({
+				envelopeId,
+				to,
+				reason,
+				...(hostId !== undefined ? { hostId } : {}),
+				...(taskId !== undefined ? { taskId } : {}),
+			}),
+		);
 	};
+	const lateRefusal = (id: string, reason: string, hostId?: string) =>
+		serial(() => recordDecision(id, reason, true, hostId));
 
 	const receipts = createReceiptWatcher({
 		sessionId: options.sessionId,
 		mailRoot,
+		pendingLocalReceipts: state.pendingLocalReceipts,
+		retryLocalReceipt: (id) => ops.retryLocalReceipt(id),
 		pollMs: Math.min(LATE_RECEIPT_POLL_MS, Math.max(50, options.wake?.pollMs ?? LATE_RECEIPT_POLL_MS)),
 		isClosed: () => closed || closing,
-		onAccepted: recordAccepted,
-		onLateRefusal: (id, reason, hostId) => settleRefusal(id, reason, true, hostId),
+		onAccepted: (id) => serial(() => recordDecision(id, null, false)),
+		onLateRefusal: lateRefusal,
 		hostIdFor,
 	});
 
@@ -1458,18 +1394,15 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		mailRoot,
 		state,
 		launchWaiters,
-		dispatchingFirstIds,
-		notifiedRefusals,
 		isClosed: () => closed || closing,
-		serial,
 		record,
 		flushWriter,
-		deliverNotice: options.deliver,
+		refuseFirst: lateRefusal,
 		forwardSettledDeps,
 		getPost: () => postRef,
 	});
 
-	const { move, armDeadline, openGates } = createHeldTaskManager({
+	const { move, track, recover, dependencySettled, openGates } = createHeldTaskManager({
 		state,
 		timers,
 		isClosed: () => closed,
@@ -1477,7 +1410,7 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		record,
 		flushWriter,
 		deliver,
-		getPost: () => postRef,
+		postReceipt: (target, draft) => ops.postReceipt(target, draft),
 		...(options.interruptTask !== undefined ? { interruptTask: options.interruptTask } : {}),
 		...(options.turnAuthoredCheckLine !== undefined ? { turnAuthoredCheckLine: options.turnAuthoredCheckLine } : {}),
 	});
@@ -1490,7 +1423,7 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 				return;
 			case "task.assign": {
 				const task = state.held.get(taskKey(envelope.from, envelope.body.taskId));
-				if (task !== undefined) armDeadline(task);
+				if (task !== undefined) track(task);
 				return;
 			}
 			case "task.status": {
@@ -1498,6 +1431,8 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 				if (assigner === me) {
 					if (!SILENT_RECEIPTS.has(reported)) deliver(envelope, undefined, relayedKind);
 					await forwardSettled(taskId, envelope.from, reported);
+				} else if (assigner === envelope.from && TASK_TERMINAL_STATES.has(reported)) {
+					dependencySettled(taskKey(envelope.from, taskId));
 				}
 				return;
 			}
@@ -1523,38 +1458,35 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		}
 	};
 
+	const admit = async (claim: ClaimedMail, inbox?: OpenMailbox): Promise<void> => {
+		const decision = await admitClaimedEnvelope(claim, {
+			me,
+			sessionId: options.sessionId,
+			mailRoot,
+			explicitCwd: options.cwd,
+			state,
+			peerLeases,
+			treeOf,
+			record,
+			takeRoutes,
+			...(options.withdraw !== undefined ? { withdraw: options.withdraw } : {}),
+		});
+		if (decision.needsFlush) await flushWriter();
+		const answered = inbox?.answer(admissionReceipt(claim.id, decision));
+		if (decision.added && decision.envelope !== null) await after(decision.envelope, claim.relayed?.kind);
+		// Keep the claim until the answer is durable. Replay reuses the decision without another delivery.
+		if (answered) inbox?.release(claim.id);
+	};
+
 	const wakeNow = async (): Promise<void> => {
 		if (closed || mailbox === null) return;
 		drainControlRequests();
 		await resolveLaunches();
-		for (const claim of mailbox.take()) {
-			const decision = await admitClaimedEnvelope(claim, {
-				me,
-				sessionId: options.sessionId,
-				mailRoot,
-				explicitCwd: options.cwd,
-				state,
-				peerLeases,
-				treeOf,
-				record,
-				takeRoutes,
-				...(options.withdraw !== undefined ? { withdraw: options.withdraw } : {}),
-			});
-			if (decision.needsFlush) await flushWriter();
-			mailbox.answer({
-				v: 1,
-				id: claim.id,
-				status: decision.refusal === null ? "accepted" : "refused",
-				...(decision.refusal === null ? {} : { reason: decision.refusal }),
-				...(decision.outcome === undefined ? {} : { outcome: decision.outcome }),
-				at: new Date().toISOString(),
-			});
-			if (decision.added && decision.envelope !== null) await after(decision.envelope, claim.relayed?.kind);
-			mailbox.release(claim.id);
-		}
+		const claims = mailbox.take();
+		for (const claim of claims) await admit(claim, mailbox);
 		await openGates();
 		ops.sendTeamRoutes();
-		drainControlRequests();
+		if (claims.length) drainControlRequests();
 	};
 	const wake = (): void => {
 		void serial(wakeNow).catch(() => undefined);
@@ -1576,18 +1508,17 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		peekClaimedLaunches: () => readClaimedLaunches(state.launches, options.sessionId, mailRoot),
 		serial,
 		record,
-		writer,
+		flushWriter,
 		resolveLaunches,
 		move,
 		holdDone(task, note) {
-			if (!options.holdTaskDone) return false;
-			options.holdTaskDone(taskKey(task.assigner, task.taskId), note);
+			if (!options.holdTaskDone?.(taskKey(task.assigner, task.taskId))) return false;
+			task.pendingDone = note?.slice(0, 2000) ?? "";
 			return true;
 		},
 		openGates,
 		forwardSettledDeps,
-		recordAccepted,
-		recordForegroundRefusal: (id, reason) => settleRefusal(id, reason, false),
+		recordDecision,
 		watchReceipt: receipts.watch,
 	});
 	postRef = ops.post;
@@ -1622,21 +1553,38 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		},
 		noteLaunch(line) {
 			return serial(async () => {
+				if (line.kind === "launch.cancel") {
+					const pending = state.launches.get(line.token);
+					if (!pending || pending.via || !launchUnpublished(line.token, mailRoot)) return;
+				} else {
+					if (state.launches.has(line.token) || [...state.children.values()].includes(line.token))
+						throw new Error("launch token is already used by this session");
+					if (line.first?.kind === "task.assign" && assignedTaskIdInUse(state, line.first.body.taskId))
+						throw new Error(`task id ${line.first.body.taskId} is already used by this session; pick another`);
+				}
 				await record(line);
 				await flushWriter();
+				if (line.kind === "launch.cancel") for (const done of launchWaiters.get(line.token) ?? []) done(null);
 			});
 		},
 		claimed(task) {
 			void serial(async () => {
 				const held = state.held.get(task);
 				if (held?.state === "ready") await move(held, "claimed");
+				else if (held?.state === "claimed") delete held.pendingDone;
 			}).catch(() => undefined);
 		},
 		inbox: () => options.takeWaiting?.() ?? [],
-		settled(task, outcome, note) {
+		settled(task, end, failure) {
 			void serial(async () => {
 				const held = state.held.get(task);
-				if (held === undefined || (held.state !== "claimed" && held.state !== "ready")) return;
+				if (
+					held?.state !== "claimed" &&
+					held?.state !== "ready" &&
+					!(held?.state === "blocked" && held.pendingDone !== undefined)
+				)
+					return;
+				const { outcome, note } = taskSettlement(task, end, failure, held.pendingDone);
 				await move(held, outcome, note);
 				await openGates();
 			}).catch(() => undefined);
@@ -1702,25 +1650,18 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 				timers.clear();
 				receipts.cancel();
 				cancelLaunchWaiters();
-				const shutdownReceipts = await collectShutdownReceipts({
-					state,
-					me,
-					sessionId: options.sessionId,
-					mailRoot,
-					explicitCwd: options.cwd,
-					peerLeases,
-					record,
-					treeOf,
-					sendRefusal,
-				});
+				for (const task of state.held.values()) {
+					if (!TASK_TERMINAL_STATES.has(task.state))
+						await move(task, "failed", "the assignee session closed before the task finished");
+				}
 				const held = heldLedger(ledgerId, options.root?.ledger);
 				if (held !== undefined) await held.flush();
-				for (const item of shutdownReceipts) {
-					if (item.route !== null) enqueueRoutedEnvelope(item.env, item.route, mailRoot);
-					else postLocalEnvelope(item.env, mailRoot);
-				}
+				ops.publishShutdownReceipts();
 				activeToolWriter?.close();
-				mailbox?.close(true);
+				mailbox?.close(true, (id) => {
+					const prior = state.inDecisions.get(id);
+					return prior && admissionReceipt(id, prior);
+				});
 				if (held !== undefined) await releaseHostLedger(ledgerId, options.root?.ledger);
 			})
 				.catch(() => undefined)
@@ -1736,8 +1677,11 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 	hostMailRoots.set(host, mailRoot);
 	sweepMailboxesOnce(mailRoot);
 	const init = serial(async () => {
-		await recoverHeldTasksAtBoot({ state, move, record, flushLedger: flushWriter, armDeadline, deliver });
-		for (const envelope of unreadMail(state, me, options.readMail)) deliver(envelope, undefined, "peer");
+		const refused = (id: string) => readReceipt(options.sessionId, id, mailRoot)?.status === "refused";
+		await recover(refused);
+		for (const envelope of unreadMail(state, me, options.readMail)) {
+			if (!refused(envelope.id)) deliver(envelope, undefined, "peer");
+		}
 		await claimOwnLaunchNow({
 			me,
 			sessionId: options.sessionId,
@@ -1746,31 +1690,11 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 			state,
 			record,
 			flushLedger: flushWriter,
-			admitLocalFirst: async (raw) => {
-				const parsed = parseEnvelope(raw);
-				if (!parsed.ok) return { envelope: null, added: false };
-				return admitClaimedEnvelope(
-					{ id: parsed.value.id, value: parsed.value, recovered: false },
-					{
-						me,
-						sessionId: options.sessionId,
-						mailRoot,
-						explicitCwd: options.cwd,
-						state,
-						peerLeases,
-						treeOf,
-						record,
-						takeRoutes,
-						...(options.withdraw !== undefined ? { withdraw: options.withdraw } : {}),
-					},
-				);
-			},
-			after,
+			admit,
 		});
 		if (state.creator !== null) setSessionLiveCreator(options.sessionId, state.creator);
-		for (const task of state.held.values()) armDeadline(task);
 		await openGates();
-		await flushHeldLedger();
+		await flushWriter();
 	});
 	mailbox = openMailbox(options.sessionId, wake, options.wake ?? {}, mailRoot);
 	activeToolWriter = createActiveToolSidecarWriter(options.sessionId, mailRoot);
@@ -1782,7 +1706,7 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 	resumeRelaysAtBoot(options.sessionId, mailRoot);
 	if (state.pendingRemoteFirsts.size > 0) void recoverPendingRemoteFirsts().catch(() => undefined);
 	try {
-		await receipts.reconcileAtBoot(heldLedger(ledgerId, options.root?.ledger)?.mail ?? initialMail);
+		await receipts.reconcileAtBoot(state);
 	} catch {
 		// Retried at next boot or via pending watchers.
 	}

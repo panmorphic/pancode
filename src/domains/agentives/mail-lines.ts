@@ -107,6 +107,7 @@ export const MailRecordSchema = Type.Union([
 		},
 		Strict,
 	),
+	Type.Object({ kind: Type.Literal("launch.cancel"), token: Type.String({ pattern: TOKEN }) }, Strict),
 	Type.Object(
 		{
 			kind: Type.Literal("child"),
@@ -151,6 +152,7 @@ export type MailRecord =
 	| { kind: "task"; assigner: SessionAddress; taskId: string; state: MailTaskState; note?: string }
 	| { kind: "handoff"; assigner: SessionAddress; taskId: string }
 	| { kind: "launch"; token: string; first?: NonNullable<LaunchRecord["first"]>; via?: HostPin }
+	| { kind: "launch.cancel"; token: string }
 	| { kind: "child"; child: SessionAddress; token: string; via?: HostPin }
 	| { kind: "creator"; by: SessionAddress; token: string; via?: HostPin }
 	| ({ kind: "routes" } & TeamRouteTable);
@@ -238,6 +240,7 @@ function clampEnvelope(env: Envelope): Envelope {
 export function clampMailRecord(rec: MailRecord): MailRecord {
 	switch (rec.kind) {
 		case "accepted":
+		case "launch.cancel":
 		case "handoff":
 		case "child":
 		case "creator":
@@ -281,6 +284,8 @@ export interface HeldTask {
 	/** Epoch ms the task times out at, when it has a deadline. */
 	deadline?: number;
 	state: MailTaskState;
+	/** A done report belongs only to the current turn, and only until the next accepted transition. */
+	pendingDone?: string;
 	note?: string;
 	updatedAt: string;
 	/** True when this task arrived via cross-host relay (enforces ready->handoff crash guard). */
@@ -323,6 +328,7 @@ export interface OutEnvelopeMeta {
 	id: string;
 	to: SessionAddress;
 	kind: Envelope["kind"];
+	operator?: true;
 	taskId?: string;
 	via?: HostPin;
 	at: string;
@@ -344,22 +350,16 @@ export interface MailState {
 		string,
 		{ token: string; child: SessionAddress; first: NonNullable<LaunchRecord["first"]>; via: HostPin }
 	>;
-	/** Every incoming envelope id this session decided, mapped to its refusal reason or null when accepted. */
-	inDecisions: Map<string, string | null>;
 	/** Detailed metadata for incoming decisions to faithfully replay duplicate UUIDs. */
-	inDecisionMeta: Map<string, InDecisionMeta>;
+	inDecisions: Map<string, InDecisionMeta>;
 	/** Admitted envelopes by id, for replies. */
 	received: Map<string, ReadableMail>;
-	/** Original remote host pin (or `"return"` marker) of admitted envelopes, by envelope id. */
-	receivedVia: Map<string, HostPin>;
-	/** Messages and replies this session sent, by envelope id, for withdrawals. */
-	sent: Map<string, { to: SessionAddress; kind: "message" | "reply"; operator: boolean; via?: HostPin }>;
 	/** Every `out` envelope id recorded by this session, with its provenance. */
 	outMeta: Map<string, OutEnvelopeMeta>;
-	/** Outgoing envelope ids that reached terminal acceptance. */
-	acceptedIds: Set<string>;
-	/** Outgoing envelope ids that reached terminal refusal. */
-	refusedIds: Set<string>;
+	/** First terminal decision for each outgoing envelope, including refused staged launches. */
+	outDecisions: Map<string, "accepted" | "refused">;
+	/** The durable local terminal out record doubles as its publication intent until the assigner answers. */
+	pendingLocalReceipts: Map<string, Extract<Envelope, { kind: "task.status" }>>;
 	/** Received mail its sender took back before this session's model read it, by envelope id. */
 	withdrawn: Set<string>;
 	held: Map<string, HeldTask>;
@@ -376,6 +376,16 @@ export function taskKey(assigner: SessionAddress, taskId: string): string {
 	return `${assigner}\n${taskId}`;
 }
 
+/** A staged first assignment owns its id even before the child is known or its route opens. */
+export function assignedTaskIdInUse(state: MailState, taskId: string): boolean {
+	if (state.assigned.has(taskId)) return true;
+	for (const { first } of state.launches.values())
+		if (first?.kind === "task.assign" && first.body.taskId === taskId) return true;
+	for (const { first } of state.pendingRemoteFirsts.values())
+		if (first.kind === "task.assign" && first.body.taskId === taskId) return true;
+	return false;
+}
+
 function emptyMailState(): MailState {
 	return {
 		creator: null,
@@ -386,13 +396,10 @@ function emptyMailState(): MailState {
 		launches: new Map(),
 		pendingRemoteFirsts: new Map(),
 		inDecisions: new Map(),
-		inDecisionMeta: new Map(),
 		received: new Map(),
-		receivedVia: new Map(),
-		sent: new Map(),
 		outMeta: new Map(),
-		acceptedIds: new Set(),
-		refusedIds: new Set(),
+		outDecisions: new Map(),
+		pendingLocalReceipts: new Map(),
 		withdrawn: new Set(),
 		held: new Map(),
 		assigned: new Map(),
@@ -414,6 +421,9 @@ export function applyMailLine(state: MailState, line: Pick<MailLine, "at" | "rec
 				stagedAt: at,
 			});
 			return;
+		case "launch.cancel":
+			state.launches.delete(rec.token);
+			return;
 		case "child": {
 			const staged = state.launches.get(rec.token);
 			state.launches.delete(rec.token);
@@ -425,7 +435,7 @@ export function applyMailLine(state: MailState, line: Pick<MailLine, "at" | "rec
 				staged?.first !== undefined &&
 				pin !== undefined &&
 				!state.outMeta.has(staged.first.id) &&
-				!state.refusedIds.has(staged.first.id)
+				!state.outDecisions.has(staged.first.id)
 			) {
 				state.pendingRemoteFirsts.set(staged.first.id, {
 					token: rec.token,
@@ -449,16 +459,18 @@ export function applyMailLine(state: MailState, line: Pick<MailLine, "at" | "rec
 			return;
 		case "out": {
 			state.pendingRemoteFirsts.delete(rec.env.id);
+			if (state.outMeta.has(rec.env.id)) return;
 			const taskId = rec.env.kind === "task.assign" ? rec.env.body.taskId : undefined;
 			state.outMeta.set(rec.env.id, {
 				id: rec.env.id,
 				to: rec.env.to,
 				kind: rec.env.kind,
+				...(rec.env.operator === true ? { operator: true } : {}),
 				...(taskId !== undefined ? { taskId } : {}),
 				...(rec.via !== undefined ? { via: rec.via } : {}),
 				at,
 			});
-			if (rec.env.kind === "task.assign")
+			if (rec.env.kind === "task.assign" && !state.assigned.has(rec.env.body.taskId))
 				state.assigned.set(rec.env.body.taskId, {
 					taskId: rec.env.body.taskId,
 					to: rec.env.to,
@@ -470,35 +482,45 @@ export function applyMailLine(state: MailState, line: Pick<MailLine, "at" | "rec
 				});
 			else if (rec.env.kind === "routes")
 				state.teamSent.set(rec.env.to, { id: rec.env.id, rev: rec.env.body.rev, at: Date.parse(at) });
-			else if (rec.env.kind === "message" || rec.env.kind === "reply")
-				state.sent.set(rec.env.id, {
-					to: rec.env.to,
-					kind: rec.env.kind,
-					operator: rec.env.operator === true,
-					...(rec.via !== undefined ? { via: rec.via } : {}),
-				});
+			else if (
+				rec.env.kind === "task.status" &&
+				rec.via === undefined &&
+				state.creatorVia === null &&
+				rec.env.to === state.creator &&
+				rec.env.body.assigner === rec.env.to &&
+				TASK_TERMINAL_STATES.has(rec.env.body.state) &&
+				!state.outDecisions.has(rec.env.id)
+			) {
+				const held = state.held.get(taskKey(rec.env.to, rec.env.body.taskId));
+				if (held?.state === rec.env.body.state && !held.routed && held.def.notifyOn.includes(rec.env.body.state))
+					state.pendingLocalReceipts.set(rec.env.id, rec.env);
+			}
 			return;
 		}
 		case "accepted":
-			if (!state.refusedIds.has(rec.id)) state.acceptedIds.add(rec.id);
+			state.pendingLocalReceipts.delete(rec.id);
+			if (!state.outDecisions.has(rec.id)) state.outDecisions.set(rec.id, "accepted");
 			return;
 		case "refused": {
-			state.refusedIds.add(rec.id);
-			state.acceptedIds.delete(rec.id);
+			if (state.outDecisions.has(rec.id)) return;
+			state.outDecisions.set(rec.id, "refused");
+			state.pendingLocalReceipts.delete(rec.id);
 			state.pendingRemoteFirsts.delete(rec.id);
-			for (const sent of state.teamSent.values()) if (sent.id === rec.id) sent.refusal = rec.reason;
-			for (const task of state.assigned.values()) {
-				if (task.envelope !== rec.id) continue;
-				// Never regress an already terminal task state.
-				if (TASK_TERMINAL_STATES.has(task.state)) continue;
+			const meta = state.outMeta.get(rec.id);
+			if (meta?.kind === "routes") {
+				const sent = state.teamSent.get(meta.to);
+				if (sent?.id === rec.id) sent.refusal = rec.reason;
+			}
+			const task = meta?.taskId === undefined ? undefined : state.assigned.get(meta.taskId);
+			if (task?.envelope === rec.id && !TASK_TERMINAL_STATES.has(task.state)) {
 				Object.assign(task, { state: "refused", note: rec.reason, updatedAt: at });
 			}
 			return;
 		}
 		case "in": {
+			if (state.inDecisions.has(rec.env.id)) return;
 			const refusal = rec.admit === "accepted" ? null : (rec.reason ?? "refused");
-			state.inDecisions.set(rec.env.id, refusal);
-			state.inDecisionMeta.set(rec.env.id, {
+			state.inDecisions.set(rec.env.id, {
 				from: rec.env.from,
 				kind: rec.env.kind,
 				refusal,
@@ -506,7 +528,6 @@ export function applyMailLine(state: MailState, line: Pick<MailLine, "at" | "rec
 				...(rec.via !== undefined ? { via: rec.via } : {}),
 			});
 			if (rec.admit !== "accepted") return;
-			if (rec.via !== undefined) state.receivedVia.set(rec.env.id, rec.via);
 			if (rec.env.kind === "withdraw") {
 				if (rec.outcome === "withdrawn") state.withdrawn.add(rec.env.body.mailId);
 				return;
@@ -520,7 +541,8 @@ export function applyMailLine(state: MailState, line: Pick<MailLine, "at" | "rec
 		}
 		case "task": {
 			const held = state.held.get(taskKey(rec.assigner, rec.taskId));
-			if (held === undefined) return;
+			if (held === undefined || TASK_TERMINAL_STATES.has(held.state)) return;
+			delete held.pendingDone;
 			held.state = rec.state;
 			held.updatedAt = at;
 			if (rec.note !== undefined) held.note = rec.note;
@@ -568,8 +590,9 @@ function applyAdmitted(state: MailState, env: ReadableMail, at: string, routed: 
 		if (note !== undefined) mine.note = note;
 		return;
 	}
-	if (assigner === env.from && TASK_TERMINAL_STATES.has(reported))
-		state.settledElsewhere.set(taskKey(assigner, taskId), reported);
+	if (assigner !== env.from || !TASK_TERMINAL_STATES.has(reported)) return;
+	const key = taskKey(env.from, taskId);
+	if (!state.settledElsewhere.has(key)) state.settledElsewhere.set(key, reported);
 }
 
 export function foldMail(lines: readonly Pick<MailLine, "at" | "rec">[]): MailState {

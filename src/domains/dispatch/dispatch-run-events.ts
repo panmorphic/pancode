@@ -22,6 +22,7 @@ export interface RunTailEntry {
 }
 
 interface RunTailState {
+	logicalRunId: string;
 	agentId: string;
 	entries: RunTailEntry[];
 	lastSeenAt: number;
@@ -49,7 +50,7 @@ export interface DispatchRunEventRegistry {
 		agentIds: ReadonlyArray<string>,
 		bus?: TelemetryHub,
 	): RegisteredBatchDispatch;
-	recordEvent(runId: string, agentId: string, event: unknown): void;
+	recordEvent(runId: string, agentId: string, event: unknown, attemptRunId: string): void;
 	eventTail(runId: string): { agentId: string; entries: ReadonlyArray<RunTailEntry> } | null;
 }
 
@@ -112,6 +113,35 @@ const REGISTRY_FAILURE_OUTCOME = "failed";
 /** Outcome recorded when a result settled without a readable outcome field. */
 const REGISTRY_UNKNOWN_OUTCOME = "unknown";
 
+function summarizeEvent(summary: DispatchEventSummary, event: unknown): string {
+	summary.count += 1;
+	const type = isRecord(event) && typeof event.type === "string" ? event.type : "unknown";
+	if (type === "attempt_start") {
+		summary.lastAssistantText = "";
+		if (isRecord(event) && typeof event.runId === "string" && event.runId.length > 0)
+			summary.terminalAttemptRunId = event.runId;
+	}
+	const text = durableAssistantTextFromEvent(event);
+	if (text.trim().length > 0) summary.lastAssistantText = text;
+	return type;
+}
+
+/** Gates must finish this drain and stage the terminal answer before joining the receipt promise. */
+export async function drainSingleDispatch(
+	{ runId, events }: Pick<Awaited<ReturnType<DispatchContract["dispatch"]>>, "runId" | "events">,
+	agentId: string,
+	record: DispatchRunEventRegistry["recordEvent"],
+	bus?: TelemetryHub,
+): Promise<DispatchEventSummary> {
+	const summary = { count: 0, lastAssistantText: "", terminalAttemptRunId: runId };
+	for await (const event of events) {
+		const type = summarizeEvent(summary, event);
+		record(runId, agentId, event, summary.terminalAttemptRunId);
+		if (type !== "heartbeat") bus?.emit("run.progressed", { runId, agentId, event });
+	}
+	return summary;
+}
+
 export function createDispatchRunEventRegistry(
 	options: DispatchRunEventRegistryOptions = {},
 ): DispatchRunEventRegistry {
@@ -166,7 +196,7 @@ export function createDispatchRunEventRegistry(
 			let oldestKey: string | null = null;
 			let oldestSeen = Number.POSITIVE_INFINITY;
 			for (const [key, state] of runTails) {
-				if (activeRuns.has(key) || state.lastSeenAt >= oldestSeen) continue;
+				if (activeRuns.has(state.logicalRunId) || state.lastSeenAt >= oldestSeen) continue;
 				oldestKey = key;
 				oldestSeen = state.lastSeenAt;
 			}
@@ -175,44 +205,28 @@ export function createDispatchRunEventRegistry(
 		}
 	};
 
-	const recordRunEvent = (runId: string, agentId: string, event: unknown): void => {
-		const entry = runTailEntryFromEvent(event);
-		if (entry === null) return;
-		const state = runTails.get(runId) ?? { agentId, entries: [], lastSeenAt: Date.now() };
-		state.lastSeenAt = Date.now();
+	const appendTail = (id: string, logicalRunId: string, agentId: string, entry: RunTailEntry, now: number): void => {
+		const state = runTails.get(id) ?? { logicalRunId, agentId, entries: [], lastSeenAt: now };
+		state.lastSeenAt = now;
 		state.entries.push(entry);
 		if (state.entries.length > RUN_TAIL_ENTRY_LIMIT) {
 			state.entries.splice(0, state.entries.length - RUN_TAIL_ENTRY_LIMIT);
 		}
-		runTails.set(runId, state);
+		runTails.set(id, state);
+	};
+
+	const recordRunEvent: DispatchRunEventRegistry["recordEvent"] = (runId, agentId, event, attemptRunId) => {
+		const entry = runTailEntryFromEvent(event);
+		if (entry === null) return;
+		const now = Date.now();
+		appendTail(runId, runId, agentId, entry, now);
+		// Monitor pairs the terminal receipt with just that attempt's calls. The logical transcript still spans retries.
+		if (attemptRunId !== runId) appendTail(attemptRunId, runId, agentId, entry, now);
 		pruneRunTails();
 		// The journal is a tee of exactly this projection, appended after the
 		// in-memory tail is already updated so a sink that degrades cannot change
 		// what `eventTail` returns.
 		journal?.append(runId, entry);
-	};
-
-	const drainSingle = async (
-		runId: string,
-		agentId: string,
-		events: AsyncIterableIterator<unknown>,
-		bus: TelemetryHub | undefined,
-	): Promise<DispatchEventSummary> => {
-		const summary: DispatchEventSummary = {
-			count: 0,
-			lastAssistantText: "",
-			terminalAttemptRunId: runId,
-		};
-		for await (const event of events) {
-			summary.count += 1;
-			const type = isRecord(event) && typeof event.type === "string" ? event.type : "unknown";
-			if (type === "attempt_start") summary.lastAssistantText = "";
-			const text = durableAssistantTextFromEvent(event);
-			if (text.trim().length > 0) summary.lastAssistantText = text;
-			recordRunEvent(runId, agentId, event);
-			if (type !== "heartbeat") bus?.emit("run.progressed", { runId, agentId, event });
-		}
-		return summary;
 	};
 
 	const drainBatch = async (
@@ -231,12 +245,9 @@ export function createDispatchRunEventRegistry(
 				lastAssistantText: "",
 				terminalAttemptRunId: runId,
 			};
-			summary.count += 1;
-			const type = isRecord(inner) && typeof inner.type === "string" ? inner.type : "unknown";
-			const text = durableAssistantTextFromEvent(inner);
-			if (text.trim().length > 0) summary.lastAssistantText = text;
+			const type = summarizeEvent(summary, inner);
 			summaries.set(runId, summary);
-			recordRunEvent(runId, agentId, inner);
+			recordRunEvent(runId, agentId, inner, summary.terminalAttemptRunId);
 			if (type !== "heartbeat") bus?.emit("run.progressed", { runId, agentId, event: inner });
 		}
 		return summaries;
@@ -249,7 +260,7 @@ export function createDispatchRunEventRegistry(
 			}
 			activeRuns.add(handle.runId);
 			journal?.open(handle.runId, agentId);
-			const summaryPromise = drainSingle(handle.runId, agentId, handle.events, bus);
+			const summaryPromise = drainSingleDispatch(handle, agentId, recordRunEvent, bus);
 			const completion = Promise.allSettled([summaryPromise, handle.finalPromise]).then(
 				([summaryResult, receiptResult]) => {
 					if (summaryResult.status === "rejected") throw summaryResult.reason;
@@ -325,6 +336,7 @@ export function createDispatchRunEventRegistry(
 			for (const [index, runId] of handle.assignmentIds.entries()) {
 				if (!runTails.has(runId)) {
 					runTails.set(runId, {
+						logicalRunId: runId,
 						agentId: agentIds[index] ?? "unknown",
 						entries: [],
 						lastSeenAt: Date.now(),

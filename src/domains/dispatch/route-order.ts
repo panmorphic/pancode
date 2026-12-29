@@ -17,18 +17,19 @@ import { combineRouteReason, formatRouteTarget, type RouteResolution, type Route
 import { renderCredit } from "../../core/telemetry/render.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import {
+	type ConnectionStatus,
 	calculatePricingCostUsd,
 	canonicalizeWireModelId,
 	type EndpointCapacity,
 	endpointCapacityFor,
 	endpointCapacityForStatus,
 	isConnectionEligibleRuntime,
+	isQuotaExhausted,
 	type ProvidersContract,
 	resolveEffectivePricing,
 	resolveEndpointCapacities,
 	resolveModelCapabilities,
 } from "../providers/index.js";
-import { isQuotaExhausted } from "../quota/index.js";
 import { createLiveQuotaLookup, createSharedPollReader, streamedRouteQuotaFor } from "./bundle-quota.js";
 import { budgetExemptRoute, UNKNOWN_PRICING_ADMISSION_ESTIMATE_USD } from "./bundle-support.js";
 import { endpointCapacityUsage } from "./capacity-lease.js";
@@ -155,8 +156,8 @@ export function orderTargets<T>(
 
 /**
  * Merge a live-fact permutation onto a `RouteResolution` without mutating steps, placement, hosts, or `order`.
- * Unchanged results return `resolution` byte-for-byte; changed measured chains permute history reasons to match the
- * new target order and prefix index 0 with the live clause.
+ * A retry can reorder only the eligible positions. Measured reasons travel with their targets and the live
+ * clause prefixes the first eligible position. An invalid permutation never introduces a new route.
  */
 export function applyLiveRouteOrder(
 	resolution: RouteResolution,
@@ -165,37 +166,35 @@ export function applyLiveRouteOrder(
 		changed: boolean;
 		reasons: ReadonlyArray<string>;
 	},
+	positions?: ReadonlyArray<number>,
 ): RouteResolution {
-	if (!ordered.changed || ordered.targets.length !== resolution.targets.length) return resolution;
-	const used = new Set<number>();
-	const permutation = ordered.targets.map((target) => {
-		const byRef = resolution.targets.findIndex((orig, index) => orig === target && !used.has(index));
-		if (byRef >= 0) {
-			used.add(byRef);
-			return byRef;
-		}
-		const formatted = formatRouteTarget(target);
-		const byKey = resolution.targets.findIndex(
-			(orig, index) => !used.has(index) && formatRouteTarget(orig) === formatted,
-		);
-		if (byKey >= 0) {
-			used.add(byKey);
-			return byKey;
-		}
-		return -1;
-	});
+	if (!ordered.changed || ordered.targets.length !== (positions?.length ?? resolution.targets.length)) return resolution;
+	const original = new Map<string, number>();
+	for (const index of positions ?? resolution.targets.keys()) {
+		const target = resolution.targets[index];
+		if (target === undefined) return resolution;
+		original.set(formatRouteTarget(target), index);
+	}
+	const targets = [...resolution.targets];
+	const measured = resolution.order === "measured" ? [...(resolution.reasons ?? [])] : undefined;
+	for (const [index, target] of ordered.targets.entries()) {
+		const key = formatRouteTarget(target);
+		const from = original.get(key);
+		if (from === undefined) return resolution;
+		original.delete(key);
+		const to = positions?.[index] ?? index;
+		targets[to] = resolution.targets[from] as RouteTarget;
+		if (measured !== undefined) measured[to] = resolution.reasons?.[from] ?? "";
+	}
 	const liveLine = ordered.reasons[0];
-	if (resolution.order === "measured") {
-		const prevReasons = resolution.reasons ?? [];
-		const permuted = permutation.map((origIndex) => (origIndex >= 0 ? (prevReasons[origIndex] ?? "") : ""));
-		if (liveLine !== undefined && permuted.length > 0) {
-			permuted[0] = combineRouteReason(liveLine, permuted[0]);
-		}
-		return { ...resolution, targets: [...ordered.targets], reasons: permuted };
+	if (measured !== undefined) {
+		const winner = positions?.[0] ?? 0;
+		if (liveLine !== undefined && targets.length > 0) measured[winner] = combineRouteReason(liveLine, measured[winner]);
+		return { ...resolution, targets, reasons: measured };
 	}
 	return {
 		...resolution,
-		targets: [...ordered.targets],
+		targets,
 		...(liveLine !== undefined ? { reasons: [liveLine] } : {}),
 	};
 }
@@ -219,17 +218,9 @@ export function createLiveRouteOrderer(input: {
 	const nowMs = input.nowMs ?? Date.now();
 	const timeoutMs = input.occupancyTimeoutMs ?? LIVE_OCCUPANCY_LOCK_TIMEOUT_MS;
 	let capacities: Readonly<Record<string, EndpointCapacity>> | undefined;
+	let byConnection: Map<string, ConnectionStatus> | undefined;
 	let occupancy: Readonly<Record<string, number>> | null | undefined;
 	let quotaLookup: ReturnType<typeof createLiveQuotaLookup> | undefined;
-
-	const getCapacities = (): Readonly<Record<string, EndpointCapacity>> => {
-		capacities ??= resolveEndpointCapacities({
-			statuses: input.providers.list(),
-			connections: input.settings.connections,
-			runtimeFor: (runtimeId) => input.providers.getRuntime(runtimeId),
-		});
-		return capacities;
-	};
 
 	const getOccupancy = (): Readonly<Record<string, number>> | null => {
 		if (occupancy === undefined) {
@@ -261,10 +252,15 @@ export function createLiveRouteOrderer(input: {
 		) {
 			return resolution;
 		}
-		const statuses = input.providers.list();
-		const byConnection = new Map(statuses.map((status) => [status.connection.id, status]));
-		const endpointCapacities = getCapacities();
-		const currentOccupancy = getOccupancy();
+		if (byConnection === undefined || capacities === undefined) {
+			const statuses = input.providers.list();
+			byConnection = new Map(statuses.map((status) => [status.connection.id, status]));
+			capacities = resolveEndpointCapacities({
+				statuses,
+				connections: input.settings.connections,
+				runtimeFor: (runtimeId) => input.providers.getRuntime(runtimeId),
+			});
+		}
 		const lookupQuota = getQuotaLookup();
 		const facts: Array<LiveTargetFacts | undefined> = [];
 
@@ -283,7 +279,8 @@ export function createLiveRouteOrderer(input: {
 
 			const baseEndpoint =
 				status !== undefined ? endpointCapacityForStatus(status) : endpointCapacityFor({ connection, runtime });
-			const endpoint = baseEndpoint !== null ? (endpointCapacities[baseEndpoint.key] ?? baseEndpoint) : null;
+			const endpoint = baseEndpoint !== null ? (capacities[baseEndpoint.key] ?? baseEndpoint) : null;
+			const currentOccupancy = endpoint !== null ? getOccupancy() : null;
 			const capacity =
 				endpoint !== null && currentOccupancy !== null
 					? { key: endpoint.key, limit: endpoint.limit, occupied: currentOccupancy[endpoint.key] ?? 0 }

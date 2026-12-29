@@ -10,8 +10,8 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { existsSync, constants as fsConstants, lstatSync } from "node:fs";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { existsSync, constants as fsConstants, fstatSync, linkSync, lstatSync } from "node:fs";
+import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import { gitExecFileSync, gitVia } from "../../core/internal-git-run.js";
 import { writeRootsCover } from "../../core/path-boundary.js";
@@ -19,17 +19,15 @@ import { relativePathEscapes } from "../../core/path-containment.js";
 import { runCommandVector } from "../../core/safe-exec.js";
 import { isRecord } from "../../core/type-guards.js";
 import {
+	canonicalDeliveryJson,
 	DELIVERY_ID_RE,
-	type DeliveryKeys,
 	parseStrictJsonObject,
 	SHA256_HEX_RE,
 } from "../../lib/worker-wire/delivery-codec.js";
 import {
-	computeWorkManifestDigest,
 	EMPTY_SHA256_HEX,
 	isPathPermittedByWorkReturn,
 	normalizeWorkRelativePath,
-	parseWorkChunkPayload,
 	parseWorkManifest,
 	validateWorkReturnPolicy,
 	type WorkManifest,
@@ -38,17 +36,20 @@ import {
 	type WorkUnreturnedEntry,
 } from "../../lib/worker-wire/delivery-work.js";
 import { DETACH_RUN_ID_RE } from "../../lib/worker-wire/spec-contract.js";
-import { type ReconstructedStage, reconstructContiguousCursors } from "./delivery-stage.js";
 import {
 	type DeliveryFaultHook,
 	ensureOwnedPrivateDirSync,
 	type HomeDeliveryIo,
+	type HomeDeliveryWorkSnapshot,
 	homeDeliveryPaths,
 	readOwnedRegularFileSync,
 	resolveHomeDeliveryIo,
 	writeAtomicHomeFileSync,
 } from "./delivery-state.js";
 import type { TaskWorktree } from "./worktree/task-worktree.js";
+import { assertOwnership, taskWorktreeHeadSteps } from "./worktree/task-worktree-ownership.js";
+import { runGitStepsAsync } from "./worktree/worktree-git.js";
+import { fastForwardReturnedWork } from "./worktree/worktree-merge.js";
 
 const O_NOFOLLOW = fsConstants.O_NOFOLLOW ?? 0;
 const GIT_OID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
@@ -67,21 +68,6 @@ export interface DeliveryGitResult {
 /** Injectable Git runner; production defaults strictly to `gitVia` (`src/core/internal-git-run.ts`, Rule 24). */
 export type DeliveryGitRunner = (cwd: string, args: ReadonlyArray<string>) => Promise<DeliveryGitResult>;
 
-export interface AssembleStagedWorkInput {
-	stateDir: string;
-	runId: string;
-	deliveryId: string;
-	keys: DeliveryKeys;
-	expectedManifest?: WorkManifest;
-}
-
-export interface AssembledStagedWork {
-	manifest: WorkManifest;
-	bundleBytes: Buffer | null;
-	filePayloads: Map<string, Buffer>;
-	reconstructed: ReconstructedStage;
-}
-
 export interface StagedReturnedFile {
 	pathId: string;
 	relPath: string;
@@ -91,17 +77,20 @@ export interface StagedReturnedFile {
 	mode: number;
 }
 
-export interface ImportStagedWorkBundleInput {
+interface StagedWorkInput {
 	stateDir: string;
 	runId: string;
 	deliveryId: string;
-	worktree: Pick<TaskWorktree, "root" | "runId" | "path" | "branch" | "base">;
+	worktree: TaskWorktree;
+	rootDigest: string;
 	policy: WorkReturnPolicy;
 	manifest: WorkManifest;
 	bundleBytes: Buffer | null;
 	filePayloads: ReadonlyMap<string, Buffer>;
 	writeRoots: ReadonlyArray<string>;
 	protectedPaths: ReadonlyArray<string>;
+	allowMutate?: boolean;
+	holdReason?: string;
 	runGit?: DeliveryGitRunner;
 	io?: Partial<HomeDeliveryIo>;
 	fault?: DeliveryFaultHook;
@@ -127,6 +116,8 @@ export interface ApplyIntentFileEntry {
 	beforeHash: string | null;
 	afterHash: string;
 	state: ApplyIntentFileState;
+	/** Random sibling name reserved by the durable plan before opening the output temporary. */
+	tempId?: string;
 }
 
 export interface ApplyIntentRecord {
@@ -148,27 +139,6 @@ export interface ApplyIntentRecord {
 	reason?: string;
 }
 
-export interface ApplyOrReconcileStagedWorkInput {
-	stateDir: string;
-	runId: string;
-	deliveryId: string;
-	rootDigest: string;
-	worktree: Pick<TaskWorktree, "root" | "runId" | "path" | "branch" | "base">;
-	tip: string;
-	ref: string;
-	manifest: WorkManifest;
-	filePayloads: ReadonlyMap<string, Buffer>;
-	policyDigest: string;
-	/** When false (failure, cancel, unaccounted work, incomplete), hold cleanly without mutating the worktree. */
-	allowMutate?: boolean;
-	holdReason?: string;
-	writeRoots?: ReadonlyArray<string>;
-	protectedPaths?: ReadonlyArray<string>;
-	io?: Partial<HomeDeliveryIo>;
-	fault?: DeliveryFaultHook;
-	runGit?: DeliveryGitRunner;
-}
-
 export interface ApplyOrReconcileStagedWorkResult {
 	phase: "applied" | "held";
 	intent: ApplyIntentRecord;
@@ -181,6 +151,7 @@ async function defaultDeliveryGitRunner(cwd: string, args: ReadonlyArray<string>
 		timeoutMs: 60_000,
 		maxOutputBytes: 4 * 1024 * 1024,
 	});
+	if (result.stdoutRetained === false) throw new Error("SSH work return: incomplete Git output; preserved");
 	return {
 		exitCode: result.exitCode ?? 1,
 		stdout: result.stdout,
@@ -213,7 +184,9 @@ function assertExactKeys(record: Record<string, unknown>, allowed: ReadonlyArray
 
 function parseApplyIntentFileEntry(value: unknown, source: string): ApplyIntentFileEntry {
 	if (!isRecord(value)) throw new Error(`${source} must be an object`);
-	assertExactKeys(value, ["pathId", "relPath", "beforeHash", "afterHash", "state"], source);
+	assertExactKeys(value, ["pathId", "relPath", "beforeHash", "afterHash", "state", "tempId"], source);
+	if (value.tempId !== undefined && (typeof value.tempId !== "string" || !/^[0-9a-f]{32}$/u.test(value.tempId)))
+		throw new Error(`${source}.tempId is invalid`);
 	if (typeof value.pathId !== "string" || value.pathId.length === 0 || value.pathId.length > 256) {
 		throw new Error(`${source}.pathId is invalid`);
 	}
@@ -240,6 +213,7 @@ function parseApplyIntentFileEntry(value: unknown, source: string): ApplyIntentF
 		beforeHash,
 		afterHash: value.afterHash,
 		state: value.state as ApplyIntentFileState,
+		...(value.tempId !== undefined ? { tempId: value.tempId } : {}),
 	};
 }
 
@@ -349,132 +323,6 @@ function writeApplyIntent(
 	return validated;
 }
 
-/**
- * Decrypt and assemble staged work artifacts from `runs/<runId>/stage/<deliveryId>/work/*.rec`:
- *   - Reconstructs `work.bundle.enc` chunks into exact binary bundle bytes, verifying `bytes` and `sha256`.
- *   - Parses `work-files.enc` record 0 as `WorkManifest` and remaining file chunks into `filePayloads`,
- *     verifying every entry's `bytes` and `sha256` against `WorkManifest`.
- */
-export function assembleStagedWorkArtifacts(input: AssembleStagedWorkInput): AssembledStagedWork {
-	if (!DELIVERY_ID_RE.test(input.deliveryId)) {
-		throw new Error("assembleStagedWorkArtifacts: invalid deliveryId");
-	}
-	const reconstructed = reconstructContiguousCursors(input.stateDir, input.runId, input.deliveryId, input.keys);
-	if (reconstructed.corrupt !== null) {
-		throw new Error(
-			`corrupt staged work record (${reconstructed.corrupt.lane}#${reconstructed.corrupt.seq}): ${reconstructed.corrupt.reason}`,
-		);
-	}
-	if (reconstructed.extraRecords.length > 0) {
-		const first = reconstructed.extraRecords[0];
-		throw new Error(`unexpected extra staged record (${first?.lane}#${first?.seq})`);
-	}
-	if (reconstructed.workFileRecords.length < 1) {
-		throw new Error("staged work delivery is missing encrypted WorkManifest");
-	}
-
-	const firstFileRec = reconstructed.workFileRecords[0];
-	if (firstFileRec === undefined) {
-		throw new Error("staged work delivery is missing encrypted WorkManifest");
-	}
-	const firstChunk = parseWorkChunkPayload(
-		parseStrictJsonObject(firstFileRec.plaintext.toString("utf8").trim(), "work-files#0"),
-		"work-files#0",
-	);
-	if (firstChunk.kind !== "manifest") {
-		throw new Error("first work-files record is not a WorkManifest");
-	}
-	const manifest = firstChunk.manifest;
-	if (manifest.deliveryId !== input.deliveryId) {
-		throw new Error("WorkManifest deliveryId mismatch");
-	}
-	if (
-		input.expectedManifest !== undefined &&
-		computeWorkManifestDigest(manifest) !== computeWorkManifestDigest(input.expectedManifest)
-	) {
-		throw new Error("assembled WorkManifest digest disagrees with verified metadata");
-	}
-
-	let bundleBytes: Buffer | null = null;
-	if (manifest.bundle === null) {
-		if (reconstructed.workBundleRecords.length !== 0) {
-			throw new Error("unexpected bundle chunks present when WorkManifest.bundle is null");
-		}
-	} else {
-		const chunks: Buffer[] = [];
-		let offset = 0;
-		for (const rec of reconstructed.workBundleRecords) {
-			const chunk = parseWorkChunkPayload(
-				parseStrictJsonObject(rec.plaintext.toString("utf8").trim(), `work.bundle#${rec.seq}`),
-				`work.bundle#${rec.seq}`,
-			);
-			if (chunk.kind !== "bundle") {
-				throw new Error(`work.bundle record #${rec.seq} is not a bundle chunk`);
-			}
-			if (chunk.offset !== offset) {
-				throw new Error(`work.bundle chunk #${rec.seq} offset ${chunk.offset} disagrees with expected ${offset}`);
-			}
-			const decoded = Buffer.from(chunk.contentBase64, "base64");
-			chunks.push(decoded);
-			offset += decoded.byteLength;
-		}
-		bundleBytes = Buffer.concat(chunks, offset);
-		if (bundleBytes.byteLength !== manifest.bundle.bytes) {
-			throw new Error(
-				`assembled git bundle bytes ${bundleBytes.byteLength} disagrees with manifest ${manifest.bundle.bytes}`,
-			);
-		}
-		if (sha256Hex(bundleBytes) !== manifest.bundle.sha256) {
-			throw new Error("assembled git bundle sha256 disagrees with WorkManifest");
-		}
-	}
-
-	const collectors = new Map<number, { entry: WorkManifestEntry; offset: number; chunks: Buffer[] }>();
-	for (let idx = 0; idx < manifest.entries.length; idx += 1) {
-		const entry = manifest.entries[idx];
-		if (entry !== undefined && entry.source === "files") {
-			collectors.set(idx, { entry, offset: 0, chunks: [] });
-		}
-	}
-
-	for (let i = 1; i < reconstructed.workFileRecords.length; i += 1) {
-		const rec = reconstructed.workFileRecords[i];
-		if (rec === undefined) continue;
-		const chunk = parseWorkChunkPayload(
-			parseStrictJsonObject(rec.plaintext.toString("utf8").trim(), `work-files#${rec.seq}`),
-			`work-files#${rec.seq}`,
-		);
-		if (chunk.kind !== "file") {
-			throw new Error(`work-files record #${rec.seq} must be a file chunk`);
-		}
-		const collector = collectors.get(chunk.entryIndex);
-		if (collector === undefined) {
-			throw new Error(`work-files chunk #${rec.seq} references non-file entryIndex ${chunk.entryIndex}`);
-		}
-		if (chunk.offset !== collector.offset) {
-			throw new Error(`work-files chunk #${rec.seq} offset ${chunk.offset} disagrees with expected ${collector.offset}`);
-		}
-		const decoded = Buffer.from(chunk.contentBase64, "base64");
-		collector.chunks.push(decoded);
-		collector.offset += decoded.byteLength;
-	}
-
-	const filePayloads = new Map<string, Buffer>();
-	for (const { entry, offset, chunks } of collectors.values()) {
-		const payload = Buffer.concat(chunks, offset);
-		if (payload.byteLength !== entry.bytes) {
-			throw new Error(`assembled file '${entry.path}' bytes ${payload.byteLength} disagrees with manifest ${entry.bytes}`);
-		}
-		const digest = payload.byteLength === 0 ? EMPTY_SHA256_HEX : sha256Hex(payload);
-		if (digest !== entry.sha256) {
-			throw new Error(`assembled file '${entry.path}' sha256 disagrees with WorkManifest`);
-		}
-		filePayloads.set(entry.path, payload);
-	}
-
-	return { manifest, bundleBytes, filePayloads, reconstructed };
-}
-
 function normalizeProtectedBoundaries(
 	worktree: Pick<TaskWorktree, "root" | "path">,
 	protectedPaths: ReadonlyArray<string>,
@@ -557,6 +405,8 @@ interface ParsedStatusEntry {
 	path: string;
 }
 
+const STATUS_ARGS = ["status", "--porcelain", "-z", "--untracked-files=all", "--no-renames"];
+
 function parsePorcelainStatusZ(raw: string): ParsedStatusEntry[] {
 	const tokens = raw.split("\0");
 	const entries: ParsedStatusEntry[] = [];
@@ -565,34 +415,38 @@ function parsePorcelainStatusZ(raw: string): ParsedStatusEntry[] {
 		if (token === undefined || token.length < 4) continue;
 		const code = token.slice(0, 2);
 		const filePath = token.slice(3);
-		if (code[0] === "R" || code[0] === "C" || code[1] === "R" || code[1] === "C") {
-			i += 1;
-		}
 		entries.push({ code, path: filePath });
 	}
 	return entries;
+}
+
+function inspectWorktreeFile(worktreePath: string, relPath: string) {
+	const segments = relPath.split("/");
+	let cursor = worktreePath;
+	for (let i = 0; i < segments.length - 1; i += 1) {
+		cursor = join(cursor, segments[i] as string);
+		const st = lstatSync(cursor, { throwIfNoEntry: false });
+		if (st === undefined) return { ok: true, stat: null } as const;
+		if (st.isSymbolicLink()) return { ok: false, reason: `symlink directory segment along '${relPath}'` } as const;
+		if (!st.isDirectory()) return { ok: false, reason: `non-directory segment along '${relPath}'` } as const;
+	}
+	const target = join(cursor, segments[segments.length - 1] as string);
+	const st = lstatSync(target, { throwIfNoEntry: false });
+	if (st === undefined) return { ok: true, stat: null } as const;
+	if (st.isSymbolicLink() || !st.isFile()) {
+		return { ok: false, reason: `target '${relPath}' in local worktree is not a regular file` } as const;
+	}
+	return { ok: true, stat: st } as const;
 }
 
 function hashWorktreeRegularFile(
 	worktreePath: string,
 	relPath: string,
 ): { ok: true; hash: string | null } | { ok: false; reason: string } {
-	const segments = relPath.split("/");
-	let cursor = worktreePath;
-	for (let i = 0; i < segments.length - 1; i += 1) {
-		cursor = join(cursor, segments[i] as string);
-		if (!existsSync(cursor)) return { ok: true, hash: null };
-		const st = lstatSync(cursor);
-		if (st.isSymbolicLink()) return { ok: false, reason: `symlink directory segment along '${relPath}'` };
-		if (!st.isDirectory()) return { ok: false, reason: `non-directory segment along '${relPath}'` };
-	}
-	const target = join(cursor, segments[segments.length - 1] as string);
-	if (!existsSync(target)) return { ok: true, hash: null };
-	const st = lstatSync(target);
-	if (st.isSymbolicLink() || !st.isFile()) {
-		return { ok: false, reason: `target '${relPath}' in local worktree is not a regular file` };
-	}
-	const bytes = readOwnedRegularFileSync(target);
+	const inspected = inspectWorktreeFile(worktreePath, relPath);
+	if (!inspected.ok) return inspected;
+	if (!inspected.stat) return { ok: true, hash: null };
+	const bytes = readOwnedRegularFileSync(join(worktreePath, relPath));
 	return { ok: true, hash: bytes.byteLength === 0 ? EMPTY_SHA256_HEX : sha256Hex(bytes) };
 }
 
@@ -628,27 +482,84 @@ function ensureWorktreeParentDirsSync(worktreePath: string, targetDir: string, i
 	}
 }
 
+function outputTempPath(relPath: string, tempId: string): string {
+	return posix.join(posix.dirname(relPath), `.pancode-return-${tempId}.tmp`);
+}
+
+function matchesApplyIntent(
+	input: StagedWorkInput,
+	existing: ApplyIntentRecord,
+	base: string,
+	tip: string,
+	ref: string,
+) {
+	return (
+		existing.deliveryId === input.deliveryId &&
+		existing.rootDigest === input.rootDigest &&
+		existing.tip === tip &&
+		existing.base === base &&
+		existing.ref === ref &&
+		existing.branch === input.worktree.branch &&
+		existing.worktreePath === input.worktree.path &&
+		existing.policyDigest === sha256Hex(canonicalDeliveryJson(input.policy))
+	);
+}
+
+/** A crash can leave a partial temporary, or one still linked to its published output. Never sweep by filename. */
+function reconcileOutputTemps(input: StagedWorkInput, plan: ApplyIntentRecord, io: HomeDeliveryIo): Set<string> {
+	const removed = new Set<string>();
+	const root = input.worktree.path;
+	const outputs = new Map(
+		input.manifest.entries.filter((entry) => entry.source === "files").map((entry) => [entry.path, entry]),
+	);
+	for (const file of plan.files) {
+		if (!file.tempId || file.state !== "pending") continue;
+		const entry = outputs.get(file.relPath);
+		if (!entry || entry.sha256 !== file.afterHash || file.pathId !== stablePathId(entry.path)) continue;
+		const relTemp = outputTempPath(entry.path, file.tempId);
+		const inspected = inspectWorktreeFile(root, relTemp);
+		if (!inspected.ok || !inspected.stat) continue;
+		const stat = inspected.stat;
+		if (typeof process.getuid === "function" && stat.uid !== process.getuid()) continue;
+		const tempPath = join(root, relTemp);
+		// The durable intent reserved this private name before the first byte was written. Only the
+		// verified delivery payload is replayed, never the temporary's possibly incomplete contents.
+		if (stat.nlink !== 1) {
+			const target = inspectWorktreeFile(root, entry.path);
+			if (stat.nlink !== 2 || !target.ok || target.stat?.dev !== stat.dev || target.stat.ino !== stat.ino) continue;
+		}
+		assertOwnership(input.worktree);
+		const current = lstatSync(tempPath);
+		if (current.dev !== stat.dev || current.ino !== stat.ino || current.uid !== stat.uid || current.nlink !== stat.nlink)
+			continue;
+		io.unlinkSync(tempPath);
+		io.fsyncDirSync(dirname(tempPath));
+		removed.add(relTemp);
+	}
+	return removed;
+}
+
 function writeAtomicWorktreeFileSync(
 	worktreePath: string,
-	targetPath: string,
+	relPath: string,
+	tempId: string,
 	contents: Buffer,
 	mode: number,
 	io: HomeDeliveryIo,
 	fault?: DeliveryFaultHook,
-): void {
+): boolean {
+	const targetPath = join(worktreePath, relPath);
 	const dir = dirname(targetPath);
 	ensureWorktreeParentDirsSync(worktreePath, dir, io);
-	const base = basename(targetPath);
-	const tempPath = join(dir, `.${base}.tmp-${process.pid}-${randomBytes(6).toString("hex")}`);
+	const tempPath = join(worktreePath, outputTempPath(relPath, tempId));
 	const fileMode = mode !== 0 ? mode & 0o777 : 0o644;
-	let tempCreated = false;
+	const fd = io.openSync(
+		tempPath,
+		fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY | O_NOFOLLOW,
+		fileMode,
+	);
+	const created = fstatSync(fd);
 	try {
-		const fd = io.openSync(
-			tempPath,
-			fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY | O_NOFOLLOW,
-			fileMode,
-		);
-		tempCreated = true;
 		try {
 			fault?.("apply.file.write", { path: targetPath, bytes: contents.byteLength });
 			let offset = 0;
@@ -662,43 +573,64 @@ function writeAtomicWorktreeFileSync(
 		} finally {
 			io.closeSync(fd);
 		}
-		fault?.("apply.file.rename", { path: targetPath });
-		io.renameSync(tempPath, targetPath);
-		tempCreated = false;
-		io.fsyncDirSync(dir);
-		fault?.("apply.file.dirsync", { dir });
-	} catch (error) {
-		if (tempCreated) {
-			try {
-				io.unlinkSync(tempPath);
-			} catch {
-				// Best-effort temp cleanup.
-			}
+		fault?.("apply.file.rename", { path: targetPath, tempPath });
+		// A late local writer wins. Unlike rename, link creates the target atomically only if it is absent.
+		try {
+			linkSync(tempPath, targetPath);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+			throw error;
 		}
-		throw error;
+		fault?.("apply.file.linked", { path: targetPath, tempPath });
+	} finally {
+		const current = lstatSync(tempPath, { throwIfNoEntry: false });
+		if (current?.dev === created.dev && current.ino === created.ino) io.unlinkSync(tempPath);
+		io.fsyncDirSync(dir);
 	}
+	fault?.("apply.file.dirsync", { dir });
+	return true;
 }
 
-function assertWorktreeNoSymlinkParents(worktreePath: string, relPath: string): string {
-	const segments = relPath.split("/");
-	let cursor = worktreePath;
-	for (let i = 0; i < segments.length - 1; i += 1) {
-		cursor = join(cursor, segments[i] as string);
-		if (existsSync(cursor)) {
-			const st = lstatSync(cursor);
-			if (st.isSymbolicLink() || !st.isDirectory()) {
-				throw new Error(`SSH work return: unsafe parent directory for '${relPath}'`);
-			}
-		}
+/** A live fetch and a staged bundle must both prove the whole history, not just the final diff. */
+export async function verifyReturnedCommit(input: {
+	worktree: TaskWorktree;
+	ref: string;
+	tip: string;
+	writeRoots: ReadonlyArray<string>;
+	protectedPaths: ReadonlyArray<string>;
+	policy?: WorkReturnPolicy;
+	runGit?: DeliveryGitRunner;
+}): Promise<Set<string>> {
+	const { worktree, ref, tip } = input;
+	const base = worktree.startCommit ?? worktree.base;
+	const read = (args: string[], label: string) =>
+		requireGit(input.runGit ?? defaultDeliveryGitRunner, worktree.root, args, label);
+	const range = `${base}..${tip}`;
+	const [refOid, mergeBase, merges] = await Promise.all([
+		read(["rev-parse", "--verify", ref], "ref-verify"),
+		read(["merge-base", base, tip], "merge-base"),
+		read(["rev-list", "--merges", "-1", range], "no-merges"),
+	]);
+	if (refOid.trim() !== tip) throw new Error("SSH work return: imported ref does not match expected tip");
+	if (mergeBase.trim() !== base)
+		throw new Error("SSH work return: returned commit does not descend from approved baseline");
+	if (merges.trim()) throw new Error("SSH work return: merge commits are not supported; preserved");
+	const [diff, history] = await Promise.all([
+		read(["diff", "--no-renames", "--name-only", "-z", base, tip], "diff-names"),
+		read(["log", "--format=", "--name-only", "-z", "--no-renames", range], "history-names"),
+	]);
+	const net = new Set(diff.split("\0").filter(Boolean));
+	const normalizedProtected = normalizeProtectedBoundaries(worktree, input.protectedPaths);
+	for (const relPath of new Set([...net, ...history.split("\0").filter(Boolean)])) {
+		assertPathAllowedInWorktree({
+			relPath,
+			worktreePath: worktree.path,
+			...(input.policy !== undefined ? { policy: input.policy } : {}),
+			writeRoots: input.writeRoots,
+			normalizedProtected,
+		});
 	}
-	const target = join(cursor, segments[segments.length - 1] as string);
-	if (existsSync(target)) {
-		const st = lstatSync(target);
-		if (st.isSymbolicLink() || !st.isFile()) {
-			throw new Error(`SSH work return: target '${relPath}' is a symlink or non-regular file`);
-		}
-	}
-	return target;
+	return net;
 }
 
 /**
@@ -707,9 +639,7 @@ function assertWorktreeNoSymlinkParents(worktreePath: string, relPath: string): 
  *
  * Uses ONLY `src/core/internal-git-run.ts` (Rule 24) with zero post-run SSH Git fetches.
  */
-export async function importStagedWorkBundle(
-	input: ImportStagedWorkBundleInput,
-): Promise<ImportStagedWorkBundleResult> {
+async function importStagedWorkBundle(input: StagedWorkInput): Promise<ImportStagedWorkBundleResult> {
 	if (!DETACH_RUN_ID_RE.test(input.runId)) throw new Error("importStagedWorkBundle: invalid runId");
 	if (!DELIVERY_ID_RE.test(input.deliveryId)) throw new Error("importStagedWorkBundle: invalid deliveryId");
 
@@ -718,11 +648,14 @@ export async function importStagedWorkBundle(
 	const io = resolveHomeDeliveryIo(input.io);
 	const runGit = input.runGit ?? defaultDeliveryGitRunner;
 	const { worktree } = input;
+	if (policy.worktreePath !== worktree.path)
+		throw new Error("SSH work return: local worktree disagrees with frozen work-return policy");
 
 	if (manifest.deliveryId !== input.deliveryId) {
 		throw new Error("SSH work return: WorkManifest deliveryId disagrees with delivery");
 	}
-	if (manifest.baseCommit !== policy.baseCommit || manifest.baseCommit !== worktree.base) {
+	const base = worktree.startCommit ?? worktree.base;
+	if (manifest.baseCommit !== policy.baseCommit || manifest.baseCommit !== base) {
 		throw new Error("SSH work return: WorkManifest baseCommit disagrees with approved baseline");
 	}
 	if (manifest.branch !== policy.branch || manifest.branch !== worktree.branch) {
@@ -740,38 +673,44 @@ export async function importStagedWorkBundle(
 		});
 	}
 
-	// Verify local repository has the prerequisite base commit.
-	const verifiedBase = (
-		await requireGit(runGit, worktree.root, ["rev-parse", "--verify", `${worktree.base}^{commit}`], "base-verify")
-	).trim();
-	if (verifiedBase !== worktree.base) {
+	// This is a pre-import screen, not a substitute for the guard beside the later checkout write.
+	const [verifiedBase, local, localPorcelain] = await Promise.all([
+		requireGit(runGit, worktree.root, ["rev-parse", "--verify", `${base}^{commit}`], "base-verify"),
+		runGitStepsAsync(taskWorktreeHeadSteps(worktree)),
+		requireGit(runGit, worktree.path, STATUS_ARGS, "local-status"),
+	]);
+	if (verifiedBase.trim() !== base) {
 		throw new Error("SSH work return: local repository missing approved baseline commit");
 	}
 
-	// Verify local task worktree identity & cleanliness (allowing HEAD === tip on idempotent restart).
-	const localSymRef = (await requireGit(runGit, worktree.path, ["symbolic-ref", "HEAD"], "local-branch")).trim();
-	if (localSymRef !== `refs/heads/${worktree.branch}`) {
-		throw new Error("SSH work return: local task worktree branch changed; preserved");
-	}
-	const localHead = (await requireGit(runGit, worktree.path, ["rev-parse", "HEAD"], "local-head")).trim();
-	const expectedTip = manifest.tip ?? worktree.base;
+	if (!local.ok) throw new Error(local.detail);
+	const localHead = local.commit;
+	const expectedTip = manifest.tip ?? base;
 	const alreadyAtTip = manifest.tip !== null && localHead === manifest.tip;
-	if (localHead !== worktree.base && !alreadyAtTip) {
+	if (localHead !== base && !alreadyAtTip) {
 		throw new Error("SSH work return: local task worktree HEAD moved from approved baseline; preserved");
 	}
-	const localPorcelain = await requireGit(runGit, worktree.path, ["status", "--porcelain", "-z"], "local-status");
 	const allowedOutputPaths = new Set(
 		manifest.entries.filter((entry) => entry.source === "files").map((entry) => entry.path),
 	);
+	const fetchedRef = `refs/pancode/remote/${input.runId}`;
+	const plan =
+		allowedOutputPaths.size > 0 && localHead === expectedTip ? readApplyIntent(input.stateDir, input.runId) : null;
+	const removedTemps =
+		plan?.phase === "planned" && matchesApplyIntent(input, plan, base, expectedTip, fetchedRef)
+			? reconcileOutputTemps(input, plan, io)
+			: null;
 	for (const entry of parsePorcelainStatusZ(localPorcelain)) {
-		const isAllowedReturnedOutput = alreadyAtTip && entry.code === "??" && allowedOutputPaths.has(entry.path);
+		if (entry.code === "??" && removedTemps?.has(entry.path)) continue;
+		// A files-only delivery has no Git tip. After a crash its published files are beside the base.
+		const isAllowedReturnedOutput =
+			localHead === expectedTip && entry.code === "??" && allowedOutputPaths.has(entry.path);
 		if (!isAllowedReturnedOutput) {
-			throw new Error("SSH work return: local task worktree is dirty; preserved");
+			throw new Error(`SSH work return: local task worktree is dirty; preserved ${JSON.stringify(entry.path)}`);
 		}
 	}
 
 	const paths = homeDeliveryPaths(input.stateDir, input.runId);
-	const fetchedRef = `refs/pancode/remote/${input.runId}`;
 	let changedPaths: string[] = [];
 
 	if (manifest.tip !== null) {
@@ -837,64 +776,13 @@ export async function importStagedWorkBundle(
 			}
 		}
 
-		// 3. Re-verify ALL fleet-change-return.ts security & history invariants locally.
-		const refOid = (await requireGit(runGit, worktree.root, ["rev-parse", fetchedRef], "ref-verify")).trim();
-		if (refOid !== manifest.tip) {
-			throw new Error("SSH work return: imported ref does not match manifest tip");
-		}
-		const mergeBase = (
-			await requireGit(runGit, worktree.root, ["merge-base", worktree.base, manifest.tip], "merge-base")
-		).trim();
-		if (mergeBase !== worktree.base) {
-			throw new Error("SSH work return: returned commit does not descend from approved baseline");
-		}
-		const merges = (
-			await requireGit(runGit, worktree.root, ["rev-list", "--merges", `${worktree.base}..${manifest.tip}`], "no-merges")
-		).trim();
-		if (merges.length > 0) {
-			throw new Error("SSH work return: merge commits are not supported; preserved");
-		}
-
-		const netChanged = (
-			await requireGit(
-				runGit,
-				worktree.root,
-				["diff", "--no-renames", "--name-only", "-z", worktree.base, manifest.tip],
-				"diff-names",
-			)
-		)
-			.split("\0")
-			.filter(Boolean);
-		const allHistoryChanged = (
-			await requireGit(
-				runGit,
-				worktree.root,
-				["log", "--format=", "--name-only", "-z", "--no-renames", `${worktree.base}..${manifest.tip}`],
-				"history-names",
-			)
-		)
-			.split("\0")
-			.filter(Boolean);
-
-		const checkedHistoryPaths = new Set<string>();
-		for (const rawPath of [...netChanged, ...allHistoryChanged]) {
-			if (checkedHistoryPaths.has(rawPath)) continue;
-			checkedHistoryPaths.add(rawPath);
-			assertPathAllowedInWorktree({
-				relPath: rawPath,
-				worktreePath: worktree.path,
-				policy,
-				writeRoots: input.writeRoots,
-				normalizedProtected,
-			});
-		}
+		const netSet = await verifyReturnedCommit({ ...input, policy, ref: fetchedRef, tip: manifest.tip });
 
 		// Cross-check net git diff against `source === "git"` manifest entries (and verify tree object types/hashes).
 		const gitManifestByPath = new Map<string, WorkManifestEntry>();
 		for (const entry of manifest.entries) {
 			if (entry.source === "git") gitManifestByPath.set(entry.path, entry);
 		}
-		const netSet = new Set(netChanged);
 		for (const path of netSet) {
 			if (!gitManifestByPath.has(path)) {
 				throw new Error(`SSH work return: git diff path '${path}' is absent from WorkManifest`);
@@ -965,7 +853,7 @@ export async function importStagedWorkBundle(
 
 	return {
 		ref: fetchedRef,
-		base: worktree.base,
+		base,
 		tip: expectedTip,
 		hasGitChanges: manifest.tip !== null,
 		changedPaths,
@@ -989,35 +877,33 @@ export async function importStagedWorkBundle(
  *   - Mixed, dirty, drifted, or withheld (`allowMutate === false`, unaccounted/incomplete) -> persists
  *     `phase: "held"` with clear drift reason, preserving BOTH copies without reset/stash/overwrite.
  */
-export async function applyOrReconcileStagedWork(
-	input: ApplyOrReconcileStagedWorkInput,
+async function applyOrReconcileStagedWork(
+	input: StagedWorkInput,
+	{ base, tip, ref }: ImportStagedWorkBundleResult,
 ): Promise<ApplyOrReconcileStagedWorkResult> {
-	if (!DETACH_RUN_ID_RE.test(input.runId)) throw new Error("applyOrReconcileStagedWork: invalid runId");
-	if (!DELIVERY_ID_RE.test(input.deliveryId)) throw new Error("applyOrReconcileStagedWork: invalid deliveryId");
-	if (!SHA256_HEX_RE.test(input.rootDigest)) throw new Error("applyOrReconcileStagedWork: invalid rootDigest");
-	if (!SHA256_HEX_RE.test(input.policyDigest)) throw new Error("applyOrReconcileStagedWork: invalid policyDigest");
-
 	const io = resolveHomeDeliveryIo(input.io);
 	const runGit = input.runGit ?? defaultDeliveryGitRunner;
 	const { worktree, manifest } = input;
-	const base = worktree.base;
-	const tip = input.tip;
+	const policyDigest = sha256Hex(canonicalDeliveryJson(input.policy));
 
 	const existing = readApplyIntent(input.stateDir, input.runId);
-	if (
-		existing !== null &&
-		(existing.deliveryId !== input.deliveryId || existing.rootDigest !== input.rootDigest || existing.tip !== tip)
-	) {
-		const reason = "conflicting existing apply-intent.json for a different delivery or tip";
+	if (existing !== null && !matchesApplyIntent(input, existing, base, tip, ref)) {
+		const reason = "conflicting existing apply-intent.json for a different delivery, worktree or policy";
 		return { phase: "held", intent: existing, alreadyApplied: false, reason };
 	}
+	if (existing?.phase === "held")
+		return { phase: "held", intent: existing, alreadyApplied: false, reason: existing.reason ?? "work was already held" };
 
-	const expectedTree = (await requireGit(runGit, worktree.root, ["rev-parse", `${base}^{tree}`], "base-tree")).trim();
-	const targetTree = (await requireGit(runGit, worktree.root, ["rev-parse", `${tip}^{tree}`], "tip-tree")).trim();
-	const currentSymRef = (await requireGit(runGit, worktree.path, ["symbolic-ref", "HEAD"], "current-branch")).trim();
-	const currentHead = (await requireGit(runGit, worktree.path, ["rev-parse", "HEAD"], "current-head")).trim();
-	const currentTree = (await requireGit(runGit, worktree.path, ["rev-parse", "HEAD^{tree}"], "current-tree")).trim();
-	const porcelain = await requireGit(runGit, worktree.path, ["status", "--porcelain", "-z"], "current-status");
+	const readHead = () =>
+		requireGit(runGit, worktree.path, ["rev-parse", "HEAD", "HEAD^{tree}", "--symbolic-full-name", "HEAD"], "task-head");
+	const [trees, head, porcelain] = await Promise.all([
+		requireGit(runGit, worktree.root, ["rev-parse", `${base}^{tree}`, `${tip}^{tree}`], "apply-trees"),
+		readHead(),
+		requireGit(runGit, worktree.path, STATUS_ARGS, "current-status"),
+	]);
+	const [expectedTree, targetTree] = trees.trim().split(/\r?\n/u);
+	if (!expectedTree || !targetTree) throw new Error("SSH work return: missing base or target tree");
+	const [currentHead, currentTree, currentSymRef] = head.trim().split(/\r?\n/u);
 
 	const separateEntries = manifest.entries.filter((entry) => entry.source === "files");
 	const existingBeforeByPath = new Map<string, string | null>(
@@ -1027,6 +913,7 @@ export async function applyOrReconcileStagedWork(
 	const inspectedFiles: Array<{
 		entry: WorkManifestEntry;
 		pathId: string;
+		tempId: string;
 		beforeHash: string | null;
 		actualHash: string | null;
 		afterHash: string;
@@ -1035,10 +922,12 @@ export async function applyOrReconcileStagedWork(
 	for (const entry of separateEntries) {
 		const inspected = hashWorktreeRegularFile(worktree.path, entry.path);
 		const actualHash = inspected.ok ? inspected.hash : null;
-		const beforeHash = existingBeforeByPath.has(entry.path) ? (existingBeforeByPath.get(entry.path) ?? null) : actualHash;
+		// A local file predating the first intent is not ours to overwrite, even if Git ignores it.
+		const beforeHash = existingBeforeByPath.get(entry.path) ?? null;
 		inspectedFiles.push({
 			entry,
 			pathId: stablePathId(entry.path),
+			tempId: randomBytes(16).toString("hex"),
 			beforeHash,
 			actualHash,
 			afterHash: entry.sha256,
@@ -1082,19 +971,20 @@ export async function applyOrReconcileStagedWork(
 		rootDigest: input.rootDigest,
 		base,
 		tip,
-		ref: input.ref,
+		ref,
 		worktreePath: worktree.path,
 		branch: worktree.branch,
 		expectedHead: base,
 		expectedTree,
 		targetTree,
-		policyDigest: input.policyDigest,
+		policyDigest,
 		files: inspectedFiles.map((item) => ({
 			pathId: item.pathId,
 			relPath: item.entry.path,
 			beforeHash: item.beforeHash,
 			afterHash: item.afterHash,
 			state: fileStateFor(item),
+			...(phase === "planned" ? { tempId: item.tempId } : {}),
 		})),
 		phase,
 		...(reason !== undefined ? { reason } : {}),
@@ -1127,6 +1017,7 @@ export async function applyOrReconcileStagedWork(
 		allFilesPost &&
 		(hasWorkMutation ? tip !== base || existing !== null || !withholdRequested : !withholdRequested);
 	if (alreadyAppliedOnDisk) {
+		if (existing?.phase === "applied") return { phase: "applied", intent: existing, alreadyApplied: true };
 		const appliedIntent = writeApplyIntent(
 			input.stateDir,
 			makeIntent("applied", () => "applied"),
@@ -1136,6 +1027,7 @@ export async function applyOrReconcileStagedWork(
 		);
 		return { phase: "applied", intent: appliedIntent, alreadyApplied: true };
 	}
+	if (existing?.phase === "applied") return hold("local work changed after application; preserved both copies");
 
 	// 2. Withhold mutation on failure, cancel, unaccounted work, or incomplete export.
 	if (withholdRequested) {
@@ -1157,16 +1049,16 @@ export async function applyOrReconcileStagedWork(
 		return hold(`local task worktree has dirty or drifted path '${unexpectedDirtyPath}'; preserved both copies`);
 	}
 
-	const normalizedProtected = normalizeProtectedBoundaries(worktree, input.protectedPaths ?? []);
-	const writeRoots = input.writeRoots ?? [];
+	const normalizedProtected = normalizeProtectedBoundaries(worktree, input.protectedPaths);
 
-	const publishRemainingFiles = (): void => {
+	const publishRemainingFiles = (): string | null => {
 		for (const item of inspectedFiles) {
 			if (item.actualHash === item.afterHash) continue;
 			assertPathAllowedInWorktree({
 				relPath: item.entry.path,
 				worktreePath: worktree.path,
-				writeRoots,
+				policy: input.policy,
+				writeRoots: input.writeRoots,
 				normalizedProtected,
 			});
 			const payload = input.filePayloads.get(item.entry.path);
@@ -1177,16 +1069,21 @@ export async function applyOrReconcileStagedWork(
 			if (payload.byteLength !== item.entry.bytes || digest !== item.afterHash) {
 				throw new Error(`SSH work return: payload hash mismatch before publishing '${item.entry.path}'`);
 			}
-			const targetAbs = assertWorktreeNoSymlinkParents(worktree.path, item.entry.path);
+			const current = hashWorktreeRegularFile(worktree.path, item.entry.path);
+			const collision = `SSH work return: local target '${item.entry.path}' changed during apply; preserved`;
+			if (!current.ok || current.hash !== item.beforeHash) return collision;
 			input.fault?.("apply.file", { runId: input.runId, pathId: item.pathId, relPath: item.entry.path });
-			writeAtomicWorktreeFileSync(worktree.path, targetAbs, payload, item.entry.mode, io, input.fault);
+			if (
+				!writeAtomicWorktreeFileSync(worktree.path, item.entry.path, item.tempId, payload, item.entry.mode, io, input.fault)
+			)
+				return collision;
 		}
+		return null;
 	};
 
 	const verifyPostImage = async (): Promise<string | null> => {
-		const postHead = (await requireGit(runGit, worktree.path, ["rev-parse", "HEAD"], "post-head")).trim();
-		const postTree = (await requireGit(runGit, worktree.path, ["rev-parse", "HEAD^{tree}"], "post-tree")).trim();
-		if (postHead !== tip || postTree !== targetTree) {
+		const [postHead, postTree, postRef] = (await readHead()).trim().split(/\r?\n/u);
+		if (postHead !== tip || postTree !== targetTree || postRef !== currentSymRef) {
 			return `post-apply worktree HEAD/tree (${postHead}) disagrees with target (${tip})`;
 		}
 		for (const item of inspectedFiles) {
@@ -1198,8 +1095,16 @@ export async function applyOrReconcileStagedWork(
 		return null;
 	};
 
-	// 3. Exact pre-image -> write-ahead `planned` intent BEFORE mutating worktree.
-	if (currentHead === base && currentTree === expectedTree && allFilesPre) {
+	const starting = currentHead === base && currentTree === expectedTree && allFilesPre;
+	const resuming =
+		existing?.phase === "planned" && currentHead === tip && currentTree === targetTree && allFilesPreOrPost;
+	if (!starting && !resuming)
+		return hold(
+			`local task worktree drifted (HEAD=${currentHead}, expected base=${base} or tip=${tip}); preserved both copies`,
+		);
+
+	assertOwnership(worktree);
+	if (starting || inspectedFiles.length > 0) {
 		writeApplyIntent(
 			input.stateDir,
 			makeIntent("planned", () => "pending"),
@@ -1207,42 +1112,37 @@ export async function applyOrReconcileStagedWork(
 			input.fault,
 			"apply.intent",
 		);
-		if (tip !== base) {
+		if (starting && tip !== base) {
 			input.fault?.("apply.ff", { runId: input.runId, tip });
-			await requireGit(runGit, worktree.path, ["merge", "--ff-only", "--no-edit", tip], "ff-only-merge");
+			await fastForwardReturnedWork(worktree, tip, (cwd, args) => requireGit(runGit, cwd, args, "ff-only-merge"));
 		}
-		publishRemainingFiles();
-		const postErr = await verifyPostImage();
-		if (postErr !== null) return hold(postErr);
-		const appliedIntent = writeApplyIntent(
-			input.stateDir,
-			makeIntent("applied", () => "applied"),
-			io,
-			input.fault,
-			"apply.record",
-		);
-		return { phase: "applied", intent: appliedIntent, alreadyApplied: false };
 	}
-
-	// 4. Partial crash recovery: `planned` intent where Git ff-only succeeded and some files remain at pre-image.
-	if (existing?.phase === "planned" && currentHead === tip && currentTree === targetTree && allFilesPreOrPost) {
-		publishRemainingFiles();
-		const postErr = await verifyPostImage();
-		if (postErr !== null) return hold(postErr);
-		const appliedIntent = writeApplyIntent(
-			input.stateDir,
-			makeIntent("applied", () => "applied"),
-			io,
-			input.fault,
-			"apply.record",
-		);
-		return { phase: "applied", intent: appliedIntent, alreadyApplied: false };
-	}
-
-	// 5. Mixed / drifted state -> hold and preserve both copies.
-	return hold(
-		`local task worktree drifted (HEAD=${currentHead}, expected base=${base} or tip=${tip}); preserved both copies`,
+	const collision = publishRemainingFiles();
+	if (collision !== null) return hold(collision);
+	const postErr = await verifyPostImage();
+	if (postErr !== null) return hold(postErr);
+	const appliedIntent = writeApplyIntent(
+		input.stateDir,
+		makeIntent("applied", () => "applied"),
+		io,
+		input.fault,
+		"apply.record",
 	);
+	return { phase: "applied", intent: appliedIntent, alreadyApplied: false };
+}
+
+/** Live return and restart recovery use the same import, intent and durable work state. */
+export async function returnStagedWork(input: StagedWorkInput) {
+	if (!SHA256_HEX_RE.test(input.rootDigest)) throw new Error("SSH work return: invalid rootDigest");
+	const imported = await importStagedWorkBundle(input);
+	const reconciled = await applyOrReconcileStagedWork(input, imported);
+	const work = {
+		intentRef: "apply-intent.json",
+		state: reconciled.phase,
+		unaccountedWork: imported.unaccountedWork,
+		unreturnedCount: imported.unreturned.length,
+	} satisfies Omit<HomeDeliveryWorkSnapshot, "policyRef">;
+	return { imported, reconciled, work };
 }
 
 /**

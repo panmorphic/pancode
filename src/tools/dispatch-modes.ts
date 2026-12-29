@@ -10,33 +10,27 @@ import {
 	submissionCheckSummary,
 	submissionGitFacts,
 } from "../domains/agentives/index.js";
-import {
-	type LedgerBoardRef,
-	projectReceiptFindings,
-	renderAgentLedgerSection,
-	runOnBoard,
-} from "../domains/dispatch/agent-ledger.js";
+import type { LedgerBoardRef } from "../domains/dispatch/agent-ledger.js";
 import { collectiveRunsUsed } from "../domains/dispatch/attempt-admit.js";
 import { measureSubmissionSelect } from "../domains/dispatch/attempt-ledger.js";
 import type { DispatchSelectRule } from "../domains/dispatch/contract.js";
 import { reportDispatchDiagnostic } from "../domains/dispatch/dispatch-diagnostic.js";
 import { releaseKeptRemoteTaskWorktree } from "../domains/dispatch/fleet-change-return.js";
-import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { configuredBranchBase, discardTaskLandResult, planTaskLand } from "../domains/dispatch/worktree/task-land.js";
 import { taskWorktreeRemote, withWorktreeLandingOutcome } from "../domains/dispatch/worktree/task-worktree.js";
 import { WORKTREE_COMMIT_REFUSED } from "../domains/dispatch/worktree/task-worktree-reasons.js";
 import { git } from "../domains/dispatch/worktree/worktree-git.js";
-import { readVerifiedRun, type SettledRunRecord } from "../domains/telemetry/index.js";
+import { readVerifiedRun } from "../domains/telemetry/index.js";
 import type { BodyOf } from "../lib/worker-wire/agentives.js";
 import {
 	type BackgroundSwitch,
 	type DispatchPlanLaunchInput,
-	launchDispatchPlan,
+	startToolPlan,
 	waitDispatchPlan,
 } from "./dispatch-detach.js";
 import { isPipelineStepFailure, pipelineFailureReason } from "./dispatch-gate-runs.js";
 import type { CompletedRun } from "./dispatch-output.js";
-import type { DispatchEnvelopeSettings, DispatchEnvelopeSummary, DispatchToolDeps } from "./dispatch-types.js";
+import type { DispatchEnvelopeSettings, DispatchEnvelopeSummary } from "./dispatch-types.js";
 import type { OperatorMailChannel } from "./registry/contract.js";
 
 export class PipelineHaltError extends Error {
@@ -47,18 +41,6 @@ export class PipelineHaltError extends Error {
 		super(message);
 		this.name = "PipelineHaltError";
 	}
-}
-
-function answeredOnBoard(deps: DispatchToolDeps, board: LedgerBoardRef) {
-	const runs = deps.dispatch.listRuns().filter((run) => runOnBoard(run, board));
-	const settled = new Map<string, SettledRunRecord | null>();
-	// S8: a run whose seal does not verify cannot appear as findings on the board.
-	const readRun = (run: RunEnvelope): SettledRunRecord | null => {
-		if (!settled.has(run.id)) settled.set(run.id, readVerifiedRun(pancodeStateDir(), run.id));
-		return settled.get(run.id) ?? null;
-	};
-	// Each run's answer is printed above the board, so its findings are not repeated there.
-	return projectReceiptFindings(runs, readRun);
 }
 
 /** Why no later step can start from this one's work, though the step itself did it: Git refused the commit it would start from. */
@@ -121,8 +103,7 @@ async function landPipeline(
 
 interface BatchOutcome {
 	runs: CompletedRun[];
-	/** Rendered board of the batch's shared ledger, null when nothing was posted. */
-	board: string | null;
+	board: LedgerBoardRef | null;
 	/** Spend recorded against the batch's collective envelope, when one was declared. */
 	envelope?: DispatchEnvelopeSummary;
 }
@@ -156,6 +137,9 @@ async function recordBatchWorktreeSubmissions(
 	for (const run of runs) {
 		const worktree = run.receipt.worktree;
 		if (worktree === undefined) continue;
+		// A canceled worker may never have returned its work. Its idle branch is already discarded;
+		// resolving the name now could even submit a replacement branch instead of the worker's commit.
+		if (run.receipt.outcome === "canceled" && worktree.commit === undefined) continue;
 		const attempt = view.attempts.find((entry) => entry.run === run.receipt.runId);
 		const end = attempt?.end;
 		if (attempt === undefined || end === undefined) continue;
@@ -277,7 +261,7 @@ export async function runForegroundPlan(
 	const batch = mode === "parallel" && (requests.length > 1 || envelope !== undefined || select !== undefined);
 	const started = performance.now();
 	let summary: DispatchEnvelopeSummary | undefined;
-	const launch = launchDispatchPlan(input, false, async (ref) => {
+	const launch = startToolPlan(input, false, async (ref) => {
 		if (!batch) return undefined;
 		const runs = launch.runs();
 		await recordBatchWorktreeSubmissions(ref, runs, select, signal, input.deadlineAt);
@@ -328,7 +312,7 @@ export async function runForegroundPlan(
 	const ref = launch.collective();
 	return {
 		runs,
-		board: batch && ref ? renderAgentLedgerSection(ref, answeredOnBoard(deps, ref)) : null,
+		board: batch ? ref : null,
 		...(summary ? { envelope: summary } : {}),
 	};
 }

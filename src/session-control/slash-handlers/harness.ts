@@ -9,7 +9,8 @@ import {
 	mcpTrustHash,
 } from "../../cli/mcp.js";
 import { INTEROP_REVIEW } from "../../core/interop-agents.js";
-import { type HubCategory, parseSkillCommand, SKILL_SURFACE_CLEAR_ARG } from "../../domains/hub/index.js";
+import type { HubCategory } from "../../domains/hub/index.js";
+import { parseSkillCommand, SKILL_SURFACE_CLEAR_ARG } from "../../domains/skills/index.js";
 import type {
 	BuiltinSlashCommand,
 	HubBrowseIntent,

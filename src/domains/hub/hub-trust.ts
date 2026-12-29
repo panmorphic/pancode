@@ -20,9 +20,7 @@ import { type HubRevocation, parseHubRevocations } from "../../core/hub-revocati
 import { fsyncDirectory, retryRefusedSync, safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { pancodeStateDir, pancodeStatePath } from "../../core/xdg.js";
-import { validateHubCatalog } from "../plugins/catalog.js";
-import type { HubCatalogEntry } from "../plugins/hub-types.js";
-import { HUB_INDEX_MAX_BYTES } from "../plugins/index.js";
+import { validateHubCatalog } from "../plugins/index.js";
 import { HUB_PQ_ROOT_PUBLIC_KEYS, HUB_ROOT_PUBLIC_KEYS } from "./hub-keys.js";
 import {
 	type HubRefusalReason,
@@ -30,6 +28,8 @@ import {
 	verifyKeyCertificate,
 	verifyPqIndexSidecar,
 } from "./hub-signature.js";
+import type { HubCatalogEntry } from "./hub-types.js";
+import { HUB_INDEX_MAX_BYTES } from "./hub-types.js";
 
 export const HUB_CERTIFICATE_ASSET = "signing.json";
 export const HUB_ENVELOPE_ASSET = "index.envelope.json";

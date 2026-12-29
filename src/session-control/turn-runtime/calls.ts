@@ -21,7 +21,7 @@ import { beginCall } from "../../core/telemetry/producer.js";
 import type { CallSettled } from "../../core/telemetry/schemas.js";
 import { calculatePricingCostUsd, resolveEffectivePricing } from "../../domains/providers/catalog.js";
 import { acceptsImageInput } from "../../domains/providers/image-input.js";
-import { journalAccountQuota, quotaReadingFromMessage } from "../../domains/quota/index.js";
+import { journalAccountQuota, quotaReadingFromMessage } from "../../domains/providers/index.js";
 import { PROMPT_MANIFEST_VERSION } from "../../domains/session/prompt-manifest.js";
 import {
 	callSettlementFromMessage,

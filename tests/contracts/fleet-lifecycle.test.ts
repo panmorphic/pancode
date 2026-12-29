@@ -1,12 +1,650 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
-import { isolateDispatchState, makeDispatchBundle, restoreDispatchState } from "../harness/dispatch.js";
+import { withStateFileLock } from "../../src/core/state-file-lock.js";
+import { telemetryJournalPath, telemetryRunDirectory } from "../../src/core/telemetry/paths.js";
+import { pancodeStateDir } from "../../src/core/xdg.js";
+import {
+	assignSeat,
+	closeCollective,
+	endSeat,
+	hostLedger,
+	joinSeat,
+	openPeerCollective,
+	readCollective,
+} from "../../src/domains/agentives/index.js";
+import type { PlaybookCommand } from "../../src/domains/agents/playbook-commands.js";
+import { compileExecutionPlan, type ExecutionPlanAgentStep } from "../../src/domains/dispatch/execution-plan.js";
+import { readFleetResult, writeFleetRootRecord } from "../../src/domains/dispatch/fleet-root-record.js";
+import { executeFleetRun } from "../../src/domains/dispatch/fleet-run.js";
+import { launchDispatchPlan } from "../../src/domains/dispatch/launch-dispatch-plan.js";
+import { recoverAgentLedgers } from "../../src/domains/dispatch/ledger-recovery.js";
+import { settleUnfinishedRun } from "../../src/domains/dispatch/run-settlement.js";
+import { openRunTelemetry } from "../../src/domains/dispatch/run-telemetry.js";
+import { newRunId, openRunRegistry } from "../../src/domains/dispatch/state.js";
+import { openCallJournal } from "../../src/domains/telemetry/call-journal.js";
+import { readRunJournalRecords, readRunRecord, readVerifiedRun } from "../../src/domains/telemetry/index.js";
+import {
+	isolateDispatchState,
+	makeDispatchBundle,
+	observedReadEvents,
+	restoreDispatchState,
+} from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
+import { isolatePancodeEnvForTest } from "../harness/scratch-env.js";
+
+function orphanRoot(rootId: string, pid = 2_147_483_647, session: string | null = null): void {
+	const record = writeFleetRootRecord({ rootId, playbook: "test", cwd: process.cwd(), session });
+	writeFileSync(
+		join(pancodeStateDir(), "fleet-runs", "owners", `${rootId}.json`),
+		JSON.stringify({ ...record, pid, owner: { ...record.owner, pid } }),
+	);
+}
+
+async function orphanedWorkerSeat(rootId?: string) {
+	const sessionId = "recovery-session";
+	if (rootId) orphanRoot(rootId, 2_147_483_647, sessionId);
+	const { collective, tasks } = await openPeerCollective({
+		ledger: sessionId,
+		origin: "dispatch parallel",
+		...(rootId ? { root: rootId } : {}),
+		tasks: [{ title: "work", brief: "work" }],
+	});
+	const ledger = await hostLedger(sessionId);
+	const seat = assignSeat(ledger, { id: sessionId, collective, task: tasks[0] ?? "t1" });
+	const runs = openRunRegistry();
+	const run = runs.create({
+		agentId: "scout",
+		executionRole: "explorer",
+		task: "work",
+		connectionId: "test",
+		wireModelId: "m1",
+		runtimeId: "openai",
+		runtimeKind: "http",
+		sessionId,
+		cwd: process.cwd(),
+		ledgerLocator: { ledger: sessionId, collective, member: seat.member },
+	});
+	ok(run.owner);
+	const parentRunId = "recovery-parent";
+	const row = runs.update(run.id, {
+		status: "running",
+		owner: { ...run.owner, pid: 2_147_483_647 },
+		lineage: { rootRunId: parentRunId, parentRunId, depth: 1, attempt: 0 },
+	});
+	ok(row);
+	joinSeat(ledger, collective, {
+		...seat,
+		run: run.id,
+		agent: run.agentId,
+		role: "worker",
+		host: "local",
+		route: { connection: run.connectionId, model: run.wireModelId },
+		capabilities: {
+			hostFacts: true,
+			readBoard: false,
+			propose: false,
+			peerData: false,
+			directive: false,
+			abort: true,
+		},
+	});
+	await Promise.all([runs.persist(), ledger.flush()]);
+	const context = { sessionId, runId: run.id, parentRunId, agent: { role: "worker" as const, id: run.id } };
+	const directory = telemetryRunDirectory(pancodeStateDir(), run.id);
+	const view = () => readCollective(sessionId, collective);
+	return { runs, row, context, directory, ledger, seat, collective, view };
+}
+
+async function restartDispatch(): Promise<void> {
+	const bundle = makeDispatchBundle(dispatchStubContext());
+	try {
+		await bundle.extension.start();
+	} finally {
+		await bundle.extension.stop?.();
+	}
+}
 
 describe("fleet lifecycle boundary", () => {
+	it("checks one ledger once for a session of pruned rows without reopening its closed collective", async (t) => {
+		await isolatePancodeEnvForTest(t);
+		const { runs, row, ledger, collective, context } = await orphanedWorkerSeat();
+		const sessionId = context.sessionId;
+		// Keep the real writer observable after closing the historical collective.
+		const other = await openPeerCollective({
+			ledger: sessionId,
+			origin: "unrelated",
+			tasks: [{ title: "other", brief: "other" }],
+		});
+		try {
+			await closeCollective(sessionId, collective);
+			const ids = [row.id];
+			for (let index = 0; index < 31; index++) ids.push(runs.create({ ...row, id: newRunId() }).id);
+			ok(row.owner);
+			for (const id of ids)
+				runs.update(id, { owner: row.owner, status: "completed", outcome: "succeeded", endedAt: row.startedAt });
+			await runs.persist();
+			const reads = t.mock.getter(ledger, "source");
+			await restartDispatch();
+			strictEqual(reads.mock.callCount(), 1);
+			strictEqual(ledger.collective(other.collective)?.close, undefined);
+			for (const id of ids) strictEqual(existsSync(telemetryRunDirectory(pancodeStateDir(), id)), false);
+		} finally {
+			await closeCollective(sessionId, other.collective);
+		}
+	});
+
+	it("seals a header-only orphan as its coordinator without inventing a worker settlement", async (t) => {
+		await isolatePancodeEnvForTest(t);
+		const stateDir = pancodeStateDir();
+		const rootId = "fleet-header";
+		const sessionId = "recovery-session";
+		orphanRoot(rootId, 2_147_483_647, sessionId);
+		const context = { sessionId, runId: rootId, agent: { role: "coordinator" as const, id: rootId } };
+		const writer = await openCallJournal({
+			directory: telemetryRunDirectory(stateDir, rootId),
+			context,
+			writer: { pancodeVersion: "test", piVersion: "test" },
+		});
+		await writer.close();
+		await restartDispatch();
+		const result = readFleetResult(rootId);
+		deepStrictEqual(result?.completion, { state: "stopped", stopReason: "owner_gone" });
+		strictEqual(readRunRecord(stateDir, rootId)?.seal?.status, "verified");
+		await restartDispatch();
+		deepStrictEqual(readFleetResult(rootId), result);
+		deepStrictEqual(
+			readRunJournalRecords(stateDir, rootId).map(({ k, ctx }) => ({ k, ctx })),
+			[{ k: "run.sealed", ctx: context }],
+		);
+	});
+
+	it("retries a missing worker scope after a failed first write persisted a stalled row", async (t) => {
+		await isolatePancodeEnvForTest(t);
+		const rootId = "fleet-first-write";
+		const { row, directory, view } = await orphanedWorkerSeat(rootId);
+		mkdirSync(dirname(directory), { recursive: true });
+		writeFileSync(directory, "blocks journal creation");
+		await restartDispatch();
+		strictEqual(openRunRegistry().get(row.id)?.outcome, "stalled");
+		strictEqual(view()?.attempts[0]?.end, undefined);
+		strictEqual(readFleetResult(rootId), null);
+		unlinkSync(directory);
+		await restartDispatch();
+		const verified = readVerifiedRun(pancodeStateDir(), row.id);
+		ok(verified);
+		strictEqual(verified.settled.outcome, "stalled");
+		strictEqual(view()?.attempts[0]?.end?.settlement, verified.settled.digest);
+		ok(view()?.close);
+		ok(readFleetResult(rootId));
+	});
+
+	it("abandons a torn worker header only after the writer leaves, preserving its bytes and ending its root", async (t) => {
+		await isolatePancodeEnvForTest(t);
+		const rootId = "fleet-torn-worker";
+		const { row, directory, view } = await orphanedWorkerSeat(rootId);
+		const journal = telemetryJournalPath(directory);
+		mkdirSync(directory, { recursive: true });
+		const torn = '{"v":1,"k":"segment.op';
+		writeFileSync(journal, torn);
+		await withStateFileLock(journal, async () => {
+			await restartDispatch();
+			strictEqual(view()?.attempts[0]?.end, undefined);
+			strictEqual(readFleetResult(rootId), null);
+		});
+		await restartDispatch();
+		const end = view()?.attempts[0]?.end;
+		strictEqual(end?.outcome, "abandoned");
+		strictEqual(end?.settlement, undefined);
+		ok(view()?.close);
+		deepStrictEqual(readFleetResult(rootId)?.completion, { state: "stopped", stopReason: "owner_gone" });
+		await restartDispatch();
+		deepStrictEqual(view()?.attempts[0]?.end, end);
+		strictEqual(readVerifiedRun(pancodeStateDir(), row.id), null);
+		strictEqual(readFileSync(journal, "utf8"), torn);
+	});
+
+	for (const stage of ["before opening the journal", "after only the header", "during its first event"]) {
+		it(`recovers a joined worker killed ${stage} with one verified stalled settlement`, async (t) => {
+			await isolatePancodeEnvForTest(t);
+			const { row, context, directory, view } = await orphanedWorkerSeat();
+			if (stage !== "before opening the journal") await (await openRunTelemetry(context, directory)).close();
+			if (stage === "during its first event") appendFileSync(telemetryJournalPath(directory), '{"v":1');
+			await restartDispatch();
+			const settled = readVerifiedRun(pancodeStateDir(), row.id)?.settled;
+			ok(settled);
+			strictEqual(settled.outcome, "stalled");
+			strictEqual(view()?.attempts[0]?.end?.settlement, settled.digest);
+			ok(view()?.close);
+			await restartDispatch();
+			const records = readRunJournalRecords(pancodeStateDir(), row.id).filter((record) => record.k === "run.settled");
+			deepStrictEqual(
+				records.map((record) => record.ctx),
+				[context],
+			);
+		});
+	}
+
+	it("defers a joined seat until seal and closes a collective left open after the final attempt.end", async (t) => {
+		await isolatePancodeEnvForTest(t);
+		const { runs, row, context, directory, ledger, seat, collective, view } = await orphanedWorkerSeat();
+		const journal = await openRunTelemetry(context, directory);
+		const endedAt = new Date().toISOString();
+		try {
+			await journal.settle(
+				settleUnfinishedRun(row, {
+					terminal: { terminalReason: "completed" },
+					outcome: "succeeded",
+					detail: "finished",
+					endedAt,
+					processExitCode: 0,
+				}),
+			);
+			runs.update(row.id, { status: "completed", outcome: "succeeded", endedAt, exitCode: 0 });
+			await runs.persist();
+			await recoverAgentLedgers(runs, pancodeStateDir(), { reservedRunIds: new Set(), repaired: new Set([row.id]) });
+			strictEqual(view()?.attempts[0]?.end, undefined);
+			strictEqual(view()?.close, undefined);
+		} finally {
+			await journal.close();
+		}
+		const settlement = readVerifiedRun(pancodeStateDir(), row.id)?.settled.digest;
+		ok(settlement);
+		endSeat(ledger, collective, { ...seat, run: row.id, outcome: "succeeded", settlement });
+		await ledger.flush();
+		const end = view()?.attempts[0]?.end;
+		await restartDispatch();
+		const closed = view()?.close;
+		ok(closed);
+		await restartDispatch();
+		deepStrictEqual(view()?.close, closed);
+		deepStrictEqual(view()?.attempts[0]?.end, end);
+	});
+
+	it("requires a real red gate baseline and cancels the command before launch or while it runs", async (t) => {
+		const home = await isolatePancodeEnvForTest(t);
+		const workspaceRoot = join(home.dir, "project");
+		mkdirSync(workspaceRoot, { recursive: true });
+		writeFileSync(join(workspaceRoot, "gate.txt"), "gate");
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		settings.safety.sandbox = "off";
+		const ctx = dispatchStubContext({ settings });
+		const agents = ctx.getContract("agents");
+		ok(agents);
+		const bundle = makeDispatchBundle(ctx, {
+			spawnWorker: () => ({
+				pid: null,
+				promise: Promise.resolve({ exitCode: 0, signal: null }),
+				heartbeatAt: { current: Date.now(), monotonic: 0 },
+				events: (async function* () {
+					yield* observedReadEvents("gate.txt");
+					yield { type: "message_end", message: { role: "assistant", stopReason: "stop", content: "gate.txt" } };
+				})(),
+				abort() {},
+			}),
+		});
+		const commands = new Map<string, PlaybookCommand>();
+		const gate = (id: string, argv: string[], timeoutMs = 5000): ExecutionPlanAgentStep => {
+			commands.set(id, { id, argv, timeoutMs, cwd: "", env: [], description: id });
+			return {
+				kind: "agent",
+				id,
+				task: id,
+				agentId: "coder",
+				executionRole: "explorer",
+				scope: "readonly",
+				expectedResultContract: "text-report",
+				requestedAuthority: "read-only",
+				approvedAuthority: "read-only",
+				dependencies: [],
+				gate: { commandId: id, path: "gate.txt" },
+			};
+		};
+		const run = (steps: ExecutionPlanAgentStep[], stop?: AbortController, stopAfterReceipt = false) =>
+			executeFleetRun({
+				plan: compileExecutionPlan({ topology: "fleet", rootTask: "gate", maxWorkers: 2, onFailure: "continue", steps }),
+				workspaceRoot,
+				fleetRootId: newRunId(),
+				playbookName: "gate",
+				commands: { commands, version: 1, path: join(workspaceRoot, "commands.yaml") },
+				attributionEnabled: false,
+				settings,
+				agents,
+				...(stop ? { signal: stop.signal } : {}),
+				dispatch: {
+					...bundle.contract,
+					async waitForMember(id) {
+						const member = await bundle.contract.waitForMember?.(id);
+						ok(member);
+						if (stopAfterReceipt) stop?.abort();
+						return member;
+					},
+				},
+			});
+		await bundle.extension.start();
+		try {
+			const { result } = await run([
+				gate("missing", [join(workspaceRoot, "no-such-executable")]),
+				gate("timeout", [process.execPath, "-e", "setInterval(() => {}, 1000)"], 50),
+				gate("green", [process.execPath, "-e", "process.exit(0)"]),
+				gate("red", [process.execPath, "-e", "process.exit(1)"]),
+				{ ...gate("blocked", [process.execPath, "-e", "process.exit(1)"]), dependencies: ["missing"] },
+			]);
+			strictEqual(result.results.get("missing")?.failureReason, "gate_baseline_unavailable");
+			strictEqual(result.results.get("timeout")?.failureReason, "gate_baseline_timed_out");
+			strictEqual(result.results.get("green")?.failureReason, "gate_not_discriminating");
+			strictEqual(result.results.get("red")?.succeeded, true);
+			deepStrictEqual(result.skipped, ["blocked"]);
+
+			const marker = join(workspaceRoot, "started");
+			const mark = `require('node:fs').writeFileSync('started', 'yes')`;
+			const before = await run([gate("before", [process.execPath, "-e", mark])], new AbortController(), true);
+			strictEqual(before.result.results.get("before")?.failureReason, "gate_baseline_canceled");
+			strictEqual(existsSync(marker), false);
+
+			const stop = new AbortController();
+			const timer = setInterval(() => {
+				if (existsSync(marker)) stop.abort();
+			}, 10);
+			try {
+				const after = await run(
+					[
+						gate("after", [
+							process.execPath,
+							"-e",
+							`${mark}; setTimeout(() => require('node:fs').writeFileSync('finished', 'yes'), 2000)`,
+						]),
+					],
+					stop,
+				);
+				strictEqual(after.result.results.get("after")?.failureReason, "gate_baseline_canceled");
+				strictEqual(existsSync(marker), true);
+				strictEqual(existsSync(join(workspaceRoot, "finished")), false);
+			} finally {
+				clearInterval(timer);
+			}
+		} finally {
+			await bundle.extension.stop?.();
+		}
+	});
+
+	it("aborts and drains a dispatched worker before releasing its plan when registration or startup throws", async (t) => {
+		await isolatePancodeEnvForTest(t);
+		const plan = compileExecutionPlan({
+			topology: "parallel",
+			rootTask: "inspect",
+			maxWorkers: 1,
+			onFailure: "stop",
+			steps: [
+				{
+					id: "one",
+					task: "inspect",
+					agentId: "coder",
+					executionRole: "explorer",
+					scope: "readonly",
+					expectedResultContract: "mutation-report",
+					requestedAuthority: "read-only",
+					approvedAuthority: "read-only",
+					dependencies: [],
+				},
+			],
+		});
+		for (const failure of ["register", "start"]) {
+			const order: string[] = [];
+			const runId = newRunId();
+			let finish!: () => void;
+			const finalPromise = new Promise<never>((_, reject) => {
+				finish = () => {
+					order.push("exit");
+					reject(new Error("aborted"));
+				};
+			});
+			const launch = launchDispatchPlan({
+				plan,
+				reservationOwnerId: "owner",
+				dispatch: {
+					async dispatch() {
+						return { runId, events: (async function* () {})(), finalPromise };
+					},
+					abort(id) {
+						strictEqual(id, runId);
+						order.push("abort");
+						setImmediate(finish);
+						return undefined;
+					},
+					async drainMember(id) {
+						strictEqual(id, runId);
+						order.push("drain");
+					},
+					reservations: {
+						get: () => null,
+						prepare() {
+							throw new Error("already reserved");
+						},
+						rollbackUnconsumed() {
+							order.push("rollback");
+							return null;
+						},
+						release() {
+							order.push("release");
+							return null;
+						},
+					},
+				},
+				hooks: {
+					requestForStep: () => ({ agentId: "coder", executionRole: "explorer", task: "inspect", requestOrigin: "user" }),
+					register(handle) {
+						if (failure === "register") throw new Error("register EIO");
+						return handle.finalPromise
+							.then((receipt) => ({ receipt }))
+							.finally(() => {
+								order.push("completion");
+							});
+					},
+					onStarted() {
+						throw new Error("start EIO");
+					},
+					onDispatchError: () => "admission refused",
+					complete: () => ({}),
+				},
+			});
+			await rejects(launch, new RegExp(`${failure} EIO`));
+			deepStrictEqual(order, [
+				"abort",
+				"exit",
+				...(failure === "start" ? ["completion"] : []),
+				"drain",
+				"rollback",
+				"release",
+			]);
+		}
+	});
+
+	it("reserves each preflighted route once and starts dependents before unrelated playbook peers settle", async (t) => {
+		const home = await isolatePancodeEnvForTest(t);
+		const workspaceRoot = join(home.dir, "project");
+		mkdirSync(workspaceRoot, { recursive: true });
+		const root = newRunId();
+		const ctx = dispatchStubContext();
+		const agents = ctx.getContract("agents");
+		ok(agents);
+		const bundle = makeDispatchBundle(ctx, {
+			spawnWorker: () => ({
+				pid: null,
+				promise: Promise.resolve({ exitCode: 0, signal: null }),
+				heartbeatAt: { current: Date.now(), monotonic: 0 },
+				events: (async function* () {
+					yield* observedReadEvents();
+					yield {
+						type: "message_end",
+						message: {
+							role: "assistant",
+							stopReason: "stop",
+							content: JSON.stringify({
+								summary: "Read fixture.txt. No changes required.",
+								completion: { state: "done", limitations: [], unverified: [] },
+							}),
+						},
+					};
+				})(),
+				abort() {},
+			}),
+		});
+		const plan = compileExecutionPlan({
+			topology: "fleet",
+			rootTask: "inspect",
+			maxWorkers: 2,
+			onFailure: "continue",
+			steps: ["slow", "fast", "next"].map((id) => ({
+				id,
+				task: id,
+				agentId: "coder",
+				executionRole: "explorer",
+				scope: "readonly",
+				expectedResultContract: "mutation-report",
+				requestedAuthority: "read-only",
+				approvedAuthority: "read-only",
+				dependencies: id === "next" ? ["fast"] : [],
+			})),
+		});
+		const previews: string[] = [];
+		const events: string[] = [];
+		let release!: () => void;
+		const slow = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		await bundle.extension.start();
+		let fallback: ReturnType<typeof setTimeout> | undefined;
+		try {
+			const outcome = await executeFleetRun({
+				plan,
+				workspaceRoot,
+				fleetRootId: root,
+				playbookName: "inspect",
+				commands: null,
+				attributionEnabled: false,
+				agents,
+				dispatch: {
+					...bundle.contract,
+					preview(request) {
+						strictEqual(request.cwd, workspaceRoot);
+						strictEqual(request.readOnly, true);
+						strictEqual(request.lineage?.rootRunId, root);
+						previews.push(request.task);
+						const resolution = bundle.contract.preview?.(request);
+						ok(resolution);
+						return resolution;
+					},
+					async dispatch(request, observer, preparation) {
+						strictEqual(request.reservation?.memberId, request.task);
+						if (request.task === "next")
+							deepStrictEqual(
+								request.predecessorHandoffs?.map((entry) => entry.stepId),
+								["fast"],
+							);
+						const handle = await bundle.contract.dispatch(request, observer, preparation);
+						if (request.task !== "slow") return handle;
+						return { ...handle, finalPromise: Promise.all([handle.finalPromise, slow]).then(([receipt]) => receipt) };
+					},
+				},
+				onStepDispatched({ stepId }) {
+					events.push(`start ${stepId}`);
+					if (stepId === "next") release();
+				},
+				onStepSettled({ stepId, succeeded }) {
+					events.push(`end ${stepId}`);
+					if (stepId === "fast" && !succeeded) release();
+				},
+				onStarted() {
+					// A wave barrier would deadlock the test. Release the peer so the ordering assertion can fail.
+					fallback = setTimeout(release, 15_000);
+				},
+			});
+			ok(outcome.cleanRun, JSON.stringify([...outcome.result.results]));
+			deepStrictEqual(previews.sort(), ["fast", "next", "slow"]);
+			ok(events.indexOf("end fast") < events.indexOf("start next"));
+			ok(events.indexOf("start next") < events.indexOf("end slow"));
+		} finally {
+			clearTimeout(fallback);
+			release();
+			await bundle.extension.stop?.();
+		}
+	});
+
+	it("leaves a reclaimed sessionless collective and its pending seat untouched after orphan discovery", async (t) => {
+		await isolatePancodeEnvForTest(t);
+		const rootId = "fleet-reclaimed";
+		const board = await openPeerCollective({
+			ledger: rootId,
+			root: rootId,
+			origin: "fleet",
+			tasks: [{ title: "work", brief: "work" }],
+		});
+		try {
+			const ledger = await hostLedger(rootId);
+			assignSeat(ledger, { id: rootId, collective: board.collective, task: board.tasks[0] ?? "t1" });
+			const before = ledger.source.entries.length;
+			const views = ledger.collectiveViews.bind(ledger);
+			for (const when of ["yield", "writer"]) {
+				orphanRoot(rootId);
+				if (when === "writer") {
+					// The replacement can itself die while the writer opens. Its identity must still differ.
+					t.mock.method(
+						ledger,
+						"collectiveViews",
+						() => {
+							orphanRoot(rootId, 2_147_483_646);
+							return views();
+						},
+						{ times: 1 },
+					);
+				}
+				const recovery = recoverAgentLedgers(openRunRegistry(), pancodeStateDir(), {
+					reservedRunIds: new Set(),
+					repaired: new Set(),
+				});
+				// The scan is synchronous up to the yield before opening the ledger.
+				if (when === "yield") writeFleetRootRecord({ rootId, playbook: "test", cwd: process.cwd() });
+				strictEqual(await recovery, 0);
+				strictEqual(ledger.source.entries.length, before);
+				strictEqual(readFleetResult(rootId), null);
+			}
+		} finally {
+			await closeCollective(board.ledger, board.collective);
+		}
+	});
+
+	it("keeps an orphan recoverable when its journal cannot seal without stranding other roots", async () => {
+		await isolateDispatchState();
+		const bundle = makeDispatchBundle(dispatchStubContext());
+		try {
+			const stateDir = pancodeStateDir();
+			const broken = "fleet-broken";
+			const ready = "fleet-ready";
+			for (const rootId of [broken, ready]) orphanRoot(rootId);
+			const directory = telemetryRunDirectory(stateDir, broken);
+			mkdirSync(directory, { recursive: true });
+			writeFileSync(telemetryJournalPath(directory), "torn journal");
+			const board = await openPeerCollective({
+				ledger: ready,
+				origin: "fleet",
+				root: ready,
+				tasks: [{ title: "work", brief: "work" }],
+			});
+			await bundle.extension.start();
+			strictEqual(readFleetResult(broken), null);
+			ok(readCollective(board.ledger, board.collective)?.close);
+			deepStrictEqual(readFleetResult(ready)?.completion, { state: "stopped", stopReason: "owner_gone" });
+		} finally {
+			await bundle.extension.stop?.();
+			restoreDispatchState();
+		}
+	});
+
 	it("walks a 2-target route chain on connection failure and records routeMove, while a 1-target route does not fail over", async () => {
 		const runChainCase = async (route: string | string[]) => {
 			await isolateDispatchState();

@@ -25,13 +25,7 @@ import { SAFE_TASK_RUN_ID } from "../../../core/task-worktree-claim.js";
 import type { LandingReceipt } from "../../../core/telemetry/run-schemas.js";
 import { dropHostTerminalEnv, TOOL_SESSION_SPAWN } from "../../../core/tool-env-controls.js";
 import { pancodeStateDir } from "../../../core/xdg.js";
-import {
-	captureWikiLandingAfter,
-	captureWikiLandingBefore,
-	scheduleWikiLandingOffer,
-	type WikiLandingCapture,
-	type WikiLandingExpected,
-} from "../../context/index.js";
+import type { WikiLandingCapture, WikiLandingExpected } from "../../context/index.js";
 import { taskLanding } from "../run-result-facts.js";
 import {
 	type CompeteDiscardPlan,
@@ -56,6 +50,7 @@ import {
 	pastedPath,
 	pruneMergedTaskWorktrees,
 } from "./task-worktree-claims.js";
+import { checkTaskWorktreeHead, fleetStepDestination } from "./task-worktree-ownership.js";
 import {
 	destinationRefusal,
 	keptTaskWorktreeDetail,
@@ -71,7 +66,8 @@ import {
 	hostCommitIdentity,
 	ignoredAuthoredPaths,
 } from "./worktree-commit.js";
-import { gitOperationInProgress, landingReceipt, undoHalfMerge } from "./worktree-merge.js";
+import { configuredGitValue } from "./worktree-git.js";
+import { gitOperationInProgress, landWorktreeCommit } from "./worktree-merge.js";
 import { diskWorktreeParent } from "./worktree-root.js";
 
 export type TaskLandMode = "merge" | "squash";
@@ -158,30 +154,9 @@ function git(cwd: string, args: string[], env?: NodeJS.ProcessEnv): string {
 	return result.stdout.trim();
 }
 
-/** Git's refusal with the paths it names, which it prints on tab-indented lines after the message. */
-function refusalText(stderr: string): string {
-	const message = firstErrorLine(stderr)
-		.replace(/^error: /u, "")
-		.replace(/:$/u, "");
-	const paths = stderr
-		.split(/\r?\n/u)
-		.filter((line) => line.startsWith("\t"))
-		.map((line) => line.trim());
-	return `${message || "unknown reason"}${paths.length > 0 ? ` (${paths.slice(0, 10).join(", ")})` : ""}`;
-}
-
-function succeeds(cwd: string, args: string[]): boolean {
-	return run(cwd, args).status === 0;
-}
-
-function configured(root: string, key: string): string | null {
-	const value = run(root, ["config", "--get", key]).stdout.trim();
-	return value.length > 0 ? value : null;
-}
-
 /** Recorded base commit of a task worktree branch from git config, or null when unset. */
 export function configuredBranchBase(root: string, branch: string): string | null {
-	return configured(root, `branch.${branch}.pancode-base`);
+	return configuredGitValue(root, `branch.${branch}.pancode-base`);
 }
 
 const PATHSPEC_BATCH = 256;
@@ -210,7 +185,7 @@ export function snapshotTree(path: string, tip: string, untracked: ReadonlyArray
 		const index = gitPath("index");
 		if (existsSync(index)) copyGitIndex(index, env.GIT_INDEX_FILE);
 		else git(path, ["read-tree", tip], env);
-		git(path, ["add", "-u", "--", "."], env);
+		git(path, ["add", "-u"], env);
 		for (let index = 0; index < untracked.length; index += PATHSPEC_BATCH) {
 			const batch = untracked.slice(index, index + PATHSPEC_BATCH);
 			git(path, ["add", "--", ...batch.map((entry) => `:(top,literal)${relative(path, entry)}`)], env);
@@ -276,15 +251,18 @@ export function planTaskLand(input: {
 	ref: string;
 	mode: TaskLandMode;
 	allowedParents?: ReadonlyArray<string>;
+	fleetWorktree?: TaskWorktree;
 }): TaskLandPlan {
-	const root = git(input.root, ["rev-parse", "--show-toplevel"]);
+	const project = git(input.root, ["rev-parse", "--show-toplevel"]);
 	const runId = input.ref.startsWith("pancode/task/") ? input.ref.slice("pancode/task/".length) : input.ref;
 	if (!SAFE_TASK_RUN_ID.test(runId))
 		throw new Error(`'${input.ref}' is not a task run id or pancode/task/<run id> branch`);
-	const loaded = loadKeptTaskWorktree(root, runId, input.allowedParents);
+	const loaded = loadKeptTaskWorktree(project, runId, input.allowedParents);
 	if (loaded?.kind === "running")
 		throw new Error(`task ${runId} is still running; wait for it to settle or cancel it first`);
 	const worktree = loaded?.worktree ?? null;
+	if (input.fleetWorktree && !worktree) throw new Error(`the claim of task ${runId} could not be read`);
+	const root = input.fleetWorktree && worktree ? fleetStepDestination(worktree, input.fleetWorktree) : project;
 	const branch = worktree?.branch ?? `pancode/task/${runId}`;
 	const tipLookup = run(root, ["rev-parse", "--verify", "--quiet", "--end-of-options", `refs/heads/${branch}^{commit}`]);
 	if (tipLookup.status !== 0) {
@@ -296,20 +274,31 @@ export function planTaskLand(input: {
 		);
 	}
 	const tip = tipLookup.stdout.trim();
-	const destinationHead = git(root, ["rev-parse", "HEAD"]);
-	const base = worktree?.base ?? configuredBranchBase(root, branch) ?? git(root, ["merge-base", "HEAD", tip]);
-	const sourceBranch = worktree?.sourceBranch ?? configured(root, `branch.${branch}.pancode-source`) ?? undefined;
+	const [gitDir, destinationHead, headTree, tipTree, ref, extra] = git(root, [
+		"rev-parse",
+		"--absolute-git-dir",
+		"HEAD",
+		"HEAD^{tree}",
+		`${tip}^{tree}`,
+		"--symbolic-full-name",
+		"HEAD",
+	]).split(/\r?\n/u);
+	if (!gitDir || !destinationHead || !headTree || !tipTree || !ref || extra !== undefined)
+		throw new Error("ambiguous landing destination");
+	const destination = ref === "HEAD" ? "detached HEAD" : ref.replace(/^refs\/heads\//u, "");
+	const sourceBranch =
+		worktree?.sourceBranch ?? configuredGitValue(root, `branch.${branch}.pancode-source`) ?? undefined;
 	const refusals: string[] = [];
 
 	let uncommitted = 0;
 	let offBranch: string | null = null;
 	let leftOut: ReadonlyMap<string, string> = new Map();
 	let ignored: ReadonlyArray<string> = [];
-	let sourceTree = git(root, ["rev-parse", `${tip}^{tree}`]);
+	let sourceTree = tipTree;
 	if (worktree !== null && existsSync(worktree.path)) {
-		const head = run(worktree.path, ["symbolic-ref", "-q", "HEAD"]).stdout.trim();
-		if (head !== `refs/heads/${branch}`) {
-			offBranch = `the kept worktree ${worktree.path} is on ${head || "a detached HEAD"}, not ${branch}; move its work onto ${branch} first`;
+		const head = checkTaskWorktreeHead(worktree);
+		if (!head.ok || head.commit !== tip) {
+			offBranch = head.ok ? `${branch} moved while planning; plan again` : head.detail;
 			refusals.push(offBranch);
 		} else {
 			({ uncommitted, leftOut, ignored } = workBesideCommits(worktree.path, loaded?.accounted));
@@ -322,8 +311,16 @@ export function planTaskLand(input: {
 			? git(root, [...hostCommitIdentity(root, COMMIT_IDENTITY), "commit-tree", sourceTree, "-p", tip, "-m", "snapshot"])
 			: tip;
 
-	const destination = mergeDestination(root);
-	const operation = gitOperationInProgress(git(root, ["rev-parse", "--absolute-git-dir"]));
+	// Exit 1 with no output means unrelated histories. Keep the destination refusal and its switch-back advice.
+	const ancestry = run(root, ["merge-base", destinationHead, source]);
+	const common = ancestry.status === 0 ? ancestry.stdout.trim() || null : null;
+	const ancestryRefusal =
+		ancestry.status === 1
+			? `${branch} and ${destination} have no common ancestor; switch to the checkout branch the task was dispatched from and plan again`
+			: firstErrorLine(ancestry.stderr) || `Git could not verify the history of ${branch} and ${destination}`;
+	const base = worktree?.base ?? configuredBranchBase(root, branch) ?? common;
+	if (!base) throw new Error(ancestryRefusal);
+	const operation = gitOperationInProgress(gitDir);
 	if (operation !== null) refusals.push(`a ${operation} is in progress in ${root}; finish or abort it first`);
 	const stranded = destinationRefusal(
 		{ root, runId, path: worktree?.path ?? "", branch, base, ...(sourceBranch ? { sourceBranch } : {}), ownerToken: "" },
@@ -331,12 +328,13 @@ export function planTaskLand(input: {
 	);
 	if (stranded !== null) refusals.push(stranded);
 
-	const headTree = git(root, ["rev-parse", "HEAD^{tree}"]);
-	let alreadyLanded = succeeds(root, ["merge-base", "--is-ancestor", source, destinationHead]);
-	const fastForward = !alreadyLanded && succeeds(root, ["merge-base", "--is-ancestor", destinationHead, source]);
+	let alreadyLanded = common === source;
+	const fastForward = !alreadyLanded && common === destinationHead;
 	let tree = headTree;
 	let conflicted = false;
-	if (fastForward) tree = sourceTree;
+	if (common === null) {
+		if (stranded === null) refusals.push(ancestryRefusal);
+	} else if (fastForward) tree = sourceTree;
 	else if (!alreadyLanded) {
 		const merged = run(root, ["merge-tree", "--write-tree", "--name-only", "--no-messages", destinationHead, source]);
 		const lines = merged.stdout.split("\n").filter((line) => line.length > 0);
@@ -347,7 +345,7 @@ export function planTaskLand(input: {
 			// Another refusal comes first: on the wrong branch, the merge named here would be the wrong one.
 			if (refusals.length > 0) refusals.push(conflict);
 			else {
-				const onto = succeeds(root, ["symbolic-ref", "-q", "HEAD"]) ? destination : destinationHead.slice(0, 12);
+				const onto = ref === "HEAD" ? destinationHead.slice(0, 12) : destination;
 				refusals.push(`${conflict}; ${conflictAdvice({ root, branch, worktree, uncommitted, leftOut }, onto)}`);
 			}
 		} else if (merged.status !== 0 || lines[0] === undefined) {
@@ -362,14 +360,17 @@ export function planTaskLand(input: {
 	// A conflicted tree holds conflict markers, so its diff would overstate the task.
 	const changed = alreadyLanded
 		? "no changes"
-		: conflicted
-			? "unknown until the conflict is resolved"
-			: git(root, ["diff", "--shortstat", destinationHead, tree]) || "no changes";
-	const commits = git(root, ["log", "--format=%h %s", "-n", "20", `${base}..${tip}`])
+		: common === null
+			? "unknown without a common ancestor"
+			: conflicted
+				? "unknown until the conflict is resolved"
+				: git(root, ["diff", "--shortstat", destinationHead, tree]) || "no changes";
+	const commits = git(root, ["log", "--format=%h %s", "-n", "21", `${base}..${tip}`])
 		.split("\n")
 		.filter((line) => line.length > 0);
-	const commitCount = Number(git(root, ["rev-list", "--count", `${base}..${tip}`])) || 0;
-	const tipSubject = git(root, ["log", "-1", "--format=%s", tip]);
+	const commitCount =
+		commits.length > 20 ? Number(git(root, ["rev-list", "--count", `${base}..${tip}`])) : commits.length;
+	const tipSubject = commits[0]?.replace(/^[0-9a-f]+ /u, "") ?? git(root, ["log", "-1", "--format=%s", tip]);
 	// Partial-work branches are squashed on landing so `partial:` checkpoints do not pollute the destination history.
 	const effectiveMode: TaskLandMode = /^partial:\s*/iu.test(tipSubject) ? "squash" : input.mode;
 	const planId = sha256Hex([tip, sourceTree, destinationHead, effectiveMode].join("\0")).slice(0, 12);
@@ -390,7 +391,7 @@ export function planTaskLand(input: {
 		fastForward,
 		alreadyLanded,
 		tree,
-		commits,
+		commits: commits.slice(0, 20),
 		commitCount,
 		changed,
 		offBranch,
@@ -412,15 +413,16 @@ function stripPartialPrefix(message: string, fallback: string): string {
  * become one commit named after the newest, listing the rest.
  */
 function squashCommit(plan: TaskLandPlan, source: string, message: string | undefined) {
-	const shas = git(plan.root, ["rev-list", "--reverse", `${plan.base}..${source}`])
-		.split("\n")
-		.filter((sha) => sha.length > 0);
 	if (message !== undefined) return { message, env: {} };
-	const only = shas.length === 1 ? shas[0] : undefined;
-	if (only !== undefined) {
-		const [name, email, date] = git(plan.root, ["log", "-1", "--format=%an%x00%ae%x00%aI", only]).split("\0");
+	const subjects = git(plan.root, ["log", "--reverse", "-z", "--format=%s", `${plan.base}..${source}`])
+		.split("\0")
+		.slice(0, -1);
+	if (subjects.length === 1) {
+		const [name, email, date, body] = git(plan.root, ["log", "-1", "--format=%an%x00%ae%x00%aI%x00%B", source]).split(
+			"\0",
+		);
 		return {
-			message: stripPartialPrefix(git(plan.root, ["log", "-1", "--format=%B", only]), `PanCode task ${plan.runId}`),
+			message: stripPartialPrefix(body?.trim() ?? "", `PanCode task ${plan.runId}`),
 			env: {
 				...(name ? { GIT_AUTHOR_NAME: name } : {}),
 				...(email ? { GIT_AUTHOR_EMAIL: email } : {}),
@@ -428,10 +430,9 @@ function squashCommit(plan: TaskLandPlan, source: string, message: string | unde
 			},
 		};
 	}
-	const subjects = shas.map((sha) => git(plan.root, ["log", "-1", "--format=%s", sha]));
 	const headline = stripPartialPrefix(subjects.at(-1) ?? `PanCode task ${plan.runId}`, `PanCode task ${plan.runId}`);
 	return {
-		message: `${headline}\n\nSquashes ${shas.length} commits from ${plan.branch}:\n${subjects.map((subject) => `- ${subject}`).join("\n")}\n\nPanCode task ${plan.runId}`,
+		message: `${headline}\n\nSquashes ${subjects.length} commits from ${plan.branch}:\n${subjects.map((subject) => `- ${subject}`).join("\n")}\n\nPanCode task ${plan.runId}`,
 		env: {},
 	};
 }
@@ -445,76 +446,80 @@ export async function executeTaskLand(
 	if (tipNow !== plan.tip) throw new Error(`${plan.branch} moved since it was planned; plan again`);
 	let source = plan.tip;
 	if (plan.uncommitted > 0 && plan.worktree !== null) {
-		const { refused } = await commitWorktreePath(plan.worktree.path, COMMIT_IDENTITY, `PanCode task ${plan.runId}`, {
-			// Only what the run's commit left out stays out. The run journal keeps tool
-			// outcomes without their paths, so a run that never reached that commit has
-			// no record of what it wrote and every untracked file lands.
-			authoredPaths: landedUntrackedPaths(plan.worktree.path, plan.leftOut),
-			...(options.agentId !== undefined ? { agentId: options.agentId } : {}),
-		});
+		const head = checkTaskWorktreeHead(plan.worktree);
+		if (!head.ok) throw new Error(head.detail);
+		if (head.commit !== plan.tip) throw new Error(`${plan.branch} moved since it was planned; plan again`);
+		const { refused, accounted } = await commitWorktreePath(
+			plan.worktree.path,
+			COMMIT_IDENTITY,
+			`PanCode task ${plan.runId}`,
+			{
+				// Only what the run's commit left out stays out. The run journal keeps tool
+				// outcomes without their paths, so a run that never reached that commit has
+				// no record of what it wrote and every untracked file lands.
+				authoredPaths: landedUntrackedPaths(plan.worktree.path, plan.leftOut),
+				...(options.agentId !== undefined ? { agentId: options.agentId } : {}),
+			},
+		);
 		if (refused !== null)
 			throw new Error(
 				`nothing landed on ${plan.destination}: ${commitRefusalText(plan.worktree.path, refused, plan.branch)}`,
 			);
 		source = git(plan.root, ["rev-parse", "--verify", "--end-of-options", `refs/heads/${plan.branch}^{commit}`]);
+		if (source !== accounted.commit) throw new Error(`${plan.branch} moved during the commit; plan again`);
 		recordTaskWorktreeAccounted(plan.worktree, { commit: source, untracked: plan.leftOut, ignored: plan.ignored });
 		if (git(plan.root, ["rev-parse", `${source}^{tree}`]) !== plan.sourceTree)
 			throw new Error(
 				`the worktree changed since it was planned; its work is now committed on ${plan.branch} and nothing landed`,
 			);
 	}
-	let landed: string | null = null;
-	let wikiLanding: WikiLandingCapture | null = null;
-	if (!plan.alreadyLanded) {
-		let landing = source;
-		let expected: WikiLandingExpected = { kind: "ff-or-merge", target: source };
-		if (plan.mode === "squash" || !plan.fastForward) {
-			const parents = plan.mode === "merge" ? ["-p", plan.destinationHead, "-p", source] : ["-p", plan.destinationHead];
-			const commit =
-				plan.mode === "squash" ? squashCommit(plan, source, options.message) : { message: options.message, env: {} };
-			// A single-commit squash keeps that commit's author and trailers; any other landing commit applies land attribution.
-			const landingMessage = commit.message ?? `Merge branch '${plan.branch}'`;
-			const { authorship, message } =
-				Object.keys(commit.env).length > 0
-					? { authorship: null, message: landingMessage }
-					: landCommitAttribution(
-							plan.root,
-							landingMessage,
-							options.agentId === undefined ? {} : { agentId: options.agentId },
-						);
-			landing = git(
-				plan.root,
-				[...hostCommitIdentity(plan.root, COMMIT_IDENTITY), "commit-tree", plan.tree, ...parents, "-m", message],
-				authorship === null ? commit.env : { ...commit.env, ...authorship.env },
-			);
-			expected =
-				plan.mode === "squash"
-					? { kind: "squash", commit: landing }
-					: { kind: "merge-commit", commit: landing, secondParent: source };
-		}
-		if (git(plan.root, ["rev-parse", "HEAD"]) !== plan.destinationHead)
-			throw new Error(`${plan.destination} moved since it was planned; plan again`);
-		const landingBefore = captureWikiLandingBefore(plan.root);
-		const undo = undoHalfMerge(plan.root, landing);
-		const fastForwarded = run(plan.root, ["merge", "--ff-only", "--quiet", landing]);
-		if (fastForwarded.status !== 0)
-			throw new Error(
-				`Git refused to fast-forward ${plan.destination}: ${refusalText(fastForwarded.stderr)}; ${undo() || `nothing changed on ${plan.destination}`}, and the work is committed on ${plan.branch}; once that is settled, \`pancode fleet land ${plan.runId}${plan.mode === "squash" ? " --squash" : ""} --yes\` lands it`,
-			);
-		landed = landing;
-		wikiLanding = captureWikiLandingAfter(plan.root, landingBefore, expected);
-		if (!options.deferWikiOffer) scheduleWikiLandingOffer(wikiLanding);
+	let landing = source;
+	let expected: WikiLandingExpected = { kind: "ff-or-merge", target: source };
+	if (!plan.alreadyLanded && (plan.mode === "squash" || !plan.fastForward)) {
+		const parents = plan.mode === "merge" ? ["-p", plan.destinationHead, "-p", source] : ["-p", plan.destinationHead];
+		const commit =
+			plan.mode === "squash" ? squashCommit(plan, source, options.message) : { message: options.message, env: {} };
+		// A single-commit squash keeps that commit's author and trailers; any other landing commit applies land attribution.
+		const landingMessage = commit.message ?? `Merge branch '${plan.branch}'`;
+		const { authorship, message } =
+			Object.keys(commit.env).length > 0
+				? { authorship: null, message: landingMessage }
+				: landCommitAttribution(
+						plan.root,
+						landingMessage,
+						options.agentId === undefined ? {} : { agentId: options.agentId },
+					);
+		landing = git(
+			plan.root,
+			[...hostCommitIdentity(plan.root, COMMIT_IDENTITY), "commit-tree", plan.tree, ...parents, "-m", message],
+			authorship === null ? commit.env : { ...commit.env, ...authorship.env },
+		);
+		expected =
+			plan.mode === "squash"
+				? { kind: "squash", commit: landing }
+				: { kind: "merge-commit", commit: landing, secondParent: source };
 	}
-	const receipt = landingReceipt(plan.root, source, plan.destinationHead, landed ?? plan.destinationHead);
-	const landingField = {
-		...(receipt !== undefined ? { landing: receipt } : {}),
-		...(wikiLanding !== null ? { wikiLanding } : {}),
-	};
+	const merged = landWorktreeCommit(plan.root, landing, {
+		kind: "planned",
+		source,
+		expected,
+		destination: plan.destination,
+		destinationHead: plan.destinationHead,
+		alreadyLanded: plan.alreadyLanded,
+		deferWikiOffer: options.deferWikiOffer ?? false,
+	});
+	if (!merged.ok)
+		throw new Error(
+			`Git refused to fast-forward ${plan.destination}: ${merged.reason}; the work is committed on ${plan.branch}; once that is settled, \`pancode fleet land ${plan.runId}${plan.mode === "squash" ? " --squash" : ""} --yes\` lands it`,
+		);
+	const landed = plan.alreadyLanded ? null : landing;
+	const { ok: _ok, ...landingField } = merged;
 	// Current plan.worktree is handled below with its leftOut/ignored drift checks; prune other already-merged runs.
-	for (const failure of await pruneMergedTaskWorktrees(plan.root, { excludeRunId: plan.runId })) {
+	const project = plan.worktree?.root ?? plan.root;
+	for (const failure of await pruneMergedTaskWorktrees(project, { excludeRunId: plan.runId })) {
 		writeDiagnostic(`[dispatch] task worktree pruning preserved ${failure.runId}: ${failure.message}\n`);
 	}
-	pruneCompeteCheckpointRefs(plan.root);
+	pruneCompeteCheckpointRefs(project);
 	if (options.keep) {
 		return {
 			landed,
@@ -694,14 +699,15 @@ export function hostLandRefusal(plan: TaskLandPlan, protectedPaths: ReadonlyArra
 	if (plan.refusal !== null) return plan.refusal;
 	if (plan.uncommitted > 0)
 		return `its worktree holds ${plan.uncommitted} uncommitted ${plan.uncommitted === 1 ? "path" : "paths"} no commit accounts for; commit or remove them first`;
+	const project = plan.worktree?.root ?? plan.root;
 	const blocked = [
 		...new Set([
-			...protectedPathsChangedByWorktreeBranch(plan.root, plan.tip, protectedPaths),
-			...protectedPathsChangedBetween(plan.root, plan.destinationHead, plan.tree, protectedPaths),
+			...protectedPathsChangedByWorktreeBranch(project, plan.tip, protectedPaths, plan.destinationHead),
+			...protectedPathsChangedBetween(project, plan.destinationHead, plan.tree, protectedPaths),
 		]),
 	]
 		.sort()
-		.map((path) => relative(plan.root, path) || path);
+		.map((path) => relative(project, path) || path);
 	if (blocked.length === 0) return null;
 	return `${plan.branch} changes protected ${blocked.length === 1 ? "path" : "paths"} ${blocked.join(", ")}, which a merge never lands`;
 }
@@ -746,6 +752,7 @@ export function landCardPinDrift(plan: TaskLandPlan, shown: LandCardPin): string
  */
 export async function landHeldTaskBranch(input: {
 	worktree: TaskWorktree;
+	fleetWorktree?: TaskWorktree;
 	preview: TaskWorktreePreview;
 	shown: LandCardPin;
 	protectedPaths: ReadonlyArray<string>;
@@ -755,6 +762,7 @@ export async function landHeldTaskBranch(input: {
 	if (drift !== null) throw new Error(`task worktree ${input.worktree.runId} ${drift} since the card showed it`);
 	const plan = planTaskLand({
 		root: input.worktree.root,
+		...(input.fleetWorktree ? { fleetWorktree: input.fleetWorktree } : {}),
 		ref: input.worktree.runId,
 		mode: "merge",
 		...(input.worktree.parent !== undefined ? { allowedParents: [input.worktree.parent] } : {}),

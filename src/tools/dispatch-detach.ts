@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { appendHostHandoffNotes } from "../core/host-verification.js";
 import { readLayeredSettings } from "../core/settings-layers.js";
 import { factKnownValue } from "../core/telemetry/known.js";
 import { getTerminationCoordinator } from "../core/termination.js";
@@ -30,16 +29,16 @@ import {
 	type ExecutionPlanLoop,
 	type ExecutionPlanStep,
 } from "../domains/dispatch/execution-plan.js";
-import {
-	type ExecutionLoopDecision,
-	type ExecutionLoopDecisionInput,
-	type ExecutionPlanResult,
-	type ExecutionSchedulerAdapter,
-	executePlan,
+import type {
+	ExecutionLoopDecision,
+	ExecutionLoopDecisionInput,
+	ExecutionPlanResult,
+	ExecutionSchedulerAdapter,
 } from "../domains/dispatch/execution-scheduler.js";
 import { findResumablePlans, openDispatchPlan, type ResumableDispatchPlan } from "../domains/dispatch/fleet-resume.js";
 import type { PendingGateDecisionHandle } from "../domains/dispatch/gate-decisions.js";
-import { type LiveCollectiveHandle, revisedStepRequest } from "../domains/dispatch/live-collectives.js";
+import { launchDispatchPlan } from "../domains/dispatch/launch-dispatch-plan.js";
+import type { LiveCollectiveHandle } from "../domains/dispatch/live-collectives.js";
 import { dispatchOwnerOf } from "../domains/dispatch/ownership.js";
 import type { DispatchPlanOptions } from "../domains/dispatch/state.js";
 import type { RunResult } from "../domains/dispatch/types.js";
@@ -54,7 +53,7 @@ import {
 	type RegisteredDispatchToolDeps,
 	sessionLedgerId,
 } from "./dispatch-call.js";
-import { isPipelineStepFailure, runGateSensitive } from "./dispatch-gate-runs.js";
+import { runGateSensitive } from "./dispatch-gate-runs.js";
 import { type CompletedRun, completeRun, type EventSummary } from "./dispatch-output.js";
 import { type DispatchToolDeps, envelopeLimitsFor } from "./dispatch-types.js";
 import { grantRequestLines } from "./grant-request-text.js";
@@ -170,32 +169,36 @@ function awaitCollectiveDecisions(handle: LiveCollectiveHandle, signal: AbortSig
 // Host checks must see the same settled checkout and the same batch attribution as dispatchBatch.
 function checkedLaunch(deps: RegisteredDispatchToolDeps, preparation: DispatchPreparationOptions) {
 	const requests: DispatchRequest[] = [];
-	const registered = Promise.resolve().then(async () => {
-		const handle = await deps.dispatch.dispatchBatch(requests, preparation);
-		return deps.runEvents.registerBatch(
-			handle,
-			requests.map((req) => req.agentId),
-			fallbackProgressBus(deps),
-		);
-	});
+	const dispatched = Promise.resolve().then(() => deps.dispatch.dispatchBatch(requests, preparation));
+	let registered: Promise<ReturnType<typeof deps.runEvents.registerBatch>> | undefined;
 	return async (request: DispatchRequest) => {
 		const index = requests.push(request) - 1;
-		const batch = await registered;
-		const runId = batch.assignmentIds[index] as string;
-		const completion = batch.completion.then(({ receipts, summaries }) => {
-			const receipt = receipts[index] as RunResult;
-			const summary = summaries.get(receipt.runId) ?? {
-				count: 0,
-				lastAssistantText: "",
-				terminalAttemptRunId: receipt.runId,
-			};
-			return { receipt, summary };
-		});
-		return { runId, completion };
+		const handle = await dispatched;
+		return {
+			runId: handle.assignmentIds[index] as string,
+			finalPromise: handle.finalPromise,
+			async register() {
+				registered ??= dispatched.then((batch) =>
+					deps.runEvents.registerBatch(
+						batch,
+						requests.map((req) => req.agentId),
+						fallbackProgressBus(deps),
+					),
+				);
+				const { receipts, summaries } = await (await registered).completion;
+				const receipt = receipts[index] as RunResult;
+				const summary = summaries.get(receipt.runId) ?? {
+					count: 0,
+					lastAssistantText: "",
+					terminalAttemptRunId: receipt.runId,
+				};
+				return { receipt, summary };
+			},
+		};
 	};
 }
 
-export function launchDispatchPlan(
+export function startToolPlan(
 	input: DispatchPlanLaunchInput,
 	detached: boolean,
 	beforeCollectiveClose?: ExecutionSchedulerAdapter["beforeCollectiveClose"],
@@ -274,10 +277,15 @@ export function launchDispatchPlan(
 	const seats = new Map<string, PlanSeatInfo>();
 	const { sessionId: ownerSessionId, cwd } = dispatchOwnerOf(dispatch, sessionId);
 	const startedIds: Record<string, string> = {};
-	const needsBase = mode !== "review" && mode !== "council" && requests.length > 1 && requests.some((r) => r.worktree);
+	const batchWorktree =
+		mode !== "review" && mode !== "council" && requests.length > 1
+			? requests.find((request) => request.worktree)
+			: undefined;
 	const baseCommit = prior
 		? prior.record.dispatch.baseCommit
-		: (requests[0]?.candidateWorktree?.base ?? (needsBase ? gitHeadCommit(cwd) : undefined));
+		: (requests[0]?.candidateWorktree?.base ??
+			(batchWorktree ? gitHeadCommit(batchWorktree.taskWorktreeDestination ?? batchWorktree.cwd ?? cwd) : undefined));
+	const worktreeBases = batch ? new Map<string, string>() : undefined;
 	const { turnId, envelope: limits, select, deadlineAt, turnConstraints, hostRun, council, compete } = input;
 	const members = { requests: Object.fromEntries(byStep), started: startedIds };
 	const saved = { sessionId: ownerSessionId, maxWorkers: plan.maxWorkers, baseCommit, ...members };
@@ -306,6 +314,7 @@ export function launchDispatchPlan(
 	const turn = createStartupAbortScope(detached && !prior ? undefined : input.signal);
 	const signal = turn.signal ? AbortSignal.any([turn.signal, stop.signal]) : stop.signal;
 	const guard = createDispatchAbortGuard(dispatch, () => live.keys(), input.timeoutMs, signal);
+	let decisionSignal = guard.signal;
 	const envelope = envelopeLimitsFor(input.envelope, Date.now());
 	if (envelope?.deadlineAt && deadlineAt) envelope.deadlineAt = deadlineAt;
 	const sharedVerification = batch && writers === undefined && requests.some((req) => req.resolvedVerification?.length);
@@ -314,7 +323,6 @@ export function launchDispatchPlan(
 			? new Map<string, DispatchPrefixGroup>()
 			: undefined;
 	let checked: ReturnType<typeof checkedLaunch> | undefined;
-	const owners = new Set<string>();
 	const markInitial = (id: string, run?: DetachedBatchRun, error?: unknown) => {
 		if (!startup || !initial?.includes(id)) return;
 		if (run) started.set(id, run);
@@ -326,297 +334,266 @@ export function launchDispatchPlan(
 		}
 	};
 	const { decideLoop: decideHook, onStepSettled: settledHook, stageOutput: stageHook } = hooks ?? {};
-	const adapter: ExecutionSchedulerAdapter = {
-		...input.adapter,
-		...resume,
-		...(fleet ? { fleetRoot: fleet.root } : {}),
-		...(dispatch.collectives ? { collectives: dispatch.collectives } : {}),
-		ownerSessionId,
-		ledgerId: input.adapter?.ledgerId ?? sessionLedgerId(dispatch, sessionId),
-		ledgerOrigin: origin,
-		forcePeerBoard: batch,
-		sharedVerification,
-		...(envelope ? { ledgerEnvelope: envelope } : {}),
-		ledgerIsolation: deps.getSandboxIsolation?.() ?? "unenforced",
-		...(beforeCollectiveClose ? { beforeCollectiveClose } : {}),
-		...(decideHook ? { decideLoop: (d) => decideHook(d, completed, seats.get(d.step.id)) } : {}),
-		async onStepSettled(step, result) {
-			// A completed judge step must never precede its authenticated decision on disk.
-			if (mode === "compete" && !guard.signal.aborted)
-				await settledHook?.(step, completed.get(step.id), seats.get(step.id));
-			if (fleet && result.terminalRunId) await fleet.settle(step.id, result);
-			if (mode !== "compete" && (mode !== "council" || !guard.signal.aborted))
-				await settledHook?.(step, completed.get(step.id), seats.get(step.id));
-		},
-		initialStepWrites(step) {
-			const roots = byStep.get(step.id)?.intent?.writeRoots;
-			return roots?.length ? roots : undefined;
-		},
-		onCollectiveOpened(handle) {
-			collective = { ledger: handle.ledgerId, collective: handle.collectiveId };
-			hooks?.onCollectiveOpened?.(collective);
-			fleet?.save(collective);
-			nextRun.fire();
-			nextRun = createBackgroundSwitch();
-		},
-		onLedgerUnavailable(reason) {
-			if (envelope || mode === "compete") throw new Error(reason);
-			unavailable = reason;
-			input.onUpdate?.({ kind: "ok", output: `[dispatch] ${reason}` });
-		},
-		awaitPendingDecisions: (handle) => (background ? awaitCollectiveDecisions(handle, guard.signal) : Promise.resolve()),
-		onEditAddStep(step, request) {
-			if (request) byStep.set(step.id, structuredClone(request));
-		},
-		onEditRollbackStep(id) {
-			resolutions.delete(id);
-			byStep.delete(id);
-		},
-		onEditReviseStep(step, change) {
-			const existing = byStep.get(step.id);
-			if (existing) byStep.set(step.id, revisedStepRequest(existing, step, change));
-		},
-		preflight(step) {
-			const request = byStep.get(step.id);
-			if (!request) throw new Error(`dispatch plan step '${step.id}' has no request`);
-			if (hostStep(step.id)) return { step, costUpperBoundUsd: 0, hostId: "local" };
-			const resolution = resolutions.get(step.id) ?? dispatch.preview?.(request);
-			if (resolution) resolutions.set(step.id, resolution);
-			return { step, costUpperBoundUsd: resolution?.costUpperBoundUsd ?? 0, hostId: resolution?.host?.id ?? "local" };
-		},
-		reserve(reserved, admissions) {
-			// Admission already reserved the original call. A live addition or restart needs its own members.
-			let ownerId = reservationOwnerId;
-			const workers = admissions.filter(({ step }) => !hostStep(step.id));
-			if ((reserved !== plan || prior) && workers.length) {
-				ownerId = dispatch.reservations?.prepare({
-					topology: mode,
-					tasks: workers.map(({ step }) => {
-						const resolution = resolutions.get(step.id);
-						if (!resolution) throw new Error(`dispatch plan step '${step.id}' cannot be preflighted`);
-						return { memberId: step.id, wave: reserved.waves.findIndex((wave) => wave.includes(step.id)), resolution };
-					}),
-				}).ownerId;
-			}
-			for (const { step } of admissions) resolutions.delete(step.id);
-			if (ownerId) owners.add(ownerId);
-			return { ownerId: ownerId ?? "unreserved" };
-		},
-		beforeLaunch(group) {
-			initial ??= group.map((step) => step.id);
-			checked = undefined;
-		},
-		async run(step, handoffs, reservation, place, signal, upstream) {
-			// A vote has a real terminal run and ledger seat, but never reserves or starts another model.
-			if (hostStep(step.id) && dispatch.sealCouncilSynthesis) {
-				if (!hooks?.synthesize) throw new Error("Missing council synthesis");
-				signal?.throwIfAborted();
-				const run = await hooks.synthesize();
-				const { runId, agentId, digest, connectionId, wireModelId } = run.receipt;
-				const seat = await seatRequest(place);
-				if (seat) {
-					joinAttemptSeat(seat, {
-						run: runId,
-						agent: agentId,
-						role: "synthesis",
-						host: "local",
-						route: { connection: connectionId, model: wireModelId },
-						capabilities: {
-							hostFacts: true,
-							readBoard: false,
-							propose: false,
-							peerData: false,
-							directive: false,
-							abort: false,
-						},
-					});
-					endAttemptSeat(seat, run.receipt, true);
-				}
-				completed.set(step.id, run);
-				startedIds[step.id] = runId;
-				markInitial(step.id, { runId, assignmentId: runId, agentId });
-				const result = {
-					stepId: step.id,
-					assignmentId: runId,
-					terminalRunId: runId,
-					runDigest: digest,
-					output: run.summary.lastAssistantText,
-					succeeded: true,
-					integrityValid: true,
-				};
-				return { assignmentId: runId, result: Promise.resolve(result) };
-			}
-			const seatTask = (place.seat ?? place.ledger)?.task;
-			if (hooks && seatTask && collective) seats.set(step.id, { ...collective, task: seatTask });
-			const { reservation: _old, runIdHint, ...rawBase } = byStep.get(step.id) as DispatchRequest;
-			const skipStep = (reason?: string) => {
-				const assignmentId = `canceled-${step.id}`;
-				return {
-					assignmentId,
-					result: Promise.resolve({
-						stepId: step.id,
-						assignmentId,
-						terminalRunId: "",
-						runDigest: "",
-						output: "",
-						succeeded: false,
-						integrityValid: true,
-						...(reason ? { failureReason: reason } : {}),
-					}),
-				};
-			};
-			if (hostStep(step.id)) return skipStep("council sealing unavailable");
-			const base = hooks?.prepareStep ? hooks.prepareStep(step, rawBase, handoffs, completed) : rawBase;
-			if (base === null) {
-				markInitial(step.id);
-				return skipStep();
-			}
-			const seatMember = hooks?.seatMember?.(step, base);
-			const slot = base.gate?.role === "candidate" ? base.gate.cycle : undefined;
-			const seated =
-				slot && place.seat
-					? { seat: { ...place.seat, member: `m${slot}`, slot } }
-					: seatMember && place.seat
-						? { seat: { ...place.seat, member: seatMember } }
-						: place;
-			const request: DispatchRequest = {
-				...base,
-				...(slot && base.ledger ? {} : seated),
-				...(base.worktree && baseCommit ? { taskWorktreeBase: base.taskWorktreeBase ?? baseCommit } : {}),
-				...(base.worktree ? upstream?.chainBase : {}),
-				...(!hooks?.prepareStep && handoffs.length ? { predecessorHandoffs: handoffs } : {}),
-				...(!prior && !startedIds[step.id] && runIdHint ? { runIdHint } : {}),
-				...(owners.has(reservation.ownerId) ? { reservation } : {}),
-			};
-			if (plan.edgePolicy === "pipeline" && upstream) {
-				const ids = [...byStep.keys()];
-				const prefix =
-					upstream.partialWork === undefined
-						? ""
-						: `[partial upstream result: step ${ids.indexOf(upstream.stepId) + 1}/${ids.length} (${byStep.get(upstream.stepId)?.agentId}, run ${upstream.terminalRunId}) ended worker_partial_work: ${upstream.partialWork}]\n\n`;
-				request.pipelineInput = {
-					fromRunId: upstream.terminalRunId,
-					position: ids.indexOf(step.id) + 1,
-					text: prefix + upstream.output,
-				};
-			}
-			const landBase =
-				upstream?.chainBase?.taskWorktreeLandBase ?? (plan.edgePolicy && base.worktree ? baseCommit : undefined);
-			const signals = [guard.signal];
-			if (signal) signals.push(signal);
-			if (slot && hooks?.candidateAdmission) signals.push(hooks.candidateAdmission);
-			const preparation: DispatchPreparationOptions = {
-				signal: AbortSignal.any(signals),
-				...(background ? { detached: true } : {}),
-				...(batch ? { batched: true } : {}),
-				...(prefixGroups ? { prefixGroups } : {}),
-				...(prior && turnConstraints ? { turnConstraints } : {}),
-				...(prior && hostRun ? { hostRun } : {}),
-				...(deadlineAt !== undefined ? { deadlineAt } : {}),
-			};
-			let runId: string;
-			let completion: Promise<{ receipt: RunResult; summary: EventSummary; pendingGate?: PendingGateDecisionHandle }>;
-			try {
-				if (sharedVerification) {
-					checked ??= checkedLaunch(deps, preparation);
-					({ runId, completion } = await checked(request));
-				} else {
-					const handle = await dispatch.dispatch(request, hooks?.observer, preparation);
-					if (stageHook) {
-						runId = handle.runId;
-						completion = runGateSensitive(deps, handle, request.agentId, (summary) =>
-							mode === "compete" && guard.signal.aborted ? undefined : stageHook(request, summary),
-						);
-					} else {
-						({ runId, completion } = deps.runEvents.registerSingle(handle, request.agentId, fallbackProgressBus(deps)));
-					}
-				}
-			} catch (error) {
-				const skipped = hooks?.onDispatchError?.(step, request, error);
-				if (skipped !== undefined && skipped !== null) {
+	const execute = () =>
+		launchDispatchPlan<{ receipt: RunResult; summary: EventSummary; pendingGate?: PendingGateDecisionHandle }>({
+			dispatch,
+			plan,
+			requests: byStep,
+			previewed: resolutions,
+			reservationOwnerId,
+			prepareReservation: !!prior,
+			signal: guard.signal,
+			hooks: {
+				...input.adapter,
+				...resume,
+				...(fleet ? { fleetRoot: fleet.root } : {}),
+				...(dispatch.collectives ? { collectives: dispatch.collectives } : {}),
+				ownerSessionId,
+				ledgerId: input.adapter?.ledgerId ?? sessionLedgerId(dispatch, sessionId),
+				ledgerOrigin: origin,
+				forcePeerBoard: batch,
+				sharedVerification,
+				...(envelope ? { ledgerEnvelope: envelope } : {}),
+				ledgerIsolation: deps.getSandboxIsolation?.() ?? "unenforced",
+				...(beforeCollectiveClose ? { beforeCollectiveClose } : {}),
+				...(decideHook ? { decideLoop: (d) => decideHook(d, completed, seats.get(d.step.id)) } : {}),
+				async onStepSettled(step, result) {
+					// A completed judge step must never precede its authenticated decision on disk.
+					if (mode === "compete" && !guard.signal.aborted)
+						await settledHook?.(step, completed.get(step.id), seats.get(step.id));
+					if (fleet && result.terminalRunId) await fleet.settle(step.id, result);
+					if (mode !== "compete" && (mode !== "council" || !guard.signal.aborted))
+						await settledHook?.(step, completed.get(step.id), seats.get(step.id));
+				},
+				initialStepWrites(step) {
+					const roots = byStep.get(step.id)?.intent?.writeRoots;
+					return roots?.length ? roots : undefined;
+				},
+				onCollectiveOpened(handle) {
+					collective = { ledger: handle.ledgerId, collective: handle.collectiveId };
+					hooks?.onCollectiveOpened?.(collective);
 					fleet?.save(collective);
-					markInitial(step.id, undefined, error);
-					return skipStep(skipped);
-				}
-				if ((!background && !signal?.aborted) || !isAdmissionCancellation(error)) throw error;
-				markInitial(step.id, undefined, error);
-				return skipStep(error instanceof Error ? error.message : String(error));
-			}
-			const member = { runId, assignmentId: runId, agentId: request.agentId };
-			live.set(runId, member);
-			startedIds[step.id] = runId;
-			fleet?.save(collective);
-			guard.adopt(runId);
-			hooks?.onStepStarted?.(step, request, runId);
-			const deadline = hooks?.stepDeadline?.(step, request);
-			let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
-			if (deadline && (input.timeoutMs === undefined || deadline.ms < input.timeoutMs)) {
-				deadlineTimer = setTimeout(() => {
-					deadline.onTimeout();
-					dispatch.abort(runId, { cause: "timeout", detail: `member deadline of ${deadline.ms}ms passed` });
-				}, deadline.ms);
-			}
-			nextRun.fire();
-			nextRun = createBackgroundSwitch();
-			markInitial(step.id, member);
-			return {
-				assignmentId: runId,
-				result: completion
-					.then(({ receipt, summary, pendingGate }) => {
-						completed.set(step.id, completeRun(deps, receipt, summary, pendingGate));
-						const wt = receipt.worktree;
-						const refused = !!plan.edgePolicy && wt?.reason === WORKTREE_COMMIT_REFUSED;
-						const partial = !refused && receipt.outcomeCode === "worker_partial_work" && receiptHasChanges(receipt);
-						const chainBase = wt?.applied
-							? undefined
-							: wt?.commit
-								? {
-										taskWorktreeBase: wt.commit,
-										...(landBase ? { taskWorktreeLandBase: landBase } : {}),
-									}
-								: upstream?.chainBase;
-						const stepFailed = isPipelineStepFailure(receipt);
-						return {
+					nextRun.fire();
+					nextRun = createBackgroundSwitch();
+				},
+				onLedgerUnavailable(reason) {
+					if (envelope || mode === "compete") throw new Error(reason);
+					unavailable = reason;
+					input.onUpdate?.({ kind: "ok", output: `[dispatch] ${reason}` });
+				},
+				awaitPendingDecisions: (handle) =>
+					background ? awaitCollectiveDecisions(handle, decisionSignal) : Promise.resolve(),
+				beforeLaunch(group) {
+					initial ??= group.map((step) => step.id);
+					checked = undefined;
+				},
+				hostStep,
+				async runHost({ step, place, signal }) {
+					// A vote has a real terminal run and ledger seat, but never reserves or starts another model.
+					if (dispatch.sealCouncilSynthesis) {
+						if (!hooks?.synthesize) throw new Error("Missing council synthesis");
+						signal?.throwIfAborted();
+						const run = await hooks.synthesize();
+						const { runId, agentId, digest, connectionId, wireModelId } = run.receipt;
+						const seat = await seatRequest(place);
+						if (seat) {
+							joinAttemptSeat(seat, {
+								run: runId,
+								agent: agentId,
+								role: "synthesis",
+								host: "local",
+								route: { connection: connectionId, model: wireModelId },
+								capabilities: {
+									hostFacts: true,
+									readBoard: false,
+									propose: false,
+									peerData: false,
+									directive: false,
+									abort: false,
+								},
+							});
+							endAttemptSeat(seat, run.receipt, true);
+						}
+						completed.set(step.id, run);
+						startedIds[step.id] = runId;
+						markInitial(step.id, { runId, assignmentId: runId, agentId });
+						const result = {
 							stepId: step.id,
 							assignmentId: runId,
-							terminalRunId: receipt.runId,
-							runDigest: receipt.digest,
-							output: appendHostHandoffNotes(receipt),
+							terminalRunId: runId,
+							runDigest: digest,
+							output: run.summary.lastAssistantText,
+							succeeded: true,
 							integrityValid: true,
-							succeeded:
-								!refused &&
-								!stepFailed &&
-								!(plan.edgePolicy === "pipeline" && receipt.quality?.resultContract?.quality === "fail"),
-							...(step.loop?.role === "check" && stepFailed ? { unrepairable: true as const } : {}),
-							...(chainBase ? { chainBase } : {}),
-							...(partial ? { partialWork: receipt.outcomeDetail ?? receipt.failureMessage ?? "worker_partial_work" } : {}),
 						};
-					})
-					.finally(() => {
-						if (deadlineTimer !== undefined) clearTimeout(deadlineTimer);
-						live.delete(runId);
-						hooks?.onRunSettled?.(runId);
-					}),
-			};
-		},
-		cancel(id, reason) {
-			if (!guard.isExpired() && !id.startsWith("canceled-")) dispatch.abort(id, reason);
-		},
-		release(owner) {
-			if (owners.delete(owner)) dispatch.reservations?.release(owner);
-		},
-		releaseUnconsumed(owner) {
-			if (owners.has(owner)) dispatch.reservations?.rollbackUnconsumed(owner);
-		},
+						return { assignmentId: runId, result: async () => result };
+					}
+					return "council sealing unavailable";
+				},
+				prepareStep({ step, handoffs, place, upstream }, { runIdHint, ...rawBase }) {
+					const seatTask = (place.seat ?? place.ledger)?.task;
+					if (hooks && seatTask && collective) seats.set(step.id, { ...collective, task: seatTask });
+					const base = hooks?.prepareStep ? hooks.prepareStep(step, rawBase, handoffs, completed) : rawBase;
+					if (base === null) {
+						markInitial(step.id);
+						return null;
+					}
+					const seatMember = hooks?.seatMember?.(step, base);
+					const slot = base.gate?.role === "candidate" ? base.gate.cycle : undefined;
+					const seated =
+						slot && place.seat
+							? { seat: { ...place.seat, member: `m${slot}`, slot } }
+							: seatMember && place.seat
+								? { seat: { ...place.seat, member: seatMember } }
+								: place;
+					const request: DispatchRequest = {
+						...base,
+						...(slot && base.ledger ? {} : seated),
+						...(base.worktree && baseCommit ? { taskWorktreeBase: base.taskWorktreeBase ?? baseCommit } : {}),
+						...(base.worktree ? upstream?.chainBase : {}),
+						...(!hooks?.prepareStep && handoffs.length ? { predecessorHandoffs: handoffs } : {}),
+						...(!prior && !startedIds[step.id] && runIdHint ? { runIdHint } : {}),
+					};
+					if (plan.edgePolicy === "pipeline" && upstream) {
+						const ids = [...byStep.keys()];
+						const prefix =
+							upstream.partialWork === undefined
+								? ""
+								: `[partial upstream result: step ${ids.indexOf(upstream.stepId) + 1}/${ids.length} (${byStep.get(upstream.stepId)?.agentId}, run ${upstream.terminalRunId}) ended worker_partial_work: ${upstream.partialWork}]\n\n`;
+						request.pipelineInput = {
+							fromRunId: upstream.terminalRunId,
+							position: ids.indexOf(step.id) + 1,
+							text: prefix + upstream.output,
+						};
+					}
+					return request;
+				},
+				preparation({ signal }, request) {
+					const signals = [guard.signal];
+					if (signal) signals.push(signal);
+					if (request.gate?.role === "candidate" && request.gate.cycle && hooks?.candidateAdmission)
+						signals.push(hooks.candidateAdmission);
+					return {
+						signal: AbortSignal.any(signals),
+						...(background ? { detached: true } : {}),
+						...(batch ? { batched: true } : {}),
+						...(worktreeBases ? { worktreeBases } : {}),
+						...(prefixGroups ? { prefixGroups } : {}),
+						...(prior && turnConstraints ? { turnConstraints } : {}),
+						...(prior && hostRun ? { hostRun } : {}),
+						...(deadlineAt !== undefined ? { deadlineAt } : {}),
+					};
+				},
+				observer: hooks?.observer,
+				...(sharedVerification
+					? {
+							launchBatchMember(request: DispatchRequest, preparation: DispatchPreparationOptions) {
+								checked ??= checkedLaunch(deps, preparation);
+								return checked(request);
+							},
+						}
+					: {}),
+				register(handle, request) {
+					if (stageHook) {
+						return runGateSensitive(deps, handle, request.agentId, (summary) =>
+							mode === "compete" && guard.signal.aborted ? undefined : stageHook(request, summary),
+						);
+					}
+					return deps.runEvents.registerSingle(handle, request.agentId, fallbackProgressBus(deps)).completion;
+				},
+				onDispatchError({ step, signal }, request, error) {
+					const skipped = hooks?.onDispatchError?.(step, request, error);
+					if (skipped !== undefined && skipped !== null) {
+						fleet?.save(collective);
+						markInitial(step.id, undefined, error);
+						return skipped;
+					}
+					if ((!background && !signal?.aborted) || !isAdmissionCancellation(error)) throw error;
+					markInitial(step.id, undefined, error);
+					return error instanceof Error ? error.message : String(error);
+				},
+				onStarted(step, request, runId) {
+					const member = { runId, assignmentId: runId, agentId: request.agentId };
+					live.set(runId, member);
+					startedIds[step.id] = runId;
+					guard.adopt(runId);
+					fleet?.save(collective);
+					hooks?.onStepStarted?.(step, request, runId);
+					const deadline = hooks?.stepDeadline?.(step, request);
+					let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+					if (deadline && (input.timeoutMs === undefined || deadline.ms < input.timeoutMs)) {
+						deadlineTimer = setTimeout(() => {
+							deadline.onTimeout();
+							dispatch.abort(runId, { cause: "timeout", detail: `member deadline of ${deadline.ms}ms passed` });
+						}, deadline.ms);
+					}
+					nextRun.fire();
+					nextRun = createBackgroundSwitch();
+					markInitial(step.id, member);
+					return deadlineTimer === undefined ? undefined : () => clearTimeout(deadlineTimer);
+				},
+				onFinished(runId) {
+					live.delete(runId);
+					hooks?.onRunSettled?.(runId);
+				},
+				complete({ step, upstream }, { receipt, summary, pendingGate }, succeeded) {
+					const landBase =
+						upstream?.chainBase?.taskWorktreeLandBase ??
+						(plan.edgePolicy && byStep.get(step.id)?.worktree ? baseCommit : undefined);
+					completed.set(step.id, completeRun(deps, receipt, summary, pendingGate));
+					const wt = receipt.worktree;
+					const refused = !!plan.edgePolicy && wt?.reason === WORKTREE_COMMIT_REFUSED;
+					const partial = !refused && receipt.outcomeCode === "worker_partial_work" && receiptHasChanges(receipt);
+					const chainBase = wt?.commit
+						? {
+								taskWorktreeBase: wt.commit,
+								...(landBase ? { taskWorktreeLandBase: landBase } : {}),
+							}
+						: upstream?.chainBase;
+					return {
+						succeeded:
+							!refused &&
+							succeeded &&
+							!(plan.edgePolicy === "pipeline" && receipt.quality?.resultContract?.quality === "fail"),
+						...(step.loop?.role === "check" && !succeeded ? { unrepairable: true as const } : {}),
+						...(chainBase ? { chainBase } : {}),
+						...(partial ? { partialWork: receipt.outcomeDetail ?? receipt.failureMessage ?? "worker_partial_work" } : {}),
+					};
+				},
+				cancelIfExpired(id) {
+					if (!guard.isExpired()) return false;
+					// Late handles may still be waiting to register; keep the guard's original timeout or parent cause.
+					guard.adopt(id);
+					return true;
+				},
+			},
+		});
+	let finished = false;
+	let releaseStop: (() => void) | undefined;
+	const stopPlan = () => {
+		if (finished || stop.signal.aborted) return;
+		stop.abort();
+		if (!collective) return;
+		const id = `${collective.ledger}/${collective.collective}`;
+		void dispatch.detached?.markCollected(id, ownerSessionId).catch(() => null);
 	};
-	const execute = () => executePlan(plan, adapter, guard.signal);
 	const done = (fleet ? fleet.ready.then(execute) : execute()).finally(() => {
+		finished = true;
+		releaseStop?.();
 		guard.dispose();
 		turn.detach();
 		for (const group of prefixGroups?.values() ?? []) group.release();
 		return fleet?.close(getTerminationCoordinator().getExitCode() === 129 && !stop.signal.aborted);
 	});
+	const trackDetachedPlan = () => {
+		// Releasing the foreground tool or expiring its double-tap hint does not end this scheduler.
+		if (!finished) releaseStop = deps.backgroundWork?.trackWorkerStop(ownerSessionId, stopPlan);
+		const draining = dispatch.collectives?.trackDetachedPlan(done);
+		// Shutdown ends an operator wait without turning a completed plan into a cancellation.
+		if (draining) decisionSignal = AbortSignal.any([guard.signal, draining]);
+	};
 	if (startup) {
+		trackDetachedPlan();
 		done.then(
 			() =>
 				prior && mode === "compete"
@@ -640,13 +617,9 @@ export function launchDispatchPlan(
 		collective: () => collective,
 		unavailable: () => unavailable,
 		expired: guard.isExpired,
-		stop() {
-			stop.abort();
-			if (!collective) return;
-			const id = `${collective.ledger}/${collective.collective}`;
-			void dispatch.detached?.markCollected(id, ownerSessionId).catch(() => null);
-		},
+		stop: stopPlan,
 		background() {
+			if (!background) trackDetachedPlan();
 			background = true;
 			turn.detach();
 			done.catch((error) => reportDispatchDiagnostic("backgrounded collective scheduler", error));
@@ -660,7 +633,7 @@ export function launchDispatchPlan(
 /** Esc and Ctrl+B release the wait, as do a main permission ask and pending operator mail. */
 export async function waitDispatchPlan(
 	deps: RegisteredDispatchToolDeps,
-	launch: ReturnType<typeof launchDispatchPlan>,
+	launch: ReturnType<typeof startToolPlan>,
 	options?: { background?: BackgroundSwitch | undefined; operatorMail?: OperatorMailChannel | undefined },
 ): Promise<ExecutionPlanResult> {
 	type Interrupt = { kind: "yield"; views: WorkerGrantView[] } | { kind: "mail" } | { kind: "background" };
@@ -732,7 +705,7 @@ async function registerBatchRecord(
 export async function runDetached(input: DispatchPlanLaunchInput, onStarted?: () => void): Promise<ToolResult> {
 	const { deps } = input;
 	if (!deps.dispatch.detached) return { kind: "error", message: "dispatch: detach is not supported in this context" };
-	const launch = launchDispatchPlan(input, true);
+	const launch = startToolPlan(input, true);
 	await launch.startup;
 	const collective = launch.collective();
 	const batchId = collective ? `${collective.ledger}/${collective.collective}` : `batch-${Date.now().toString(36)}`;
@@ -792,13 +765,14 @@ const CHECKS_WITHHELD_DETACHED =
 export function registerBackgroundControl(
 	deps: DispatchToolDeps,
 	toolCallId: string | undefined,
-	plan: { label: string; refusal: string | null; fire: () => void; stop?: () => void },
+	plan: { sessionId: string | null; label: string; refusal: string | null; fire: () => void; stop?: () => void },
 ): () => void {
 	const registry = deps.backgroundWork;
 	if (registry === undefined || toolCallId === undefined || toolCallId.length === 0) return () => {};
 	const release = registry.register({
 		toolCallId,
 		level: "dispatch",
+		sessionId: plan.sessionId,
 		label: plan.label,
 		...(plan.refusal === null && plan.stop ? { stop: plan.stop } : {}),
 		convert: () => {

@@ -17,11 +17,13 @@ import { setAutonomousCommitProcess } from "../../src/core/git-commit-attributio
 import { HEADLESS_PERMISSION_DENIED_REASON } from "../../src/core/headless-permission.js";
 import { presentationTier, setPresentationTier } from "../../src/core/presentation-tier.js";
 import { processBirthToken } from "../../src/core/process-identity.js";
+import { storeGrantBoundaries } from "../../src/core/store-paths.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { closeCollective, hostLedger, openPeerCollective } from "../../src/domains/agentives/index.js";
 import type { Playbook } from "../../src/domains/agents/playbook.js";
 import type { AgentSpec } from "../../src/domains/agents/spec.js";
+import { captureWorkerContext } from "../../src/domains/context/worker/snapshot.js";
 import {
 	admit,
 	createCapacityAdmissionController,
@@ -41,6 +43,9 @@ import {
 	capacityStateLockPath,
 	claimLeaseCacheLane,
 	claimMainCacheLane,
+	endpointCapacityHolders,
+	endpointCapacityUsage,
+	observeCapacityUse,
 	readCapacityStateUnsafe,
 	releaseMainCacheLanes,
 	withAdmissionLockSync,
@@ -68,7 +73,9 @@ import {
 } from "../../src/domains/dispatch/path-scope.js";
 import {
 	createDispatchReservation,
+	planQueueSlot,
 	rebindDispatchReservationMember,
+	releaseDispatchReservation,
 	releaseDispatchReservationMemberAsync,
 	sweepDispatchReservationsAtStartup,
 } from "../../src/domains/dispatch/reservation-store.js";
@@ -87,18 +94,21 @@ import {
 	type ProvidersContract,
 	type RuntimeDescriptor,
 } from "../../src/domains/providers/index.js";
+import { quotaSharedStatePath } from "../../src/domains/providers/quota/shared-state.js";
+import { credentialFingerprint } from "../../src/domains/providers/quota/types.js";
 import claudeCodeRuntime from "../../src/domains/providers/runtimes/claude/claude-code.js";
 import anthropic from "../../src/domains/providers/runtimes/cloud/anthropic.js";
 import copilotSdkRuntime from "../../src/domains/providers/runtimes/copilot/copilot-sdk.js";
-import { quotaSharedStatePath } from "../../src/domains/quota/shared-state.js";
-import { credentialFingerprint } from "../../src/domains/quota/types.js";
 import { isSubset, READONLY_SCOPE, WORKSPACE_SCOPE } from "../../src/domains/safety/scope.js";
+import { createSchedulingBundle } from "../../src/domains/scheduling/extension.js";
+import { validateEngineToolArguments } from "../../src/engine/ai.js";
 import { stripTerminalSequences } from "../../src/engine/tui.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { planLimits, planRouteSources, readDispatchPlan } from "../../src/interactive/dispatch-plan-summary.js";
 import { islandParts } from "../../src/interactive/permission-card-rows.js";
 import type { AutonomyLevel } from "../../src/lib/autonomy/autonomy.js";
 import type { WorkerSpec } from "../../src/lib/worker-wire/spec-contract.js";
+import { wireParameterSchema } from "../../src/tools/agent-tools.js";
 import { builtin } from "../../src/tools/builtin-tool-catalog.js";
 import { createDispatchTool } from "../../src/tools/dispatch.js";
 import {
@@ -111,6 +121,11 @@ import { dispatchRequestsFromArgs, taskForbidsWritesRefusal } from "../../src/to
 import { normalizeDispatchAdmission } from "../../src/tools/dispatch-normalize.js";
 import { describeDispatchPlan } from "../../src/tools/dispatch-plan.js";
 import type { DispatchPlaybookPort } from "../../src/tools/dispatch-playbook.js";
+import {
+	buildDispatchParameters,
+	COORDINATOR_DISPATCH_ARGUMENTS,
+	coordinatorDispatchParameters,
+} from "../../src/tools/dispatch-schema.js";
 import type { DispatchToolDeps } from "../../src/tools/dispatch-types.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { isolateDispatchState, makeDispatchBundle, restoreDispatchState } from "../harness/dispatch.js";
@@ -343,6 +358,37 @@ async function settledWithin<T>(promise: Promise<T>, turns: number): Promise<boo
 }
 
 describe("dispatch admission boundary", () => {
+	it("seals the operator's checks and fork from one turn and never drops a check above the cap", () => {
+		withTmpDir("dispatch-checks-", (cwd) => {
+			const verification = Array.from({ length: 8 }, (_, i) => ({ check: `test:${i}` }));
+			const scripts = Object.fromEntries(verification.map(({ check }) => [check, "node test.js"]));
+			writeFileSync(join(cwd, "package.json"), JSON.stringify({ scripts: { ...scripts, lint: "eslint ." } }));
+			let captures = 0;
+			const admission = createDispatchAdmissionController({
+				dispatch: {} as DispatchToolDeps["dispatch"],
+				getWorkspaceRoot: () => cwd,
+				getAgentSpecs: () => CAP_SPECS,
+				captureWorkerContext: () =>
+					captureWorkerContext({ sessionId: "parent", leafTurnId: "leaf", cwd }, [
+						{ role: "user", content: `Turn ${++captures}: run npm run lint`, timestamp: 1 },
+					]),
+			});
+			const args = { agent: "coder", task: "Edit the module.", context: { mode: "fork" } };
+			const refused = admission.prepareAdmissionArguments({ ...args, intent: { verification } });
+			match(refusalOf(admission, refused) ?? "", /intent\.verification exceeds the 8-entry cap.*operator/u);
+			const prepared = admission.prepareAdmissionArguments({ ...args, intent: { verification: verification.slice(1) } });
+			const snapshot = admission.state.trustedExecutionSnapshots.get(prepared);
+			ok(snapshot?.kind === "dispatch", refusalOf(admission, prepared));
+			const request = snapshot.requests[0];
+			deepStrictEqual(
+				request?.resolvedVerification?.map(({ check }) => check),
+				[...verification.slice(1).map(({ check }) => check), "lint"],
+			);
+			strictEqual(request?.contextSeed?.messages[0]?.content, "Turn 2: run npm run lint");
+			strictEqual(captures, 2);
+		});
+	});
+
 	it("validates harness origin only with an explicit read-only request and the internal briefing ceiling", () => {
 		const req = { agentId: "scout", task: "Inspect the source", requestOrigin: "harness" };
 		for (const candidate of [req, { ...req, readOnly: false }])
@@ -384,6 +430,37 @@ describe("dispatch admission boundary", () => {
 		);
 	});
 
+	it("advertises object tasks with scalar pins but accepts string tasks and ordered host and route lists", () => {
+		const wire = wireParameterSchema(coordinatorDispatchParameters());
+		const canonical = buildDispatchParameters();
+		strictEqual(wire.properties.tasks.items.type, "object");
+		for (const fields of [wire.properties, wire.properties.tasks.items.properties]) {
+			strictEqual(fields.host.type, "string");
+			strictEqual(fields.route.type, "string");
+		}
+		const args = {
+			host: ["mini", "local"],
+			route: ["main", "backup"],
+			tasks: [
+				"Inspect the parser",
+				{ task: "Inspect the tests", host: ["dynamo", "mini"], route: ["fast", "slow"] },
+				{ task: "Inspect the docs", host: "local", route: "main" },
+			],
+		};
+		const call = { type: "toolCall" as const, id: "pins", name: "dispatch" };
+		const validate = (parameters: typeof wire | typeof canonical, input: Record<string, unknown>) =>
+			validateEngineToolArguments(
+				{ name: call.name, description: "", parameters },
+				{ ...call, arguments: input },
+			) as Record<string, unknown>;
+		const prepared = COORDINATOR_DISPATCH_ARGUMENTS.prepare(structuredClone(args));
+		const restored = COORDINATOR_DISPATCH_ARGUMENTS.restore(validate(wire, prepared));
+		deepStrictEqual(validate(canonical, restored), {
+			...args,
+			tasks: [{ task: "Inspect the parser" }, ...args.tasks.slice(1)],
+		});
+	});
+
 	it("carries council, review and compete routes under the route key from the call and the settings roster", () => {
 		const deps = {
 			getAgentSpecs: () => [],
@@ -419,6 +496,49 @@ describe("dispatch admission boundary", () => {
 		deepStrictEqual(compete.compete.candidateRoutes, [{ route: "node-a" }, { route: "cloud/opus" }]);
 		deepStrictEqual(compete.compete.judge, judge);
 		ok(!JSON.stringify([rostered, named, review, compete]).includes("target"));
+	});
+
+	it("refuses remote council member pins before preview and carries an explicit local pin into every round", async () => {
+		const seen: DispatchRequest[] = [];
+		const deps = {
+			dispatch: {
+				preview(request: DispatchRequest) {
+					seen.push(request);
+					return {
+						agentId: request.agentId,
+						host: { id: "local", kind: "local" },
+						connectionId: "stub",
+						wireModelId: "stub",
+					};
+				},
+				costCeilingUsd: () => 1,
+			} as unknown as DispatchToolDeps["dispatch"],
+			getAgentSpecs: () => CAP_SPECS,
+		};
+		const args = (host: unknown) =>
+			COORDINATOR_DISPATCH_ARGUMENTS.restore({
+				mode: "council",
+				task: "Compare the two options.",
+				rounds: 2,
+				members: JSON.stringify([
+					{ label: "first", agent: "scout" },
+					{ label: "remote-seat", agent: "scout", host },
+				]),
+			});
+		const tool = createDispatchTool(deps);
+		for (const host of ["mini", ["mini", "local"]]) {
+			const result = await tool.run(args(host));
+			ok(result.kind === "error");
+			match(result.message, /council_member_remote_host: members\[1\]\.host 'mini'.*host: "local"/u);
+		}
+		strictEqual(seen.length, 0);
+		const admission = createDispatchAdmissionController(deps);
+		const prepared = admission.prepareAdmissionArguments(args("local"));
+		strictEqual(refusalOf(admission, prepared), undefined);
+		deepStrictEqual(
+			seen.map(({ host }) => host),
+			[undefined, "local", undefined, "local"],
+		);
 	});
 
 	it("refuses a harness-origin coder in dispatch and preview and admits shadow Scout to worker creation", async () => {
@@ -501,6 +621,25 @@ describe("dispatch admission boundary", () => {
 
 	beforeEach(async () => isolateDispatchState());
 	afterEach(() => restoreDispatchState());
+
+	it("publishes all lanes of a prefix release before the first follower can start", async () => {
+		const limits = localLimits(4);
+		const leases = withAdmissionLockSync(() =>
+			["one", "two", "three", "four"].map((assignmentId) =>
+				acquireCapacityLeaseUnsafe({ assignmentId, hostId: "local", limits }),
+			),
+		);
+		strictEqual(claimMainCacheLane({ key: "shared", conversation: "main" }), 0);
+		const claims = leases.map((lease, i) => claimLeaseCacheLane(lease.leaseId, i === 2 ? "other" : "shared"));
+		const missing = claimLeaseCacheLane("no-longer-held", "shared");
+		await Promise.race(claims);
+		deepStrictEqual(
+			readCapacityStateUnsafe().leases.map((lease) => lease.cacheLane?.lane),
+			[1, 2, 0, 3],
+		);
+		deepStrictEqual(await Promise.all(claims), [1, 2, 0, 3]);
+		strictEqual(await missing, null);
+	});
 
 	it("hands out prompt cache lanes across processes: workers on their lease, main sessions beside it, both freed with their owner (M-11)", async (t) => {
 		const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
@@ -813,6 +952,36 @@ describe("dispatch admission boundary", () => {
 		});
 	});
 
+	it("previews dependency writers once in their wave and seals the store-only roots that resolved the conflict", () => {
+		const seen: DispatchRequest[] = [];
+		const preview = (request: DispatchRequest) => {
+			seen.push(request);
+			return { agentId: request.agentId, host: { id: "local", kind: "local" }, connectionId: "stub", wireModelId: "stub" };
+		};
+		const admission = createDispatchAdmissionController({
+			dispatch: {
+				preview,
+				beginPreviewWave: () => ({ preview, placed() {} }),
+				costCeilingUsd: () => 1,
+			} as unknown as DispatchToolDeps["dispatch"],
+			getAgentSpecs: () => [{ ...agent("coder", "workspace-edit"), resultContract: { kind: "mutation-report" } }],
+		});
+		const prepared = admission.prepareAdmissionArguments({
+			agent: "coder",
+			tasks: ["first", "second"].map((id) => ({ id, task: `Write ${id} record`, tags: [id] })),
+		});
+		const snapshot = admission.state.trustedExecutionSnapshots.get(prepared);
+		ok(snapshot?.kind === "dispatch", refusalOf(admission, prepared));
+		strictEqual(seen.length, 2);
+		const expected = ["first", "second"].map((tag) => storeGrantBoundaries(process.cwd(), [tag]).sort());
+		ok(expected.every((roots) => roots.length > 0));
+		for (const tasks of [seen, snapshot.requests, snapshot.planView.tasks])
+			deepStrictEqual(
+				tasks.map((task) => task.intent?.writeRoots),
+				expected,
+			);
+	});
+
 	it("refuses envelope.runs smaller than the parallel task count at admission and admits equal or larger counts", async () => {
 		await withBundle(undefined, undefined, (bundle, ctx) => {
 			const admission = admissionCtrl(bundle, ctx);
@@ -910,13 +1079,10 @@ describe("dispatch admission boundary", () => {
 							...(intent !== undefined ? { intent } : {}),
 							getAgentSpec: (id) => agents.getSpec(id),
 							roleFacts: agentRoleFactsResolver((id) => agents.getSpec(id)),
-							resolveRoute: fleetRouteResolver(
-								(request) => {
-									previewed.push(request);
-									return null as never;
-								},
-								agentRoleFactsResolver((id) => agents.getSpec(id)),
-							),
+							resolveRoute: fleetRouteResolver((request) => {
+								previewed.push(request);
+								return null as never;
+							}),
 							load: () => ({ playbook: book, commands: null }),
 						}),
 				};
@@ -941,6 +1107,7 @@ describe("dispatch admission boundary", () => {
 				const preview = await call({ preview: true });
 				ok(preview.kind === "ok" && preview.result.kind === "ok", JSON.stringify(preview));
 				match(preview.result.output, /survey/u);
+				strictEqual(previewed[0]?.cwd, root);
 				deepStrictEqual([asks.length, launched.length], [0, 0]);
 				for (const blankTask of ["", "   "]) {
 					const withBlank = await call({ preview: true }, { task: blankTask });
@@ -1262,6 +1429,9 @@ describe("dispatch admission boundary", () => {
 			const base = { agentId: "debugger", executionRole: "explorer" as const, task: playbookTask, cwd: tmpdir() };
 			throws(() => preview(base), /cannot write to the workspace/u);
 			strictEqual(preview({ ...base, readOnly: true }).agentId, "debugger");
+			const constrained = { ...base, turnConstraints: { readOnly: true as const } };
+			strictEqual(preview(constrained).agentId, "debugger");
+			throws(() => preview({ ...constrained, worktree: true }), /read-only.*without worktree: true/u);
 			const scope = resolveDispatchPathScope({ ...base, readOnly: true });
 			strictEqual(scope.source, "inferred");
 			deepStrictEqual(scope.workingContextPaths, ["src/stats.js"]);
@@ -1289,7 +1459,7 @@ describe("dispatch admission boundary", () => {
 		const ordered = createAdmissionQueue<string>({ maxSize: 8, now: () => 10 });
 		const orderedPending = [queued("b"), queued("a"), queued("urgent", 1)].map((request) => ordered.enqueue(request));
 		deepStrictEqual(
-			orderedPending.map(() => ordered.admitNext(10)?.requestId),
+			ordered.admitAvailable().map((request) => request.requestId),
 			["urgent", "b", "a"],
 		);
 		await Promise.all(orderedPending);
@@ -1303,7 +1473,7 @@ describe("dispatch admission boundary", () => {
 		const ids = Array.from({ length: 25 }, (_, i) => `req-${String(24 - i).padStart(2, "0")}`);
 		const pending = ids.map((id) => fifo.enqueue(queued(id)));
 		deepStrictEqual(
-			ids.map(() => fifo.admitNext(10)?.requestId),
+			fifo.admitAvailable().map((request) => request.requestId),
 			ids,
 		);
 		await Promise.all(pending);
@@ -1319,7 +1489,7 @@ describe("dispatch admission boundary", () => {
 			const pending = queue.enqueue(request);
 			wallClock += jump;
 			elapsed += 25;
-			strictEqual(queue.admitNext()?.requestId, request.requestId);
+			strictEqual(queue.admitAvailable()[0]?.requestId, request.requestId);
 			const admitted = await pending;
 			ok(admitted.state === "admitted");
 			deepStrictEqual([admitted.queueWaitMs, admitted.admittedAt, admitted.request], [25, wallClock, request]);
@@ -1330,12 +1500,12 @@ describe("dispatch admission boundary", () => {
 		strictEqual((await canceled).state, "canceled");
 		const retry = queue.enqueue({ ...queued("first"), queuedAt: wallClock, deadlineAt: wallClock + 1000 });
 		elapsed += 5;
-		queue.admitNext();
+		queue.admitAvailable();
 		const admitted = await retry;
 		ok(admitted.state === "admitted");
 		strictEqual(admitted.queueWaitMs, 5);
 		const expired = queue.enqueue({ ...queued("expired"), queuedAt: wallClock, deadlineAt: wallClock - 1 });
-		strictEqual(queue.admitNext(), null);
+		deepStrictEqual(queue.admitAvailable(), []);
 		strictEqual((await expired).state, "timed_out");
 	});
 
@@ -2739,6 +2909,184 @@ describe("dispatch admission boundary", () => {
 			await bundle.extension.stop?.();
 		}
 	});
+	for (const count of [16, 24]) {
+		it(`starts ${count} tasks that fit across the local and SSH hosts together under auto`, async () => {
+			const settings = settingsWith((s) => {
+				s.fleet.concurrency = "auto";
+				s.fleet.hosts = [{ id: "blade", host: "blade", maxWorkers: 8 }];
+			});
+			const { contract } = createSchedulingBundle(dispatchStubContext({ settings }), {
+				localCapacity: {
+					observe: () => ({ cpus: 24, availableMemoryBytes: 64 * 1024 ** 3, cgroupAvailableBytes: null }),
+				},
+			});
+			const global = contract.maxWorkers();
+			const slots = contract.fleet?.list() ?? [];
+			const hosts = Object.fromEntries(slots.map((host) => [host.id, host.maxWorkers]));
+			const limits = () => ({ global, hosts, endpoints: {} });
+			const peer = createCapacityAdmissionController({ limits });
+			const controller = createCapacityAdmissionController({ limits });
+			if (count === 16) await peer.admit({ assignmentId: "other-session", hostId: "local" });
+			const tasks = Array.from({ length: count }, (_, i) => ({
+				memberId: `member-${i}`,
+				wave: 0,
+				hostId: i < count - 8 ? "local" : "blade",
+				costUpperBoundUsd: 0,
+			}));
+			const { ownerId } = createDispatchReservation({
+				topology: "parallel",
+				tasks,
+				capacity: {
+					global: { active: 0, limit: global },
+					hosts: Object.fromEntries(slots.map((host) => [host.id, { active: 0, limit: host.maxWorkers }])),
+					endpoints: {},
+				},
+			});
+			let peak = 0;
+			const launch = async ({ memberId, hostId }: (typeof tasks)[number]) => {
+				await controller.admit({
+					assignmentId: memberId,
+					hostId,
+					...planQueueSlot(ownerId, memberId),
+					reservation: { ownerId, memberId },
+				});
+				peak = Math.max(peak, controller.activePlanCount(ownerId));
+				controller.releaseAssignment(memberId);
+			};
+			try {
+				await Promise.all(tasks.map(launch));
+				strictEqual(peak, count);
+				settings.fleet.concurrency = 5;
+				strictEqual(contract.maxWorkers(), 5, "a numeric fleet limit includes SSH workers");
+			} finally {
+				peer.releaseAssignment("other-session");
+				releaseDispatchReservation(ownerId);
+				await Promise.all([controller.stop(), peer.stop()]);
+			}
+		});
+	}
+	it("lets another plan rebind and start beside a running member whose successor reuses its slot", async () => {
+		const target = { hostId: "local", endpointKey: "shared", costUpperBoundUsd: 0 };
+		const capacity = {
+			global: { active: 0, limit: 2 },
+			hosts: { local: { active: 0, limit: 2 } },
+			endpoints: { shared: { active: 0, limit: 2 } },
+		};
+		const first = createDispatchReservation({
+			topology: "sequential",
+			tasks: ["a", "successor"].map((memberId, wave) => ({ memberId, wave, ...target })),
+			capacity,
+		});
+		const controller = createCapacityAdmissionController({
+			limits: () => ({ global: 2, hosts: { local: 2 }, endpoints: { shared: 2 } }),
+		});
+		try {
+			await controller.admit({ ...target, assignmentId: "a", reservation: { ownerId: first.ownerId, memberId: "a" } });
+			deepStrictEqual(endpointCapacityHolders("shared"), { leases: 1, reservations: 0, foregroundStreams: 0 });
+			strictEqual(endpointCapacityUsage().shared, 1);
+			const use = observeCapacityUse(Date.now());
+			deepStrictEqual([use.global, use.hosts.local, use.endpoints.shared], [1, 1, 1]);
+			const { ownerId } = createDispatchReservation({
+				topology: "parallel",
+				tasks: [{ memberId: "b", wave: 0, hostId: "blade", costUpperBoundUsd: 0 }],
+				capacity,
+				nowMs: Date.parse(first.createdAt) + 1,
+			});
+			try {
+				const reservation = { ownerId, memberId: "b" };
+				await rebindDispatchReservationMember({ ...reservation, ...target, capacity });
+				await controller.admit({ ...target, assignmentId: "b", reservation, deadlineAt: Date.now() + 1_000 });
+				strictEqual(capacityLeaseUsage().global, 2);
+				// A different host or endpoint needs its own hold, even though the global slot is reused.
+				const successor = { ownerId: first.ownerId, memberId: "successor", capacity };
+				await rebindDispatchReservationMember({ ...successor, ...target, hostId: "blade", endpointKey: "remote" });
+				const moved = observeCapacityUse(Date.now());
+				deepStrictEqual([moved.global, moved.hosts.blade, moved.endpoints.remote], [2, 1, 1]);
+				controller.releaseAssignment("a");
+				deepStrictEqual(endpointCapacityHolders("remote"), { leases: 0, reservations: 1, foregroundStreams: 0 });
+				strictEqual(observeCapacityUse(Date.now()).global, 2);
+			} finally {
+				controller.releaseAssignment("b");
+				releaseDispatchReservation(ownerId);
+			}
+		} finally {
+			controller.releaseAssignment("a");
+			await controller.stop();
+			releaseDispatchReservation(first.ownerId);
+		}
+	});
+	it("counts a running sibling once on rebind and keeps the other held slot protected", async () => {
+		const target = { hostId: "blade", endpointKey: "shared", costUpperBoundUsd: 0 };
+		const capacity = {
+			global: { active: 0, limit: 4 },
+			hosts: { blade: { active: 0, limit: 2 } },
+			endpoints: { shared: { active: 0, limit: 2 } },
+		};
+		const { ownerId } = createDispatchReservation({
+			topology: "parallel",
+			tasks: [
+				{ memberId: "running", wave: 0, ...target },
+				{ memberId: "move", wave: 0, hostId: "local", costUpperBoundUsd: 0 },
+				{ memberId: "extra", wave: 0, hostId: "local", costUpperBoundUsd: 0 },
+				{ memberId: "later", wave: 1, ...target },
+			],
+			capacity,
+		});
+		const controller = createCapacityAdmissionController({
+			limits: () => ({ global: 4, hosts: { blade: 2 }, endpoints: { shared: 2 } }),
+		});
+		try {
+			await controller.admit({ ...target, assignmentId: "running", reservation: { ownerId, memberId: "running" } });
+			const rebind = (memberId: string) => rebindDispatchReservationMember({ ownerId, memberId, capacity, ...target });
+			await rebind("move");
+			await rejects(rebind("extra"), /capacity exceeded/);
+		} finally {
+			controller.releaseAssignment("running");
+			await controller.stop();
+			releaseDispatchReservation(ownerId);
+		}
+	});
+	it("reclaims both a dead session's lease and its unstarted member before the next launch, without a restart", async () => {
+		const limits = { global: 2, hosts: { blade: 2 }, endpoints: { shared: 2 } };
+		const { ownerId } = createDispatchReservation({
+			topology: "parallel",
+			tasks: ["launched", "waiting"].map((memberId) => ({
+				memberId,
+				hostId: "blade",
+				endpointKey: "shared",
+				wave: 0,
+				costUpperBoundUsd: 0,
+			})),
+			capacity: {
+				global: { active: 0, limit: 2 },
+				hosts: { blade: { active: 0, limit: 2 } },
+				endpoints: { shared: { active: 0, limit: 2 } },
+			},
+		});
+		const controller = createCapacityAdmissionController({ limits: () => limits });
+		const target = { hostId: "blade", endpointKey: "shared" };
+		try {
+			await controller.admit({ ...target, assignmentId: "launched", reservation: { ownerId, memberId: "launched" } });
+			withAdmissionLockSync(() => {
+				const state = readCapacityStateUnsafe();
+				// A process that disappeared before either TTL, not a live or unobservable peer.
+				for (const record of [...state.leases, ...state.reservations]) record.ownerPid = 2 ** 30;
+				writeCapacityStateUnsafe(state);
+			});
+			withAdmissionLockSync(() => {
+				for (const assignmentId of ["new-1", "new-2"]) acquireCapacityLeaseUnsafe({ ...target, assignmentId, limits });
+				const state = readCapacityStateUnsafe();
+				deepStrictEqual(
+					state.leases.map((lease) => lease.assignmentId),
+					["new-1", "new-2"],
+				);
+				strictEqual(state.reservations[0]?.status, "expired");
+			});
+		} finally {
+			await controller.stop();
+			releaseDispatchReservation(ownerId);
+		}
+	});
 	it("hands a slot to the next queued assignment when the holder is released early, and a second release is a no-op", async () => {
 		// A merge card waits on the operator after its worker exited; it releases the
 		// slot before waiting so other dispatches are not queued behind it.
@@ -2755,6 +3103,27 @@ describe("dispatch admission boundary", () => {
 			strictEqual(controller.releaseAssignment("next"), true);
 		} finally {
 			controller.stop();
+		}
+	});
+
+	it("hands off a queued slot synchronously even while its lease delete is stalled", async () => {
+		const controller = createCapacityAdmissionController({ limits: () => localLimits(1) });
+		const gate = gateNextCapacityStoreWrite();
+		try {
+			await controller.admit({ assignmentId: "holder", hostId: "local" });
+			const next = controller.admit({ assignmentId: "waiting", hostId: "local" });
+			strictEqual(controller.queuedCount(), 1);
+			const release = controller.releaseAssignmentAsync("holder");
+			strictEqual(controller.queuedCount(), 0);
+			await gate.reached;
+			const { lease } = await next;
+			deepStrictEqual(storedLeaseIds(), [lease.leaseId]);
+			gate.open();
+			strictEqual(await release, false);
+			controller.release(lease.leaseId);
+		} finally {
+			gate.restore();
+			await controller.stop();
 		}
 	});
 
@@ -2878,7 +3247,6 @@ describe("dispatch admission boundary", () => {
 				global: { active: 0, limit: 1 },
 				hosts: {},
 				endpoints: {},
-				budget: { currentUsd: 0, ceilingUsd: 0 },
 			};
 			const { ownerId } = createDispatchReservation({
 				topology: "parallel",
@@ -2969,6 +3337,22 @@ describe("dispatch admission boundary", () => {
 		}
 	});
 
+	it("retains the plan slot while a provisional lease becomes a named assignment", async () => {
+		const controller = createCapacityAdmissionController({ limits: () => localLimits(2), reservedPlanPeak: () => 1 });
+		try {
+			const plan = { hostId: "local", planId: "plan" };
+			const { lease } = await controller.admit({ ...plan, assignmentId: "pending" });
+			controller.rename(lease.leaseId, "final");
+			const sibling = controller.admit({ ...plan, assignmentId: "other" });
+			strictEqual(controller.queuedCount(), 1);
+			controller.releaseAssignment("final");
+			controller.release((await sibling).lease.leaseId);
+			strictEqual(controller.activePlanCount("plan"), 0);
+		} finally {
+			await controller.stop();
+		}
+	});
+
 	it("keeps a re-granted assignment's plan slot when its earlier release lands late", async () => {
 		const releaseErrors: string[] = [];
 		const controller = createCapacityAdmissionController({
@@ -2988,8 +3372,7 @@ describe("dispatch admission boundary", () => {
 			strictEqual(await settledWithin(sibling, 4), false, "the plan's one slot stays with the re-granted member");
 			strictEqual(controller.activePlanCount("plan"), 1);
 			deepStrictEqual(storedLeaseIds(), [second.lease.leaseId]);
-			// Releasing member frees the plan slot before its async delete lands, so sibling's armed pump timer can
-			// admit sibling first and delete member's lease through letGo (making this release resolve false).
+			// Sibling takes the plan slot and deletes the old lease in its grant, before the async delete lands.
 			await controller.releaseAssignmentAsync("member");
 			const granted = await sibling;
 			strictEqual(granted.lease.assignmentId, "sibling");

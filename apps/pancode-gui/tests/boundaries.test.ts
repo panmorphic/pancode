@@ -167,7 +167,7 @@ const adapters = new Set([
 	"src/core/route-rows.ts",
 	"src/core/routes.ts",
 	"src/domains/agents/index.ts",
-	"src/domains/hub/skills/loader.ts",
+	"src/domains/skills/skills/loader.ts",
 	"src/domains/providers/index.ts",
 	"src/core/project-connection-urls.ts",
 	"src/core/settings-controls.ts",
@@ -202,7 +202,7 @@ const adapters = new Set([
 	"src/session-control/board-views.ts",
 	"src/core/views/board-view.ts",
 	"src/core/views/board-source.ts",
-	"src/domains/board-facts/index.ts",
+	"src/domains/session/board-facts/index.ts",
 	// The saved-task list row ACP `session/list` sends, so the ledger read redacts and bounds as the engine does.
 	"src/acp/session-list-row.ts",
 	"src/acp/server-bounds.ts",
@@ -242,7 +242,7 @@ const testModules = new Set([
 	// The fixture child serves telemetry the CLI's own live model computes from records the CLI's encoder writes.
 	"src/core/telemetry/envelope.ts",
 	"src/core/telemetry/segment.ts",
-	"src/domains/quota/observed.ts",
+	"src/domains/providers/quota/observed.ts",
 	"src/domains/telemetry/telemetry-live.ts",
 ]);
 function files(directory: string): string[] {

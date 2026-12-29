@@ -37,7 +37,13 @@ import { pancodeConfigDir } from "../../core/xdg.js";
 import { bundledPluginCatalog, listInstalledPlugins, passDerived, pluginDataDir } from "../plugins/index.js";
 import { isLoopbackHost } from "./files.js";
 import { parsePassedVariables } from "./passed-environment.js";
-import { mcpCredentialKeyRefusal, mcpDeclaredHeaderRefusal, mcpRemoteEndpoint, mcpWellKnownIssuer } from "./remote.js";
+import {
+	mcpCredentialKeyRefusal,
+	mcpCredentialRoutes,
+	mcpDeclaredHeaderRefusal,
+	mcpRemoteEndpoint,
+	mcpWellKnownIssuer,
+} from "./remote.js";
 
 export const MCP_CONFIG_VERSION = 1;
 export const MCP_USER_CONFIG_FILENAME = "mcp.yaml";
@@ -196,6 +202,8 @@ interface McpServerPlugin {
 	dataDir: string;
 	/** Installed from PanCode's shipped index at tier core, its tree still the pinned one: trusted without a record. */
 	core?: true;
+	/** Review metadata, never a grant. */
+	requestsNetwork?: true;
 }
 
 interface McpServerDeclarationBase {
@@ -621,6 +629,26 @@ function resolveCwd(raw: string | null, scope: McpServerScope, root: string, loc
 
 const PLUGIN_VARIABLE = /\$\{(PLUGIN_ROOT|PLUGIN_DATA|WORKSPACE_ROOT)\}/gu;
 const PLUGIN_ENV_KEYS = new Set(["PLUGIN_ROOT", "PLUGIN_DATA", "WORKSPACE_ROOT"]);
+const NETWORK_LAUNCHERS = new Set(["uvx", "npx", "bunx", "pnpx", "pipx"]);
+
+export function isPinnedCorePlugin(id: string, digest: string): boolean {
+	const pins = passDerived(
+		"bundled-plugin-core-pins",
+		() =>
+			new Map(
+				bundledPluginCatalog([])
+					.filter((row) => row.kind === "plugin" && row.tier === "core")
+					.map((row) => [row.name, row.sha256]),
+			),
+	);
+	return pins.get(id) === digest;
+}
+
+export function pluginCredentialRoutes(server: McpServerDeclaration): string[] {
+	return server.url !== undefined
+		? mcpCredentialRoutes(server.url, server.headers)
+		: (server.envVars ?? []).map((name) => `passes environment variable ${name}`);
+}
 const NAMES_PLUGIN_VARIABLE = /\$\{(?:PLUGIN_(?:ROOT|DATA)|WORKSPACE_ROOT)\}/u;
 const ANCHORED_PLUGIN_CWD = /^\$\{(PLUGIN_ROOT|PLUGIN_DATA|WORKSPACE_ROOT)\}(?:\/(.*))?$/su;
 
@@ -1357,6 +1385,9 @@ export function loadPluginMcpFile(plugin: {
 				installedAt: plugin.installedAt,
 				dataDir,
 				...(coreTrusted ? { core: true as const } : {}),
+				...(value.network === true || "url" in fields || NETWORK_LAUNCHERS.has(path.basename(fields.command))
+					? { requestsNetwork: true as const }
+					: {}),
 			},
 		};
 		const expand = (value: string): string =>
@@ -1443,16 +1474,6 @@ function loadPluginServers(cwd: string): McpConfigLoadResult {
 		};
 	}
 	const trustImports = trustProjectImports();
-	let corePins: Map<string, string> | undefined;
-	// Read the shipped index only for a copy that could match one of its rows.
-	const corePin = (name: string): string | undefined => {
-		corePins ??= new Map(
-			bundledPluginCatalog([])
-				.filter((row) => row.kind === "plugin" && row.tier === "core" && row.sha256 !== undefined)
-				.map((row) => [row.name, row.sha256 as string]),
-		);
-		return corePins.get(name);
-	};
 	const workspaceRoot = pancodeProjectRoot(
 		cwd,
 		path.join("plugins", "state.json"),
@@ -1482,7 +1503,7 @@ function loadPluginServers(cwd: string): McpConfigLoadResult {
 				item.trust === "trusted" &&
 				typeof item.origin === "object" &&
 				item.origin.kind === "catalog" &&
-				corePin(item.id) === item.provenance.contentDigest,
+				isPinnedCorePlugin(item.id, item.provenance.contentDigest),
 		});
 		servers.push(...loaded.servers);
 		diagnostics.push(...loaded.diagnostics);

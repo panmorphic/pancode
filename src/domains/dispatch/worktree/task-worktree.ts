@@ -35,6 +35,7 @@ import {
 	assertOwnership,
 	checkTaskWorktreeHead,
 	claimPathFor,
+	fleetStepDestination,
 	headMovedReceipt,
 	replaceMarker,
 	SAFE_RUN_ID,
@@ -67,7 +68,7 @@ import {
 	untrackedPaths,
 	untrackedState,
 } from "./worktree-commit.js";
-import { git, gitAsync, gitBytes, isCanonicalWorktreePathInside } from "./worktree-git.js";
+import { git, gitAsync, gitBytes, isCanonicalWorktreePathInside, WORKTREE_DIFF_LIMIT } from "./worktree-git.js";
 import { mergeWorktreeBranch } from "./worktree-merge.js";
 import { diskWorktreeParent } from "./worktree-root.js";
 
@@ -85,7 +86,10 @@ export interface TaskWorktree {
 	 */
 	parent?: string;
 	branch: string;
+	/** Operator commit the whole chain lands against. */
 	base: string;
+	/** A chained stage starts at its predecessor's tip and returns only changes beyond that tip. */
+	startCommit?: string;
 	/**
 	 * Branch the source checkout had checked out at dispatch. A merge lands only
 	 * while that branch is still checked out. Absent when HEAD was detached, and
@@ -265,16 +269,21 @@ export async function createTaskWorktree(
 	worktreeParent?: string,
 	/** Land base for a chained stage (the operator HEAD the first writing stage was cut from). */
 	landBase?: string,
+	fleetWorktree?: TaskWorktree,
 ): Promise<TaskWorktree> {
 	validateRunId(runId);
 	const canonical = await realpath(root);
+	if (fleetWorktree) {
+		if (fleetWorktree.root !== canonical || !base) throw new Error("fleet step needs its project's pinned worktree base");
+		assertOwnership(fleetWorktree);
+	}
 	const [resolvedBase, sourceBranch] = await Promise.all([
 		base !== undefined
 			? Promise.resolve(base)
 			: gitAsync(canonical, UNBORN_HEAD_ARGV).catch(() => {
 					throw new Error(WORKTREE_UNBORN_HEAD_MESSAGE);
 				}),
-		gitAsync(canonical, ["branch", "--show-current"]).catch(() => ""),
+		fleetWorktree?.branch ?? gitAsync(canonical, ["branch", "--show-current"]).catch(() => ""),
 	]);
 	const resolvedLandBase = landBase ?? resolvedBase;
 	const claimParent = diskWorktreeParent(canonical);
@@ -299,6 +308,7 @@ export async function createTaskWorktree(
 		parent,
 		branch,
 		base: resolvedLandBase,
+		...(resolvedBase !== resolvedLandBase ? { startCommit: resolvedBase } : {}),
 		...(sourceBranch.length > 0 ? { sourceBranch } : {}),
 		ownerToken: randomBytes(16).toString("hex"),
 	};
@@ -364,11 +374,6 @@ export async function refreshTaskWorktreeIndex(worktree: TaskWorktree): Promise<
 	}
 }
 
-function taskWorktreeDiffHash(worktree: Pick<TaskWorktree, "root" | "base">, commit: string): string {
-	const bytes = gitBytes(worktree.root, ["diff", `${worktree.base}..${commit}`]);
-	return sha256Hex(bytes);
-}
-
 /** Preserve failure evidence without committing a peer's incomplete edits; `leftOut` names files that are not the run's change. */
 export function snapshotTaskWorktree(
 	worktree: TaskWorktree,
@@ -380,11 +385,11 @@ export function snapshotTaskWorktree(
 	if (!head.ok) return headMovedReceipt(worktree, apply, head.detail);
 	// Against the base, not HEAD: commits the worker made on its task branch
 	// (Phase C) are part of what it produced, alongside uncommitted edits.
-	const tracked = gitBytes(worktree.path, ["diff", "--binary", worktree.base]);
+	const tracked = gitBytes(worktree.path, ["diff", "--binary", worktree.base], WORKTREE_DIFF_LIMIT);
 	const untracked = untrackedPaths(worktree.path).filter((entry) => !leftOut.includes(entry));
 	const changedPaths = [
 		...new Set([
-			...nullDelimitedPaths(gitBytes(worktree.path, ["diff", "--name-only", "-z", worktree.base])),
+			...nullDelimitedPaths(gitBytes(worktree.path, ["diff", "--name-only", "-z", worktree.base], WORKTREE_DIFF_LIMIT)),
 			...untracked,
 		]),
 	].sort();
@@ -442,15 +447,29 @@ export function taskWorktreeBaseDiff(worktree: TaskWorktree): string | null {
 
 function committedReceipt(worktree: TaskWorktree, commit: string, apply: TaskWorktreeApply): TaskWorktreeReceipt {
 	const range = `${worktree.base}..${commit}`;
-	const deletedPaths = nullDelimitedPaths(
-		gitBytes(worktree.root, ["diff", "--name-only", "-z", "--diff-filter=D", range]),
-	);
+	const changedPaths: string[] = [];
+	const deletedPaths: string[] = [];
+	const empty = worktree.base === commit;
+	if (!empty) {
+		const fields = gitBytes(worktree.root, ["diff", "--name-status", "-z", range], WORKTREE_DIFF_LIMIT)
+			.toString("utf8")
+			.split("\0");
+		for (let i = 0; i < fields.length - 1; ) {
+			const status = fields[i++];
+			// Renames and copies carry both paths; --name-only reports the destination.
+			if (status?.startsWith("R") || status?.startsWith("C")) i++;
+			const path = fields[i++];
+			if (!status || !path) throw new Error("git diff returned an incomplete change record");
+			changedPaths.push(path);
+			if (status === "D") deletedPaths.push(path);
+		}
+	}
 	return {
 		path: worktree.path,
 		branch: worktree.branch,
-		diffHash: taskWorktreeDiffHash(worktree, commit),
-		changedPaths: nullDelimitedPaths(gitBytes(worktree.root, ["diff", "--name-only", "-z", range])),
-		...(deletedPaths.length > 0 ? { deletedPaths } : {}),
+		diffHash: sha256Hex(empty ? "" : gitBytes(worktree.root, ["diff", range], WORKTREE_DIFF_LIMIT)),
+		changedPaths: changedPaths.sort(),
+		...(deletedPaths.length > 0 ? { deletedPaths: deletedPaths.sort() } : {}),
 		commit,
 		apply,
 		applied: false,
@@ -468,6 +487,7 @@ export function withWorktreeLandingOutcome<T extends TaskWorktreeReceipt>(
 
 export async function applyTaskWorktree(input: {
 	worktree: TaskWorktree;
+	fleetWorktree?: TaskWorktree;
 	apply: TaskWorktreeApply;
 	protectedPaths?: ReadonlyArray<string>;
 	/** The worker's validated `commitMessage`; a merge lands it on the operator's branch. */
@@ -573,7 +593,13 @@ export async function applyTaskWorktree(input: {
 			: {}),
 	};
 	if (input.apply === "preserve" || refusal !== null) return receipt;
-	const protectedChanges = protectedPathsChangedByWorktreeBranch(worktree.root, commit, input.protectedPaths ?? []);
+	const destination = input.fleetWorktree ? fleetStepDestination(worktree, input.fleetWorktree) : worktree.root;
+	const protectedChanges = protectedPathsChangedByWorktreeBranch(
+		worktree.root,
+		commit,
+		input.protectedPaths ?? [],
+		input.fleetWorktree ? `refs/heads/${input.fleetWorktree.branch}` : "HEAD",
+	);
 	if (protectedChanges.length > 0) return { ...receipt, reason: "protected_artifact_changed" };
 	// Right before mutating the source checkout, the branch and HEAD must still
 	// name the pinned commit; otherwise the merge would apply what nobody hashed.
@@ -589,18 +615,19 @@ export async function applyTaskWorktree(input: {
 		const detail = `${WORKTREE_HEAD_MOVED}: task branch refs/heads/${worktree.branch} moved from pinned commit ${commit} to ${branchTip ?? "nothing"} before merge; candidate commit ${commit}. Nothing was merged; the worktree and its branch are preserved.`;
 		return { ...headMovedReceipt(worktree, input.apply, detail), commit };
 	}
-	const destinationBranch = mergeDestination(worktree.root);
+	const destinationBranch = mergeDestination(destination);
 	// The merge lands on whatever the source checkout has checked out now, and
 	// a card can wait indefinitely while the operator or the main agent keeps
 	// working, so the branch may have changed since dispatch.
-	const stranded = destinationRefusal(worktree, destinationBranch);
+	const stranded = destinationRefusal(worktree, destinationBranch, destination);
 	if (stranded !== null) return { ...receipt, reason: WORKTREE_DESTINATION_MOVED, detail: stranded };
 	const merged = mergeWorktreeBranch(
-		worktree.root,
+		destination,
 		commit,
 		COMMIT_IDENTITY,
 		`Merge branch '${worktree.branch}'`,
 		input.agentId,
+		destinationBranch,
 	);
 	if (!merged.ok) {
 		return {
@@ -628,7 +655,7 @@ export async function applyTaskWorktree(input: {
 		...receipt,
 		applied: true,
 		...landing,
-		detail: `merged ${(merged.landing?.after ?? git(worktree.root, ["rev-parse", "HEAD"])).slice(0, 7)} onto ${destinationBranch}${ignoredNote}${receipt.detail !== undefined ? `; ${receipt.detail}` : ""}`,
+		detail: `merged ${(merged.landing?.after ?? git(destination, ["rev-parse", "HEAD"])).slice(0, 7)} onto ${destinationBranch}${ignoredNote}${receipt.detail !== undefined ? `; ${receipt.detail}` : ""}`,
 	};
 }
 
@@ -769,11 +796,8 @@ export function discardIdleTaskWorktree(worktree: TaskWorktree): boolean {
  * recovery does not read the claim as a crash.
  */
 export function settleTaskWorktree(worktree: TaskWorktree, accounted?: TaskWorktreePreview): void {
-	assertOwnership(worktree);
-	const ownerPath = claimPathFor(worktree.root, worktree.runId);
-	const marker = JSON.parse(readFileSync(ownerPath, "utf8")) as Record<string, unknown>;
-	replaceMarker(ownerPath, {
-		...marker,
+	replaceMarker(claimPathFor(worktree.root, worktree.runId), {
+		...assertOwnership(worktree),
 		state: "settled" satisfies TaskWorktreeState,
 		...(accounted !== undefined ? accountedField(accounted) : {}),
 	});
@@ -792,10 +816,7 @@ export interface TaskWorktreeRemote {
 
 /** Record a kept run's host side on its claim, so the branch's later land or discard can release it. */
 export function recordTaskWorktreeRemote(worktree: TaskWorktree, remote: TaskWorktreeRemote): void {
-	assertOwnership(worktree);
-	const ownerPath = claimPathFor(worktree.root, worktree.runId);
-	const marker = JSON.parse(readFileSync(ownerPath, "utf8")) as Record<string, unknown>;
-	replaceMarker(ownerPath, { ...marker, remote });
+	replaceMarker(claimPathFor(worktree.root, worktree.runId), { ...assertOwnership(worktree), remote });
 }
 
 /** The host side a kept run recorded, or null for a local run or a claim that is gone. */
@@ -820,10 +841,11 @@ export function taskWorktreeRemote(root: string, runId: string): TaskWorktreeRem
  * names this process, so `fleet land` reports it running and restart recovery reads a crash honestly.
  */
 export function reopenTaskWorktree(worktree: TaskWorktree): void {
-	assertOwnership(worktree);
-	const ownerPath = claimPathFor(worktree.root, worktree.runId);
-	const marker = JSON.parse(readFileSync(ownerPath, "utf8")) as Record<string, unknown>;
-	replaceMarker(ownerPath, { ...marker, state: "active" satisfies TaskWorktreeState, owner: sessionOwner() });
+	replaceMarker(claimPathFor(worktree.root, worktree.runId), {
+		...assertOwnership(worktree),
+		state: "active" satisfies TaskWorktreeState,
+		owner: sessionOwner(),
+	});
 }
 
 /**
@@ -832,10 +854,10 @@ export function reopenTaskWorktree(worktree: TaskWorktree): void {
  * would read the left-out files as never accounted for and land them.
  */
 export function recordTaskWorktreeAccounted(worktree: TaskWorktree, accounted: TaskWorktreePreview): void {
-	assertOwnership(worktree);
-	const ownerPath = claimPathFor(worktree.root, worktree.runId);
-	const marker = JSON.parse(readFileSync(ownerPath, "utf8")) as Record<string, unknown>;
-	replaceMarker(ownerPath, { ...marker, ...accountedField(accounted) });
+	replaceMarker(claimPathFor(worktree.root, worktree.runId), {
+		...assertOwnership(worktree),
+		...accountedField(accounted),
+	});
 }
 
 /**

@@ -45,7 +45,7 @@ import { type PendingSkillRequest, type SkillSurfaceChange, skillSurfaceNames } 
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { TurnAbortSource } from "../core/telemetry/live-events.js";
 import { snapshotTurnConstraints, type TurnConstraints } from "../core/turn-constraints.js";
-import { type DoubtReviewer, deriveTurnEndLabel, type TurnEnd, type TurnEndLabel } from "../core/turn-end.js";
+import type { DoubtReviewer, TurnEnd, TurnEndLabel } from "../core/turn-end.js";
 import type { TurnOrigin, TurnToolCall } from "../core/turn-origin.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
 import type { QueuedMemberView } from "../core/views/steering-format.js";
@@ -68,7 +68,6 @@ import type { SchedulingContract } from "../domains/scheduling/contract.js";
 import type { ContextLedger } from "../domains/session/context-ledger.js";
 import type { SessionContract } from "../domains/session/contract.js";
 import type { CompactionTrigger, SessionEntry } from "../domains/session/entries.js";
-import { openPointsForTurnEnd, visibleQuestions } from "../domains/session/open-points.js";
 import { activePath } from "../domains/session/tree/active-path.js";
 import type { TelemetryContract } from "../domains/telemetry/contract.js";
 import { createEngineAgent } from "../engine/agent.js";
@@ -113,6 +112,7 @@ import type {
 	QueueRemovalReason,
 	SteeringMode,
 } from "./turn-queues.js";
+import { latestTurnRecord, visibleTurnRecord } from "./turn-record.js";
 import type { RetryForecast, RetryStatusEvent } from "./turn-recovery.js";
 import type { AssistantDeltaEvent } from "./turn-runtime/types.js";
 import { type AgentRuntime, type ChatLoopRunSnapshot, createTurnState, type TurnPhase } from "./turn-state.js";
@@ -1115,6 +1115,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 	const loop: ChatLoopScope = Object.assign(afterMachine, steering);
 	const { cancelTriage, queuedForTriage } = steering;
 
+	const currentBranch = () => activePath(deps.readSessionEntries?.() ?? [], state.lastTurnId ?? undefined);
 	const api: ChatLoop = {
 		operatorMemory,
 		wakeQueue,
@@ -1165,32 +1166,10 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		getSessionId: () => deps.session?.current()?.id ?? null,
 		lastRunSnapshot: () => (state.lastRunSnapshot ? structuredClone(state.lastRunSnapshot) : null),
 		lastTurnCompletion: () => (state.turnSealedCompletion ? structuredClone(state.turnSealedCompletion) : null),
-		lastTurnAuthoredChecks: () =>
-			turnAuthoredChecks(
-				activePath(deps.readSessionEntries?.() ?? [], state.lastTurnId ?? undefined),
-				deps.session?.current()?.cwd ?? process.cwd(),
-			),
+		lastTurnAuthoredChecks: () => turnAuthoredChecks(currentBranch(), deps.session?.current()?.cwd ?? process.cwd()),
 		lastTurnDoubts: () => (state.turnSealedCompletion ?? api.lastTurnEnd?.())?.doubts ?? [],
-		lastTurnEnd: () => {
-			// A cancelled submit waiting for worker receipts can append its sidecar after its successor's.
-			const entries = activePath(deps.readSessionEntries?.() ?? [], state.lastTurnId ?? undefined);
-			const ends = new Map<string | null, TurnEnd>();
-			for (let index = entries.length - 1; index >= 0; index -= 1) {
-				const entry = entries[index];
-				if (entry?.kind === "message" && ends.has(entry.turnId)) return structuredClone(ends.get(entry.turnId) ?? null);
-				if (entry?.kind !== "custom" || entry.customType !== "turnOutcome") continue;
-				const turnEnd = (entry.data as { turnEnd?: TurnEnd } | null | undefined)?.turnEnd;
-				if (typeof turnEnd?.id === "string" && !ends.has(entry.parentTurnId)) ends.set(entry.parentTurnId, turnEnd);
-			}
-			return structuredClone(ends.get(null) ?? null);
-		},
-		lastTurnEndLabel() {
-			const end = this.lastTurnEnd?.() ?? null;
-			if (end === null) return null;
-			const branch = activePath(deps.readSessionEntries?.() ?? [], state.lastTurnId ?? undefined);
-			const points = openPointsForTurnEnd(branch, end.id);
-			return deriveTurnEndLabel({ ...end, outstanding: { ...end.outstanding, questions: visibleQuestions(end, points) } });
-		},
+		lastTurnEnd: () => structuredClone(latestTurnRecord(currentBranch())?.end ?? null),
+		lastTurnEndLabel: () => visibleTurnRecord(currentBranch())?.label ?? null,
 		stepPipeline: () => (state.lastStepPipeline === null ? null : { ...state.lastStepPipeline }),
 		turnPhase: () => state.phase,
 		whenIdle: turnPhase.whenIdle,

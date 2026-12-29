@@ -14,8 +14,7 @@ import type { AgentsContract } from "../domains/agents/contract.js";
 import type { AttachOperations } from "../domains/attach/host.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import type { ExtensionsContract } from "../domains/extensions/index.js";
-import type { HubContract } from "../domains/hub/index.js";
-import type { installSkill } from "../domains/hub/skills/marketplace.js";
+import type { installSkill } from "../domains/hub/index.js";
 import {
 	type ProvidersContract,
 	type ResolvedThinkingCapability,
@@ -24,6 +23,7 @@ import {
 } from "../domains/providers/index.js";
 import type { SessionContract, SessionEntry } from "../domains/session/index.js";
 import type { ShareArchiver } from "../domains/share/index.js";
+import type { SkillsContract } from "../domains/skills/index.js";
 import type { TelemetryView } from "../domains/telemetry/contract.js";
 import type { UserTasksStore } from "../domains/user-tasks/store.js";
 import type { ImageContent } from "../engine/types.js";
@@ -91,7 +91,7 @@ type SlashChat = Pick<
 > &
 	Partial<Pick<ChatLoop, "attach">>;
 type SlashChatPanel = Pick<ChatPanel, "appendReplayBlock" | "appendUser" | "stagePendingUser">;
-type SlashResources = Pick<HubContract, "prompts" | "promptsForDisplay" | "expandPromptTemplate" | "reload">;
+type SlashResources = Pick<SkillsContract, "prompts" | "promptsForDisplay" | "expandPromptTemplate" | "reload">;
 type SlashExtensions = Pick<ExtensionsContract, "list">;
 type SlashAgents = Pick<AgentsContract, "getSpec" | "listSpecs">;
 type SlashShare = Pick<ShareArchiver, "writeArchive" | "planImport" | "importArchive">;

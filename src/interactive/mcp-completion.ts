@@ -6,7 +6,7 @@
  * values from servers that offer completion.
  */
 
-import type { McpSubmitReader } from "../domains/hub/submit-expansion.js";
+import type { McpSubmitReader } from "../domains/skills/submit-expansion.js";
 import { parseCommandArgs } from "../engine/prompt-templates.js";
 import type { FileReferenceCompletionSource, FileReferenceCompletionValue } from "./file-reference-completion.js";
 import type { PromptArgumentSource } from "./slash-autocomplete.js";

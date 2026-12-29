@@ -53,6 +53,7 @@ import {
 	settleDispatchedRuns,
 	settledRunEnvelopes,
 	settledRunUsage,
+	trackDispatchChecks,
 } from "./headless-dispatched-runs.js";
 import { createHeadlessJsonStream } from "./headless-json-stream.js";
 import { formatHeadlessObservedLine, observeHeadlessRun } from "./headless-observed.js";
@@ -202,6 +203,7 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 			redactFinalUrlCredentials(printedAnswer(result), result.sawTerminatingToolResult || !result.outputExhausted),
 	});
 	const runStats: HeadlessMainAgentRunStats = createInitialHeadlessStats(options);
+	const dispatchChecks = trackDispatchChecks(runStats);
 	// The ledger row is this run's accounting, so it has to exist on the costly
 	// failure paths too. Two callers can reach it: the turn's own completion
 	// path, and the coordinated shutdown a SIGINT/SIGTERM starts. The signal
@@ -377,6 +379,7 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 		recordToolExecutionEffects(runStats.runEffects, event);
 		const asksBefore = runStats.decisions.permissionRequested;
 		recordToolEnd(runStats, event, options.declaredReadOnly);
+		if (event.type === "tool_execution_start") dispatchChecks.start(event.toolCallId);
 		// `--on-permission fail`: the first refused ask stops the turn once that call settles (SPEC 6.4).
 		if (
 			options.onPermission === "fail" &&
@@ -498,7 +501,6 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 	const collectivesWait = options.collectives?.() ?? null;
 	const settlement: DispatchedRunsSettlement = options.dispatch
 		? await settleDispatchedRuns(options.dispatch, runId, startedAt, () => termination.isShuttingDown(), {
-				supersede: runResultV2Active(),
 				...(collectivesWait !== null ? { collectives: collectivesWait } : {}),
 			})
 		: { runs: [], live: [], undelivered: [], canceled: [], superseded: [] };
@@ -508,19 +510,11 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 		settledIds.length > 0 ? settledRunEnvelopes(settledIds, pancodeStateDir()) : new Map(),
 		settledIds.length > 0 ? settledRunUsage(settledIds, pancodeStateDir()) : new Map(),
 	);
-	if (settlement.superseded.length > 0) noteDispatchSupersededV2(settlement.superseded.map(projectDispatchedRunOutcome));
-	if (mode === "json" && (settlement.live.length > 0 || settlement.undelivered.length > 0)) {
-		writeJsonHeader(true);
-		writeMainFrame({
-			type: "dispatch_settlement",
-			live: settlement.live.map(projectDispatchedRunOutcome),
-			undelivered: settlement.undelivered.map(projectDispatchedRunOutcome),
-		});
-	}
 	// An interrupted turn has nothing to accept, and a shutdown stops the checks. The deadline stays armed
 	// through them: its expiry starts the shutdown, whose drain aborts the check in flight (CLI-P6).
 	let verify: RunJsonVerifyResult[] | null = null;
 	if (options.verify !== undefined && !termination.isShuttingDown() && result.abortReason === null) {
+		dispatchChecks.startVerify(settlement, options.verify.checks.length);
 		const onForceExit = termination.onForceExit?.bind(termination);
 		verifyRun = runHeadlessVerifyChecks(
 			{ ...options.verify, base: verifyBase, scratchDir: join(pancodeStateDir(), "scratch", runId) },
@@ -549,6 +543,17 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 	// did has already put the coordinator into shutdown, which the first branch
 	// below reads.
 	options.deadline?.settle();
+	if (!termination.isShuttingDown())
+		dispatchChecks.reconcile(settlement, pancodeStateDir(), verify, runResultV2Active());
+	if (settlement.superseded.length > 0) noteDispatchSupersededV2(settlement.superseded.map(projectDispatchedRunOutcome));
+	if (mode === "json" && (settlement.live.length > 0 || settlement.undelivered.length > 0)) {
+		writeJsonHeader(true);
+		writeMainFrame({
+			type: "dispatch_settlement",
+			live: settlement.live.map(projectDispatchedRunOutcome),
+			undelivered: settlement.undelivered.map(projectDispatchedRunOutcome),
+		});
+	}
 	if (verify !== null && mode === "text") {
 		for (const check of verify) process.stderr.write(`${formatHeadlessVerifyResult(check)}\n`);
 	}

@@ -46,6 +46,10 @@ import {
 	isModelRoutedRuntime,
 	modelLoadAllowanceMs,
 	modelStreamUsage,
+	observedAnthropicQuota,
+	observedCodexQuota,
+	observedQuota,
+	quotaProviderIdForRuntime,
 	type ResolvedSideTarget,
 	recordEndpointThroughput,
 	refuseStoppedSlot,
@@ -58,9 +62,6 @@ import {
 } from "../providers/index.js";
 import { memoryInterventionModelMaxTokens } from "../providers/model-runtime-capabilities.js";
 import { LOCAL_API_KEY_FALLBACK, resolveSideCallAuth } from "../providers/side-call-auth.js";
-import { observedAnthropicQuota, observedCodexQuota } from "../quota/index.js";
-import { observedQuota } from "../quota/observed.js";
-import { quotaProviderIdForRuntime } from "../quota/registry.js";
 import { MeteredConnectionApprovalError, type MeteredTarget } from "../scheduling/index.js";
 import { ceilChars, estimateAgentContextTokens } from "../session/context-accounting.js";
 import { callSettlementFromMessage } from "../telemetry/call-facts.js";

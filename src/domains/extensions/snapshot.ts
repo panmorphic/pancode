@@ -93,6 +93,8 @@ export function buildExtensionSnapshot(input: BuildExtensionSnapshotInput): Exte
 			id: entry.id,
 			scope: entry.scope,
 			loadable: entry.loadable,
+			networkDenied: !!entry.networkDenied,
+			modelDenied: !!entry.modelDenied,
 			...(entry.provenance ? { provenance: entry.provenance } : {}),
 			commandTools,
 			...(hooksDigest ? { hooksDigest } : {}),
@@ -119,6 +121,8 @@ function packageFingerprints(snapshot: ExtensionSnapshot): Map<string, string> {
 		list.push({
 			scope: entry.scope,
 			loadable: entry.loadable,
+			networkDenied: !!entry.networkDenied,
+			modelDenied: !!entry.modelDenied,
 			provenance: entry.provenance ?? null,
 			capabilities: entry.capabilities ?? null,
 		});

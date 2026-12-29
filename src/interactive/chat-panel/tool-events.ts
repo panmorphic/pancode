@@ -9,19 +9,17 @@
 import { isCallFact } from "../../core/call-fact.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
 import { changeSettledCall } from "../chat-tool-rows.js";
-import { findToolSegmentOwner, toolSettlement } from "../chat-transcript-model.js";
+import { toolSettlement } from "../chat-transcript-model.js";
 import { approvalAxisText } from "../renderers/tool-approval-cards.js";
 import type { ChatPanelScope } from "./scope.js";
 
 export function createChatToolEvents(scope: ChatPanelScope) {
-	const { transcript, toolCallIds, now, stamp } = scope;
+	const { toolOwners, now, stamp } = scope;
 	const { invalidateEntryCache, markDirty } = scope.cache;
 	const { settleQueuedRows } = scope.workers;
-	const { startEditPreview, settleUnfinishedToolSegment, ensureAssistant, closeOpenThinking } = scope.segments;
+	const { startEditPreview, settleUnfinishedToolSegment, appendTool } = scope.segments;
 	const onToolExecutionStart = (event: Extract<ChatLoopEvent, { type: "tool_execution_start" }>): void => {
-		const streamedOwner = toolCallIds.has(event.toolCallId)
-			? findToolSegmentOwner(transcript, event.toolCallId)
-			: undefined;
+		const streamedOwner = toolOwners.get(event.toolCallId);
 		if (streamedOwner !== undefined && !streamedOwner.segment.finished && !streamedOwner.segment.executionStarted) {
 			invalidateEntryCache(streamedOwner.entry);
 			const streamed = streamedOwner.segment;
@@ -39,23 +37,14 @@ export function createChatToolEvents(scope: ChatPanelScope) {
 		// prior same-id segment unsettled (its end matches the first segment
 		// on lookup). Settle any such orphan now, wherever it lives, so it
 		// does not linger as a counting running line while this call runs.
-		// The owner lookup prefers an unfinished segment, so only an
-		// unfinished owner means there is one to settle.
 		if (streamedOwner !== undefined && !streamedOwner.segment.finished) {
-			for (const entry of transcript) {
-				if (entry.role !== "assistant") continue;
-				for (const seg of entry.segments) {
-					if (seg.kind === "tool" && seg.id === event.toolCallId && !seg.finished) settleUnfinishedToolSegment(seg);
-				}
-			}
+			invalidateEntryCache(streamedOwner.entry);
+			settleUnfinishedToolSegment(streamedOwner.segment);
 		}
-		const assistant = ensureAssistant();
 		// No fold is stored here: the segment's effective state is resolved
 		// per frame from the transcript detail policy and the tool's
 		// registered presentation, with the operator's override on top.
-		assistant.pending = true;
-		closeOpenThinking(assistant);
-		assistant.segments.push({
+		appendTool({
 			kind: "tool",
 			id: event.toolCallId,
 			name: event.toolName,
@@ -68,7 +57,6 @@ export function createChatToolEvents(scope: ChatPanelScope) {
 			isError: false,
 			startedAtMs: now(),
 		});
-		toolCallIds.add(event.toolCallId);
 		markDirty();
 	};
 
@@ -77,7 +65,7 @@ export function createChatToolEvents(scope: ChatPanelScope) {
 		// 256-entry cache re-rendered every settled turn in the transcript;
 		// on a 400-turn session that was 26.7 ms per event, and
 		// tool_execution_update fires on every output tick of a running command.
-		const owner = findToolSegmentOwner(transcript, event.toolCallId);
+		const owner = toolOwners.get(event.toolCallId);
 		if (owner) invalidateEntryCache(owner.entry);
 		const tool = owner?.segment;
 		if (tool && !tool.finished) {
@@ -102,7 +90,7 @@ export function createChatToolEvents(scope: ChatPanelScope) {
 		// progress details as well as content. Replace rather than append:
 		// Pi's update semantics are cumulative, and appending would duplicate
 		// every earlier snapshot.
-		const owner = findToolSegmentOwner(transcript, event.toolCallId);
+		const owner = toolOwners.get(event.toolCallId);
 		if (owner) invalidateEntryCache(owner.entry);
 		const tool = owner?.segment;
 		if (tool && !tool.finished) {
@@ -112,13 +100,16 @@ export function createChatToolEvents(scope: ChatPanelScope) {
 	};
 
 	const onToolExecutionEnd = (event: Extract<ChatLoopEvent, { type: "tool_execution_end" }>): void => {
-		const owner = findToolSegmentOwner(transcript, event.toolCallId);
+		const owner = toolOwners.get(event.toolCallId);
+		// A late result may replace a forced settle, never another result.
+		if (owner?.segment.finished && !owner.segment.settledWithoutResult) return;
 		if (owner) invalidateEntryCache(owner.entry);
 		// A finish the completion protocol refused is the model's internal retry, not work: its row leaves the
 		// transcript, and the session record and the model's context keep the refusal (R2-F15).
 		if (owner?.entry.role === "assistant" && (event as { protocolRetry?: unknown }).protocolRetry === true) {
 			const index = owner.entry.segments.indexOf(owner.segment);
 			if (index >= 0) owner.entry.segments.splice(index, 1);
+			toolOwners.delete(event.toolCallId);
 			markDirty();
 			return;
 		}

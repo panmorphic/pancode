@@ -24,7 +24,7 @@ import { spendSumsOf, unobservedRunUsageFacts } from "../../core/telemetry/prici
 import { runRecordEnded, runRecordLifecycle, runStatusKnown } from "../../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import type { SettledRunRecord } from "../telemetry/index.js";
-import { readRunJournalRecords, readSettledRun } from "../telemetry/index.js";
+import { loadRunTelemetrySource, readSettledRun, runTelemetry } from "../telemetry/index.js";
 import { mainAgentTerminalReason, runStatusForOutcome } from "./outcome.js";
 import { runUsageFromJournal } from "./run-call-usage.js";
 import { ABANDONED_RUN_DETAIL } from "./run-result-facts.js";
@@ -51,22 +51,20 @@ interface RunRecoverySummary {
 	abandoned: number;
 	/** Non-terminal rows whose worker process is gone but whose run settled, closed from that record. */
 	sealed: number;
-	/** The run.settled each abandoned run's journal lacks because its host died first; the caller journals them. */
-	unsettled: Array<{ runId: string; settlement: RunSettlement }>;
 	/**
-	 * Terminal rows of this host whose run journal is not sealed: the host persisted the terminal row and died before
+	 * One seal per abandoned run or unfinished journal: the host persisted the terminal row and died before
 	 * the journal's seal landed, or its run.settled never landed at all. A journal that holds run.settled keeps it and
 	 * the row follows it; one that does not gets the correcting run.settled the row states. The caller journals and
 	 * seals them (#434).
 	 */
-	unsealed: Array<{ runId: string; settlement: RunSettlement | null }>;
+	unsealed: Array<{ runId: string; settlement: RunSettlement | null; row?: RunEnvelope }>;
 	/** Abandoned SSH rows that recorded a remote worker pid/pgid for startup recovery to reap over SSH. */
 	remoteOrphans: RemoteOrphanTarget[];
 }
 
 interface RunRecoveryOptions {
 	stateDir?: string;
-	/** Whether a run's journal exists without its sealed bundle; without it no terminal row is offered. */
+	/** Whether the journal still needs a seal. Missing scopes are retried only from open ledger seats. */
 	journalUnsealed?: (runId: string) => boolean;
 	/** Run IDs owned by durable v1 SSH delivery recovery (`runs/<runId>/delivery.json`); never abandoned or reaped (#41). */
 	reservedRunIds?: ReadonlySet<string>;
@@ -117,14 +115,6 @@ function lastJournaledAt(records: readonly TelemetryRecord[]): number {
 	return last;
 }
 
-/**
- * A run recovery may close. A status this build does not know belongs to a newer one, whose own recovery says what the
- * run needs: this one neither writes its record nor stops its worker.
- */
-function recoverableOpenRun(run: RunEnvelope): boolean {
-	return runStatusKnown(run.status) && !runRecordEnded(run);
-}
-
 function workerPidAlive(row: RunEnvelope, owner: OwnerIdentity): boolean {
 	if (row.pid === null) return false;
 	const state = ownerState({ ...owner, pid: row.pid, birthToken: row.pidBirthToken ?? null });
@@ -162,15 +152,23 @@ function verifiedLocalOrphanAlive(row: RunEnvelope, localHost: string, localPidN
  * Only rows whose recorded owner is confirmed `gone` and whose worker PID has a verified
  * real birth token matching the live process are returned; unproven PIDs are left alone.
  */
-export function findLocalOrphans(ledger: RunRegistry): LocalOrphanTarget[] {
+export function findLocalOrphans(ledger: RunRegistry, options: RunRecoveryOptions): LocalOrphanTarget[] {
 	const localHost = hostname();
 	const localPidNs = ownerIdentity().pidNs;
 	const orphans: LocalOrphanTarget[] = [];
-	for (const row of ledger.list({ where: recoverableOpenRun })) {
+	for (const row of ledger.list({
+		where: (run) => run.pid !== null && recoveryCandidate(run, options) && !runRecordEnded(run),
+	})) {
 		if (row.pid === null || !verifiedLocalOrphanAlive(row, localHost, localPidNs)) continue;
 		orphans.push({ runId: row.id, row, pid: row.pid });
 	}
+
 	return orphans;
+}
+
+// A status this build does not know belongs to a newer one: neither stop its worker nor write its record.
+function recoveryCandidate(row: Readonly<RunEnvelope>, options: RunRecoveryOptions): boolean {
+	return runStatusKnown(row.status) && !options.reservedRunIds?.has(row.id) && options.where?.(row) !== false;
 }
 
 function signalLocalOrphan(target: LocalOrphanTarget, signal: NodeJS.Signals): boolean {
@@ -250,45 +248,53 @@ export async function reapLocalOrphan(
  */
 export function recoverAbandonedRuns(ledger: RunRegistry, options: RunRecoveryOptions = {}): RunRecoverySummary {
 	const stateDir = options.stateDir ?? pancodeStateDir();
-	const reservedRunIds = options.reservedRunIds;
 	let abandoned = 0;
 	let sealed = 0;
-	const unsettled: RunRecoverySummary["unsettled"] = [];
+	const unsealed: RunRecoverySummary["unsealed"] = [];
 	const remoteOrphans: RemoteOrphanTarget[] = [];
 	const localHost = hostname();
-	// Only open rows can be abandoned; selecting them first spares cloning every finished row in the ring.
-	for (const row of ledger.list({ where: (run) => recoverableOpenRun(run) && options.where?.(run) !== false })) {
-		if (reservedRunIds?.has(row.id) === true) continue;
-		// Transport-scoped liveness: the recorded pid is always a process on
-		// the orchestrator host that created the row (for ssh runs it is the
-		// local ssh client, i.e. the channel itself). On a shared filesystem
-		// the ledger is visible from other hosts, where a local pid probe would
-		// adjudicate the wrong process; rows created by another host or pid
-		// namespace are left for that environment's own recovery pass.
-		if (row.owner === undefined) continue;
-		const state = ownerState(row.owner);
-		if (state === "unknown") continue;
-		// Spare rows owned by a live sibling orchestrator, and any row owned by this live process that has no worker pid yet.
-		// When this process tests recovery on its own row with a dead worker pid patched in, fall through to the worker pid check.
-		if (state === "alive" && (row.pid === null || !ownerIsThisProcess(row.owner))) continue;
-		if (workerPidAlive(row, row.owner)) continue;
-		if (sealRowFromSettledRun(ledger, row.id, stateDir)) {
-			sealed += 1;
+	const needsSeal = (row: RunEnvelope): boolean => {
+		if (!options.journalUnsealed) return false;
+		const sameHost =
+			row.owner !== undefined
+				? ownerInSameEnvironment(row.owner)
+				: row.identity === undefined || row.identity.host === localHost;
+		return sameHost && options.journalUnsealed(row.id);
+	};
+	// Select before copying: a finished row with its seal needs no work. A row restored from run.settled
+	// already has its record in hand; queue its missing seal here rather than visiting it again as terminal.
+	const where = (row: RunEnvelope) => recoveryCandidate(row, options) && (!runRecordEnded(row) || needsSeal(row));
+	for (const row of ledger.list({ where })) {
+		const terminal = runRecordEnded(row);
+		if (!terminal && !workerGone(row)) continue;
+		const seal = terminal || needsSeal(row);
+		// An unfinished journal supplies both the settlement and, when it never landed, the call fold and
+		// last display heartbeat. A sealed run keeps the scope reader and its seal verification.
+		const source = seal ? loadRunTelemetrySource(stateDir, row.id) : null;
+		const settled = source
+			? source.records.some((record) => record.k === "run.settled") && runTelemetry(row.id, source).settled
+			: readSettledRun(stateDir, row.id)?.settled;
+		if (settled) {
+			const patch = settledRowPatch(settled);
+			if (Object.entries(patch).some(([key, value]) => row[key as keyof RunEnvelope] !== value)) {
+				ledger.update(row.id, patch);
+				sealed += 1;
+			}
+			if (seal) unsealed.push({ runId: row.id, settlement: null });
 			continue;
 		}
+		const records = (source ?? loadRunTelemetrySource(stateDir, row.id)).records;
+		if (terminal) {
+			unsealed.push({ runId: row.id, row, settlement: terminalRowSettlement(row, records) });
+			continue;
+		}
+		const usage = runUsageFromJournal(records);
 		const detail =
 			row.host?.kind === "ssh"
 				? `abandoned: orchestrator exited while remote worker on host '${row.host.id}' was running`
 				: ABANDONED_RUN_DETAIL;
-		let records: readonly TelemetryRecord[] = [];
-		try {
-			records = readRunJournalRecords(stateDir, row.id);
-		} catch {
-			// An unreadable journal leaves the run what the row knew: its heartbeat bound and unobserved spend.
-		}
 		// The row's spend was only ever written at lifecycle points, so it closes at the journal's fold, the value
 		// run.settled records and every other reader folds (FL-24).
-		const usage = runUsageFromJournal(records);
 		const spend = usage?.facts ?? unobservedRunUsageFacts();
 		const rowSeenAt = Date.parse(row.heartbeatAt ?? row.startedAt);
 		const journalSeenAt = lastJournaledAt(records);
@@ -314,8 +320,9 @@ export function recoverAbandonedRuns(ledger: RunRegistry, options: RunRecoveryOp
 			spendSums: usage?.sums ?? spendSumsOf(spend),
 		});
 		abandoned += 1;
-		unsettled.push({
+		unsealed.push({
 			runId: row.id,
+			row,
 			settlement: settleUnfinishedRun(closedRow ?? row, {
 				terminal: { terminalReason: "stalled" },
 				outcome: "stalled",
@@ -326,50 +333,13 @@ export function recoverAbandonedRuns(ledger: RunRegistry, options: RunRecoveryOp
 			}),
 		});
 	}
-	const settling = new Set(unsettled.map(({ runId }) => runId));
-	const unsealed: RunRecoverySummary["unsealed"] = [];
-	const journalUnsealed = options.journalUnsealed;
-	if (journalUnsealed === undefined) return { abandoned, sealed, unsettled, unsealed, remoteOrphans };
-	const terminalUnsealed = (row: RunEnvelope): boolean => {
-		if (reservedRunIds?.has(row.id) === true) return false;
-		const sameHost =
-			row.owner !== undefined
-				? ownerInSameEnvironment(row.owner)
-				: row.identity === undefined || row.identity.host === localHost;
-		return (
-			runStatusKnown(row.status) && runRecordEnded(row) && !settling.has(row.id) && sameHost && journalUnsealed(row.id)
-		);
-	};
-	for (const row of ledger.list({ where: terminalUnsealed })) {
-		const run = readSettledRun(stateDir, row.id);
-		if (run !== null) {
-			// The landed record stands: a row a failed finalization patched on its own follows it.
-			if (row.outcome !== run.settled.outcome) {
-				ledger.update(row.id, settledRowPatch(run.settled));
-				sealed += 1;
-			}
-			unsealed.push({ runId: row.id, settlement: null });
-			continue;
-		}
-		unsealed.push({ runId: row.id, settlement: terminalRowSettlement(row, stateDir) });
-	}
-	return { abandoned, sealed, unsettled, unsealed, remoteOrphans };
+	return { abandoned, sealed, unsealed, remoteOrphans };
 }
 
-/**
- * The run.settled a terminal row states for a run whose own record never landed, as when a finalization failure could
- * not write its settlement: the late correcting record, so the journal ends the way the row and every live consumer
- * said the run ended.
- */
-function terminalRowSettlement(row: RunEnvelope, stateDir: string): RunSettlement {
-	let records: readonly TelemetryRecord[] = [];
-	try {
-		records = readRunJournalRecords(stateDir, row.id);
-	} catch {
-		// An unreadable journal leaves the settlement the row's own spend.
-	}
-	const usage = runUsageFromJournal(records);
+/** A correcting run.settled for a terminal row whose journal never recorded the end, or never opened. */
+export function terminalRowSettlement(row: RunEnvelope, records: readonly TelemetryRecord[]): RunSettlement {
 	const outcome = runRecordLifecycle(row).outcome as RunOutcome;
+	const usage = runUsageFromJournal(records);
 	return settleUnfinishedRun(row, {
 		terminal: mainAgentTerminalReason(outcome),
 		outcome,
@@ -378,4 +348,17 @@ function terminalRowSettlement(row: RunEnvelope, stateDir: string): RunSettlemen
 		processExitCode: row.exitCode ?? null,
 		...(usage !== undefined ? { usage } : {}),
 	});
+}
+
+/**
+ * The recorded pid is always on the orchestrator host (for SSH runs, the local client). On a shared filesystem
+ * a local probe could adjudicate the wrong process; leave other hosts and PID namespaces to their own recovery.
+ */
+function workerGone(row: RunEnvelope): boolean {
+	if (row.owner === undefined) return false;
+	const state = ownerState(row.owner);
+	if (state === "unknown") return false;
+	// Spare a live sibling's rows, and our own before spawn. A dead worker pid on our own row is recoverable.
+	if (state === "alive" && (row.pid === null || !ownerIsThisProcess(row.owner))) return false;
+	return !workerPidAlive(row, row.owner);
 }

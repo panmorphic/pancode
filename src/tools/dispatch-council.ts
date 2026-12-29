@@ -14,31 +14,28 @@ import { councilJudgeAgentId } from "../domains/dispatch/execution-role.js";
 import * as prompts from "../domains/dispatch/gate-role-prompts.js";
 import type { CouncilPlanResumeState } from "../domains/dispatch/state.js";
 import type { RunResult } from "../domains/dispatch/types.js";
-import { councilMemberPersona } from "./dispatch-arguments.js";
+import { councilMemberPersona, withCouncilMemberRoute } from "./dispatch-arguments.js";
 import { newGateGroupId, sessionLedgerId } from "./dispatch-call.js";
-import * as detach from "./dispatch-detach.js";
+import type * as detach from "./dispatch-detach.js";
+import * as gatePlan from "./dispatch-gate-plan.js";
 import * as gateRuns from "./dispatch-gate-runs.js";
 import * as output from "./dispatch-output.js";
 import { withResolvedPlanTaskPin } from "./dispatch-plan.js";
 import type { DispatchCouncilSettings } from "./dispatch-types.js";
-import type { OperatorMailChannel } from "./registry/contract.js";
 import type { ToolResult } from "./tool-spec.js";
 
-const COPY = ["budget", "record", "cwd", "plan", "parentToolCallId", "rootRequestOrigin", "decisionRefs"] as const;
 const RO = { readOnly: true as const, toolProfile: "council-read-only" as const };
 type SeatReceipt = RunResult | gateRuns.VerifiedGateRun;
-type CouncilInput = Omit<
-	detach.DispatchPlanLaunchInput,
-	"requests" | "mode" | "origin" | "stepDependencies" | "resume" | "hooks" | "council"
-> & {
-	base: DispatchRequest;
-	council: DispatchCouncilSettings;
-	clipTelemetry?: TelemetryContext | undefined;
-	background?: detach.BackgroundSwitch | undefined;
-	operatorMail?: OperatorMailChannel | undefined;
-	detach?: boolean | undefined;
-	approvedExternal?: ReadonlyArray<output.ApprovedExternalReadRoot> | undefined;
-};
+type CouncilInput = gatePlan.GatePlanOptions &
+	Omit<
+		detach.DispatchPlanLaunchInput,
+		"requests" | "mode" | "origin" | "stepDependencies" | "resume" | "hooks" | "council"
+	> & {
+		base: DispatchRequest;
+		council: DispatchCouncilSettings;
+		clipTelemetry?: TelemetryContext | undefined;
+		approvedExternal?: ReadonlyArray<output.ApprovedExternalReadRoot> | undefined;
+	};
 
 function councilSeats(labels: readonly string[], rounds: number) {
 	return Array.from({ length: rounds }, (_, r) =>
@@ -53,16 +50,29 @@ function councilSeats(labels: readonly string[], rounds: number) {
 	);
 }
 
-function seatAnswer(receipt: SeatReceipt, text: string) {
-	let path: string | null = null;
-	try {
-		const candidate = gateRuns.gateResultPath(receipt);
-		if (existsSync(candidate)) path = candidate;
-	} catch {
-		// A receipt without a readable result object gets an excerpt notice without a path.
-	}
+function seatAnswer(receipt: SeatReceipt, raw: string) {
+	let cachedPath: string | null | undefined;
+	const path = () => {
+		if (cachedPath !== undefined) return cachedPath;
+		try {
+			const candidate = gateRuns.gateResultPath(receipt);
+			cachedPath = existsSync(candidate) ? candidate : null;
+		} catch {
+			// A receipt without a readable result object gets an excerpt notice without a path.
+			cachedPath = null;
+		}
+		return cachedPath;
+	};
 	const failure = gateRuns.isPipelineStepFailure(receipt) ? gateRuns.pipelineFailureReason(receipt) : null;
-	return { receipt, runId: receipt.runId, text, failure, detail: receipt.outcomeDetail, path };
+	return {
+		receipt,
+		runId: receipt.runId,
+		raw,
+		fields: cs.councilAnswerFields(raw),
+		failure,
+		detail: receipt.outcomeDetail,
+		path,
+	};
 }
 
 function createCouncilRuntime(
@@ -75,7 +85,7 @@ function createCouncilRuntime(
 	const seats = councilSeats(labels, rounds).flat();
 	const byStep = new Map(seats.map((s) => [s.id, s]));
 	const down = new Map<string, string>((meta.downSeats ?? []).map((s) => [s.label, s.reason]));
-	const timedOut = new Set<string>();
+	const timedOutSteps = new Set<string>();
 	const briefings = new Map<string, BuiltBriefing>();
 	const answers = new Map<string, ReturnType<typeof seatAnswer> | undefined>();
 	const planned = seats.filter((s) => !down.has(s.label));
@@ -83,24 +93,26 @@ function createCouncilRuntime(
 		const { result } = receipt.record;
 		const text = result?.state === "resolved" ? (result.value.output?.text ?? "").trim() : "";
 		answers.set(id, seatAnswer(receipt, text));
-		if (receipt.row.council && memberDeadlineMs) {
-			if (receipt.outcome === "timed_out") timedOut.add(receipt.row.council.label);
-			else if (!gateRuns.isPipelineStepFailure(receipt)) timedOut.delete(receipt.row.council.label);
-		}
+		if (memberDeadlineMs && receipt.outcome === "timed_out" && byStep.has(id)) timedOutSteps.add(id);
 	}
 	const withAnswer = (s: (typeof seats)[number]) => ({ ...s, answer: answers.get(s.id), down: down.get(s.label) });
 	const roundSeats = (round: number) => seats.filter((s) => s.round === round).map(withAnswer);
 	let ref: { ledger: string; collective: string } | null = null;
 	let sealedRun: output.CompletedRun | null = null;
+	let finalReport: rc.CouncilReport | undefined;
 	const report = () =>
-		cs.buildCouncilReport(
+		(finalReport ??= cs.buildCouncilReport(
 			seats.map(withAnswer),
 			synthesis,
 			rc.COUNCIL_SEAT_NOT_RUN_ID,
 			rc.councilVerdictKey,
-			timedOut,
+			new Set(
+				roundSeats(rounds)
+					.filter((s) => s.answer?.failure && timedOutSteps.has(s.id))
+					.map((s) => s.label),
+			),
 			answers.get("synthesis-1"),
-		);
+		));
 	const synthesize = async () => {
 		const finals = roundSeats(rounds).flatMap(({ answer }) => answer?.receipt ?? []);
 		const first = finals[0];
@@ -134,11 +146,11 @@ function createCouncilRuntime(
 		if (!ledger || !view || view.round !== round) return;
 		const present: string[] = [];
 		const missing: Array<{ member: string; reason: string }> = [];
-		for (const { member, label, answer, down } of roundSeats(round)) {
+		for (const { id, member, answer, down } of roundSeats(round)) {
 			if (!view.members.some((m) => m.id === member)) continue;
 			if (answer && !answer.failure) present.push(member);
 			else {
-				const reason = timedOut.has(label) ? "timed_out" : (answer?.failure ?? down ?? "seat not run");
+				const reason = timedOutSteps.has(id) ? "timed_out" : (answer?.failure ?? down ?? "seat not run");
 				missing.push({ member, reason: reason.slice(0, 200) });
 			}
 		}
@@ -191,11 +203,10 @@ function createCouncilRuntime(
 				clipTelemetry,
 			);
 		},
-		stepDeadline: (step) => {
-			const label = byStep.get(step.id)?.label;
-			return label && memberDeadlineMs !== undefined
-				? { ms: memberDeadlineMs, onTimeout: () => timedOut.add(label) }
-				: undefined;
+		stepDeadline: ({ id }) => {
+			if (!byStep.has(id) || memberDeadlineMs === undefined) return undefined;
+			timedOutSteps.delete(id);
+			return { ms: memberDeadlineMs, onTimeout: () => timedOutSteps.add(id) };
 		},
 		async onStepSettled(step, run) {
 			const seat = byStep.get(step.id);
@@ -203,7 +214,6 @@ function createCouncilRuntime(
 			const answer = run && seatAnswer(run.receipt, gateRuns.normalizedAssistantText(run.summary));
 			answers.set(step.id, answer);
 			if (!seat && run && deps.dispatch.sealCouncilSynthesis) sealedRun = await synthesize();
-			if (seat && answer && !answer.failure) timedOut.delete(seat.label);
 			if (seat && complete(seat.round)) {
 				if (seat.round === 1 && labels.length - down.size < prompts.COUNCIL_MIN_MEMBERS)
 					throw new Error(prompts.councilTooFewLiveSeats(labels.length, meta.downSeats ?? []));
@@ -212,7 +222,7 @@ function createCouncilRuntime(
 			if (ref) await agentives.heldLedger(ref.ledger)?.flush();
 		},
 	};
-	return { hooks, timedOut, report, sealedRun: () => sealedRun };
+	return { hooks, report, sealedRun: () => sealedRun };
 }
 
 /** Hooks for resuming an interrupted council plan from its durable FleetRunRecord. */
@@ -292,12 +302,11 @@ export async function runCouncil(input: CouncilInput): Promise<ToolResult> {
 			throw new Error(`dispatch: resolved council plan has no member task at position ${position}`);
 		const agentId = m.agent ?? base.agentId;
 		const req: DispatchRequest = {
-			...seatBase,
+			...withCouncilMemberRoute(seatBase, m),
 			...RO,
 			...councilMemberPersona(specs.get(agentId), council.synthesis, base.systemPrompt),
 			agentId,
 			...(round > 1 || base.intent ? { intent: intent() } : {}),
-			...(m.route !== undefined ? { route: m.route } : {}),
 			executionRole: "seat",
 			reservation: { ownerId, memberId: id },
 			gate: { role: "member", group, cycle: round },
@@ -314,19 +323,15 @@ export async function runCouncil(input: CouncilInput): Promise<ToolResult> {
 	if (council.synthesis === "judge") {
 		const j = council.judge;
 		const req: DispatchRequest = {
-			...Object.fromEntries(COPY.filter((k) => base[k] !== undefined).map((k) => [k, base[k]])),
-			...RO,
+			...gatePlan.gateDeciderScope(base, j, intent()),
+			toolProfile: RO.toolProfile,
 			agentId: councilJudgeAgentId(j?.agent, base.agentId),
 			executionRole: "judge",
 			task: `Synthesize the council answers for this task:\n\n${base.task}`,
-			intent: intent(),
 			systemPrompt: prompts.COUNCIL_JUDGE_PROMPT,
 			reservation,
 			gate: { role: "synthesis", group, cycle: council.rounds },
 			council: { group, label: "synthesis", round: council.rounds },
-			...(j?.route !== undefined ? { route: j.route } : {}),
-			...(j?.host ? { host: j.host } : {}),
-			...(j?.hosts ? { hosts: [...j.hosts] } : {}),
 		};
 		const pin = resolvedTasks?.find((t) => t.role === "synthesis");
 		requests.push(withResolvedPlanTaskPin(req, pin, pinOpts));
@@ -361,43 +366,26 @@ export async function runCouncil(input: CouncilInput): Promise<ToolResult> {
 		resume: prior && { replayed: prior.replayed, ...(prior.view.policy.root && { resumedFrom: prior.view.policy.root }) },
 		hooks: rt.hooks,
 	};
-	if (input.detach) return detach.runDetached(launchInput);
-	const configured: agentives.ContestIsolation = deps.getSandboxIsolation?.() ?? "unenforced";
-	const launch = detach.launchDispatchPlan(launchInput, false);
-	const result = await detach.waitDispatchPlan(deps, launch, input);
+	const launch = await gatePlan.runGatePlan(launchInput, input, prior?.runs);
+	if (launch.kind !== "settled") return launch;
+	const { result, isolation, board, runs } = launch;
 	input.signal?.throwIfAborted();
-	if (launch.expired()) throw new Error(`council dispatch timed out after ${input.timeoutMs}ms`);
+	if (launch.expired) throw new Error(`council dispatch timed out after ${input.timeoutMs}ms`);
 	const report = rt.report();
 	const sealedRun = rt.sealedRun();
-	const runs = [...launch.runs(), ...(sealedRun ? [sealedRun] : [])];
-	const priorOpen = [...(prior?.runs.values() ?? [])].some(
-		(r) => r.row.gate?.role === "member" && !r.record.settled.envelope?.sandbox?.confinesWrites,
-	);
-	const observed = priorOpen
-		? "unenforced"
-		: agentives.contestIsolationOf(
-				runs.filter((r) => r.receipt.gate?.role === "member").map((r) => ({ sandbox: r.receipt.safety?.sandbox })),
-			);
-	const isolation: agentives.ContestIsolation =
-		deps.getSandboxIsolation && (configured !== "enforced" || observed !== "enforced") ? "unenforced" : observed;
-	const cRef = launch.collective();
-	const view = cRef && agentives.readCollective(cRef.ledger, cRef.collective);
-	const board = view && agentives.renderCollectiveBoard(view, isolation);
+	if (sealedRun) runs.push(sealedRun);
 	const routes = new Map<string, { connectionId?: string; wireModelId?: string }>([
 		...[...(prior?.runs.values() ?? [])].map((r) => [r.runId, r] as const),
 		...runs.map((r) => [r.receipt.runId, r.receipt] as const),
 	]);
-	const pj = prior?.runs.get("synthesis-1");
-	const synthFail =
-		!result.results.has("synthesis-1") ||
-		runs.some((r) => r.receipt.gate?.role === "synthesis" && gateRuns.isPipelineStepFailure(r.receipt)) ||
-		(pj !== undefined && gateRuns.isPipelineStepFailure(pj));
-	const { sections, failed } = cs.formatCouncilSections(report, routes, isolation, rt.timedOut, synthFail);
+	const synthesis = result.results.get("synthesis-1");
+	const failure = synthesis?.succeeded ? undefined : (synthesis?.failureReason ?? "synthesis did not complete");
+	const { sections, failed, summary } = cs.formatCouncilSections(report, routes, failure);
 	const details = {
 		...output.dispatchDetails(deps, "council", runs),
 		council: { group, isolation, ...(board ? { board } : {}), ...report },
 	};
 	const approvals = output.dispatchApprovalLines(runs, input.approvedExternal);
 	const body = `${approvals.length ? `${approvals.join("\n")}\n` : ""}${sections.join("\n\n")}`;
-	return failed ? { kind: "error", message: body, details } : { kind: "ok", output: body, details };
+	return gatePlan.gateResult({ mode: "council", failed, summary, isolation, body, details });
 }

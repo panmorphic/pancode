@@ -80,9 +80,8 @@ export function overlayTaskWorktree(
 
 /** Name the overlaid paths on the run's claim, or clear them with an empty list. */
 function recordOverlayOnClaim(worktree: TaskWorktree, files: ReadonlyArray<string>): void {
-	assertOwnership(worktree);
 	const ownerPath = claimPathFor(worktree.root, worktree.runId);
-	const { overlay: _previous, ...marker } = JSON.parse(readFileSync(ownerPath, "utf8")) as Record<string, unknown>;
+	const { overlay: _previous, ...marker } = assertOwnership(worktree);
 	replaceMarker(ownerPath, files.length > 0 ? { ...marker, overlay: [...files] } : marker);
 }
 

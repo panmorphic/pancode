@@ -48,15 +48,32 @@ export function dropLayouts(entry: TranscriptEntry): void {
 export function createChatCache(scope: ChatPanelScope) {
 	const { transcript, entryRenderCache, runs } = scope;
 	let renderedSkinEpoch = skinEpoch();
+	// Most writes append. Index only as far as a lookup needs, and repair the shifted suffix after an insertion.
+	const positions = new WeakMap<TranscriptEntry, number>();
+	let indexed = 0;
+	const movedFrom = (at: number): void => {
+		indexed = Math.min(indexed, at);
+	};
+	const entryIndex = (entry: TranscriptEntry): number => {
+		const last = transcript.length - 1;
+		if (transcript[last] === entry) return last;
+		const known = positions.get(entry);
+		if (known !== undefined && transcript[known] === entry) return known;
+		while (indexed < transcript.length) {
+			const at = indexed++;
+			const current = transcript[at] as TranscriptEntry;
+			positions.set(current, at);
+			if (current === entry) return at;
+		}
+		return -1;
+	};
 
 	const markDirty = (): void => {
 		scope.dirty = true;
 	};
 	const releaseEntryRun = (entry: TranscriptEntry): void => {
 		if (runs.list.length === 0 && scope.prerender === null) return;
-		// Fast-path the live tail entry before falling back to a reverse scan.
-		const lastIndex = transcript.length - 1;
-		const index = lastIndex >= 0 && transcript[lastIndex] === entry ? lastIndex : transcript.lastIndexOf(entry);
+		const index = entryIndex(entry);
 		if (index >= 0) runs.release(index);
 		// A worker row's gap reads the entry above it (`spawnedAtTail`), so a change there lays the worker out again.
 		if (index >= 0 && entry.role === "assistant" && transcript[index + 1]?.role === "worker") runs.release(index + 1);
@@ -99,6 +116,8 @@ export function createChatCache(scope: ChatPanelScope) {
 	};
 
 	return {
+		entryIndex,
+		movedFrom,
 		markDirty,
 		releaseEntryRun,
 		invalidateEntryCache,

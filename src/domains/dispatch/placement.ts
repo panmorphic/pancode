@@ -94,24 +94,33 @@ export function resolveDispatchHosts(
 	return { hosts: [], placedBy: null };
 }
 
+/** Preflight and live SSH verification are both scoped to the checkout, not a temporary step directory. */
+export function dispatchProjectRoot(req: DispatchRequest): string {
+	return req.fleetWorktree?.root ?? req.taskWorktree?.root ?? req.cwd ?? process.cwd();
+}
+
 /**
  * Resolve which host (local or a preflighted online SSH entry) a request maps to, walking the candidate host list and
  * skipping every host in `excludedHostIds` so host failover moves to the next declared host rather than local-only.
  */
 function selectFleetHost(
-	settings: Readonly<PancodeSettings> | undefined,
+	req: DispatchRequest,
 	deps: FleetPlacementDeps,
-	projectRoot: string,
-	candidates: ReadonlyArray<string>,
-	excludedHostIds: ReadonlySet<string>,
-): { config: FleetHostSettings; sandbox: FleetHostSandbox | null } | null {
+): { config: FleetHostSettings; sandbox: FleetHostSandbox | null } | null | undefined {
+	const settings = deps.getSettings();
 	const hosts = settings?.fleet?.hosts ?? [];
 	const fleet = deps.fleet;
+	const wants = deps.getAgentLatency?.(req.agentId) ?? "balanced";
+	const candidates = resolveDispatchHosts(req, settings, deps.getSessionId?.(), wants).hosts;
+	// With no fleet and nothing requested, launch records no host identity; preview still describes local execution.
+	if (hosts.length === 0 && candidates.length === 0 && !req.reroutes?.length) return undefined;
+	const excludedHostIds = new Set((req.reroutes ?? []).map((hop) => hop.fromHost).filter((id) => id.length > 0));
 	const remaining = candidates.filter((id) => !excludedHostIds.has(id));
 	if (candidates.length > 0 && remaining.length === 0) {
 		throw admissionError(`no eligible fleet host remains after excluding ${[...excludedHostIds].join(", ")}`);
 	}
 	if (remaining.length > 0) {
+		const projectRoot = dispatchProjectRoot(req);
 		let records: ReturnType<typeof readFleetPreflightRecords> | undefined;
 		let firstError: Error | undefined;
 		for (const requested of remaining) {
@@ -125,8 +134,8 @@ function selectFleetHost(
 				firstError ??= admissionError(`fleet registry unavailable; cannot place on host '${requested}'`);
 				continue;
 			}
-			const snapshot = fleet.get(host.id);
-			if (snapshot && snapshot.state !== "online") {
+			const snapshot = fleet.channelState(host.id);
+			if (snapshot.state !== "online") {
 				firstError ??= admissionError(
 					`fleet host '${host.id}' is ${snapshot.state}${snapshot.stateReason ? ` (${snapshot.stateReason})` : ""}`,
 				);
@@ -157,20 +166,8 @@ export function createFleetPlacementResolver(
 	const transportForHost = deps.transportForHost ?? ((host: FleetHostSettings) => createSshWorkerTransport(host));
 
 	return (req: DispatchRequest): DispatchHostPlacement | null => {
-		const settings = deps.getSettings();
-		const hosts = settings?.fleet?.hosts ?? [];
-		// Failover retries record each failed host as a reroute `fromHost`. Those
-		// hosts are excluded from re-selection so a host-scoped failure moves to the
-		// next eligible host in the resolved `hosts` list.
-		const excludedHostIds = new Set((req.reroutes ?? []).map((hop) => hop.fromHost).filter((id) => id.length > 0));
-		const wants = deps.getAgentLatency?.(req.agentId) ?? "balanced";
-		const candidates = resolveDispatchHosts(req, settings, deps.getSessionId?.(), wants).hosts;
-		// No fleet configured and nothing requested: stay on the pre-fleet
-		// local path with no host identity recorded at all.
-		if (hosts.length === 0 && candidates.length === 0 && !req.reroutes?.length) return null;
-
-		const projectRoot = req.taskWorktree?.root ?? req.cwd ?? process.cwd();
-		const selected = selectFleetHost(settings, deps, projectRoot, candidates, excludedHostIds);
+		const selected = selectFleetHost(req, deps);
+		if (selected === undefined) return null;
 		if (selected === null) {
 			const reroutes = completedReroutes(req.reroutes, LOCAL_HOST_ID);
 			return { host: localHostIdentity(), ...(reroutes !== undefined ? { reroutes } : {}) };
@@ -196,13 +193,8 @@ export function createFleetPlacementPreviewResolver(
 	deps: FleetPlacementDeps,
 ): (req: DispatchRequest) => FleetPlacementPreview {
 	return (req: DispatchRequest): FleetPlacementPreview => {
-		const settings = deps.getSettings();
-		const excludedHostIds = new Set((req.reroutes ?? []).map((hop) => hop.fromHost).filter((id) => id.length > 0));
-		const wants = deps.getAgentLatency?.(req.agentId) ?? "balanced";
-		const candidates = resolveDispatchHosts(req, settings, deps.getSessionId?.(), wants).hosts;
-		const projectRoot = req.taskWorktree?.root ?? req.cwd ?? process.cwd();
-		const selected = selectFleetHost(settings, deps, projectRoot, candidates, excludedHostIds);
-		if (selected === null) return { host: localHostIdentity() };
+		const selected = selectFleetHost(req, deps);
+		if (selected === undefined || selected === null) return { host: localHostIdentity() };
 		return {
 			host: { id: selected.config.id, kind: "ssh", host: selected.config.host },
 			sandbox: selected.sandbox,

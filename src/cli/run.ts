@@ -254,7 +254,7 @@ async function explicitSkillPathErrors(skillPaths: ReadonlyArray<string>): Promi
 	const errors: string[] = [];
 	// The skill loader's graph loads only when a --skill path is given.
 	if (skillPaths.length === 0) return errors;
-	const { loadSkills } = await import("../domains/hub/index.js");
+	const { loadSkills } = await import("../domains/skills/index.js");
 	for (const skillPath of skillPaths) {
 		const list = loadSkills({ disableDiscovery: true, explicitSkillPaths: [skillPath] });
 		if (list.items.length > 0) continue;
@@ -304,12 +304,18 @@ async function headlessSlashPreflight(
 	const { parseSlashCommand } = await import("../session-control/slash-commands.js");
 	const command = parseSlashCommand(task);
 	if (command.kind === "skill-invocation") {
-		const { expandPromptTemplateInput, loadPromptTemplates, loadSkills, parsePendingSkillRequests } = await import(
-			"../domains/hub/index.js"
+		const [
+			{ expandPromptTemplateInput, loadPromptTemplates, loadSkills, parsePendingSkillRequests },
+			{ getMarketplaceSkills },
+		] = await Promise.all([import("../domains/skills/index.js"), import("../domains/hub/index.js")]);
+		const skillRequest = parsePendingSkillRequests(
+			getMarketplaceSkills,
+			task,
+			loadSkills({ cwd: process.cwd(), ...skillOptions }),
+			{
+				cwd: process.cwd(),
+			},
 		);
-		const skillRequest = parsePendingSkillRequests(task, loadSkills({ cwd: process.cwd(), ...skillOptions }), {
-			cwd: process.cwd(),
-		});
 		const expansion = expandPromptTemplateInput(skillRequest.text, loadPromptTemplates({ cwd: process.cwd() }));
 		if (expansion.expanded === false && expansion.display) return { display: expansion.display.text };
 		return null;
@@ -324,7 +330,7 @@ async function headlessSlashPreflight(
 	// An extension command or a takeover is answered by the runtime the boot path starts (WTF-P F04).
 	const { installedExtensionClaims } = await import("../domains/extensions/index.js");
 	if (installedExtensionClaims(command.token, process.cwd())) return null;
-	const { expandPromptTemplateInput, loadPromptTemplates } = await import("../domains/hub/index.js");
+	const { expandPromptTemplateInput, loadPromptTemplates } = await import("../domains/skills/index.js");
 	const templates = loadPromptTemplates({ cwd: process.cwd() });
 	if (!templates.items.some((template) => template.name === command.token)) {
 		// `/<id>:<prompt>` names a trusted MCP server's recorded prompt; the boot path asks the server for it.

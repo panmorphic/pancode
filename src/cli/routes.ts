@@ -40,7 +40,6 @@ import {
 	createRouteQuotaDenial,
 } from "../domains/dispatch/index.js";
 import { createExtensionsDomainModule } from "../domains/extensions/module.js";
-import { loadSkills } from "../domains/hub/skills/loader.js";
 import { ensurePancodeState } from "../domains/install/index.js";
 import { readServedPlugins } from "../domains/plugins/index.js";
 import { PluginsDomainModule } from "../domains/plugins/module.js";
@@ -55,6 +54,7 @@ import {
 import { ProvidersDomainModule } from "../domains/providers/module.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import { SafetyDomainModule } from "../domains/safety/module.js";
+import { loadSkills } from "../domains/skills/skills/loader.js";
 import { readCommand } from "./lib/flags.js";
 import { helpRequested, leafSpec } from "./lib/help.js";
 import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";

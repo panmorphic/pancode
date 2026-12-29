@@ -16,10 +16,10 @@ import {
 	runTelemetry,
 	type SettledRunRecord,
 } from "../telemetry/index.js";
-import { runStateWord } from "./fleet-root-record.js";
 import { compromisedSuccess } from "./gate-verdict.js";
 import { passedReportKind } from "./report-words.js";
 import type { RunStory } from "./run-feed-fold.js";
+import { runRowState } from "./run-rows.js";
 import { callReportedModelLabel, responseModelIdWords } from "./run-upstream.js";
 import type { RunEnvelope } from "./types.js";
 
@@ -51,7 +51,11 @@ export interface RunFacts {
  * Read the run's record and reduce it to one status line in the shared trust vocabulary. Nothing from a record whose
  * seal does not verify reaches the line beyond the reason it could not be trusted (#434).
  */
-function readEvidence(run: RunEnvelope, stateDir: string): Pick<RunFacts, "evidence" | "sealFailed" | "record"> {
+function readEvidence(
+	run: RunEnvelope,
+	stateDir: string,
+	phase: string,
+): Pick<RunFacts, "evidence" | "sealFailed" | "record"> {
 	const plain = (evidence: string, sealFailed = false) => ({ evidence, sealFailed });
 	let record: RunTelemetryV1 | null;
 	try {
@@ -62,9 +66,7 @@ function readEvidence(run: RunEnvelope, stateDir: string): Pick<RunFacts, "evide
 	if (record?.settled == null) {
 		if (run.endedAt !== null) return plain("run record unavailable; it never settled");
 		return plain(
-			runStateWord(run) === "orphaned"
-				? "run not settled; the PanCode that ran it is gone"
-				: "run pending; it has not settled",
+			phase === "orphaned" ? "run not settled; the PanCode that ran it is gone" : "run pending; it has not settled",
 		);
 	}
 	// The same reader `evidence inspect` uses, so the two surfaces cannot disagree on a run's trust (bt-20).
@@ -103,7 +105,8 @@ function settledFacts(
 
 export function loadRunFacts(run: RunEnvelope): RunFacts {
 	const stateDir = pancodeStateDir();
-	const evidence = readEvidence(run, stateDir);
+	const { phase, ended } = runRowState(run);
+	const evidence = readEvidence(run, stateDir, phase);
 	const { record } = evidence;
 	// A main run's calls settle in its session journal; the run reads them with its seal, as `telemetry calls --run` does.
 	const source = loadRunCallsTelemetrySource(stateDir, run.id);
@@ -118,11 +121,10 @@ export function loadRunFacts(run: RunEnvelope): RunFacts {
 				)
 			: null;
 	const sessionModel = runAggregateModel(run.id, source);
-	const phase = runStateWord(run);
 	return {
 		run,
 		phase,
-		ended: run.endedAt !== null || phase === "orphaned",
+		ended,
 		telemetry: runTelemetry(run.id, source, { now: new Date() }),
 		...evidence,
 		callModels,

@@ -111,7 +111,7 @@ export function createDispatchAbortGuard(
 		expiredReason ??= bySignal ? PARENT_CANCEL : { cause: "timeout", detail: `timed out after ${timeoutMs}ms` };
 		const reason = expiredReason;
 		// Wake queued members still waiting on writer-set or capacity slots before they have a run id.
-		if (!controller.signal.aborted) controller.abort(new AdmissionCanceledError(reason.detail));
+		if (!controller.signal.aborted) controller.abort(new AdmissionCanceledError(reason));
 		for (const runId of getRunIds()) abortOne(runId, reason);
 	};
 	const onSignalAbort = (): void => abort(true);

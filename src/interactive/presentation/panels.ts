@@ -1,21 +1,20 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { DEFAULT_SETTINGS } from "../../core/defaults.js";
-import { presentationTier, tierPolicy } from "../../core/presentation-tier.js";
 import { mainRoute } from "../../core/route-layers.js";
 import { detectTerminalKeyHost } from "../../core/terminal-keys.js";
 import { renderEffectivePromptContext } from "../../domains/context/index.js";
 import { selectProjectPreload } from "../../domains/context/preload.js";
 import { summarizeTrustStatus } from "../../domains/evidence/index.js";
 import { resolveModelRuntimeCapabilitiesForProviders } from "../../domains/providers/index.js";
-import { createQuotaSummaryFeed } from "../../domains/quota/summary-feed.js";
+import { createQuotaSummaryFeed } from "../../domains/providers/quota/summary-feed.js";
 import type { TUI } from "../../engine/tui.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
 import { readWorkerRunResultFacts } from "../../session-control/worker-run-results.js";
 import { createChatPanel } from "../chat-panel.js";
+import { turnDoubtLine } from "../chat-turn-receipt.js";
 import { createContextActivityStore } from "../context-activity.js";
 import { createDispatchBoardStore } from "../dispatch-board-store.js";
-import { dockTop } from "../dock.js";
 import { primeDurableFleetPlans, readDurableFleetPlans } from "../fleet-plan-history.js";
 import { readDurableWorkerRuns, recordedRunUsage } from "../fleet-run-history.js";
 import { createFollowUpQueuePanel } from "../follow-up-queue-panel.js";
@@ -114,26 +113,19 @@ export function createPresentationPanels(scope: PresentationScope) {
 	// before the operator has typed anything.
 	if (deps.startsResumed === true) banner.collapseToSessionHeader();
 	const renderTrace = getActiveRenderTrace();
-	/** Whether the transcript's worker cards stay calm: the footer or `/fleet` states the progress of what runs. */
-	const fleetOwnsLiveProgress = (): boolean => {
-		const overlay = deps.getOverlayState?.() ?? "closed";
-		if (overlay !== "closed" || dockTop(deps.tui) !== null) return overlay === "dispatch-board";
-		if (!tierPolicy(presentationTier()).hintRow || (deps.terminal.rows ?? process.stdout.rows ?? 40) < 20) return false;
-		return scope.failureReview?.hasCurrentRun() === true;
-	};
+	// The closed footer counts workers but leaves their progress to the transcript.
+	const fleetOwnsLiveProgress = (): boolean =>
+		deps.getOverlayState?.() === "dispatch-board" || scope.footer?.isExpanded() === true;
 	const chatPanel = createChatPanel({
 		getRunConnection: () => deps.chat.lastRunSnapshot?.()?.connectionId ?? null,
 		getRunModel: () => deps.chat.lastRunSnapshot?.()?.wireModelId ?? null,
 		getTurnCompletion: () => deps.chat.lastTurnCompletion?.() ?? null,
-		getTurnDoubt: () => {
-			const facts = deps.chat.lastTurnDoubts?.() ?? [];
-			if (!facts.length) return null;
-			const a = keybindings.actionLabel("pancode.doubt.return");
-			const b = keybindings.actionLabel("pancode.turn.record");
-			return [`Doubt: ${facts.join("; ")}`, a && `${a} send back`, b && `${b} record`]
-				.filter(Boolean)
-				.join(` ${GLYPH.sep} `);
-		},
+		formatTurnDoubt: (doubts) =>
+			turnDoubtLine(
+				doubts,
+				keybindings.actionLabel("pancode.doubt.return"),
+				keybindings.actionLabel("pancode.turn.record"),
+			),
 		isCommandRunning: (id) =>
 			deps.backgroundWork?.list().some((shell) => shell.id === id && shell.state === "running") === true,
 		...(deps.telemetry.read ? { getTelemetry: () => deps.telemetry.read?.live() ?? null } : {}),

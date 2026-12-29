@@ -21,7 +21,6 @@ import {
 	extractAssistantTerminalError,
 	extractAssistantText,
 	extractAssistantThinking,
-	findToolSegmentOwner,
 	reportsCall,
 	scopeTerminalErrorAfterSuccessfulTool,
 	turnRetryRow,
@@ -34,11 +33,12 @@ import { modelNickname } from "../theme/labels.js";
 import type { ChatPanelScope } from "./scope.js";
 
 export function createChatEvents(scope: ChatPanelScope) {
-	const { transcript, toolCallIds, liveReceipts, now, stamp, messageConnection } = scope;
+	const { transcript, now, stamp, messageConnection } = scope;
 	const { markDirty, invalidateEntryCache } = scope.cache;
 	const { trackReceipt } = scope.receipts;
 	const {
 		startEditPreview,
+		appendTool,
 		appendRow,
 		ensureAssistant,
 		closeOpenThinking,
@@ -197,7 +197,7 @@ export function createChatEvents(scope: ChatPanelScope) {
 			if (block === null || typeof block !== "object" || Array.isArray(block)) return;
 			const streamed = block as { type?: unknown; id?: unknown; name?: unknown; arguments?: unknown };
 			if (streamed.type !== "toolCall" || typeof streamed.id !== "string" || streamed.id.length === 0) return;
-			const owner = toolCallIds.has(streamed.id) ? findToolSegmentOwner(transcript, streamed.id) : undefined;
+			const owner = scope.toolOwners.get(streamed.id);
 			const existing = owner?.segment;
 			if (existing && !existing.finished && !existing.executionStarted) {
 				if (owner) invalidateEntryCache(owner.entry);
@@ -205,11 +205,8 @@ export function createChatEvents(scope: ChatPanelScope) {
 				existing.args = streamed.arguments ?? existing.args;
 				existing.argsComplete = assistantEvent.type === "toolcall_end";
 				if (existing.argsComplete) startEditPreview(existing);
-			} else if (existing === undefined) {
-				const assistant = ensureAssistant();
-				assistant.pending = true;
-				closeOpenThinking(assistant);
-				assistant.segments.push({
+			} else if (existing === undefined || existing.finished) {
+				appendTool({
 					kind: "tool",
 					id: streamed.id,
 					name: typeof streamed.name === "string" && streamed.name.length > 0 ? streamed.name : "tool",
@@ -220,7 +217,6 @@ export function createChatEvents(scope: ChatPanelScope) {
 					argsComplete: assistantEvent.type === "toolcall_end",
 					isError: false,
 				});
-				toolCallIds.add(streamed.id);
 			}
 			markDirty();
 			return;
@@ -443,14 +439,7 @@ export function createChatEvents(scope: ChatPanelScope) {
 		if (event.type === "agent_end") {
 			if (event.retryPending !== undefined) {
 				scope.runAwaitingRetry = true;
-				// Closing an earlier round's entry would show its interim receipt as a Done the turn has not reached.
-				for (const entry of transcript) {
-					if (entry.role !== "assistant" || entry.turnUsage === undefined || entry.turnUsage.outcome !== undefined) continue;
-					invalidateEntryCache(entry);
-					delete entry.turnUsage;
-					liveReceipts.delete(entry);
-				}
-				closeRunEntries(false);
+				closeRunEntries(false, true);
 				markDirty();
 				return;
 			}

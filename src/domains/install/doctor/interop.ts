@@ -3,9 +3,9 @@
 import { existsSync } from "node:fs";
 import { readSettings } from "../../../core/config.js";
 import { resolvePancodeDirs } from "../../../core/xdg.js";
-import { loadSkills } from "../../hub/index.js";
-import type { SkillSource } from "../../hub/skills/loader.js";
 import { detectInteropAgents, interopAgentKind, resolveOnPath } from "../../interop/index.js";
+import type { SkillSource } from "../../skills/index.js";
+import { loadSkills } from "../../skills/index.js";
 import type { DoctorFinding } from "../doctor.js";
 
 const FOREIGN_SKILL_SOURCES = new Set<SkillSource>(["agents", "claude", "codex", "copilot", "opencode"]);

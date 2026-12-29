@@ -19,7 +19,7 @@ import { readRunFeedOutputs, WORKER_CONTROL_STEER_MAX_CHARS } from "../../domain
 import { dispatchOwnership } from "../../domains/dispatch/ownership.js";
 import { loadRunFacts, runOutcome } from "../../domains/dispatch/run-facts.js";
 import { attachRunOutputs, createRunFoldCache, type RunFoldCache } from "../../domains/dispatch/run-feed-fold.js";
-import { type LedgerSnapshot, openRunRegistry, readLedgerSnapshot } from "../../domains/dispatch/state.js";
+import { readLedgerSnapshot, resolveVisibleRun } from "../../domains/dispatch/state.js";
 import type { RunEnvelope } from "../../domains/dispatch/types.js";
 import { Input, matchesKey, TuiAltScreen } from "../../engine/tui.js";
 import { PassiveProcessTerminal } from "../../engine/tui-primitives.js";
@@ -43,8 +43,6 @@ import {
 const LIVE_POLL_MS = 250;
 const POST_TERMINAL_POLL_MS = 2_000;
 const POST_TERMINAL_MAX_MS = 30_000;
-const LEDGER_LAG_ATTEMPTS = 20;
-const LEDGER_LAG_DELAY_MS = 100;
 const TRANSIENT_NOTE_MS = 4_000;
 const DEFAULT_ROWS = 24;
 
@@ -75,21 +73,6 @@ function buildVisibilityPredicate(all: boolean): (run: RunEnvelope) => boolean {
 		...(worktreeRoot !== undefined ? { worktreeRoot } : {}),
 	});
 	return (run) => ownership.seesRun(run);
-}
-
-function resolveVisibleRunId(
-	requestedId: string,
-	seesRun: (run: RunEnvelope) => boolean,
-): { readonly runId: string } | { readonly candidates: string[] } {
-	const registry = openRunRegistry();
-	const exact = registry.get(requestedId);
-	if (exact !== null && seesRun(exact)) return { runId: exact.id };
-	const candidates = registry
-		.list()
-		.filter((run) => run.id.startsWith(requestedId) && seesRun(run))
-		.map((run) => run.id);
-	if (candidates.length === 1 && candidates[0] !== undefined) return { runId: candidates[0] };
-	return { candidates };
 }
 
 function loadWorkerSnapshot(
@@ -314,33 +297,16 @@ function writeNonTtyWorkerSnapshot(activeRunId: string, snapshot: WorkerSnapshot
 	return 0;
 }
 
-async function resolveInitialRunId(
-	args: WorkerViewArgs,
-	seesRun: (run: RunEnvelope) => boolean,
-): Promise<{ readonly runId: string } | { readonly candidates: string[] }> {
-	let resolved = resolveVisibleRunId(args.runId, seesRun);
-	if (!("runId" in resolved) && resolved.candidates.length === 0 && args.pantermLane) {
-		for (let attempt = 0; attempt < LEDGER_LAG_ATTEMPTS; attempt += 1) {
-			await new Promise<void>((resolveDelay) => {
-				setTimeout(resolveDelay, LEDGER_LAG_DELAY_MS);
-			});
-			resolved = resolveVisibleRunId(args.runId, seesRun);
-			if ("runId" in resolved || resolved.candidates.length > 0) break;
-		}
-	}
-	return resolved;
-}
-
 export async function runWorkerView(args: WorkerViewArgs, controlToken: string | null = null): Promise<number> {
 	const seesRun = buildVisibilityPredicate(args.all);
 	const laneMode = resolveLaneMode(args, process.env);
 	const effectiveParentTabId = laneMode?.parentTabId ?? args.parentTabId;
 	const hasControlChannel = controlToken !== null && args.owner !== undefined;
 
-	const resolved = await resolveInitialRunId(args, seesRun);
+	const resolved = await resolveVisibleRun(args.runId, seesRun, args.pantermLane);
 	let activeRunId: string;
-	if ("runId" in resolved) {
-		activeRunId = resolved.runId;
+	if ("run" in resolved) {
+		activeRunId = resolved.run.id;
 	} else if (resolved.candidates.length === 0 && hasControlChannel) {
 		activeRunId = args.runId;
 	} else {
@@ -351,7 +317,7 @@ export async function runWorkerView(args: WorkerViewArgs, controlToken: string |
 		return runMissingView(args.runId, reason, effectiveParentTabId, args.owner);
 	}
 
-	let ledger: LedgerSnapshot | null = null;
+	let ledger = resolved.ledger;
 	const readRows = (): readonly RunEnvelope[] => {
 		ledger = readLedgerSnapshot(ledger);
 		return ledger.runs;
@@ -360,7 +326,7 @@ export async function runWorkerView(args: WorkerViewArgs, controlToken: string |
 	const visitedRunIds = new Set<string>([activeRunId]);
 	const transitions: WorkerTransitionSegment[] = [];
 	const stories = createRunFoldCache();
-	const initialRows = readRows();
+	const initialRows = ledger.runs;
 	let snapshot = loadWorkerSnapshot(activeRunId, initialRows, seesRun, stories, transitions);
 
 	const followPositiveRetries = (rows: readonly RunEnvelope[]): boolean => {

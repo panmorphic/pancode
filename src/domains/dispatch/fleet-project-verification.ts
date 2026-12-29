@@ -20,7 +20,7 @@ export interface FleetProjectVerification {
 /** The transient file that proves shared storage; one per verification, removed when it ends. */
 const PROBE_MARKER_PREFIX = ".pancode-fleet-probe-";
 
-function remoteGit(args: ReadonlyArray<string>): string {
+export function remoteGit(args: ReadonlyArray<string>): string {
 	return ["git", ...INTERNAL_GIT_BASE_OPTIONS, "-c", "status.submoduleSummary=false", ...args].map(shellQuote).join(" ");
 }
 
@@ -32,59 +32,95 @@ const REMOTE_FILTER_CHECK = [
 	'[ "$config_status" -eq 1 ] || exit 1',
 ].join("; ");
 
+export const REMOTE_CHECKOUT_GUARD = `if ! ( ${REMOTE_FILTER_CHECK} ) || ! ${remoteGit(["submodule", "foreach", "--quiet", "--recursive", REMOTE_FILTER_CHECK])}; then echo refused=executable-config; exit 3; fi`;
+export const REMOTE_CHECKOUT_STATUS = `if ! status=$(${remoteGit(["status", "--porcelain", "--untracked-files=all"])} 2>/dev/null); then echo refused=status; exit 3; fi`;
+
+function localGit(root: string, args: ReadonlyArray<string>) {
+	return gitVia(runCommandVector, ["-C", root, ...args], { timeoutMs: 5000 });
+}
+
+async function localStatus(root: string) {
+	try {
+		// A parallel batch verifies its hosts at once, and each writer's shared-storage marker, and the temporary file its
+		// atomic write goes through, is briefly untracked here; a sibling's must not read as the operator's change.
+		return await localGit(root, [
+			"status",
+			"--porcelain",
+			"--untracked-files=all",
+			"--",
+			":/",
+			`:(top,exclude,glob)**/*${PROBE_MARKER_PREFIX}*`,
+		]);
+	} catch {
+		// PanCode refused its own status after config drift (InternalGitRefusedError): the tree counts as unverified.
+		return null;
+	}
+}
+
+async function localCheckout(root: string, batchBase?: string) {
+	const local = await localGit(root, ["rev-parse", "HEAD"]);
+	const current = local.exitCode === 0 ? local.stdout.trim() : null;
+	if (!current) return { head: null, identity: null, status: null };
+	// A sibling may already have landed. The host must still match the admitted base exactly,
+	// and the live checkout must be clean, share the same history and still contain that base.
+	const head = batchBase ?? current;
+	if (!/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u.test(head)) throw new Error("invalid fleet project base commit");
+	const [roots, status, contained] = await Promise.all([
+		localGit(root, ["rev-list", "--max-parents=0", current]),
+		localStatus(root),
+		current === head ? null : localGit(root, ["merge-base", "--is-ancestor", head, current]),
+	]);
+	if (contained !== null && contained.exitCode !== 0) return { head, identity: null, status, moved: true };
+	const identity = roots.exitCode === 0 ? `${roots.stdout.trim().split("\n").sort().join(",")},` : null;
+	return { head, identity, status };
+}
+
 /** A transient client-side challenge proves shared files; independent trees require matching clean Git history. */
 export async function verifyFleetProject(
 	host: SshHostEndpoint,
 	root: string,
 	sharedProbe = false,
 	readOnly = false,
+	sshBinary = "ssh",
+	batchBase?: string,
 ): Promise<FleetProjectVerification> {
-	const localGit = (args: ReadonlyArray<string>) => gitVia(runCommandVector, ["-C", root, ...args], { timeoutMs: 5000 });
-	const local = await localGit(["rev-parse", "HEAD"]);
-	const head = local.exitCode === 0 ? local.stdout.trim() : null;
-	const roots = head ? await localGit(["rev-list", "--max-parents=0", "HEAD"]) : null;
-	let status: Awaited<ReturnType<typeof runCommandVector>> | null = null;
-	try {
-		// A parallel batch verifies its hosts at once, and each writer's shared-storage marker, and the temporary file its
-		// atomic write goes through, is briefly untracked here; a sibling's must not read as the operator's change.
-		if (head)
-			status = await localGit([
-				"status",
-				"--porcelain",
-				"--untracked-files=all",
-				"--",
-				":/",
-				`:(top,exclude,glob)**/*${PROBE_MARKER_PREFIX}*`,
-			]);
-	} catch {
-		// PanCode refused its own status after config drift (InternalGitRefusedError): the tree counts as unverified.
-		status = null;
-	}
 	const token = randomUUID();
 	const marker = join(root, `${PROBE_MARKER_PREFIX}${token}`);
+	const start = `pancode-project=${token}`;
 	let markerWritten = false;
 	try {
 		if (sharedProbe && !readOnly) {
 			try {
-				safeResourceWrite(marker, token, { mode: 0o600 });
+				safeResourceWrite(marker, token, { mode: 0o600, durable: false });
 				markerWritten = true;
 			} catch {
 				// A read-only client directory cannot prove shared writes; Git verification is still available.
 			}
 		}
 		const command = [
+			`echo ${shellQuote(start)}`,
 			`cd ${shellQuote(root)} 2>/dev/null || { echo cwd=missing; exit 0; }`,
-			`if ${remoteGit(["rev-parse", "--git-dir"])} >/dev/null 2>&1; then if ! ( ${REMOTE_FILTER_CHECK} ) || ! ${remoteGit(["submodule", "foreach", "--quiet", "--recursive", REMOTE_FILTER_CHECK])}; then echo refused=executable-config; exit 0; fi; fi`,
-			markerWritten
-				? `if [ "$(cat ${shellQuote(marker)} 2>/dev/null)" = ${shellQuote(token)} ]; then echo shared=yes; else echo shared=no; fi`
-				: "echo shared=no",
-			`echo "head=$(${remoteGit(["rev-parse", "HEAD"])} 2>/dev/null)" && echo "roots=$(${remoteGit(["rev-list", "--max-parents=0", "HEAD"])} 2>/dev/null | sort | tr '\\n' ',')" && if status=$(${remoteGit(["status", "--porcelain", "--untracked-files=all"])} 2>/dev/null) && [ -z "$status" ] && ${remoteGit(["rev-parse", "--git-dir"])} >/dev/null 2>&1; then echo clean=yes; else echo clean=no; fi`,
-			// Facts for the refusal reason only; admission reads head, roots and clean above.
-			`if ${remoteGit(["rev-parse", "--git-dir"])} >/dev/null 2>&1; then echo gitdir=yes; else echo gitdir=no; fi; echo "dirty=$(printf '%s' "$status" | grep -c .)"`,
+			`if ${remoteGit(["rev-parse", "--git-dir"])} >/dev/null 2>&1; then gitdir=yes; ${REMOTE_CHECKOUT_GUARD}; else gitdir=no; fi`,
+			// The filter check applies to shared workspaces too. Only independent checkouts need a second history and status.
+			...(markerWritten
+				? [`if [ "$(cat ${shellQuote(marker)} 2>/dev/null)" = ${shellQuote(token)} ]; then echo shared=yes; exit 0; fi`]
+				: []),
+			`echo "gitdir=$gitdir"; [ "$gitdir" = yes ] || { echo head=; exit 0; }`,
+			`echo "head=$(${remoteGit(["rev-parse", "HEAD"])} 2>/dev/null)"`,
+			`echo "roots=$(${remoteGit(["rev-list", "--max-parents=0", "HEAD"])} 2>/dev/null | sort | tr '\\n' ',')"`,
+			REMOTE_CHECKOUT_STATUS,
+			`if [ -z "$status" ]; then echo clean=yes; else echo clean=no; fi`,
+			`echo "dirty=$(printf '%s' "$status" | grep -c .)"`,
 		].join("; ");
 		// This call comes before the launch, so it also finds out how the host lets PanCode log in.
-		const remote = await runOwnSsh(host, "ssh", command, { maxOutputBytes: 64_000 });
-		const lines = remote.stdout.split("\n").map((line) => line.trim());
+		const [remote, { head, identity, status, moved }] = await Promise.all([
+			runOwnSsh(host, sshBinary, command, { maxOutputBytes: 64_000 }),
+			localCheckout(root, batchBase),
+		]);
+		// A login banner is not evidence, even if it contains a line like "shared=yes".
+		const output = remote.stdout.split("\n").map((line) => line.trim());
+		const offset = output.indexOf(start);
+		const lines = offset < 0 ? [] : output.slice(offset + 1);
 		if (lines.includes("refused=executable-config")) {
 			return {
 				kind: "unverified",
@@ -92,9 +128,12 @@ export async function verifyFleetProject(
 				reason: "remote Git verification refused executable filter configuration or could not verify it",
 			};
 		}
+		if (lines.includes("refused=status"))
+			return { kind: "unverified", head, reason: `could not read Git status on host '${host.id}' at ${root}` };
+		if (moved)
+			return { kind: "unverified", head, reason: `local HEAD no longer contains the admitted batch base ${head}` };
 		if (remote.exitCode === 0 && markerWritten && lines.includes("shared=yes"))
 			return { kind: "shared", head, reason: null };
-		const identity = roots?.exitCode === 0 ? `${roots.stdout.trim().split("\n").sort().join(",")},` : null;
 		if (head && identity !== null && remote.exitCode === 0 && lines.includes("clean=yes")) {
 			if (lines.includes(`roots=${identity}`)) {
 				if (status?.exitCode === 0 && status.stdout.trim() === "" && lines.includes(`head=${head}`)) {
@@ -114,7 +153,7 @@ export async function verifyFleetProject(
 					const localNote =
 						status?.exitCode === 0 && status.stdout.trim() !== "" ? "; local tree also has uncommitted changes" : "";
 					// Only a host behind this checkout can be fast-forwarded; one with commits of its own is the operator's to reconcile.
-					const behind = (await localGit(["merge-base", "--is-ancestor", remoteHead, head])).exitCode === 0;
+					const behind = (await localGit(root, ["merge-base", "--is-ancestor", remoteHead, head])).exitCode === 0;
 					const fix = behind
 						? "; 'pancode fleet hosts setup --all --yes' fast-forwards it"
 						: "; it has commits this checkout lacks, so reconcile it on the host";

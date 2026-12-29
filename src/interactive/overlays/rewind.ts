@@ -3,7 +3,7 @@
 /**
  * `/rewind`: the workspace snapshots of this session, newest first, and the
  * confirmation that restores one. `/tree` rewinds the conversation; this
- * rewinds files. The snapshot service lives in `src/domains/workspace-snapshots/`;
+ * rewinds files. The snapshot service lives in `src/domains/session/workspace-snapshots/`;
  * this module only renders what it reports.
  */
 
@@ -16,7 +16,7 @@ import type {
 	SnapshotDifferences,
 	SnapshotPin,
 	WorkspaceSnapshotRecord,
-} from "../../domains/workspace-snapshots/index.js";
+} from "../../domains/session/index.js";
 import type { Component, OverlayHandle, TUI } from "../../engine/tui.js";
 import { isKeyRelease, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";

@@ -19,7 +19,7 @@ import { sumFactSums, sumFacts } from "../core/telemetry/pricing.js";
 import { asRecord } from "../core/type-guards.js";
 import type { QueuedMemberView } from "../core/views/steering-format.js";
 import type { MiddlewareToolChoiceControl } from "../domains/middleware/index.js";
-import { noteAnthropicStreamQuota, noteCodexStreamQuota } from "../domains/quota/index.js";
+import { noteAnthropicStreamQuota, noteCodexStreamQuota } from "../domains/providers/index.js";
 import type { ToolDenial } from "../domains/safety/denial.js";
 import { endpointDigest } from "../domains/session/context-accounting.js";
 import type { SessionContract, TurnInput } from "../domains/session/contract.js";

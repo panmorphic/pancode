@@ -7,13 +7,12 @@
  */
 
 import type { TelemetryView } from "../../domains/telemetry/contract.js";
-import type { WorkerEntryState } from "../../session-control/worker-stream.js";
 import { changeSettledCall, dispatchTasks, type QueuedRows, queuedRunRows, unplacedTasks } from "../chat-tool-rows.js";
 import {
-	findToolSegmentOwner,
 	runStartFallback,
 	type ToolSegment,
 	type TranscriptEntry,
+	type WorkerTranscriptEntry,
 	workerGroupKey,
 } from "../chat-transcript-model.js";
 import { routeFirstOutput } from "../footer/silence-note.js";
@@ -22,33 +21,50 @@ import type { ChatPanelScope } from "./scope.js";
 
 export function createChatWorkers(scope: ChatPanelScope) {
 	const { options, transcript, dispatchGroups } = scope;
-	const { invalidateEntryCache } = scope.cache;
+	const { invalidateEntryCache, entryIndex } = scope.cache;
+	const following = new Set<WorkerTranscriptEntry>();
 	/** A retry rebinds a card to a new run on the same state object, so the run id is part of what it shows. */
-	const telemetryShown = (state: WorkerEntryState, view: TelemetryView | null): string =>
-		`${state.runId}\0${options.fleetOwnsLiveProgress?.() === true ? "1" : "0"}\0${workerTelemetryDisplay(view?.run(state.runId) ?? null)}`;
+	const refreshWorker = (entry: WorkerTranscriptEntry, view: TelemetryView | null, fleetOwns: boolean): boolean => {
+		const { state } = entry;
+		const telemetry = view?.run(state.runId) ?? null;
+		// A settled, verified journal has a fixed clock and fixed quantities. Don't revisit it on each live batch.
+		if (!state.pending && !state.result?.stillRunning && !view?.seeding && telemetry?.seal?.status === "verified")
+			following.delete(entry);
+		else following.add(entry);
+		const shown = `${state.runId}\0${fleetOwns && (state.pending || state.result?.stillRunning) ? "1" : "0"}\0${workerTelemetryDisplay(telemetry)}`;
+		if (entry.telemetryShown === shown) return false;
+		entry.telemetryShown = shown;
+		return true;
+	};
+	const refreshTelemetry = (view: TelemetryView | null, fleetOwns: boolean): void => {
+		for (const entry of following) {
+			if (!refreshWorker(entry, view, fleetOwns)) continue;
+			invalidateEntryCache(entry);
+			scope.dirty = true;
+		}
+	};
 	/**
 	 * A dispatch call whose every task has a settled card runs no more, and reads as stopped when each was cancelled. The
 	 * call may be an earlier turn's, so it is looked up from its first card and not from the current run.
 	 */
 	const markSettledDispatch = (toolCallId: string | undefined): void => {
-		const cards = toolCallId === undefined ? undefined : dispatchGroups.get(toolCallId);
+		if (toolCallId === undefined) return;
+		const owner = scope.toolOwners.get(toolCallId);
+		const cards = dispatchGroups.get(toolCallId);
 		const first = cards?.[0];
-		if (cards === undefined || first === undefined) return;
-		for (let at = transcript.lastIndexOf(first) - 1; at >= 0; at -= 1) {
-			const entry = transcript[at];
-			if (entry?.role !== "assistant") continue;
-			const call = entry.segments.find((segment) => segment.kind === "tool" && segment.id === toolCallId);
-			if (call?.kind !== "tool") continue;
-			const running = cards.length < dispatchTasks(call).length || cards.some((card) => card.state.pending);
-			const canceled = cards.every((card) => card.state.result?.outcome === "canceled");
-			const settled = running ? undefined : canceled ? "canceled" : "ended";
-			if (call.cardsSettled === settled) return;
-			if (settled === undefined) delete call.cardsSettled;
-			else call.cardsSettled = settled;
-			changeSettledCall(call);
-			invalidateEntryCache(entry);
-			return;
-		}
+		if (!owner || !cards || !first || entryIndex(owner.entry) >= entryIndex(first)) return;
+		const call = owner.segment;
+		const running = cards.length < dispatchTasks(call).length || cards.some((card) => card.state.pending);
+		const settled = running
+			? undefined
+			: cards.every((card) => card.state.result?.outcome === "canceled")
+				? "canceled"
+				: "ended";
+		if (call.cardsSettled === settled) return;
+		if (settled === undefined) delete call.cardsSettled;
+		else call.cardsSettled = settled;
+		changeSettledCall(call);
+		invalidateEntryCache(owner.entry);
 	};
 	const workerRenderOptions = (
 		entry: TranscriptEntry,
@@ -64,7 +80,7 @@ export function createChatWorkers(scope: ChatPanelScope) {
 			telemetry,
 			...(fleetOwns ? { fleetOwnsLiveProgress: true } : {}),
 			...(entry.state.pending
-				? { routeFirstOutput: routeFirstOutput(view, route.connectionId, route.wireModelId, "worker") }
+				? { routeFirstOutput: () => routeFirstOutput(view, route.connectionId, route.wireModelId, "worker") }
 				: {}),
 			...(siblings ? { siblings: siblings.map((sibling) => sibling.state) } : {}),
 		};
@@ -109,18 +125,11 @@ export function createChatWorkers(scope: ChatPanelScope) {
 	 * A call from an earlier turn keeps its own row, and the card appends at
 	 * the tail.
 	 */
-	const findSpawningCall = (toolCallId: string): { segment: ToolSegment; entry: TranscriptEntry } | undefined => {
-		const live = findToolSegmentOwner(transcript, toolCallId);
-		if (live !== undefined) return live;
+	const findSpawningCall = (toolCallId: string) => {
+		const owner = scope.toolOwners.get(toolCallId);
+		if (!owner?.segment.finished || owner.segment.settledWithoutResult) return owner;
 		const runStart = scope.runStartIndex ?? runStartFallback(transcript, transcript.length);
-		for (let entryIndex = transcript.length - 1; entryIndex >= runStart; entryIndex -= 1) {
-			const entry = transcript[entryIndex];
-			if (entry?.role !== "assistant") continue;
-			for (const segment of entry.segments) {
-				if (segment.kind === "tool" && segment.id === toolCallId) return { segment, entry };
-			}
-		}
-		return undefined;
+		return entryIndex(owner.entry) >= runStart ? owner : undefined;
 	};
 
 	/**
@@ -131,12 +140,9 @@ export function createChatWorkers(scope: ChatPanelScope) {
 	 * is no longer in the transcript (a detached collect landing turns later),
 	 * appends at the tail. null means "append".
 	 */
-	const workerInsertionIndex = (state: WorkerEntryState): number | null => {
-		const parentToolCallId = state.parentToolCallId;
-		if (parentToolCallId === undefined) return null;
-		const owner = findSpawningCall(parentToolCallId);
+	const workerInsertionIndex = (owner: ReturnType<typeof findSpawningCall>): number | null => {
 		if (owner === undefined) return null;
-		const parentIndex = transcript.indexOf(owner.entry);
+		const parentIndex = entryIndex(owner.entry);
 		if (parentIndex < 0) return null;
 		let index = parentIndex + 1;
 		while (transcript[index]?.role === "worker") index += 1;
@@ -144,7 +150,9 @@ export function createChatWorkers(scope: ChatPanelScope) {
 	};
 
 	return {
-		telemetryShown,
+		following,
+		refreshWorker,
+		refreshTelemetry,
 		markSettledDispatch,
 		workerRenderOptions,
 		queuedRows,

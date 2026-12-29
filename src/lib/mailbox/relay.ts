@@ -50,6 +50,7 @@ import {
 	type RelayedProvenance,
 	readMailboxOwner,
 	readReceipt,
+	refusedReceipt,
 	routedLaunches,
 	routedOutboxForPair,
 	settleRouted,
@@ -344,10 +345,6 @@ export function relayLineReader(onLine: (line: string) => void, onOverflow: () =
 	};
 }
 
-function refusedReceipt(id: string, reason: string): MailReceipt {
-	return { v: 1, id, status: "refused", reason: reason.slice(0, 400), at: new Date().toISOString() };
-}
-
 /**
  * Deliver one incoming relayed envelope strictly to a local mailbox with authenticated provenance.
  * Checks `readReceipt` BEFORE posting (and again on post failure) so an already-admitted envelope is never
@@ -402,6 +399,8 @@ export interface RelayPumpPair {
 export interface RelayPump {
 	/** Send the oldest waiting envelope for each active pair that has none in flight. */
 	tick(): void;
+	/** Ask a denied pair only about previously attempted mail. Returns a cleanup for outstanding requests. */
+	replayAttempted(pair: RelayPumpPair): (() => void) | null;
 	/** Settle the matching in-flight envelope for this connection generation. */
 	receipt(receipt: MailReceipt): void;
 	/** Link dropped: clear in-flight tracking without touching outbox files. */
@@ -423,60 +422,74 @@ export function createRelayPump(options: {
 	const { root, side } = options;
 	const inflight = new Map<string, { localId: string; peerId: string; id: string; at: number }>();
 
-	const tick = (): void => {
+	const sendPair = (pair: RelayPumpPair, replay?: Set<string>): void => {
 		const now = Date.now();
-		for (const pair of options.pairs()) {
-			const pairKey = `${pair.localId}\n${pair.peerId}`;
-			const flying = inflight.get(pairKey);
-			if (flying !== undefined && now - flying.at < RELAY_RESEND_MS) continue;
-			for (const item of routedOutboxForPair(pair.peerId, pair.localId, root, side)) {
-				if (item.entry === null) {
-					settleRouted(pair.peerId, pair.localId, refusedReceipt(item.id, "malformed routed outbox entry"), root, side);
-					continue;
-				}
-				const { entry } = item;
-				const expiresAt = Date.parse(entry.expiresAt);
-				if (!Number.isFinite(expiresAt) || expiresAt <= now) {
-					const reason = entry.attempted
-						? UNCONFIRMED_DELIVERY_REASON
-						: `mail to session:${pair.peerId} expired before delivery to its remote host`;
-					settleRouted(pair.peerId, pair.localId, refusedReceipt(item.id, reason), root, side);
-					continue;
-				}
-				const route = mailRoute(pair.peerId, pair.localId, root, side);
-				const refusal =
-					entry.env.id !== item.id ||
-					entry.env.from !== `session:${pair.localId}` ||
-					entry.env.to !== `session:${pair.peerId}`
-						? "the envelope does not match this route pair"
-						: entry.env.operator === true
-							? "a relay carries agent mail only, never operator mail"
-							: entry.hostId !== pair.hostId || entry.endpointHash !== pair.endpointHash
-								? "the envelope's route pin does not match the active relay"
-								: route === null ||
-										route.side !== side ||
-										route.hostId !== pair.hostId ||
-										route.endpointHash !== pair.endpointHash
-									? `no valid mail route between ${entry.env.from} and ${entry.env.to}`
-									: null;
-				if (refusal !== null) {
-					const finalReason = entry.attempted ? UNCONFIRMED_DELIVERY_REASON : refusal;
-					settleRouted(pair.peerId, pair.localId, refusedReceipt(item.id, finalReason), root, side);
-					continue;
-				}
-				if (options.canSend?.() === false) return;
-				// Mark attempted before transmitting so a lost ACK after transmission is reported honestly.
-				markRoutedOutboxAttempted(pair.peerId, pair.localId, item.id, root, side);
-				if (options.send({ t: "mail", env: entry.env })) {
-					inflight.set(pairKey, { localId: pair.localId, peerId: pair.peerId, id: item.id, at: Date.now() });
-				}
-				break;
+		const pairKey = `${pair.localId}\n${pair.peerId}`;
+		const flying = inflight.get(pairKey);
+		if (!replay && flying !== undefined && now - flying.at < RELAY_RESEND_MS) return;
+		for (const item of routedOutboxForPair(pair.peerId, pair.localId, root, side)) {
+			if (replay && !item.entry?.attempted) continue;
+			if (item.entry === null) {
+				settleRouted(pair.peerId, pair.localId, refusedReceipt(item.id, "malformed routed outbox entry"), root, side);
+				continue;
 			}
+			const { entry } = item;
+			const expiresAt = Date.parse(entry.expiresAt);
+			if (!Number.isFinite(expiresAt) || expiresAt <= now) {
+				const reason = entry.attempted
+					? UNCONFIRMED_DELIVERY_REASON
+					: `mail to session:${pair.peerId} expired before delivery to its remote host`;
+				settleRouted(pair.peerId, pair.localId, refusedReceipt(item.id, reason), root, side);
+				continue;
+			}
+			const route = mailRoute(pair.peerId, pair.localId, root, side);
+			const refusal =
+				entry.env.id !== item.id ||
+				entry.env.from !== `session:${pair.localId}` ||
+				entry.env.to !== `session:${pair.peerId}`
+					? "the envelope does not match this route pair"
+					: entry.env.operator === true
+						? "a relay carries agent mail only, never operator mail"
+						: entry.hostId !== pair.hostId || entry.endpointHash !== pair.endpointHash
+							? "the envelope's route pin does not match the active relay"
+							: route === null ||
+									route.side !== side ||
+									route.hostId !== pair.hostId ||
+									route.endpointHash !== pair.endpointHash
+								? `no valid mail route between ${entry.env.from} and ${entry.env.to}`
+								: null;
+			if (refusal !== null) {
+				const finalReason = entry.attempted ? UNCONFIRMED_DELIVERY_REASON : refusal;
+				settleRouted(pair.peerId, pair.localId, refusedReceipt(item.id, finalReason), root, side);
+				continue;
+			}
+			if (options.canSend?.() === false) return;
+			// Mark attempted before transmitting so a lost ACK after transmission is reported honestly.
+			if (!markRoutedOutboxAttempted(pair.peerId, pair.localId, item.id, root, side)) return;
+			if (options.send({ t: "mail", env: entry.env })) {
+				const key = replay ? `${pairKey}\n${item.id}` : pairKey;
+				inflight.set(key, { localId: pair.localId, peerId: pair.peerId, id: item.id, at: Date.now() });
+				replay?.add(key);
+			}
+			if (!replay) break;
 		}
+	};
+
+	const tick = (): void => {
+		for (const pair of options.pairs()) sendPair(pair);
 	};
 
 	return {
 		tick,
+		replayAttempted(pair) {
+			inflight.delete(`${pair.localId}\n${pair.peerId}`);
+			const replay = new Set<string>();
+			sendPair(pair, replay);
+			if (!replay.size) return null;
+			return () => {
+				for (const key of replay) inflight.delete(key);
+			};
+		},
 		receipt(receipt) {
 			for (const [pairKey, flying] of [...inflight]) {
 				if (flying.id !== receipt.id) continue;

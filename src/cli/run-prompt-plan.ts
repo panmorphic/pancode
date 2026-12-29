@@ -19,9 +19,7 @@ import { createContextDomainModule } from "../domains/context/module.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import { renderFleetInventory } from "../domains/dispatch/fleet-inventory.js";
 import { createExtensionsDomainModule } from "../domains/extensions/module.js";
-import { suggestableSkills } from "../domains/hub/index.js";
-import { createHubDomainModule } from "../domains/hub/module.js";
-import { loadSkills } from "../domains/hub/skills/loader.js";
+import { getMarketplaceSkills } from "../domains/hub/index.js";
 import { createMemoryPromptReader } from "../domains/memory/prompt-cache.js";
 import { readServedPlugins } from "../domains/plugins/index.js";
 import { PluginsDomainModule } from "../domains/plugins/module.js";
@@ -31,6 +29,9 @@ import { resolveRuntimeConnection, synthesizeConnectionModel } from "../domains/
 import { createProvidersDomainModule } from "../domains/providers/module.js";
 import { declaredCheckIds } from "../domains/safety/checks/resolve.js";
 import type { SafetyContract } from "../domains/safety/contract.js";
+import { suggestableSkills } from "../domains/skills/index.js";
+import { createSkillsDomainModule } from "../domains/skills/module.js";
+import { loadSkills } from "../domains/skills/skills/loader.js";
 import { createSystemOne, withDecideRoute } from "../domains/system-one/index.js";
 import { effectiveYoloConfinement, headlessAutonomy } from "../lib/autonomy/autonomy.js";
 import { resolveSessionTools } from "../tools/agent-tools.js";
@@ -107,9 +108,9 @@ async function composePlan(
 		PluginsDomainModule,
 		createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
 		createAgentsDomainModule({ loadSkills }),
-		createHubDomainModule({ skills: () => skills }),
 		createProvidersDomainModule({ assumeKeys: true }),
 		withoutStart(createContextDomainModule({ noContextFiles: options.noContextFiles })),
+		createSkillsDomainModule(getMarketplaceSkills, { skills: () => skills }),
 		createPromptsDomainModule({
 			fleetInventory: renderFleetInventory,
 			noContextFiles: options.noContextFiles,
@@ -122,8 +123,8 @@ async function composePlan(
 		const providers = loaded.getContract("providers");
 		const prompts = loaded.getContract("prompts");
 		const agents = loaded.getContract("agents");
-		const hub = loaded.getContract("hub");
-		if (!providers || !prompts || !agents || !hub) throw new Error("a domain the prompt reads did not load");
+		const resources = loaded.getContract("skills");
+		if (!providers || !prompts || !agents || !resources) throw new Error("a domain the prompt reads did not load");
 		const main = mainRoute(settings);
 		const resolved = resolveRuntimeConnection(providers, {
 			connectionId: main?.connection ?? null,
@@ -170,15 +171,15 @@ async function composePlan(
 			...(parsed.answersFile !== undefined ? { askUser: uncalled() } : {}),
 		});
 
-		const request = hub.parsePendingSkillRequests(options.task, cwd);
-		const template = hub.expandPromptTemplate(request.text, cwd);
+		const request = resources.parsePendingSkillRequests(options.task, cwd);
+		const template = resources.expandPromptTemplate(request.text, cwd);
 		const constraints = snapshotTurnConstraints(
 			narrowTurnConstraints(
 				parsed.constraints,
 				template.expanded && template.template ? templateTurnConstraints(template.template) : undefined,
 			),
 		);
-		const readySkills = hub.skills(cwd);
+		const readySkills = resources.skills(cwd);
 		const inputs = sessionPromptInputs({
 			resolution,
 			thinkingGuidance: (model as { pancode?: { quirks?: { thinking?: { guidance?: string } } } }).pancode?.quirks

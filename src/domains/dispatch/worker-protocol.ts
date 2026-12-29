@@ -12,10 +12,7 @@
  * write reports when it cannot reach the worker.
  */
 
-import { canonicalJson } from "../../core/canonical-json.js";
-import { sha256Hex } from "../../core/hash.js";
-import type { ToolName } from "../../core/tool-names.js";
-import { attestedToolNames, attestedToolSchemaSignature } from "../../engine/worker-tools.js";
+import { attestWorkerTools } from "../../engine/worker-tools.js";
 import {
 	endpointIdentityHash,
 	isReceiptBearingFrame,
@@ -24,7 +21,9 @@ import {
 	WORKER_EVENT_QUEUE_MAX_FRAMES,
 	WORKER_PROTOCOL_VERSION,
 	type WorkerAttestation,
+	workerSpecDigest,
 } from "../../lib/worker-wire/protocol.js";
+import { envelopeToolNames } from "../../lib/worker-wire/spec-contract.js";
 
 /** Route and host identity the orchestrator approved before the spawn. */
 export interface ApprovedWorkerIdentity {
@@ -92,41 +91,28 @@ export function approvedIdentityForSpec(spec: {
 	connection: { id: string; url?: string };
 	envelope: { tools: { direct: ReadonlyArray<string>; gateway: ReadonlyArray<string> } };
 	helperResult?: true;
-	agentId?: string;
-	task?: string;
 	runtimeResolution?: { capabilities: { tools: boolean | null } };
-	runtime?: { kind: string; id: string };
 }): ApprovedWorkerIdentity {
 	// The envelope carries the final admitted surface (fleet M7). The worker
 	// fingerprints its registry's intersection with it, so a tool its build
 	// does not register, or one added after admission, fails admission.
-	const admitted = [...spec.envelope.tools.direct, ...spec.envelope.tools.gateway].sort() as ToolName[];
-	const toolNames =
+	const { served } = attestWorkerTools(
+		envelopeToolNames(spec.envelope),
 		spec.helperResult === true
-			? attestedToolNames({
-					allowedTools: admitted,
-					toolsSupported: spec.runtimeResolution?.capabilities.tools === true,
-					helperResult: true,
-					...(spec.agentId !== undefined ? { agentId: spec.agentId } : {}),
-					...(spec.task !== undefined ? { task: spec.task } : {}),
-					...(spec.runtime !== undefined ? { runtime: spec.runtime } : {}),
-				})
-			: admitted;
+			? { toolsSupported: spec.runtimeResolution?.capabilities.tools === true, helperResult: true }
+			: undefined,
+	);
 	return {
 		specVersion: spec.specVersion,
 		settingsFingerprint: spec.settingsFingerprint,
-		specDigest: workerSpecDigestOf(spec),
+		specDigest: workerSpecDigest(spec),
 		runtimeId: spec.runtimeId,
 		connectionId: spec.connection.id,
 		endpointIdentityHash: endpointIdentityHash(spec.connection.url),
 		wireModelId: spec.wireModelId,
-		toolSignature: toolSignatureOf(toolNames),
-		toolSchemaSignature: attestedToolSchemaSignature(toolNames),
+		toolSignature: toolSignatureOf(served.names),
+		toolSchemaSignature: served.schemas,
 	};
-}
-
-function workerSpecDigestOf(spec: unknown): string {
-	return sha256Hex(`pancode.workerSpec:${canonicalJson(spec)}`);
 }
 
 /**

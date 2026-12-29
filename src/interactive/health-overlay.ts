@@ -8,7 +8,7 @@ import { factKnownValue } from "../core/telemetry/known.js";
 import { renderCount } from "../core/telemetry/render.js";
 import { stripUsageClause, usageCoverage, usageFigure, usageGap, usageUnmeasured } from "../core/views/usage-words.js";
 import type { RouteBreakerView } from "../domains/dispatch/contract.js";
-import { severityForPct } from "../domains/quota/presentation.js";
+import { severityForPct } from "../domains/providers/quota/presentation.js";
 import type { SystemOneBreakerView } from "../domains/system-one/index.js";
 import type { TelemetryReadModel } from "../domains/telemetry/contract.js";
 import { HEALTH_WINDOW_MS } from "../domains/telemetry/health-window.js";

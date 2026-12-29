@@ -18,7 +18,7 @@ import { type LedgerProposalAnswer, proposeFromSeat, submitFromSeat } from "./at
 import type { AdmittedAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { GRANT_DEADLINE_MARGIN_MS, operatorContainedYolo } from "./bundle-support.js";
-import { type CheckoutSnapshot, takeCheckoutBaseline } from "./checkout-changes.js";
+import { takeCheckoutBaseline } from "./checkout-changes.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { envelopeForPermit } from "./envelope.js";
 import { operatorAdmissionAutonomy } from "./envelope-stage.js";
@@ -97,10 +97,12 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 			const { ledger, ref, member } = attempt.ledgerSeat;
 			attempt.directives = createDirectiveRecorder({ ledger, collective: ref.collective, member });
 		}
+		const remoteTree = attempt.remoteReturn?.worktree;
 		buildSpec = () =>
 			buildDispatchWorkerSpec(
 				{
-					req,
+					// An independent host returns only this stage's delta. The home claim keeps the chain's landing base.
+					req: remoteTree?.startCommit ? { ...req, taskWorktree: { ...remoteTree, base: remoteTree.startCommit } } : req,
 					...(sharedStoreGrant !== null ? { sharedStoreGrant } : {}),
 					...(ledgerMember !== undefined ? { ledgerMember } : {}),
 					role: lifecycle.runRole,
@@ -307,7 +309,7 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 				runId: attempt.runIdForPermissionAudit,
 				sessionId: req.ownerSessionId ?? null,
 				// A task worktree stands for the checkout it was cut from; any other worker for its dispatch cwd.
-				sourceRoot: req.taskWorktree?.root ?? lifecycle.cwd,
+				sourceRoot: req.fleetWorktree?.root ?? req.taskWorktree?.root ?? lifecycle.cwd,
 			})
 			// evaluate never rejects by contract; if it does, the call still gets an
 			// answer by the stricter of the dispatched hook's policies, as the
@@ -338,15 +340,13 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 	// share it.
 	const checkoutBaselineTaken =
 		req.taskWorktree === undefined && workerSpecCanWrite(attempt.spec) ? takeCheckoutBaseline(lifecycle.cwd) : null;
-	const checkoutBaseline: CheckoutSnapshot | null = null;
 
 	// A held follower's worker starts after its run row exists; this moves the row onto the real process.
-	const heldFollower = false;
 	attempt.onFollowerStarted = null;
 	// Kept so a follower released before its run row exists still gets that row's start bookkeeping.
 	attempt.followerWorker = null;
 	// A held follower joins its batch's board once its worker can take deliveries.
-	const subscribeHeldBoard: (() => void) | null = null;
+	attempt.subscribeHeldBoard = null;
 	attempt.peerOverlay = null;
 	const restorePeerOverlay = (): void => {
 		if (attempt.peerOverlay === null) return;
@@ -363,9 +363,6 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 		attempt.peerOverlay = null;
 	};
 	attempt.buildSpec = buildSpec;
-	attempt.checkoutBaseline = checkoutBaseline;
-	attempt.heldFollower = heldFollower;
-	attempt.subscribeHeldBoard = subscribeHeldBoard;
 	return {
 		modelRoute,
 		agentLedgerId,

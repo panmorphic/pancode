@@ -6,14 +6,15 @@
  * parts, the setting actions, the notice sinks and the attach controller.
  */
 
+import { GLYPH } from "../../core/glyphs.js";
 import { canOpenBrowser } from "../../core/open-browser.js";
 import { mainRoute } from "../../core/route-layers.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
-import { openDetachedBatchViews, uncollectedFleetRootViews } from "../../domains/dispatch/nudges/dispatch-nudge.js";
 import { type PromptRef, promptRefs } from "../../domains/extensions/operator-commands.js";
 import { setDiffusionFramesEnabled } from "../../engine/apis/diffusion-frames.js";
 import { createAgentProgress, TuiAltScreen } from "../../engine/tui.js";
 import { createAttachController } from "../../session-control/attach-host.js";
+import { openBackgroundWork } from "../../session-control/detached-batch-wake.js";
 import { reportLoopChanges } from "../../session-control/loop-command.js";
 import {
 	type BackgroundShell,
@@ -247,7 +248,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		// also drop an owner name the text repeats. A second feed here printed each one twice (tui-verify 16).
 		getShutdownArmed: () =>
 			scope.shutdownArmed ||
-			scope.workerStopArmed ||
+			(scope.workerStop && `Workers still running ${GLYPH.sep} Esc again stops them`) ||
 			(scope.resumablePlans?.length && deps.chat.turnPhase().kind === "idle"
 				? "Interrupted plan · Enter continues"
 				: false),
@@ -430,7 +431,8 @@ export function createAppPresentation(scope: ApplicationScope) {
 		write: (data) => terminal.write(data),
 		enabled: () => deps.getSettings?.().interface.desktopNotifications ?? false,
 		interactiveTty: () => process.stdout.isTTY === true,
-		getOpenBatches: () => [...openDetachedBatchViews(deps.dispatch), ...uncollectedFleetRootViews(deps.fleetRuns)],
+		getOpenBatches: () =>
+			openBackgroundWork({ dispatch: deps.dispatch, ...(deps.fleetRuns ? { fleetRuns: deps.fleetRuns } : {}) }),
 	});
 	const busNoticeSink = {
 		appendReplayBlock: (renderBlock: Parameters<typeof chatPanel.appendReplayBlock>[0]) =>

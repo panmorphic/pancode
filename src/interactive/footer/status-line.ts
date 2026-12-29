@@ -239,10 +239,13 @@ function workerAsk(state: FooterDashboardRenderState): StoneAsk | null {
 
 const LEVEL_WORDS: Readonly<Record<string, string>> = { off: "no thinking", on: "thinks" };
 
-const activeWorkers = (state: FooterDashboardRenderState): DispatchBoardRow[] =>
-	state.dispatchRows.filter((row) => row.plan === undefined && ACTIVE_DISPATCH_STATUSES.has(row.status));
-const runningShells = (state: FooterDashboardRenderState) =>
-	(state.backgroundShells ?? []).filter((shell) => shell.state === "running");
+function runningWork(state: FooterDashboardRenderState) {
+	return {
+		workers: state.dispatchRows.filter((row) => row.plan === undefined && ACTIVE_DISPATCH_STATUSES.has(row.status)),
+		shells: (state.backgroundShells ?? []).filter((shell) => shell.state === "running"),
+	};
+}
+
 /**
  * The command the turn itself runs; one that is over at once would only flicker. Of several it is the first, so a short
  * one beside it moves no row. A dispatch stands there as its workers.
@@ -267,10 +270,10 @@ const windowSize = (state: FooterDashboardRenderState): string => {
 };
 
 /** What Detailed adds to the closed footer; a fact nobody knows is left out. */
-function detailRows(state: FooterDashboardRenderState): StoneFacts["rows"] {
+function detailRows(state: FooterDashboardRenderState, work: ReturnType<typeof runningWork>): StoneFacts["rows"] {
 	const { session, status, telemetry } = state;
 	const { used } = contextOccupancyFrom(state);
-	const [first] = runningThings(state);
+	const [first] = runningThings(state, work);
 	const [loops, every] = lastWords(state) ?? [isMainBusy(status) ? "Nothing else is running" : "Nothing is running", ""];
 	const said = (...words: Array<string | false | null>): string => words.filter(Boolean).join(", ");
 	const window = windowSize(state);
@@ -288,7 +291,11 @@ function detailRows(state: FooterDashboardRenderState): StoneFacts["rows"] {
 	};
 }
 
-export function footerFacts(state: FooterDashboardRenderState, opened = false): StoneFacts {
+function stoneFacts(
+	state: FooterDashboardRenderState,
+	work: ReturnType<typeof runningWork>,
+	opened: boolean,
+): StoneFacts {
 	const { status, session, thinking } = state;
 	const board = state.agent.taskBoard ? taskBoardCounts(state.agent.taskBoard) : null;
 	const tasks = board !== null && board.open > 0 ? { done: board.completed, total: board.total } : null;
@@ -297,7 +304,7 @@ export function footerFacts(state: FooterDashboardRenderState, opened = false): 
 	return {
 		tasks,
 		notice: leftNotice(state, tasks !== null, opened),
-		running: activeWorkers(state).length + runningShells(state).length + (state.loops?.length ?? 0),
+		running: work.workers.length + work.shells.length + (state.loops?.length ?? 0),
 		clock: isMainBusy(status) ? turnClock(turnMs(state)) : null,
 		ask: state.ask ?? (yolo?.paused ? PAUSED : workerAsk(state)),
 		model: modelNames(session.modelId),
@@ -305,8 +312,12 @@ export function footerFacts(state: FooterDashboardRenderState, opened = false): 
 		autonomy: session.modelId ? "asks first" : "",
 		yolo,
 		used: used === null || !contextWindow ? null : Math.min(1, used / contextWindow),
-		rows: !opened && tierPolicy().provenance ? detailRows(state) : null,
+		rows: !opened && tierPolicy().provenance ? detailRows(state, work) : null,
 	};
+}
+
+export function footerFacts(state: FooterDashboardRenderState): StoneFacts {
+	return stoneFacts(state, runningWork(state), false);
 }
 
 /** What Up and Down go through in the opened footer. */
@@ -316,10 +327,13 @@ export interface FooterChoice {
 }
 
 /** The turn's own command, workers and shells: the one that waits for the operator first, then the newest. */
-function runningThings(state: FooterDashboardRenderState): Array<OpenStoneFacts["things"][number] & FooterChoice> {
+function runningThings(
+	state: FooterDashboardRenderState,
+	work: ReturnType<typeof runningWork>,
+): Array<OpenStoneFacts["things"][number] & FooterChoice> {
 	const { now } = state;
 	const things = [
-		...activeWorkers(state).map((row) => ({
+		...work.workers.map((row) => ({
 			id: row.runId,
 			name: clean(row.council?.label ?? row.agentId),
 			does: clean(row.taskSummary ?? ""),
@@ -328,7 +342,7 @@ function runningThings(state: FooterDashboardRenderState): Array<OpenStoneFacts[
 			ms: row.status === "enqueued" ? 0 : row.startedAtMs === undefined ? row.elapsedMs : now - row.startedAtMs,
 			queued: row.status === "enqueued",
 		})),
-		...[...turnCommand(state), ...runningShells(state)].map((shell) => ({
+		...[...turnCommand(state), ...work.shells].map((shell) => ({
 			id: shell.id,
 			name: clean(shell.command),
 			does: "",
@@ -344,13 +358,6 @@ function runningThings(state: FooterDashboardRenderState): Array<OpenStoneFacts[
 		time: queued ? "queued" : turnClock(ms),
 		share: ms / longest,
 	}));
-}
-
-/** The running things in their order between the tasks and the loops. The turn's own command has no id: Esc stops it. */
-export function footerChoices(state: FooterDashboardRenderState): FooterChoice[] {
-	const tasks: FooterChoice[] = footerFacts(state, true).tasks === null ? [] : [{ kind: "tasks", id: "tasks" }];
-	const things = runningThings(state).filter(({ id }) => id !== "");
-	return [...tasks, ...things, ...(state.loops ?? []).map(({ id }) => ({ kind: "loop" as const, id }))];
 }
 
 /** `loop 1 of 2, every 5 min: check the build`. */
@@ -373,19 +380,30 @@ function lastWords({ loops = [] }: FooterDashboardRenderState): OpenStoneFacts["
 	return every ? [loops.length === 1 ? "loop" : `${loops.length} loops`, `every ${every}`] : null;
 }
 
-export function openFooterFacts(state: FooterDashboardRenderState, chosen?: FooterChoice): OpenStoneFacts {
-	const facts = footerFacts(state, true);
+export function openFooterFacts(
+	state: FooterDashboardRenderState,
+	chosenId?: string | null,
+): OpenStoneFacts & { choices: FooterChoice[] } {
+	const work = runningWork(state);
+	const facts = stoneFacts(state, work, true);
+	const things = runningThings(state, work);
 	const weekly = state.quotaRoute ? routeWeeklyQuota(state.quotaRoute, state.quota ?? []) : null;
 	const opens = `${GLYPH.enterKey} opens`;
 	const loops = state.loops ?? [];
+	// The turn's own command has no id: Esc stops it.
+	const choices: FooterChoice[] = facts.tasks === null ? [] : [{ kind: "tasks", id: "tasks" }];
+	for (const thing of things) if (thing.id !== "") choices.push(thing);
+	for (const { id } of loops) choices.push({ kind: "loop", id });
+	const chosen = chosenId == null ? undefined : choices.find(({ id }) => id === chosenId);
 	const loop = chosen?.kind === "loop" ? loops.findIndex(({ id }) => id === chosen.id) : -1;
 	const keys =
 		chosen?.kind === "shell" ? ["x stops"] : [`${opens}, x stops`, `${GLYPH.enterKey} open, x stop`, "x stops"];
 	return {
 		...facts,
+		choices,
 		...(loop >= 0 ? { notice: null, footChosen: true } : {}),
 		...(chosen?.kind === "tasks" ? { tasksKey: opens } : {}),
-		things: runningThings(state).map((thing) => (thing.id === chosen?.id ? { ...thing, keys } : thing)),
+		things: things.map((thing) => (thing.id === chosen?.id ? { ...thing, keys } : thing)),
 		foot: loop >= 0 ? [chosenLoop(loops, loop), "x stops"] : lastWords(state),
 		window: windowSize(state),
 		week: weekly?.used ?? null,
@@ -419,5 +437,5 @@ export function renderFooterRows(facts: StoneFacts, now: number, width: number):
 	const draw = (shown: StoneFacts) => drawStone(shown, Math.max(1, Math.floor(width)), footerColours(), glint);
 	if (tierPolicy().footerRows > 1) return draw(facts);
 	// The one row is the middle one, with the words it cannot do without.
-	return draw({ ...facts, running: 0, level: "", autonomy: "" }).slice(1, 2);
+	return draw({ ...facts, level: "", autonomy: "" }).slice(1, 2);
 }

@@ -42,8 +42,7 @@ import {
 	type ApprovedExternalReadRoot,
 	completeRun,
 	dispatchApprovalLines,
-	dispatchDetails,
-	formatDispatchOutput,
+	dispatchResult,
 	withNotRetried,
 } from "./dispatch-output.js";
 import {
@@ -651,6 +650,7 @@ export async function runDispatchTool(
 	// label names the topology they actually asked for.
 	const backgroundLabel = resolvedPlan?.topology === "fleet" ? "fleet" : review !== undefined ? "review" : mode;
 	const releaseBackground = registerBackgroundControl(deps, options?.toolCallId, {
+		sessionId: sessionId ?? deps.dispatch.owner?.().sessionId ?? null,
 		label: `dispatch (${backgroundLabel})`,
 		refusal: backgroundRefusal,
 		fire: () => background.fire(),
@@ -697,17 +697,16 @@ export async function runDispatchTool(
 						return { value: completed, integrityValid: true };
 					},
 				});
-				const output = formatDispatchOutput(
+				const { output, details: runDetails } = dispatchResult(
+					deps,
 					"fleet",
 					outcome.runs,
 					maxOutputBytes,
-					null,
 					resultForm,
-					deps.dispatch.agentTraits?.bind(deps.dispatch),
 					approvedExternal,
 				);
 				const details = {
-					...dispatchDetails(deps, "fleet", outcome.runs),
+					...runDetails,
 					executionPlanHash: executable.hash,
 					skippedSteps: outcome.skipped,
 					...(outcome.collectiveId === undefined ? {} : { collectiveId: outcome.collectiveId }),
@@ -846,17 +845,16 @@ export async function runDispatchTool(
 				operatorMail: backgroundRefusal === null ? options?.operatorMail : undefined,
 			});
 			const runs = await withNotRetried(deps, completed);
-			const output = formatDispatchOutput(
+			const { output, details } = dispatchResult(
+				deps,
 				mode,
 				runs,
 				maxOutputBytes,
-				board,
 				resultForm,
-				deps.dispatch.agentTraits?.bind(deps.dispatch),
 				approvedExternal,
+				board,
 				envelopeSummary,
 			);
-			const details = dispatchDetails(deps, mode, runs, board, envelopeSummary);
 			if (runs.some((run) => run.receipt.exitCode !== 0)) return { kind: "error", message: output, details };
 			return { kind: "ok", output, details };
 		} catch (err) {
@@ -866,19 +864,18 @@ export async function runDispatchTool(
 			if (err instanceof PipelineHaltError) {
 				const haltMessage = `dispatch: ${err.message}`;
 				const haltRuns = await withNotRetried(deps, err.runs);
-				const output = formatDispatchOutput(
-					mode,
+				const { output, details } = dispatchResult(
+					deps,
+					"pipeline",
 					haltRuns,
 					maxOutputBytes,
-					null,
 					resultForm,
-					deps.dispatch.agentTraits?.bind(deps.dispatch),
 					approvedExternal,
 				);
 				return {
 					kind: "error",
 					message: `${haltMessage}\n\n${output}`,
-					details: dispatchDetails(deps, "pipeline", haltRuns),
+					details,
 				};
 			}
 			return { kind: "error", message: dispatchErrorMessage(err) };

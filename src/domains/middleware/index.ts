@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+export { type CapabilityMatch, capabilityWorthNaming, skillWorthOffering } from "./capability-gate.js";
 export type { MiddlewareContract, MiddlewareHost, MiddlewareRegistrar } from "./contract.js";
 export { dialectToolNames, isUserHookDialect, type UserHookDialect } from "./hook-dialect.js";
 export type { HookReceipt, HookReceiptSink, UserHookCommandRunner, UserHookOrigin } from "./hooks.js";
@@ -10,7 +12,6 @@ export {
 	type CapturedHookSourceSet,
 	USER_HOOKS_FILENAME,
 } from "./hooks-io.js";
-export { createMarketplaceOfferRegistration } from "./marketplace-offer.js";
 export {
 	createReadStreakRegistration,
 	READ_STREAK_GATE_EVIDENCE,
@@ -24,7 +25,7 @@ export type { MiddlewareRegistrationConflict } from "./registrations.js";
 export type { MiddlewareHookEvaluationContext, MiddlewareHookRegistration } from "./runtime.js";
 export { formatRegistrationConflict, writeMiddlewareDiagnosticToStderr } from "./runtime.js";
 export { createSignOffCueRegistration } from "./sign-off-cue.js";
-export { createSkillsReminderRegistration } from "./skills-reminder.js";
+export { isSkillSuggestionWait, SKILL_SUGGESTION_WAIT_CONTINUATION_MESSAGE } from "./stalled-turn.js";
 export { createMiddlewareToolChoiceControl, type MiddlewareToolChoiceControl } from "./tool-choice-control.js";
 export { createTurnPlanCueRegistration } from "./turn-plan-cue.js";
 export type {
@@ -40,5 +41,5 @@ export type {
 	ToolCallDispatchTask,
 	ToolCallLanding,
 } from "./types.js";
-export { MIDDLEWARE_HOOK_TEXT_MAX_CHARS, metadataString } from "./types.js";
+export { MIDDLEWARE_HOOK_TEXT_MAX_CHARS, metadataNumber, metadataString } from "./types.js";
 export { WATCHDOG_TASK, type WatchdogTrigger, watchdogBriefing } from "./watchdog.js";

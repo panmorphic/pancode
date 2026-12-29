@@ -52,7 +52,7 @@ export function renderFleetObservations(
 	for (const host of hosts.slice(0, 8)) {
 		const record = records.find((item) => item.hostId === host.id && item.projectRoot === cwd);
 		const verdict = fleetPreflightVerdict(host, cwd, records);
-		const snapshot = scheduling?.fleet?.get(host.id);
+		const snapshot = scheduling?.fleet?.channelState(host.id);
 		const resources = record?.resources;
 		rows.push(
 			`${short(host.id)}: readiness=${snapshot?.state === "offline" ? "offline" : verdict.ok ? "ready for this project" : record ? "needs attention" : "not checked"}; checkedAt=${short(record?.checkedAt ?? "never")}; observed CPU=${resources?.cpuCount ?? "unknown"}, RAM bytes=${resources?.totalMemoryBytes ?? "unknown"}, GPUs=${resources?.gpuCount ?? "unknown"}, VRAM bytes=${resources?.vramBytes ?? "unknown"}; OS ${short(fleetHostSandboxSummary(record?.sandbox ?? null))}; project=${record?.project?.kind ?? "unverified"}.`,

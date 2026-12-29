@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeTelemetryRecord } from "../../../../src/core/telemetry/envelope.js";
 import { encodeTelemetryLine } from "../../../../src/core/telemetry/segment.js";
-import { noteQuotaRead } from "../../../../src/domains/quota/observed.js";
+import { noteQuotaRead } from "../../../../src/domains/providers/quota/observed.js";
 import { openCallJournal } from "../../../../src/domains/telemetry/call-journal.js";
 import { createLiveTelemetryModel } from "../../../../src/domains/telemetry/telemetry-live.js";
 import {

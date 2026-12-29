@@ -4,19 +4,29 @@ import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "n
 import path from "node:path";
 import { instructionFindings } from "../../core/instruction-lint.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
-import { parseFrontmatter } from "../agents/frontmatter.js";
-import { resolvePluginReferences } from "../agents/index.js";
-import { parsePlaybook, resolvePlaybookReferences } from "../agents/playbook.js";
-import { recipeIdFromPath } from "../agents/recipe.js";
-import { parseAgentRecipeSchema } from "../agents/recipe-schema.js";
-import { assertAgentSpecPolicy, normalizeAgentSpec } from "../agents/spec.js";
-import { loadPluginMcpFile } from "../mcp/config.js";
-import { pluginResourcePath } from "../plugins/discovery.js";
-import { isHubComponentKind, loadManifestFromRoot, readPackageManifest } from "../plugins/index.js";
-import type { PluginCandidate, PluginManifest } from "../plugins/types.js";
-import { loadPromptTemplates, type PromptTemplateRoot } from "./prompts/loader.js";
-import { skillAuthoringDiagnostics } from "./skills/authoring-check.js";
-import { loadSkills, type Skill, type SkillRoot, skillCatalogValidity } from "./skills/loader.js";
+import {
+	assertAgentSpecPolicy,
+	normalizeAgentSpec,
+	parseAgentRecipeSchema,
+	parseFrontmatter,
+	parsePlaybook,
+	recipeIdFromPath,
+	resolvePlaybookReferences,
+	resolvePluginReferences,
+} from "../agents/index.js";
+import { loadPluginMcpFile } from "../mcp/index.js";
+import type { PluginCandidate, PluginManifest } from "../plugins/index.js";
+import { loadManifestFromRoot, pluginResourcePath, readPackageManifest } from "../plugins/index.js";
+import {
+	loadPromptTemplates,
+	loadSkills,
+	type PromptTemplateRoot,
+	type Skill,
+	type SkillRoot,
+	skillAuthoringDiagnostics,
+	skillCatalogValidity,
+} from "../skills/index.js";
+import { isHubComponentKind } from "./hub-types.js";
 
 type HubValidationSeverity = "warning" | "error";
 

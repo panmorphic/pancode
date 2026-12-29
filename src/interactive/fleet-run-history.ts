@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import type { RunTelemetryV1 } from "../core/telemetry/dto.js";
 import { type Parts, runInTurns } from "../core/telemetry/turns.js";
 import { runEndStatus, runRecordLifecycle } from "../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../core/xdg.js";
@@ -17,7 +16,12 @@ import {
 	readWorkerRunResultFacts,
 	workerRunResultReader,
 } from "../session-control/worker-run-results.js";
-import type { DispatchBoardRow, DispatchBoardStatus, DispatchRunUsage } from "./dispatch-row-model.js";
+import {
+	type DispatchBoardRow,
+	type DispatchBoardStatus,
+	type DispatchRunUsage,
+	runRecordUsage,
+} from "./dispatch-row-model.js";
 import { commitPlacementOf, presentSettledWorkerAnswer } from "./renderers/worker-answer.js";
 
 /** Worker runs a restarted board shows. The ledger holds every run the machine kept. */
@@ -26,22 +30,11 @@ const DURABLE_RUN_LIMIT = 12;
 /** The run's usage as its own journal folds it, the same quantities a live row reads from the session view. */
 export function recordedRunUsage(runId: string): DispatchRunUsage {
 	try {
-		return usageOf(readRunRecord(pancodeStateDir(), runId));
+		return runRecordUsage(readRunRecord(pancodeStateDir(), runId));
 	} catch {
 		// An unreadable journal leaves the usage unknown, never the row.
 		return { kind: "unavailable" };
 	}
-}
-
-function usageOf(record: RunTelemetryV1 | null): DispatchRunUsage {
-	if (record === null) return { kind: "unavailable" };
-	return {
-		kind: "ready",
-		prompt: record.tokens.prompt,
-		output: record.tokens.output,
-		total: record.row.tokens,
-		usd: record.row.usd,
-	};
 }
 
 /** The run's whole recorded answer in its Fleet Runs card's words, or null when the record does not admit them. */
@@ -52,13 +45,11 @@ export function recordedRunAnswerLines(runId: string, text: string, stateDir = p
 			? { kind: facts.contractKind, conformance: facts.contract }
 			: undefined;
 	const verified = facts?.trust?.artifactIntegrity.state === "verified";
-	const presented = presentSettledWorkerAnswer(
-		text,
-		contract,
-		verified,
-		true,
-		facts ? commitPlacementOf(facts) : undefined,
-	);
+	const presented = presentSettledWorkerAnswer(text, contract, {
+		sealVerified: verified,
+		complete: true,
+		commit: facts ? commitPlacementOf(facts) : undefined,
+	});
 	return presented && [...(presented.footer ? [presented.footer] : []), ...presented.lines].map(sanitizeCallTargetText);
 }
 
@@ -89,7 +80,7 @@ function historyRow(run: RunEnvelope, status: DispatchBoardStatus, read: RunResu
 		status,
 		elapsedMs: Number.isFinite(endedAt - startedAt) ? Math.max(0, endedAt - startedAt) : 0,
 		...(Number.isFinite(endedAt) ? { settledAtMs: endedAt } : {}),
-		usage: usageOf(read.record),
+		usage: runRecordUsage(read.record),
 		ttft: null,
 		...(outcomeCode !== null ? { outcomeCode } : {}),
 		...(run.outcomeDetail ? { outcomeDetail: run.outcomeDetail } : {}),
