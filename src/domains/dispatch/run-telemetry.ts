@@ -185,17 +185,10 @@ async function completeRunJournal(
 	// Read again under the lock: another start may have settled the run meanwhile, and a second run.settled is refused
 	// by every later read.
 	const { records } = await readCallJournal(directory);
-	if (settlement && !records.some(({ record }) => record.k === "run.settled")) {
+	const alreadySettled = records.some(({ record }) => record.k === "run.settled");
+	if (settlement && !alreadySettled) {
 		try {
-			const result = await writer.storeObject("run-result", settlement.result);
-			const data = runSettledRecord(settlement, result);
-			const before = writer.health();
-			writer.enqueue({ kind: "run.settled", data, ctx: context, wallMs: Date.now(), mono: performance.now() });
-			await writer.flush();
-			const after = writer.health();
-			if (after.writeErrors > before.writeErrors || after.invalid > before.invalid)
-				throw new Error("run.settled was not persisted");
-			telemetryHub().publish("run.settled", data, context);
+			await persistRunSettlement(writer, context, settlement);
 		} catch (error) {
 			// No result object, no settlement: the scope stays unsealed rather than citing content that is not on disk.
 			await writer.close();
@@ -204,9 +197,38 @@ async function completeRunJournal(
 	}
 	// A host that died after run.settled left no assessment; recovery assesses what the journal holds (#434).
 	if (owner !== undefined && !records.some(({ record }) => record.k === "evidence.assessed"))
-		await journalAssessment(writer, directory, owner, settlement?.assessment ?? null);
+		await journalAssessment(
+			writer,
+			directory,
+			owner,
+			settlement?.assessment ?? null,
+			alreadySettled ? records.map(({ record }) => record) : undefined,
+		);
 	// The recovered terminal is the run's terminal, so it seals the run scope (#434).
 	await sealAndClose(writer);
+}
+
+// The result must be durable before its reference, and the reference before any listener or ledger sees it (#434).
+async function persistRunSettlement(
+	writer: CallJournal,
+	context: TelemetryContext,
+	settlement: RunSettlement,
+	onLanded?: () => void,
+): Promise<void> {
+	const wallMs = Date.now();
+	const mono = performance.now();
+	const before = writer.health();
+	const result = await writer.storeObject("run-result", settlement.result);
+	const data = runSettledRecord(settlement, result);
+	if (!writer.enqueue({ kind: "run.settled", data, ctx: context, wallMs, mono }))
+		throw new Error("run.settled could not be enqueued");
+	await writer.flush();
+	const after = writer.health();
+	if (after.writeErrors > before.writeErrors || after.invalid > before.invalid)
+		throw new Error("run.settled was not persisted");
+	// A subscriber may throw after publication. The owner must not retry an already durable record.
+	onLanded?.();
+	telemetryHub().publish("run.settled", data, context);
 }
 
 /**
@@ -218,20 +240,24 @@ async function journalAssessment(
 	directory: string,
 	context: RunOwnerTelemetryContext,
 	assessment: RunAssessmentContext | null,
+	settledRecords?: readonly TelemetryRecord[],
 ): Promise<void> {
 	try {
-		await writer.flush();
-		const [{ readCallJournal }, { gatherRunAssessment }] = await Promise.all([
-			import("../telemetry/call-journal.js"),
+		const [records, { gatherRunAssessment }] = await Promise.all([
+			settledRecords ??
+				import("../telemetry/call-journal.js").then(async ({ readCallJournal }) =>
+					(await readCallJournal(directory)).records.map(({ record }) => record),
+				),
 			import("../evidence/index.js"),
 		]);
-		const records = (await readCallJournal(directory)).records.map(({ record }) => record);
 		const assessed = await gatherRunAssessment(pancodeStateDir(), context.runId, records, assessment);
 		if (assessed === null) return;
 		const text = await writer.storeObject("evidence-findings", assessed.text);
 		if (!telemetryHub().emit("evidence.assessed", { runId: context.runId, ...assessed.data, text }, context))
 			throw new Error("assessment record refused");
-		await writer.flush();
+		// The seal syncs the assessment with its own line. A kill before that leaves the durable run.settled
+		// above for recovery to assess if this last batch did not land (#434).
+		await writer.writePending();
 	} catch {
 		writeDiagnostic("[pancode:telemetry] run assessment could not be journaled; the run seals without one\n");
 	}
@@ -415,23 +441,10 @@ async function openOwnedRunTelemetry(
 			if (journal.closed) return Promise.reject(new Error("run telemetry journal is closed"));
 			if (settled) return durableSettle;
 			settled = true;
-			const wallMs = Date.now();
-			const mono = performance.now();
-			const before = writer.health();
-			// The caller publishes the run as finished only once this resolves, so every way the record can fail to
-			// land rejects: a stored result object, the enqueue, and the write itself (#434).
 			const durable = (async () => {
-				const result = await writer.storeObject("run-result", settlement.result);
-				const data = runSettledRecord(settlement, result);
-				if (!writer.enqueue({ kind: "run.settled", data, ctx: context, wallMs, mono }))
-					throw new Error("run.settled could not be enqueued");
-				await writer.flush();
-				const after = writer.health();
-				if (after.writeErrors > before.writeErrors || after.invalid > before.invalid)
-					throw new Error("run.settled was not persisted");
-				landedSettlement = settlement;
-				// In-process listeners hear the run end from the record on disk, before its live terminal event (#434).
-				telemetryHub().publish("run.settled", data, context);
+				await persistRunSettlement(writer, context, settlement, () => {
+					landedSettlement = settlement;
+				});
 				// The assessment is best-effort: a run whose assessment fails still seals, without one.
 				await journalAssessment(writer, directory, context, settlement.assessment ?? null);
 			})().catch((error: unknown) => {

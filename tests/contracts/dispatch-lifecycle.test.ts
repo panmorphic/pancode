@@ -192,6 +192,58 @@ describe("dispatch heartbeat and finalization", () => {
 		resultContractOverride: { kind: "provenance-report" as const },
 	};
 
+	it("never accepts a zero exit without verified SSH delivery metadata", async () => {
+		const controlled = controlledWorker();
+		let released = 0;
+		controlled.worker.delivery = {
+			getVerifiedMeta: () => null,
+			releaseClaim: () => {
+				released += 1;
+			},
+		} as NonNullable<SpawnedWorker["delivery"]>;
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		settings.fleet.retry.maxRetries = 0;
+		const bundle = makeDispatchBundle(dispatchStubContext({ settings }), { spawnWorker: () => controlled.worker });
+		await bundle.extension.start();
+		try {
+			const run = await bundle.contract.dispatch(request);
+			controlled.finish();
+			const receipt = await run.finalPromise;
+			strictEqual(receipt.outcome, "failed");
+			match(receipt.outcomeDetail ?? "", /without verified .* final metadata/);
+			strictEqual(bundle.contract.getRun(run.runId)?.status, "failed");
+			strictEqual(released, 1);
+		} finally {
+			controlled.finish();
+			await bundle.extension.stop?.();
+		}
+	});
+
+	it("skips host checks for an unchanged agent scout whose recipe makes it read-only", async () => {
+		const controlled = controlledWorker();
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		settings.fleet.retry.maxRetries = 0;
+		const bundle = makeDispatchBundle(dispatchStubContext({ settings }), { spawnWorker: () => controlled.worker });
+		await bundle.extension.start();
+		try {
+			const cwd = mkdtempSync(join(tmpdir(), "scout-check-"));
+			const run = await bundle.contract.dispatch({
+				...request,
+				requestOrigin: "agent",
+				cwd,
+				resolvedVerification: [{ check: "test", argv: [process.execPath, "-e", "process.exit(1)"], cwd, timeoutMs: 5000 }],
+			});
+			controlled.finish();
+			const receipt = await run.finalPromise;
+			strictEqual(receipt.safety?.readOnly, true);
+			strictEqual(receipt.hostVerification, undefined);
+			strictEqual(receipt.outcome, "succeeded");
+		} finally {
+			controlled.finish();
+			await bundle.extension.stop?.();
+		}
+	});
+
 	it("keeps parallel receipts sealed while heartbeat ticks during contended final persistence", async (t) => {
 		t.mock.timers.enable({ apis: ["setInterval"] });
 		const stateDir = process.env.PANCODE_STATE_DIR;

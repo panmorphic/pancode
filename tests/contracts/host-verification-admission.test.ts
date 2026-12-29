@@ -21,7 +21,7 @@ import {
 	runHostVerification,
 } from "../../src/domains/dispatch/host-verification.js";
 import { lintFormatScopeArgv } from "../../src/domains/dispatch/host-verification-scope.js";
-import { mergeWithheldDetail } from "../../src/domains/dispatch/merge-gate.js";
+import { mergeGateVerdict } from "../../src/domains/dispatch/merge-gate.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispatch/worker-spawn.js";
 import { inspectRunEvidence } from "../../src/domains/evidence/run-evidence.js";
 import { createCallFactProducer } from "../../src/domains/safety/call-fact-producer.js";
@@ -1197,12 +1197,12 @@ describe("Contract B: optional mutation-report fields and host-observed handoff"
 describe("merge gate: declared checks", () => {
 	it("withholds for a check the host must run, never for an entry that says no check applies", () => {
 		const withheld = (entry: string) =>
-			mergeWithheldDetail({
+			mergeGateVerdict({
 				assurance: "unverified",
 				contract: { kind: "mutation-report" },
 				output: JSON.stringify({ mutatedPaths: ["bench/beta.txt"], declaredChecks: [entry], validations: [] }),
 				branch: "pancode/task/x",
-			});
+			})?.detail ?? null;
 		for (const entry of ["None", "N/A", "No project check applies to a plain text file in bench/."])
 			strictEqual(withheld(entry), null, entry);
 		for (const entry of [

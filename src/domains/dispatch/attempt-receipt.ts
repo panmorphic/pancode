@@ -8,7 +8,13 @@ import { workerSandboxReceipt } from "../../core/sandbox/worker-policy.js";
 import { readPiMonoVersion } from "../../engine/pi-mono-names.js";
 import { runtimeConnectionSnapshot } from "../providers/index.js";
 import { classify as classifyAction } from "../safety/action-classifier.js";
-import type { DriverExited, DriverReceiptPayload, DriverRunningAttempt, RunningAttempt } from "./attempt-state.js";
+import type {
+	DriverExited,
+	DriverReceiptPayload,
+	DriverRunningAttempt,
+	DriverSettlement,
+	RunningAttempt,
+} from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { routeMoveFields, runProvenanceFields } from "./bundle-support.js";
 import { envelopeForPermit } from "./envelope.js";
@@ -19,10 +25,10 @@ import {
 	deriveRunVerification,
 	typedValidationFactsFromCallFacts,
 	unclassifiedAfterLastCheck,
+	verificationWithHostVerdict,
 } from "./run-findings.js";
 import { publishedLineage } from "./run-finish.js";
 import {
-	malformedWorkerStdoutLineCount,
 	mergeRouteWarningDetail,
 	mergeWorkerDiagnosticDetail,
 	mergeWorkerDiagnosticFailure,
@@ -41,7 +47,14 @@ import {
 	summarizeToolActivity,
 	zeroSuccessfulToolNote,
 } from "./tool-stats.js";
-import type { RunOutcome, RunResultContractFact, RunResultDraft, RunStatus, RunValidationGrounding } from "./types.js";
+import type {
+	RunHostVerification,
+	RunOutcome,
+	RunResultContractFact,
+	RunResultDraft,
+	RunStatus,
+	RunValidationGrounding,
+} from "./types.js";
 import { meterSpend, meterSums } from "./worker-event-fold.js";
 import type { SpawnedWorkerResult } from "./worker-spawn.js";
 
@@ -52,7 +65,7 @@ export function buildBaseReceiptDraft(
 	attempt: DriverRunningAttempt,
 	exited: DriverExited,
 	status: RunStatus,
-	outcome: RunOutcome,
+	graded: DriverSettlement["graded"],
 	payload: DriverReceiptPayload,
 ): RunResultDraft {
 	const { admission, envelope, req, tokenMeter } = attempt;
@@ -79,8 +92,8 @@ export function buildBaseReceiptDraft(
 		...(admission.routeFrom !== undefined ? { routeFrom: admission.routeFrom } : {}),
 		...(admission.routeSkipped.length > 0 ? { routeSkipped: [...admission.routeSkipped] } : {}),
 		...routeMoveFields(req, admission.connectionId, admission.wireModelId),
-		outcome,
-		outcomeCode: attempt.outcomeCode,
+		outcome: graded.outcome,
+		outcomeCode: graded.outcomeCode,
 		outcomeDetail: payload.outcomeDetail,
 		lineage: publishedLineage(attempt.lineage, attempt.hostRun),
 		identity: attempt.identity,
@@ -140,22 +153,28 @@ export function buildBaseReceiptDraft(
 export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningAttempt) {
 	const { envelope, lifecycle, req, toolStats, workerFacts } = attempt;
 
-	const toolTelemetryCoverageOf = (
-		ingestionErrors: number,
-		unfinishedCount: number,
-	): "complete" | "partial" | "unavailable" =>
-		lifecycle.runtimeKind === "subprocess"
-			? "unavailable"
-			: ingestionErrors > 0 || unfinishedCount > 0
-				? "partial"
-				: "complete";
-	const telemetryIngestionErrorsOf = (result: SpawnedWorkerResult): number =>
-		attempt.toolTelemetryIngestionErrors +
-		malformedWorkerStdoutLineCount(result) +
-		(result.evidenceIncomplete !== undefined ? 1 : 0);
+	const toolTelemetryAtExit = (lostCallFrames: number): DriverReceiptPayload["toolTelemetry"] => {
+		const unfinished = snapshotUnfinishedTools(attempt.inFlightTools);
+		const ingestionErrors = attempt.toolTelemetryIngestionErrors + lostCallFrames;
+		const subprocess = lifecycle.runtimeKind === "subprocess";
+		return {
+			coverage: subprocess ? "unavailable" : ingestionErrors > 0 || unfinished.length > 0 ? "partial" : "complete",
+			ingestionErrors,
+			unfinished,
+			workspaceMutationPossible: subprocess
+				? !["claude-code", "codex-cli", "pi-cli"].includes(lifecycle.connection.runtime.id) || !lifecycle.readOnly
+				: lifecycle.admission.allowedTools.some((tool) => classifyAction({ tool }).actionClass !== "read"),
+		};
+	};
 
 	// The merge gate and the sealed receipt must agree about freshness and independent validation.
-	const workerVerification = (baselineFailures?: ReadonlyMap<string, string>) => {
+	const workerVerification = (
+		baselineFailures: ReadonlyMap<string, string> | undefined,
+		hostVerification: RunHostVerification | undefined,
+	) => {
+		// A chain with no execution-end frame has no child receipts to replace its wrapper.
+		for (const wrapper of attempt.gatewayFinishes.values()) recordToolFinish(toolStats, wrapper);
+		attempt.gatewayFinishes.clear();
 		const finalRevision = workerFacts.host.revision();
 		const passRetired = callFactsPassRetired(workerFacts.calls, finalRevision);
 		const checks = turnAuthoredChecks(attempt.finishContractEntries, envelope.cwd);
@@ -167,7 +186,13 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 			{ toolStats: finalToolStats, typedValidations },
 			{ capabilityClass: lifecycle.capabilityClass, checkFreshness: { passRetired }, checks },
 		);
-		return { checks, typedValidations, finalToolStats, verification };
+		return {
+			checks,
+			typedValidations,
+			finalToolStats,
+			verification:
+				hostVerification === undefined ? verification : verificationWithHostVerdict(verification, hostVerification),
+		};
 	};
 
 	const buildReceiptPayload = (
@@ -178,9 +203,9 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 		resultContract: RunResultContractFact | null,
 		validationGrounding: RunValidationGrounding | null,
 		effectsSnapshot: ReturnType<RunningAttempt["runEffects"]["snapshot"]>,
+		toolTelemetry: DriverReceiptPayload["toolTelemetry"],
+		verificationFacts: ReturnType<typeof workerVerification>,
 	): DriverReceiptPayload => {
-		for (const wrapper of attempt.gatewayFinishes.values()) recordToolFinish(toolStats, wrapper);
-		attempt.gatewayFinishes.clear();
 		const rawToolActivity = summarizeToolActivity(toolStats, (tool) => rt.core.safety.classify({ tool }).actionClass);
 		const toolActivity =
 			!rawToolActivity.mutatingSucceeded && effectsSnapshot.mutatedPaths.size > 0
@@ -192,20 +217,12 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 		const finalOutcomeDetail = mergeWorkerDiagnosticDetail(routeOutcomeDetail, result, includeDiagnostics);
 		const finalFailureMessage = mergeWorkerDiagnosticFailure(attempt.failureMessage, result, includeDiagnostics);
 		const protectedArtifacts = protectedArtifactReceiptSummary(attempt.spec.protectedArtifactState);
-		const { checks, typedValidations, finalToolStats, verification } = workerVerification(
-			effectsSnapshot.baselineFailures,
-		);
+		const { checks, typedValidations, finalToolStats, verification } = verificationFacts;
 		const unclassified = unclassifiedAfterLastCheck(effectsSnapshot);
 		const observedReads =
 			(lifecycle.readOnly || req.council !== undefined) && effectsSnapshot.readPaths.size > 0
 				? [...effectsSnapshot.readPaths].sort()
 				: [];
-		const unfinished = snapshotUnfinishedTools(attempt.inFlightTools);
-		const telemetryIngestionErrors = telemetryIngestionErrorsOf(result);
-		const workspaceMutationPossible =
-			lifecycle.runtimeKind === "subprocess"
-				? !["claude-code", "codex-cli", "pi-cli"].includes(lifecycle.connection.runtime.id) || !lifecycle.readOnly
-				: lifecycle.admission.allowedTools.some((tool) => classifyAction({ tool }).actionClass !== "read");
 		return {
 			rawExitCode: result.exitCode ?? null,
 			outcomeDetail: finalOutcomeDetail,
@@ -234,12 +251,7 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 						}
 					: attempt.safetyDecisionCounts,
 			safetyPermit: receiptPermitSummary(lifecycle.permit, lifecycle.admission.mcpNetworkWithheld),
-			toolTelemetry: {
-				coverage: toolTelemetryCoverageOf(telemetryIngestionErrors, unfinished.length),
-				ingestionErrors: telemetryIngestionErrors,
-				unfinished,
-				workspaceMutationPossible,
-			},
+			toolTelemetry,
 			safetyExtras: {
 				...(attempt.grantAttempt !== undefined
 					? receiptGrantAudit(rt.grants.grantBroker.list({ runId: envelope.id }), envelope.id)
@@ -287,7 +299,6 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 	return {
 		buildReceiptPayload,
 		workerVerification,
-		toolTelemetryCoverageOf,
-		telemetryIngestionErrorsOf,
+		toolTelemetryAtExit,
 	};
 }

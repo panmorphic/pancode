@@ -24,6 +24,14 @@ interface ControlAttempt {
 	receipt?: RunResult;
 }
 
+class ControlCancellation extends AdmissionCanceledError {
+	readonly reason: AbortReason | undefined;
+	constructor(reason?: AbortReason) {
+		super(reason?.detail);
+		this.reason = reason;
+	}
+}
+
 export function createControlRoots(rt: DispatchRuntime) {
 	const { options } = rt;
 	const { assignments } = rt.core;
@@ -44,7 +52,6 @@ export function createControlRoots(rt: DispatchRuntime) {
 		}
 	};
 	const cancellations = new Map<string, AbortController>();
-	const cancellationReasons = new Map<string, AbortReason>();
 	function cancellationFor(root: string): AbortController {
 		let controller = cancellations.get(root);
 		if (!controller) {
@@ -54,17 +61,15 @@ export function createControlRoots(rt: DispatchRuntime) {
 		return controller;
 	}
 	function recordCancellation(root: string, reason?: AbortReason): void {
-		if (reason !== undefined && !cancellationReasons.has(root)) cancellationReasons.set(root, reason);
-		cancellationFor(root).abort(new AdmissionCanceledError(reason?.detail));
+		// The signal keeps the first stop even when it was an operator cancel with no detail.
+		cancellationFor(root).abort(new ControlCancellation(reason));
 	}
 	function cancellationReason(root: string): AbortReason | undefined {
-		return cancellationReasons.get(root);
+		const stop = cancellations.get(root)?.signal.reason;
+		return stop instanceof ControlCancellation ? stop.reason : undefined;
 	}
 	function clearCancellation(root: string): void {
-		if (!controlAttempts.has(root)) {
-			cancellations.delete(root);
-			cancellationReasons.delete(root);
-		}
+		if (!controlAttempts.has(root)) cancellations.delete(root);
 	}
 	/** Control roots the dispatching session canceled through the steer tool (ns:61). */
 	const steerCanceledRoots = new Set<string>();
@@ -87,7 +92,6 @@ export function createControlRoots(rt: DispatchRuntime) {
 			controlAttempts.delete(attempt.id);
 		}
 		cancellations.delete(root);
-		cancellationReasons.delete(root);
 		if (steerCanceledRoots.has(root)) remember(root, root);
 	}
 

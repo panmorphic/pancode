@@ -54,10 +54,7 @@ import type {
 	RunHostIdentity,
 	RunKind,
 	RunLineage,
-	RunOutcome,
-	RunOutcomeCode,
 	RunResult,
-	RunResultContractFact,
 	RunResultDraft,
 	RunResultOutput,
 	RunSteeringProvenance,
@@ -85,7 +82,6 @@ export interface NativeAttemptState {
 	checkoutRoot: CheckoutRootLookup;
 	/** FIFO admission ticket reserved synchronously when `dispatchRequest` started (265c). */
 	admissionTicket: AdmissionOrderTicket | undefined;
-	routeResolution: RouteResolutionSummary;
 	remoteReturn: FleetChangeReturn | undefined;
 	remoteImport: FleetChangeImport | undefined;
 	specAutonomySettings: EffectiveSettings | undefined;
@@ -104,7 +100,6 @@ export interface NativeAttemptState {
 	worker: SpawnedWorker;
 	/** The worker process launched ahead of its spec, for a local run; taken at the spawn or killed. */
 	prelaunched?: PrelaunchedWorker;
-	heldFollower: boolean;
 	onFollowerStarted: ((started: SpawnedWorker) => void) | null;
 	followerWorker: SpawnedWorker | null;
 	subscribeHeldBoard: (() => void) | null;
@@ -126,7 +121,6 @@ export interface NativeAttemptState {
 	providerErrorMessage: string | null;
 	providerWait?: { delayMs: number; remainingMs: number };
 	externalTelemetry: RunResultDraft["externalTelemetry"];
-	outcomeCode: RunOutcomeCode | null;
 	reportedRepairRounds: number | undefined;
 	trustedFlow: FlowRestrictionSet | null;
 	reportedUntrustedOutcome: boolean;
@@ -252,10 +246,8 @@ export interface DriverReceiptPayload {
 export interface DriverSettlement {
 	evidence: RunTerminationEvidence;
 	classifiedResult: SpawnedWorkerResult;
-	finalOutcome: RunOutcome;
-	finalDetail: string | null;
+	graded: GradeVerdict;
 	obligation: Obligation;
-	gradedRules: GradeVerdict["rules"];
 	assurance?: NonNullable<RunResultDraft["verdict"]>["assurance"];
 	worktreeReceipt: RunResultDraft["worktree"];
 	accounted: TaskWorktreePreview | undefined;
@@ -301,20 +293,6 @@ export type RunningAttempt = SpawnedAttempt & DriverRunningAttempt;
 export type FinalizingAttempt = RunningAttempt & ReturnType<typeof createAttemptReceiptDraft>;
 
 /** The settlement of a native attempt after its worker exits: grade, host verification, landing, seal. */
-export interface AttemptSettlementState {
-	graded: GradeVerdict;
-	finalOutcome: RunOutcome;
-	finalDetail: string | null;
-	sealedResultContractFact: RunResultContractFact | null;
-	hypothesisBindings: ReadonlyMap<string, ReadonlyArray<string>> | undefined;
-	worktreeReceipt: RunResultDraft["worktree"];
-	worktreeDiscarded: boolean;
-	accounted: TaskWorktreePreview | undefined;
-	claimReleased: boolean;
-	landingFailure: { code: RunOutcomeCode | null; detail: string } | null;
-	operatorMerged: boolean;
-}
-
-export type GradedSettlement = AttemptSettlementState & Awaited<ReturnType<typeof gradeAttemptResult>>;
+export type GradedSettlement = Awaited<ReturnType<typeof gradeAttemptResult>>;
 export type VerifiedSettlement = GradedSettlement & Awaited<ReturnType<typeof verifyAttemptOnHost>>;
 export type LandedSettlement = VerifiedSettlement & Awaited<ReturnType<typeof landAttemptWorktree>>;

@@ -32,7 +32,6 @@ import {
 	snapshotCheckoutSince,
 } from "./checkout-changes.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
-import { grade } from "./grading.js";
 import { compareHostVerificationBase, hostVerificationRejection, runHostVerification } from "./host-verification.js";
 import { checkedTree } from "./host-verification-memo.js";
 import { failsTheSameOnBase, unavailableHostChecks } from "./host-verification-note.js";
@@ -42,20 +41,17 @@ import {
 	boundedCheck,
 	compromisedCause,
 	mergeGateVerdict,
-	mergeWithheldDetail,
 	preservesPartialResult,
 	removedTestCases,
 	taskRequestsTestRemoval,
 } from "./merge-gate.js";
-import { verificationWithHostVerdict } from "./run-findings.js";
 import { receiptAssurance } from "./run-settlement.js";
-import type { RunHostVerification, RunHostVerificationCheck, RunOutcomeCode } from "./types.js";
+import type { RunHostVerification, RunHostVerificationCheck } from "./types.js";
 import { cloneValidationGrounding } from "./validation-grounding.js";
 import type { VerificationSlotEvents } from "./verification-slot.js";
 import { refreshTaskWorktreeIndex, taskWorktreeBaseDiff } from "./worktree/task-worktree.js";
 import { taskWorktreeHoldsWork } from "./worktree/task-worktree-claims.js";
 import { hasSharedWorktreeVenv } from "./worktree/task-worktree-dependencies.js";
-import type { TaskWorktreePreview } from "./worktree/task-worktree-preview.js";
 
 function executableAvailableForCheck(argv: ReadonlyArray<string>, cwd: string, env: NodeJS.ProcessEnv): boolean {
 	const bin = argv[0] ?? "";
@@ -85,7 +81,6 @@ async function runRefusedPackageChecks(
 	ranResolvedChecks: ResolvedCheck[];
 }> {
 	const { activeRun, envelope, refusedPackageChecks: candidates, req } = attempt;
-	if (candidates.length === 0) return { hostVerification: existing, refusedPackageChecks: [], ranResolvedChecks: [] };
 	const baseCwd = req.taskWorktree?.path ?? req.candidateWorktree?.path ?? attempt.lifecycle.cwd;
 	const sandbox = input.shellSandbox;
 	const earlyReason = skipHostChecks
@@ -283,7 +278,8 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	const { checkoutBaseline, envelope, lifecycle, req, settlement } = attempt;
 	const {
 		appliedResultContract,
-		applyGrade,
+		graded,
+		regrade,
 		detailNotes,
 		finalText,
 		gradeContract,
@@ -298,32 +294,35 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	// that changed no files in the checkout. Reviewers' and verifiers' declared checks still run.
 	const checkoutBefore = lifecycle.runtimeKind === "subprocess" ? checkoutBaseline : null;
 	const checkoutAfter = checkoutBaseline === null ? null : await snapshotCheckoutSince(checkoutBaseline, lifecycle.cwd);
-	const observedNoCheckoutChanges =
-		checkoutBaseline !== null &&
-		checkoutAfter !== null &&
-		checkoutAfter.root === checkoutBaseline.root &&
-		changedCheckoutPaths(checkoutBaseline, checkoutAfter).length === 0;
+	const checkoutDelta =
+		checkoutBaseline !== null && checkoutAfter !== null && checkoutAfter.root === checkoutBaseline.root
+			? changedCheckoutPaths(checkoutBaseline, checkoutAfter)
+			: null;
+	const observedNoCheckoutChanges = checkoutDelta?.length === 0;
 	// A structured handback may have no assistant text for the finish window, and a subprocess has no tool
 	// trail. Only reject a contradictory done when the host can also account for the absence of work (#83).
 	const work = gradeFacts.work;
-	if (settling.reportsNoTask && work?.completion?.state === "done" && settling.finalOutcome === "succeeded") {
+	if (settling.reportsNoTask && work?.completion?.state === "done" && graded.outcome === "succeeded") {
 		work.noTaskAndNoChange =
 			req.taskWorktree !== undefined
 				? !taskWorktreeHoldsWork(req.taskWorktree)
 				: checkoutBaseline !== null
 					? observedNoCheckoutChanges
 					: gradeContract.toolLaneObserved && !observedRunEffects.mutationObserved;
-		applyGrade(grade(gradeContract, gradeFacts));
+		regrade();
 	}
 	const isReviewOrVerificationRole =
 		req.executionRole === "reviewer" ||
 		req.executionRole === "checker" ||
 		lifecycle.capabilityClass === "verification" ||
 		req.resultContractOverride?.kind === "review-verdict";
-	const skipHostChecks =
-		req.council !== undefined ||
-		(req.readOnly === true && !isReviewOrVerificationRole && (checkoutBaseline === null || observedNoCheckoutChanges));
-	const runHostChecks = (req.resolvedVerification?.length ?? 0) > 0 && !skipHostChecks;
+	const unchangedReader =
+		lifecycle.readOnly && !isReviewOrVerificationRole && (checkoutBaseline === null || observedNoCheckoutChanges);
+	// Internal batches can assign a declared check to a scout. A retry's internal origin must not opt it in.
+	const internalCheck = (req.rootRequestOrigin ?? lifecycle.requestOrigin) === "internal" && req.readOnly !== true;
+	const runHostChecks =
+		req.council === undefined && (req.resolvedVerification?.length ?? 0) > 0 && (!unchangedReader || internalCheck);
+	const skipHostChecks = req.council !== undefined || unchangedReader;
 	const hostVerificationSandboxPolicy =
 		runHostChecks || (!skipHostChecks && attempt.refusedPackageChecks.length > 0)
 			? hostVerificationSandbox(lifecycle.settings, req.taskWorktree ?? req.candidateWorktree ?? lifecycle.cwd)
@@ -344,15 +343,22 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 		onTaken: () => publishHostVerificationPhase("running host checks"),
 		onUnavailable: (error) => reportDispatchDiagnostic(`take the verification slot for ${envelope.id}`, error),
 	};
-	const { resolvedVerification: _skippedChecks, ...reqWithoutChecks } = req;
 	const verificationWorktree = req.taskWorktree ?? req.candidateWorktree;
-	const sharedVenv = verificationWorktree !== undefined && hasSharedWorktreeVenv(verificationWorktree);
+	const sharedVenv =
+		hostVerificationSandboxPolicy !== undefined &&
+		verificationWorktree !== undefined &&
+		hasSharedWorktreeVenv(verificationWorktree);
 	const { signal } = rt.control.cancellationFor(rt.control.controlRootOf(envelope.id));
+	let request = req;
+	if (!runHostChecks && req.resolvedVerification !== undefined) {
+		const { resolvedVerification: _skippedChecks, ...withoutChecks } = req;
+		request = withoutChecks;
+	}
 	const hostVerificationInput = {
 		runId: envelope.id,
 		signal,
-		request: runHostChecks ? req : reqWithoutChecks,
-		workerSuccessful: settling.finalOutcome === "succeeded",
+		request,
+		workerSuccessful: graded.outcome === "succeeded",
 		...(hostVerificationSandboxPolicy !== undefined ? { shellSandbox: hostVerificationSandboxPolicy } : {}),
 		...(sharedVenv ? { env: { ...process.env, UV_OFFLINE: "1", UV_NO_SYNC: "1" } } : {}),
 		onDiagnostic: (error: unknown) => reportDispatchDiagnostic(`write host verification memo for ${envelope.id}`, error),
@@ -376,29 +382,31 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	// buildReceiptDraft below, which is why batch settlement needs no
 	// receipt restructuring: every member parks here with its outcome
 	// resolved and nothing sealed.
-	const baseVerification =
-		settlement === undefined
-			? await runHostVerification(hostVerificationInput)
-			: await settlement.arrive(hostVerificationInput);
-	const { hostVerification, refusedPackageChecks, ranResolvedChecks } = await runRefusedPackageChecks(
-		rt,
-		attempt,
-		baseVerification,
-		skipHostChecks,
-		hostVerificationInput,
-	);
-	await compareHostVerificationBase({
-		verification: hostVerification,
-		signal,
-		request:
-			ranResolvedChecks.length > 0
-				? { ...req, resolvedVerification: [...(req.resolvedVerification ?? []), ...ranResolvedChecks] }
-				: req,
-		slot: hostVerificationSlot,
-		...(hostVerificationSandboxPolicy?.homeReads !== undefined
-			? { homeReads: hostVerificationSandboxPolicy.homeReads }
-			: {}),
-	});
+	let hostVerification: RunHostVerification | undefined;
+	if (settlement !== undefined) hostVerification = await settlement.arrive(hostVerificationInput);
+	else if (runHostChecks) hostVerification = await runHostVerification(hostVerificationInput);
+	let refusedPackageChecks: RunRefusedPackageCheck[] = [];
+	if (attempt.refusedPackageChecks.length > 0) {
+		const refused = await runRefusedPackageChecks(rt, attempt, hostVerification, skipHostChecks, hostVerificationInput);
+		hostVerification = refused.hostVerification;
+		refusedPackageChecks = refused.refusedPackageChecks;
+		if (refused.ranResolvedChecks.length > 0)
+			request = {
+				...request,
+				resolvedVerification: [...(request.resolvedVerification ?? []), ...refused.ranResolvedChecks],
+			};
+	}
+	if (hostVerification !== undefined) {
+		await compareHostVerificationBase({
+			verification: hostVerification,
+			signal,
+			request,
+			slot: hostVerificationSlot,
+			...(hostVerificationSandboxPolicy?.homeReads !== undefined
+				? { homeReads: hostVerificationSandboxPolicy.homeReads }
+				: {}),
+		});
+	}
 	// Refused attempts often leave their probe script behind; the operator learns of it here, not by accident.
 	const strayFiles =
 		attempt.refusalLimit !== null && checkoutBaseline !== null && checkoutAfter !== null
@@ -409,20 +417,20 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 			? `untracked files this run left in the checkout: ${strayFiles.slice(0, 5).join(", ")}${strayFiles.length > 5 ? `, and ${strayFiles.length - 5} more` : ""}`
 			: null;
 	const hostRejection = hostVerificationRejection(hostVerification);
-	const workerSucceeded = settling.finalOutcome === "succeeded";
+	const workerSucceeded = graded.outcome === "succeeded";
 	gradeFacts.host = {
 		rejection: hostRejection === null ? null : { code: hostRejection.outcomeCode, detail: hostRejection.detail },
 	};
-	applyGrade(grade(gradeContract, gradeFacts));
+	regrade();
 	detailNotes.push(...unavailableHostChecks(hostVerification?.checks));
 	// A run in the current tree has no merge to withhold, so a change that
 	// deletes existing test cases fails the run instead; the edits stay for
 	// the operator to judge (flywheel F-D1). A task that asks for the removal is exempt.
-	if (checkoutBefore !== null && settling.finalOutcome === "succeeded" && !taskRequestsTestRemoval(req.task)) {
+	if (checkoutBefore !== null && graded.outcome === "succeeded" && !taskRequestsTestRemoval(req.task)) {
 		gradeFacts.removedTests = removedTestCases(
 			await changedCheckoutDiff(checkoutBefore, checkoutAfter, (path) => isTestFilePath(path) || path.endsWith(".rs")),
 		);
-		applyGrade(grade(gradeContract, gradeFacts));
+		regrade();
 	}
 	if (strayNote !== null) {
 		detailNotes.push(strayNote);
@@ -432,18 +440,17 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	if (baselineFailures?.size)
 		detailNotes.push(`already failing before the change: ${[...baselineFailures.values()].map(boundedCheck).join("; ")}`);
 	// The detail the operator reads so far: the graded words, then the notes beside them.
-	const notedDetail = (): string | null => [settling.finalDetail, ...detailNotes].filter(Boolean).join("; ") || null;
+	const notedDetail = (): string | null => [graded.detail, ...detailNotes].filter(Boolean).join("; ") || null;
 	// Assurance is the one value the merge gate, the exit code and a parent's finish contract read (4.8).
-	const { checks, typedValidations, verification: assuranceVerification } = attempt.workerVerification(baselineFailures);
+	const verificationFacts = attempt.workerVerification(baselineFailures, hostVerification);
+	const { checks, typedValidations, verification } = verificationFacts;
+	const receiptGrounding = validationGrounding === null ? null : cloneValidationGrounding(validationGrounding);
 	const assuranceQuality = { typedValidations, resultContract: sealedResultContractFact };
 	const assurance = receiptAssurance({
 		quality: assuranceQuality,
-		validationGrounding: validationGrounding === null ? null : cloneValidationGrounding(validationGrounding),
+		validationGrounding: receiptGrounding,
 		...(hostVerification !== undefined ? { hostVerification } : {}),
-		verification:
-			hostVerification === undefined
-				? assuranceVerification
-				: verificationWithHostVerdict(assuranceVerification, hostVerification),
+		verification,
 	});
 	// What lowered it, in the merge gate's words: the checks this run executed that failed on its final tree.
 	const failedChecks = assuranceQuality.typedValidations
@@ -453,7 +460,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	const reviewDoubt = rt.options?.workerAskJudge?.seat()?.reviewDoubt;
 	if (
 		gradeContract.role === "builder" &&
-		settling.finalOutcome === "succeeded" &&
+		graded.outcome === "succeeded" &&
 		checks.allPassingSelfWritten &&
 		hostVerification?.status !== "verified" &&
 		failedChecks.length === 0
@@ -507,7 +514,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 		!reviewFailed &&
 		req.taskWorktree !== undefined &&
 		(req.apply ?? "merge") === "merge" &&
-		settling.finalOutcome === "succeeded" &&
+		graded.outcome === "succeeded" &&
 		taskWorktreeHoldsWork(req.taskWorktree)
 			? {
 					assurance,
@@ -526,66 +533,40 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 						: removedTestCases(taskWorktreeBaseDiff(req.taskWorktree) ?? ""),
 				}
 			: null;
-	const withheldDetail = mergeGateInput === null ? null : mergeWithheldDetail(mergeGateInput);
 	const withheldVerdict = mergeGateInput === null ? null : mergeGateVerdict(mergeGateInput);
-	const mergeWithheld = withheldDetail !== null;
 	// One grade (4.8): a builder whose assurance is compromised is not delivered. A merge-mode branch with work is
 	// held by the merge gate, which reads the same assurance, and graded with its landing below.
 	if (mergeGateInput === null) {
 		gradeFacts.assurance = assuranceFact;
-		applyGrade(grade(gradeContract, gradeFacts));
+		regrade();
 	}
 	// Its branch is kept like any failed verification, committed for the operator's one land command.
-	const assuranceHeld = req.taskWorktree !== undefined && attempt.outcomeCode === "assurance_compromised";
+	const assuranceHeld = req.taskWorktree !== undefined && graded.outcomeCode === "assurance_compromised";
 	// Any worktree run whose worker finished cleanly but failed host verification or post-worker grading
 	// commits its edits onto its preserved branch (whether apply is merge or preserve) so every
 	// finished worktree worker hands back one committed shape (#94).
-	const failedVerification = req.taskWorktree !== undefined && workerSucceeded && settling.finalOutcome !== "succeeded";
+	const failedVerification = req.taskWorktree !== undefined && workerSucceeded && graded.outcome !== "succeeded";
 	// A worker stopped at its tool-call cap, or one that reported it did not
 	// finish, commits what it changed on its preserved branch as a partial
 	// result: never merged, never dropped.
 	const cappedPartial =
-		!workerSucceeded &&
-		preservesPartialResult(attempt.outcomeCode, req.taskWorktree !== undefined, settling.finalOutcome);
+		!workerSucceeded && preservesPartialResult(graded.outcomeCode, req.taskWorktree !== undefined, graded.outcome);
 
-	// Set when the operator discarded the branch and worktree from the merge card.
-	const worktreeDiscarded = false;
-	// What the last apply pass accounted for; automatic cleanup removes nothing beyond it.
-
-	const onAccounted = (entry: TaskWorktreePreview): void => {
-		settling.accounted = entry;
-	};
-	// Set once the task claim is gone, so the closing settle below does not
-	// look for it. A discard that removed the worktree but not the branch
-	// releases the claim too: nothing of PanCode's is left to guard.
-	const claimReleased = false;
-	// Why landing the run's work failed or was held (V6); the grader seals it beside every other rule.
-	const landingFailure: { code: RunOutcomeCode | null; detail: string } | null = null;
-	// The operator merged a held branch from the card: a person accepted the result (V6).
-	const operatorMerged = false;
-	const landingAttempted = req.taskWorktree !== undefined;
-	settling.hypothesisBindings = hypothesisBindings;
-	settling.worktreeDiscarded = worktreeDiscarded;
-	settling.claimReleased = claimReleased;
-	settling.landingFailure = landingFailure;
-	settling.operatorMerged = operatorMerged;
 	return {
+		hypothesisBindings,
+		verificationFacts,
+		receiptGrounding,
 		hostVerification,
 		refusedPackageChecks,
-		checkoutBefore,
-		checkoutAfter,
+		checkoutDelta,
 		notedDetail,
 		assurance: assuranceFact.value,
 		assuranceFact,
 		mergeGateInput,
-		withheldDetail,
 		withheldVerdict,
-		mergeWithheld,
 		assuranceHeld,
 		failedVerification,
 		cappedPartial,
-		onAccounted,
-		landingAttempted,
 		doubtReview,
 	};
 }
