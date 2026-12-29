@@ -74,8 +74,11 @@ function query(args) {
 	}
 }
 
-/** Runs one hub change: with its card in a terminal, else for text only. Returns whether it was made. */
-function change(args, did, card = ask) {
+/**
+ * Runs one hub change: with its card in a terminal, else for text only. Returns whether it was made. `asked` limits the
+ * permissions named afterwards to those this change asks for.
+ */
+function change(args, did, card = ask, asked = undefined) {
 	const command = spell(args);
 	if (card) {
 		if (pancode(args, "inherit").status === 0) return true;
@@ -88,11 +91,14 @@ function change(args, did, card = ask) {
 		return false;
 	}
 	say(`${args[2]} was ${did}.`);
-	for (const { ref, scope, lines } of answer.apply?.off ?? [])
-		say(
-			`${ref} still needs your permission for ${lines.join(", ")}. Give it with:`,
-			spell(["hub", "allow", ref, lines.join(","), `--${scope}`]),
-		);
+	for (const { ref, scope, lines } of answer.apply?.off ?? []) {
+		const open = lines.filter((line) => asked?.has(line) ?? true);
+		if (open.length > 0)
+			say(
+				`${ref} still needs your permission for ${open.join(", ")}. Give it with:`,
+				spell(["hub", "allow", ref, open.join(","), `--${scope}`]),
+			);
+	}
 	return true;
 }
 
@@ -132,9 +138,8 @@ function carryExtensions(copies) {
 }
 
 /** Whether an update nobody can be asked about would switch off a program or server that is allowed now. */
-function losesPermission({ ref, kind, name, loadable }) {
-	const reviews = query(["hub", "update", ref, "--user", "--dry-run"]).plan?.reviews ?? [];
-	if (!reviews.some(({ card }) => card.some((line) => line.decision === "ask"))) return false;
+function losesPermission({ kind, name, loadable }, asked) {
+	if (asked.size === 0) return false;
 	if (kind === "extension") return loadable;
 	servers ??= query(["mcp", "list"]).servers ?? null;
 	if (servers === null) return true;
@@ -152,11 +157,24 @@ function updatePackages(copies) {
 			say(`${ref} has a newer version:`, spell(args));
 			continue;
 		}
-		if (!ask && losesPermission(copy)) {
+		const { plan, error } = query([...args, "--dry-run"]);
+		// A dry run answers a refused update with exit 0 and the reason in its step.
+		const step = plan?.steps?.at(-1);
+		const refusal = error ?? step?.refusal;
+		if (refusal !== undefined) {
+			say(`${ref} was not updated: ${refusal}. Try again with:`, spell(args));
+			continue;
+		}
+		// This version's own index can name a release that the published one, which decides, does not offer yet.
+		const offered = step?.versions?.to;
+		if (offered === undefined || offered.localeCompare(update.version, "en", { numeric: true }) < 0) continue;
+		const lines = (plan.reviews ?? []).flatMap(({ card }) => card);
+		const asked = new Set(lines.filter((line) => line.decision === "ask").map((line) => line.kind));
+		if (!ask && losesPermission(copy, asked)) {
 			say(`${ref} was left as it is, because its new version needs your permission again:`, spell(args));
 			continue;
 		}
-		change(args, "updated");
+		change(args, "updated", ask, asked);
 	}
 }
 
