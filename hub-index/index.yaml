@@ -864,15 +864,15 @@ entries:
     category: papers-and-writing
     lineage:
       kind: native
-    version: 1.5.1
+    version: 1.5.2
     source:
       repo: https://github.com/panmorphic/panwrite
-      commit: ab35d205f2586452c37c74346b80764476805298
-      subdir: pancode/plugin
-    sha256: 23dbab8532ad24d9c31fd82268128252ce00463d10514f93c639b1d0cd06dcab
+      commit: c65f75a05899bc5ec6b0cc1819a49941295309fb
+      subdir: plugin
+    sha256: 0b53c27b38bcf220069305ccb7664dc5aeb4c04234412537e67c05bb0f802c7c
     license: LicenseRef-Panmorphic-1.0
     tier: verified
-    mcpDigest: 17f53a823e98881ba2f148652f939da9b5dca3af4d59536d6643f403770992b6
+    mcpDigest: 7d3293917ebec060cfa83ab215aa60aa39737c2756e0b80b1f8550649fbd1d55
     provides:
       - kind: agent
         name: panwrite-coherence-checker
@@ -1043,27 +1043,6 @@ entries:
           Grant proposals, research papers, pitch decks, executive summaries,
           business plans, posters and talks. Use it to start such a document or
           take in existing drafts, interview the author…
-  - kind: extension
-    publisher: panmorphic
-    name: panwrite
-    description: The PanWrite writing desk for PanCode; paper state, gates and the
-      write guard run in code.
-    category: papers-and-writing
-    lineage:
-      kind: native
-    version: 1.5.1
-    source:
-      repo: https://github.com/panmorphic/panwrite
-      commit: ab35d205f2586452c37c74346b80764476805298
-      subdir: pancode/extension
-    sha256: cb37273eb9277f2637f85556dcd3ef33393ff482d7346c2a54e7e082cbf4f452
-    license: LicenseRef-Panmorphic-1.0
-    tier: verified
-    envelopeDigest: e4ed5e54de40e19f78d8e235e6d78420a3b14c53911ad8b96bc93928dec66487
-    plugin: panwrite
-    provides:
-      - kind: extension
-        name: panwrite
   - kind: skill
     publisher: pancode
     name: plan-interview
