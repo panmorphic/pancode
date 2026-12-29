@@ -430,12 +430,13 @@ describe("dispatch admission boundary", () => {
 		);
 	});
 
-	it("advertises scalar pins but preserves ordered host and route lists through both dispatch validators", () => {
+	it("advertises object tasks with scalar pins but accepts string tasks and ordered host and route lists", () => {
 		const wire = wireParameterSchema(coordinatorDispatchParameters());
 		const canonical = buildDispatchParameters();
-		for (const fields of [wire.properties, wire.properties.tasks.items.anyOf[1].properties]) {
-			deepStrictEqual(fields.host, { type: "string" });
-			deepStrictEqual(fields.route, { type: "string" });
+		strictEqual(wire.properties.tasks.items.type, "object");
+		for (const fields of [wire.properties, wire.properties.tasks.items.properties]) {
+			strictEqual(fields.host.type, "string");
+			strictEqual(fields.route.type, "string");
 		}
 		const args = {
 			host: ["mini", "local"],
@@ -454,7 +455,10 @@ describe("dispatch admission boundary", () => {
 			) as Record<string, unknown>;
 		const prepared = COORDINATOR_DISPATCH_ARGUMENTS.prepare(structuredClone(args));
 		const restored = COORDINATOR_DISPATCH_ARGUMENTS.restore(validate(wire, prepared));
-		deepStrictEqual(validate(canonical, restored), args);
+		deepStrictEqual(validate(canonical, restored), {
+			...args,
+			tasks: [{ task: "Inspect the parser" }, ...args.tasks.slice(1)],
+		});
 	});
 
 	it("carries council, review and compete routes under the route key from the call and the settings roster", () => {
