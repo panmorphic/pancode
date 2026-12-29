@@ -1,16 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { join } from "node:path";
 import type { RunTelemetryV1 } from "../core/telemetry/dto.js";
-import { telemetryObjectsDirectory, telemetryRunDirectory } from "../core/telemetry/paths.js";
 import { renderFactField, renderPricing } from "../core/telemetry/render.js";
-import {
-	isPartialWorkOutcomeCode,
-	PARTIAL_WORK_LABEL,
-	PARTIAL_WORK_SHORT_LABEL,
-	runRecordEnded,
-	runRecordWord,
-} from "../core/views/run-lifecycle.js";
+import { PARTIAL_WORK_LABEL, runRecordEnded } from "../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import {
 	type CollectiveView,
@@ -19,23 +11,18 @@ import {
 	pendingGraphProposals,
 	readCollective,
 } from "../domains/agentives/index.js";
-import {
-	agentLedgerFlows,
-	type LedgerBoardRef,
-	projectReceiptFindings,
-	renderAgentLedgerSection,
-	runOnBoard,
-} from "../domains/dispatch/agent-ledger.js";
+import { agentLedgerFlows, type LedgerBoardRef } from "../domains/dispatch/agent-ledger.js";
 import type { AssignmentStatus } from "../domains/dispatch/assignment.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import { ANSWER_BUDGET_BYTES, BATCH_RESULT_BYTES } from "../domains/dispatch/handback.js";
 import type { DispatchOwnership } from "../domains/dispatch/ownership.js";
+import { runResultWord } from "../domains/dispatch/report-words.js";
 import { UNVERIFIABLE_RUN_VERIFICATION } from "../domains/dispatch/run-findings.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 import type { CanonicalTrustStatus } from "../domains/evidence/trust-status.js";
 import { inspectRunTrustStatus, type RunIntegrity } from "../domains/evidence/trust-status.js";
 import { mergeFlowRestrictions } from "../domains/safety/information-flow.js";
-import { readRunRecord, readVerifiedRun } from "../domains/telemetry/index.js";
+import { readRunRecord, type SettledRunRecord } from "../domains/telemetry/index.js";
 import type { BackgroundShell, BackgroundWork } from "./background-work.js";
 import {
 	backgroundShellDeadlineNote,
@@ -49,10 +36,11 @@ import {
 } from "./background-work.js";
 import { killBackground } from "./bash.js";
 import {
+	batchOutcomes,
 	earlierFailedAttempts,
 	fitBatchResult,
 	flowRestrictionsOfRuns,
-	recoveredAttemptLines,
+	resultBoard,
 } from "./dispatch-output.js";
 import type { MonitorToolDeps } from "./monitor.js";
 import type { OperatorMailChannel, ToolInvokeOptions } from "./registry/contract.js";
@@ -61,6 +49,7 @@ import { FLOW_RESTRICTIONS_DETAIL } from "./registry/verdicts.js";
 import type { ToolResult } from "./tool-spec.js";
 import {
 	compactAnswer,
+	compactEvidenceLabels,
 	compactHelperResultLines,
 	type FinishedRun,
 	runAnswerBudgetBytes,
@@ -77,9 +66,7 @@ interface DurableRunEvidence {
 	trustStatus: CanonicalTrustStatus;
 	/** Why the record cannot be read as evidence; null when it can. */
 	integrityNote: string | null;
-	integrityFailure: boolean;
-	/** The result object's file in the run scope, which holds the full captured answer. */
-	resultPath: string | null;
+	record: SettledRunRecord | null;
 }
 
 export function durableRunEvidence(envelope: RunEnvelope | null): DurableRunEvidence {
@@ -102,9 +89,11 @@ export function durableRunEvidence(envelope: RunEnvelope | null): DurableRunEvid
 			run: null,
 			integrity,
 			trustStatus: inspection.status,
-			integrityNote: `run record unavailable as evidence: ${reason}; worker text is ${integrity.state === "failed" ? "withheld as untrusted" : "unavailable"} and validation is unknown.`,
-			integrityFailure: integrity.state === "failed",
-			resultPath: null,
+			integrityNote:
+				integrity.state === "failed"
+					? `RUN SEAL FAILED for ${envelope?.id} (${reason}); its settled facts and worker text are untrusted. Worker text is withheld and validation is unknown.`
+					: `run_integrity=unavailable reason=${JSON.stringify(reason)}; worker text is unavailable and validation is unknown.`,
+			record: null,
 		};
 	}
 	return {
@@ -118,11 +107,7 @@ export function durableRunEvidence(envelope: RunEnvelope | null): DurableRunEvid
 		integrity,
 		trustStatus: inspection.status,
 		integrityNote: null,
-		integrityFailure: false,
-		resultPath: join(
-			telemetryObjectsDirectory(telemetryRunDirectory(pancodeStateDir(), record.row.runId)),
-			`${settled.result.id}.json`,
-		),
+		record: record as SettledRunRecord,
 	};
 }
 
@@ -135,15 +120,9 @@ interface CollectRow {
 	run: RunEnvelope | null;
 }
 
-const rowState = (row: CollectRow) =>
-	!row.run
-		? "missing"
-		: isPartialWorkOutcomeCode(row.run.outcomeCode)
-			? PARTIAL_WORK_SHORT_LABEL
-			: runRecordWord(row.run);
-
 interface CollectedRunRow extends CollectRow {
 	evidence: DurableRunEvidence;
+	state: string;
 }
 
 function collectRunLine(row: CollectedRunRow, dispatch: DispatchContract): string[] {
@@ -161,33 +140,28 @@ function collectRunLine(row: CollectedRunRow, dispatch: DispatchContract): strin
 	const recordRef = ev.run
 		? ` record=run:${row.runId}${ev.run.digest ? ` digest=${ev.run.digest.slice(0, 12)}` : ""}`
 		: "";
+	const assignment =
+		row.assignmentId && (row.assignmentId !== row.runId || row.attemptRunIds.length > 1)
+			? ` assignment=${row.assignmentId} attempts=${row.attemptRunIds.join(",") || "none"}`
+			: "";
 	const lines = [
-		...(row.assignmentId
-			? [
-					`- assignment=${row.assignmentId} status=${row.assignmentStatus ?? "unknown"} terminal=${row.runId}`,
-					`  attempts=${row.attemptRunIds.join(",") || "none"}`,
-				]
-			: []),
 		run
-			? `- ${run.id} agent=${run.agentId} state=${isPartialWorkOutcomeCode(run.outcomeCode) ? `${PARTIAL_WORK_SHORT_LABEL} (${PARTIAL_WORK_LABEL})` : runRecordWord(run)} host=${run.host?.id ?? "local"} exit=${run.exitCode ?? "n/a"} tokens=${renderFactField(run.spend.totalTokens)} cost=${renderPricing(run.spend.pricing)}${recordRef}${run.outcomeDetail ? ` detail=${run.outcomeDetail}` : ""}`
-			: `- ${row.runId} agent=${row.agentId} state=missing (ledger row pruned; its run journal may still exist)`,
+			? `- ${run.id} agent=${run.agentId} state=${row.state === "partial" ? PARTIAL_WORK_LABEL : row.state}${assignment} host=${run.host?.id ?? "local"} exit=${run.exitCode ?? "n/a"} tokens=${renderFactField(run.spend.totalTokens)} cost=${renderPricing(run.spend.pricing)}${recordRef}${run.outcomeDetail ? ` detail=${run.outcomeDetail}` : ""}`
+			: `- ${row.runId} agent=${row.agentId} state=missing${assignment} (ledger row pruned; its run journal may still exist)`,
 		...(ev.run
-			? runEvidenceLabels(ev.run, ev.integrity, dispatch.agentTraits?.bind(dispatch)).map((l) => `  ${l}`)
-			: [
-					ev.integrityFailure
-						? `  RUN SEAL FAILED for ${row.runId} (${ev.integrity.state === "verified" ? "no settled record" : ev.integrity.reason}); its settled facts and worker text are untrusted.`
-						: `  run_integrity=unavailable reason=${JSON.stringify(ev.integrity.state === "verified" ? "no settled record" : ev.integrity.reason)}`,
-				]),
+			? compactEvidenceLabels(runEvidenceLabels(ev.run, ev.integrity, dispatch.agentTraits?.bind(dispatch))).map(
+					(l) => `  ${l}`,
+				)
+			: []),
 		...(ev.integrityNote ? [`  ${ev.integrityNote}`] : []),
 		...notices,
-		`  ${workerTextLabel(ev.trustStatus, ev.run)}`,
 	];
 	const output = ev.run?.delivered?.output ?? null;
 	if (output) {
 		const qualifier = output.state === "partial" ? " (partial; the run did not complete this message)" : "";
 		const trunc = output.truncated ? ` (stored output truncated; full text was ${output.bytes} bytes)` : "";
 		lines.push(
-			`  agent output${qualifier}${trunc}:`,
+			`  ${workerTextLabel(ev.trustStatus, ev.run)}${qualifier}${trunc}`,
 			...compactAnswer(output.text, row.runId, answerBytes)
 				.split("\n")
 				.map((l) => `  ${l}`),
@@ -593,14 +567,12 @@ export async function collectRuns(
 		];
 		const lines = [
 			`collect pending: ${reasons.join(", ")} for ${scope}`,
-			...rows.map((r) => `- ${r.assignmentId ?? r.runId} agent=${r.agentId} state=${r.assignmentStatus ?? rowState(r)}`),
+			...pending.map(
+				(r) => `- ${r.assignmentId ?? r.runId} agent=${r.agentId} state=${r.assignmentStatus ?? runResultWord(r.run)}`,
+			),
 			...(collectiveRef && openProposals.length
 				? ["", ...pendingProposalLines(collectiveRef.collective, openProposals)]
 				: []),
-			"",
-			openProposals.length
-				? "Collect again after deciding pending proposals and waiting for any added tasks to settle."
-				: 'Collect again to keep waiting, or block on a single run with action="wait".',
 		];
 		return {
 			kind: "ok",
@@ -620,37 +592,20 @@ export async function collectRuns(
 			},
 		};
 	}
-	const failed = rows.filter((r) => r.run?.exitCode !== 0 || (r.run.outcome != null && r.run.outcome !== "succeeded"));
-	const missing = rows.filter((r) => !r.run);
-	const partial = failed.filter((r) => isPartialWorkOutcomeCode(r.run?.outcomeCode));
-	const ledgerRuns = ledgerBoard ? deps.dispatch.listRuns().filter((r) => runOnBoard(r, ledgerBoard)) : [];
-	const settledRuns = new Map(ledgerRuns.map((r) => [r.id, readVerifiedRun(pancodeStateDir(), r.id)]));
+	const collectedRows = rows.map((r) => ({
+		...r,
+		state: runResultWord(r.run),
+		evidence: durableRunEvidence(r.run),
+		failedAttempts: earlierFailedAttempts((id) => deps.dispatch.getRun(id), r.run?.lineage),
+	}));
 	const board = ledgerBoard
-		? renderAgentLedgerSection(
-				ledgerBoard,
-				projectReceiptFindings(ledgerRuns, (r) => settledRuns.get(r.id) ?? null),
-			)
+		? resultBoard(deps.dispatch, ledgerBoard, new Map(collectedRows.map((row) => [row.runId, row.evidence.record])))
 		: null;
-	const collectedRows: CollectedRunRow[] = rows.map((r) => ({ ...r, evidence: durableRunEvidence(r.run) }));
-	const failedAttempts = rows.flatMap((r) =>
-		r.run
-			? earlierFailedAttempts((id) => deps.dispatch.getRun(id), r.run.lineage).map((p) => ({ ...p, recoveredBy: r.runId }))
-			: [],
-	);
-	const recoveredCount = new Set(failedAttempts.map((e) => e.recoveredBy)).size;
-	const head = [
-		`collect complete for ${scope}: total=${rows.length} failed=${failed.length - partial.length}${partial.length ? ` partial=${partial.length}` : ""}${missing.length ? ` missing=${missing.length}` : ""}${recoveredCount ? ` recovered=${recoveredCount}` : ""}`,
-		`runs: ${rows.map((r) => `${r.runId}=${rowState(r)}`).join(" ")}`,
-		...rows.flatMap((r) =>
-			recoveredAttemptLines(
-				r.runId,
-				failedAttempts.filter((e) => e.recoveredBy === r.runId),
-			),
-		),
-	];
+	const outcomes = batchOutcomes(collectedRows);
+	const head = [`collect complete for ${scope}: ${outcomes.text}`, ...outcomes.attempts];
 	const blocks = collectedRows.map((r) => ({
 		runId: r.runId,
-		outcome: rowState(r),
+		outcome: r.state,
 		answered: (r.evidence.run?.delivered?.output?.text ?? "").length > 0,
 		lines: collectRunLine(r, deps.dispatch),
 	}));
@@ -684,10 +639,7 @@ export async function collectRuns(
 			...(batchId ? { batchId, collected } : {}),
 			...(board ? { agentLedgerBoard: board } : {}),
 			complete: true,
-			runCount: rows.length,
-			failedCount: failed.length - partial.length,
-			partialCount: partial.length,
-			...(recoveredCount ? { recoveredCount, failedAttempts } : {}),
+			...outcomes.details,
 			runs: collectedRows.map((row) => {
 				const ev = row.evidence.run;
 				const out = ev?.delivered?.output ?? null;
@@ -713,7 +665,9 @@ export async function collectRuns(
 							}
 						: {}),
 					agentId: row.agentId,
-					state: rowState(row),
+					state: row.state,
+					...(row.run?.outcomeCode ? { outcomeCode: row.run.outcomeCode } : {}),
+					...(row.state !== "succeeded" ? { outcome: row.run?.outcome ?? row.state } : {}),
 					exitCode: row.run?.exitCode ?? null,
 					runIntegrity: row.evidence.integrity,
 					trustStatus: row.evidence.trustStatus,

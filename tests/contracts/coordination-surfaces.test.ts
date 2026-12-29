@@ -11,12 +11,14 @@ import { BATCH_RESULT_BYTES } from "../../src/domains/dispatch/handback.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispatch/worker-spawn.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { registerAllTools } from "../../src/tools/bootstrap.js";
+import { createDispatchTool } from "../../src/tools/dispatch.js";
 import { createMonitorTool } from "../../src/tools/monitor.js";
 import { fleetEndAnswer } from "../../src/tools/monitor-fleet.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import type { ToolResult } from "../../src/tools/tool-spec.js";
 import { makeDispatchBundle, observedReadEvents } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
+import { fixtureEnvelope } from "../harness/receipt.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
 describe("monitor and steer tools", () => {
@@ -125,6 +127,79 @@ describe("monitor and steer tools", () => {
 			scratch = await isolatePancodeEnv("pancode-monitor-tool-");
 		});
 		afterEach(() => scratch.restore());
+
+		it("returns each detached worker answer once in one collect without a status round", async () => {
+			const context = dispatchStubContext();
+			let started = 0;
+			const bundle = makeDispatchBundle(context, {
+				getSessionId: () => SESSION_ID,
+				spawnWorker: () => {
+					const worker = controlledWorker(
+						JSON.stringify({
+							findings: [{ claim: `finding-${++started}`, path: "fixture.txt", line: 1 }],
+							needsSplit: false,
+							proposedSubtasks: [],
+						}),
+					);
+					worker.finish();
+					return worker.worker;
+				},
+			});
+			await bundle.extension.start();
+			try {
+				const dispatch = createDispatchTool({
+					dispatch: bundle.contract,
+					getAgentSpecs: () => context.getContract("agents")?.listSpecs() ?? [],
+					getAutonomy: () => "yolo",
+				});
+				const monitor = createMonitorTool({ dispatch: bundle.contract });
+				const options = { sessionId: SESSION_ID };
+				const launched = okResult(
+					await dispatch.run(
+						{
+							agent: "scout",
+							tasks: [1, 2, 3].map((n) => ({ task: `Inspect fixture section ${n}.` })),
+							detach: true,
+						},
+						options,
+					),
+				);
+				const batchId = launched.details?.batchId;
+				strictEqual(typeof batchId, "string");
+				const result = okResult(await monitor.run({ action: "collect", target: batchId, timeout_ms: 30_000 }, options));
+				strictEqual(result.details?.collected, true, result.output);
+				strictEqual(result.details?.runCount, 3);
+				strictEqual(result.details?.failedCount, 0, result.output);
+				deepStrictEqual(result.output.match(/finding-\d/g)?.sort(), ["finding-1", "finding-2", "finding-3"]);
+				doesNotMatch(result.output, /^runs: /m);
+			} finally {
+				await bundle.extension.stop?.();
+			}
+		});
+
+		it("distinguishes failed retries, cancellations, kept partial work and missing rows", async () => {
+			const f = await fixture(scratch);
+			try {
+				const failed = { ...fixtureEnvelope("initial"), sessionId: SESSION_ID, exitCode: 1, outcome: "failed" as const };
+				const rows = [
+					failed,
+					{ ...failed, id: "retry", lineage: { attempt: 1, parentRunId: "initial", rootRunId: "initial", depth: 0 } },
+					{ ...failed, id: "cancel", outcome: "canceled" as const },
+					{ ...failed, id: "kept", outcomeCode: "worker_partial_work" as const },
+				];
+				const monitor = createMonitorTool({
+					dispatch: { ...f.contract, getRun: (id) => rows.find((row) => row.id === id) ?? null },
+				});
+				const result = okResult(await monitor.run({ action: "collect", target: ["retry", "cancel", "kept", "missing"] }));
+				match(result.output, /total=4 failed=1 partial=1 canceled=1 missing=1/);
+				match(result.output, /retried retry after attempt 0 initial failed/);
+				doesNotMatch(result.output, /recovered/);
+				strictEqual(result.details?.failedCount, 1);
+				strictEqual(result.details?.recoveredCount, undefined);
+			} finally {
+				await f.stop();
+			}
+		});
 
 		it("does not present a prior attempt's sealed answer or calls as a pruned terminal retry", async () => {
 			const f = await fixture(scratch);

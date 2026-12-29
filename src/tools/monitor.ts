@@ -11,13 +11,7 @@ import {
 } from "../core/run-budget-envelope.js";
 import { renderFactField, renderPricing } from "../core/telemetry/render.js";
 import { truncateUtf8 } from "../core/truncate-utf8.js";
-import {
-	isPartialWorkOutcomeCode,
-	PARTIAL_WORK_LABEL,
-	PARTIAL_WORK_SHORT_LABEL,
-	runRecordEnded,
-	runRecordWord,
-} from "../core/views/run-lifecycle.js";
+import { PARTIAL_WORK_LABEL, runRecordEnded, runRecordWord } from "../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import {
 	collectiveGrants,
@@ -39,6 +33,7 @@ import {
 	dispatchOwnership,
 	owningSessionPhrase,
 } from "../domains/dispatch/ownership.js";
+import { runResultWord } from "../domains/dispatch/report-words.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { summarizeTrustStatus, trustStateWord } from "../domains/evidence/trust-projection.js";
 import { inspectRunTrustStatus } from "../domains/evidence/trust-status.js";
@@ -106,7 +101,7 @@ function subscribeDispatch(dispatch: DispatchContract, batchId?: string): (wake:
 }
 
 function runLine(run: RunEnvelope): string {
-	const state = isPartialWorkOutcomeCode(run.outcomeCode) ? PARTIAL_WORK_SHORT_LABEL : runRecordWord(run);
+	const state = runResultWord(run);
 	return `- ${run.id} agent=${run.agentId} state=${state} host=${run.host?.id ?? "local"} started=${run.startedAt} tokens=${renderFactField(run.spend.totalTokens)}`;
 }
 
@@ -147,7 +142,7 @@ function listRuns(deps: MonitorToolDeps, options: ToolInvokeOptions | undefined)
 		details: {
 			mode: "list",
 			runCount: scoped.length,
-			runs: shown.map((r) => ({ runId: r.id, agentId: r.agentId, state: runRecordWord(r) })),
+			runs: shown.map((r) => ({ runId: r.id, agentId: r.agentId, state: runResultWord(r) })),
 		},
 	};
 }
@@ -171,6 +166,7 @@ function runStatus(deps: MonitorToolDeps, runId: string, ownership: DispatchOwne
 	const budget = cloneRunToolBudgetEnvelope(run.budget);
 	const pendingPermissions = pendingRequestsFor(deps.dispatch, [run.id, rootRunId]);
 	const evidence = runRecordEnded(run) ? durableRunEvidence(run) : null;
+	const state = runResultWord(run);
 	const trust = evidence ? summarizeTrustStatus(evidence.trustStatus) : null;
 	const council =
 		run.council !== undefined || run.gate?.role === "synthesis"
@@ -188,7 +184,7 @@ function runStatus(deps: MonitorToolDeps, runId: string, ownership: DispatchOwne
 				]
 			: []),
 		`run ${run.id} (${run.agentId})`,
-		`state: ${runRecordWord(run)}${isPartialWorkOutcomeCode(run.outcomeCode) ? ` (${PARTIAL_WORK_LABEL})` : ""}${run.outcomeDetail ? ` detail=${run.outcomeDetail}` : ""}`,
+		`state: ${state === "partial" ? PARTIAL_WORK_LABEL : state}${run.outcomeDetail ? ` detail=${run.outcomeDetail}` : ""}`,
 		`connection=${run.connectionId} model=${run.wireModelId} runtime=${run.runtimeKind} host=${run.host?.id ?? "local"}${reroutes}`,
 		`started=${run.startedAt} ended=${run.endedAt ?? "n/a"} exit=${run.exitCode ?? "n/a"}`,
 		`tokens=${renderFactField(run.spend.totalTokens)} cost=${renderPricing(run.spend.pricing)}`,
@@ -236,7 +232,7 @@ function runStatus(deps: MonitorToolDeps, runId: string, ownership: DispatchOwne
 				: {}),
 			runId: run.id,
 			agentId: run.agentId,
-			status: runRecordWord(run),
+			status: state,
 			outcome: run.outcome ?? null,
 			exitCode: run.exitCode,
 			spend: run.spend,
@@ -864,10 +860,8 @@ async function handlePlanTarget(
 	);
 	if (!record && !view) return err(`unknown plan '${batchId}'`);
 	const runState = (id: string, fallback: string) => {
-		const a = deps.dispatch.assignments?.getStored(id);
-		if (a) return a.status;
-		const r = deps.dispatch.getRun(id) ?? deps.dispatch.getRun(fallback);
-		return r ? runRecordWord(r) : "missing";
+		const { run, assignment } = resolveMonitorRun(deps.dispatch, id, fallback);
+		return assignment?.status === "running" ? "running" : runResultWord(run);
 	};
 	const lines = [
 		`plan ${batchId}${record?.collectedAt ? " (collected)" : ""}:`,
