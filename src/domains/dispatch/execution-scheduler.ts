@@ -11,7 +11,7 @@ import {
 } from "../agentives/index.js";
 import { endAttemptSeat, failAttemptSeat, joinAttemptSeat, seatAttempt } from "./attempt-ledger.js";
 import { newCodeRunId } from "./code-step.js";
-import type { AbortReason, DispatchRequest } from "./contract.js";
+import type { AbortReason, DispatchPlanTaskResolution, DispatchRequest } from "./contract.js";
 import type { DelegationPlan } from "./delegation-plan.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import type { ExecutionHandoff } from "./execution-handoff.js";
@@ -87,6 +87,7 @@ export interface ExecutionPlanAdmission {
 	step: ExecutionPlanAgentStep;
 	costUpperBoundUsd: number;
 	hostId: string;
+	resolution?: DispatchPlanTaskResolution;
 }
 
 /**
