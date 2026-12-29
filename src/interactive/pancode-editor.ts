@@ -727,8 +727,8 @@ export class PancodeEditor extends Editor {
 	}
 
 	/**
-	 * A decision over the input box, on the columns of the chat's own words: a thin rule, the card, and as its last row
-	 * the keys it does not show itself. The box's upper rule closes it.
+	 * A decision above the input box uses the chat's gutter and right margin. A thin rule opens the card,
+	 * followed by the card body and any keys it omits. The box's upper rule closes it.
 	 */
 	private renderCard(entry: DockEntry, width: number, inputRows: number): string[] {
 		const theme = pancodeTheme();
