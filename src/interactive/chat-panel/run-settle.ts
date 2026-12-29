@@ -48,11 +48,15 @@ function abortOutcome(reason: string | undefined): string | undefined {
 }
 
 /**
- * The state the host's seal lowered a declared `done` to, or null when the seal kept the claim. Only a `done` claim is
- * lowered, so a seal over any other claim lowers nothing.
+ * The state the host's seal lowered a turn's receipt to, or null when the claim stands. A declared `done` lowers on
+ * any doubt; an undeclared turn lowers to `partly_done` only for `blocked_task` or `refused_change`.
  */
 function loweredCompletion(sealed: SealedCompletion | null | undefined): LoweredCompletion | null {
-	if (sealed?.declared !== true || sealed.claimed !== "done") return null;
+	if (!sealed) return null;
+	if (!sealed.declared) {
+		return sealed.facts.includes("blocked_task") || sealed.facts.includes("refused_change") ? "partly_done" : null;
+	}
+	if (sealed.claimed !== "done") return null;
 	return sealed.assessed === "partly_done" || sealed.assessed === "not_done" ? sealed.assessed : null;
 }
 
