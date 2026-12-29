@@ -334,6 +334,7 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 				observedOnly: true,
 				declared: [],
 				authored: [],
+				...(files.size ? { observedFiles: true } : {}),
 			};
 		}
 		if (!check) return observed;
