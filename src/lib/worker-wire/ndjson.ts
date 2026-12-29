@@ -12,6 +12,7 @@
  * entry registers, nothing further is written, and the exit code cannot be 0.
  */
 
+import { processAlive } from "../../core/process-identity.js";
 import type { WorkerStdoutFailure } from "../../core/telemetry/run-vocabulary.js";
 import { flushStdout } from "../../core/termination.js";
 import {
@@ -189,25 +190,40 @@ export function emitEvent(event: unknown): void {
 	}
 }
 
-/**
- * Resolve once every previously queued stdout line has been handed to the OS,
- * or after timeoutMs when the pipe is wedged (reader gone or paused). Resolves
- * true only when the whole trail was handed over; otherwise the output failure
- * is recorded, since process.exit would drop whole buffered frames with no trace
- * on the reader's side. Only a timeout reads as an undrained pipe (#425); a
- * failed or closed stdout is a failed write.
- */
-const DRAIN_STDOUT_TIMEOUT_MS = 2000;
+const DRAIN_IDLE_MS = 3 * 60_000;
+const CANCEL_DRAIN_MS = 2_000;
+const ownerPid = process.ppid;
+let cancelled = false;
 
+/** A stopped run must not hold up cancellation for the full slow-reader allowance. */
+export function cancelWorkerDrain(): void {
+	cancelled = true;
+}
+
+/** Live NDJSON, encrypted completion tails and attach replay all wait for the same reader. */
+export function flushWorkerOutput(stream: NodeJS.WritableStream, shouldAbort?: () => boolean) {
+	if (cancelled) return flushStdout(stream, CANCEL_DRAIN_MS);
+	return flushStdout(stream, {
+		idleMs: DRAIN_IDLE_MS,
+		stopped: () =>
+			cancelled ||
+			stdoutDetached ||
+			shouldAbort?.() === true ||
+			process.ppid !== ownerPid ||
+			(ownerPid > 0 && !processAlive(ownerPid)),
+	});
+}
+
+/** Only a timeout reads as an undrained pipe (#425); a failed or closed stdout is a failed write. */
 export async function drainStdout(): Promise<boolean> {
 	if (stdoutDetached) return failure === null && stdoutSpoolSink !== null;
-	const flush = await flushStdout(process.stdout, DRAIN_STDOUT_TIMEOUT_MS);
+	const flush = await flushWorkerOutput(process.stdout);
 	if (flush.kind === "timed-out") {
 		if (stdoutSpoolSink !== null) {
 			stdoutDetached = true;
 			return failure === null;
 		}
-		failOutput(`${WORKER_STDOUT_UNDRAINED_REASON} ${DRAIN_STDOUT_TIMEOUT_MS} ms`, "undrained");
+		failOutput(`${WORKER_STDOUT_UNDRAINED_REASON} ${cancelled ? CANCEL_DRAIN_MS : DRAIN_IDLE_MS} ms`, "undrained");
 	} else if (flush.kind === "failed") {
 		handleWriteError(`stdout write failed: ${flush.error.message}`, flush.error);
 	}
