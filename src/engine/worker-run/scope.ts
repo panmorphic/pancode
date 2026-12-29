@@ -67,6 +67,7 @@ export interface WorkerRunScope {
 	helperExposedThisRound: boolean;
 	helperTerminalRequest: boolean;
 	helperTurnFailure: string | null;
+	repetitionReason?: string | undefined;
 	readonly observedReadRanges: Map<string, Array<readonly [number, number]>>;
 	/**
 	 * Lines a grep result showed, keyed like the read spans. They ground a
