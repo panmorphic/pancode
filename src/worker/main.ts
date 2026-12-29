@@ -53,7 +53,11 @@ import type { WorkerHookTransport } from "../engine/worker-extension-hooks.js";
 import type { WorkerRunHandle, WorkerRunInput } from "../engine/worker-run-types.js";
 import { startWorkerRun, workerProviderSupportsTools } from "../engine/worker-runtime.js";
 import { attestWorkerTools, bareWorkerToolRegistry, workerRequestHead } from "../engine/worker-tools.js";
-import { canonicalDeliveryJson, maskDeliveryDiagnostics } from "../lib/worker-wire/delivery-codec.js";
+import {
+	canonicalDeliveryJson,
+	type FinalSpoolMeta,
+	maskDeliveryDiagnostics,
+} from "../lib/worker-wire/delivery-codec.js";
 import {
 	cancelWorkerDrain,
 	configureStdoutSpool,
@@ -208,26 +212,15 @@ async function finalizeDetachDelivery(input: {
 		Number.isSafeInteger(input.finalExitCode) && input.finalExitCode >= 0 && input.finalExitCode <= 255
 			? input.finalExitCode
 			: 1;
-	const drained = await drainStdout();
-	const stdoutFailed = hasStdoutFailure();
-	if (input.spoolErrored || stdoutFailed) {
+	if (input.spoolErrored || hasStdoutFailure()) {
 		input.detachSpool.closeOnFailure();
 		return normalized !== 0 ? normalized : 1;
 	}
-	const effectiveExitCode = drained || configureStdoutSpool() ? normalized : normalized !== 0 ? normalized : 1;
+	// Every event is already in the spool. Make the answer and work replayable
+	// before a blocked live reader can hold the worker in its final drain.
+	let finalMeta: FinalSpoolMeta;
 	try {
-		const finalMeta = await input.detachSpool.finish(effectiveExitCode, { exportWork: true });
-		// On live connected completion, send inbox + work records from seq 1 before emitting the v3 terminal marker.
-		if (!input.channelDetached && !configureStdoutSpool()) {
-			const tailOk = await input.detachSpool.writeLiveCompletionTailRecords();
-			if (tailOk) {
-				const tailDrained = await drainStdout();
-				if (tailDrained && !configureStdoutSpool()) {
-					writeDetachTerminalMarker(canonicalDeliveryJson(finalMeta));
-				}
-			}
-		}
-		return finalMeta.exitCode;
+		finalMeta = await input.detachSpool.finish(normalized, { exportWork: true });
 	} catch (error) {
 		input.detachSpool.closeOnFailure();
 		const masked = maskDeliveryDiagnostics(
@@ -237,6 +230,19 @@ async function finalizeDetachDelivery(input: {
 		process.stderr.write(`[worker] detach delivery commit failed: ${masked}\n`);
 		return normalized !== 0 ? normalized : 1;
 	}
+	if (input.channelDetached || !(await drainStdout()) || configureStdoutSpool()) return finalMeta.exitCode;
+	try {
+		if ((await input.detachSpool.writeLiveCompletionTailRecords()) && (await drainStdout()) && !configureStdoutSpool()) {
+			writeDetachTerminalMarker(canonicalDeliveryJson(finalMeta));
+		}
+	} catch (error) {
+		const masked = maskDeliveryDiagnostics(
+			error instanceof Error ? error.message : String(error),
+			input.diagnosticSecrets,
+		);
+		process.stderr.write(`[worker] live delivery failed; committed spool retained: ${masked}\n`);
+	}
+	return finalMeta.exitCode;
 }
 
 async function buildWorkerRunInput(opts: {
