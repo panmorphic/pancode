@@ -2,7 +2,16 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert, { deepStrictEqual, match, ok, rejects, strictEqual, throws } from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import path, { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, it, test } from "node:test";
@@ -65,6 +74,7 @@ import {
 	spawnWorkerProcess,
 	type WorkerSpec,
 } from "../../src/domains/dispatch/worker-spawn.js";
+import { assertWriteBoundary } from "../../src/domains/dispatch/write-boundary.js";
 import { resolveWriteRootRequest } from "../../src/domains/dispatch/write-root-requests.js";
 import { buildDispatchMemorySection } from "../../src/domains/memory/dispatch-section.js";
 import { memoryStorePath } from "../../src/domains/memory/store.js";
@@ -114,6 +124,19 @@ import {
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { fixtureEnvelope } from "../harness/receipt.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+it("a write boundary permits a missing file but not a dangling link to a missing file", {
+	skip: process.platform === "win32",
+}, async (t) => {
+	const scratch = await isolatePancodeEnv("pancode-worker-boundary-");
+	t.after(() => scratch.restore());
+	const root = join(scratch.dir, "repo");
+	mkdirSync(root);
+	execFileSync("git", ["init", "-q"], { cwd: root });
+	assertWriteBoundary(root, ["new/file"]);
+	symlinkSync(join(scratch.dir, "missing"), join(root, "link"));
+	throws(() => assertWriteBoundary(root, ["link"]), /ENOENT|outside the workspace/u);
+});
 
 describe("dispatch heartbeat and finalization", () => {
 	beforeEach(async () => isolateDispatchState());

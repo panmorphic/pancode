@@ -105,7 +105,8 @@ function architectPlanPathRefusal(
 	if (workspace === null || pinned === null || !isSameOrDescendant(pinned, workspace) || requiredLanding !== pinned) {
 		return `This architect run's plan contract path ${required.path} cannot be resolved cleanly inside the workspace, so the plan artifact call was refused.`;
 	}
-	const effectiveLanding = resolveMutationTarget(effective, required.cwd).physical;
+	const effectiveLanding =
+		effective === required.path ? requiredLanding : resolveMutationTarget(effective, required.cwd).physical;
 	if (effectiveLanding === pinned) return null;
 	const targetDescription = spelled.length > 0 ? spelled : `${defaultPlanPath} (the pathless default)`;
 	if (required.path === defaultPlanPath) {
@@ -150,6 +151,10 @@ export function createWorkerSafety(options: WorkerSafetyOptions = {}): SafetyCon
 	};
 	const requiredArtifact =
 		options.requiredArtifactPath === undefined ? undefined : { cwd: workerCwd, path: options.requiredArtifactPath };
+	const writeTargetViolation = (target: string, artifact?: typeof requiredArtifact) =>
+		workerReadOnlyTargetViolation(target, artifact) ??
+		distTargetViolation(target) ??
+		policyEngine.writeTargetViolation(target);
 	const safety: SafetyContract = {
 		classify: (call) => classifyAction(call),
 		evaluate(call, posture, scope) {
@@ -218,15 +223,9 @@ export function createWorkerSafety(options: WorkerSafetyOptions = {}): SafetyCon
 					? null
 					: flowRestrictionsForCall(informationFlow, flowSourceCallFor(rawCall, options.cwd ?? process.cwd())),
 			metadata: (posture) => policyEngine.metadata(posture),
-			writeTargetViolation: (target) =>
-				workerReadOnlyTargetViolation(target) ?? distTargetViolation(target) ?? policyEngine.writeTargetViolation(target),
+			writeTargetViolation: (target) => writeTargetViolation(target),
 			...(requiredArtifact !== undefined
-				? {
-						artifactTargetViolation: (target: string) =>
-							workerReadOnlyTargetViolation(target, requiredArtifact) ??
-							distTargetViolation(target) ??
-							policyEngine.writeTargetViolation(target),
-					}
+				? { artifactTargetViolation: (target: string) => writeTargetViolation(target, requiredArtifact) }
 				: {}),
 			allowsObservationPath: (path) => policyEngine.readablePath(path),
 		},
