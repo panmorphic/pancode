@@ -90,17 +90,17 @@
 				"tui-boot": {
 					"image": "assets/tui-boot.webp",
 					"label": "Home boot",
-					"alt": "PanCode 0.9.14 at the Ask Panos prompt in the native window, with the project sidebar open.",
+					"alt": "PanCode 0.9.19 at the Ask Panos prompt in the native window, with the project sidebar open.",
 					"caption": "Start at home or open a folder from the sidebar."
 				},
 				"panterm-home": {
 					"label": "Home window",
-					"alt": "PanCode 0.9.14 opens at home with the project sidebar and an empty Ask Panos prompt.",
+					"alt": "PanCode 0.9.19 opens at home with the project sidebar and an empty Ask Panos prompt.",
 					"caption": "Open a folder from the project sidebar or type a request in Ask Panos."
 				},
 				"panterm-tabs-panes": {
 					"label": "Tabs & panes",
-					"alt": "PanCode 0.9.14 with two panes in the calibration-lab tab and a separate home tab in the sidebar.",
+					"alt": "PanCode 0.9.19 with two panes in the calibration-lab tab and a separate home tab in the sidebar.",
 					"caption": "Split the active project into panes without closing the other tab."
 				}
 			}
@@ -163,7 +163,7 @@
 			"shots": {
 				"panterm-memory": {
 					"label": "/memory",
-					"alt": "PanCode 0.9.14 with the request to remember npm test instead of vitest and the saved project lesson in /memory.",
+					"alt": "PanCode 0.9.19 with the request to remember npm test instead of vitest and the saved project lesson in /memory.",
 					"caption": "Open /memory to inspect a saved lesson and its scope, or forget it."
 				}
 			}
@@ -214,7 +214,7 @@
 			"shots": {
 				"panterm-attach": {
 					"label": "/attach",
-					"alt": "PanCode 0.9.14 after /attach pair, with the command to join from a second terminal and the command to stop sharing.",
+					"alt": "PanCode 0.9.19 after /attach pair, with the command to join from a second terminal and the command to stop sharing.",
 					"caption": "Use the session ID and --role pair in the second terminal. Run /attach off to close access."
 				}
 			}
@@ -271,7 +271,7 @@
 			"shots": {
 				"tui-configure-source": {
 					"label": "Route",
-					"alt": "PanCode 0.9.14 guided setup offers an API key, a subscription, a model server or a setup file.",
+					"alt": "PanCode 0.9.19 guided setup offers an API key, a subscription, a model server or a setup file.",
 					"caption": "Choose the kind of connection you already have."
 				}
 			}
@@ -352,12 +352,12 @@
 			"shots": {
 				"tui-configure-detected": {
 					"label": "Detected",
-					"alt": "PanCode 0.9.14 guided setup lists a model server on localhost and an option to set up something else.",
+					"alt": "PanCode 0.9.19 guided setup lists a model server on localhost and an option to set up something else.",
 					"caption": "Select the detected server to use it without retyping its address."
 				},
 				"tui-configure-saved": {
 					"label": "Saved",
-					"alt": "PanCode 0.9.14 reports a successful model test and saves the connection and default model to settings.yaml.",
+					"alt": "PanCode 0.9.19 reports a successful model test and saves the connection and default model to settings.yaml.",
 					"caption": "After the test message succeeds, run pancode to start or pancode configure to change the connection."
 				}
 			}
@@ -395,12 +395,9 @@
 					"keys": ["Enter"]
 				},
 				{
-					"until": "checked test\\s+(?:·\\s+)?exit 0|✓ Done\\s·",
+					"until": "checked test\\s+(?:·\\s+)?exit 0",
 					"approve": true,
 					"timeout": 240
-				},
-				{
-					"pause": 0.8
 				},
 				{
 					"shot": "tui-verify"
@@ -421,12 +418,12 @@
 				"tui-verify": {
 					"image": "assets/tui-verify.webp",
 					"label": "Verify",
-					"alt": "PanCode 0.9.14 in the PanCode window on calibration-lab: Panos inspects temperature.mjs, fixes the kelvin <= 0 boundary check to kelvin < 0, and runs the declared test check with exit 0.",
+					"alt": "PanCode 0.9.19 in the PanCode window on calibration-lab: Panos inspects temperature.mjs, fixes the kelvin <= 0 boundary check to kelvin < 0, and runs the declared test check with exit 0.",
 					"caption": "The one-line fix as a diff in the PanCode window, followed by the declared test check passing."
 				},
 				"tui-verify-result": {
 					"label": "Result",
-					"alt": "PanCode 0.9.14 after the absolute-zero fix, with the edited comparison, the passing test check and the reason the old guard rejected zero.",
+					"alt": "PanCode 0.9.19 after the absolute-zero fix, with the edited comparison, the passing test check and the reason the old guard rejected zero.",
 					"caption": "Panos changed the guard in temperature.mjs and reran the test that failed."
 				}
 			}
@@ -491,12 +488,12 @@
 			"shots": {
 				"tui-verify-table": {
 					"label": "Verify",
-					"alt": "PanCode 0.9.14 shows a successful test check and a table of freezing, boiling and absolute-zero temperatures in Celsius, Kelvin and Fahrenheit.",
+					"alt": "PanCode 0.9.19 shows a successful test check and a table of freezing, boiling and absolute-zero temperatures in Celsius, Kelvin and Fahrenheit.",
 					"caption": "Compare the reference values from calibration.test.mjs with the result of the test check."
 				},
 				"tui-view-result": {
 					"label": "/views",
-					"alt": "PanCode 0.9.14 with the test check selected in /views and the command, approval and test output in the preview.",
+					"alt": "PanCode 0.9.19 with the test check selected in /views and the command, approval and test output in the preview.",
 					"caption": "Select a check in /views to see what ran and which tests passed."
 				}
 			},
@@ -572,7 +569,7 @@
 			],
 			"capture": {
 				"label": "First task",
-				"alt": "PanCode 0.9.14 recording of Panos correcting the absolute-zero comparison in temperature.mjs and rerunning the failing test.",
+				"alt": "PanCode 0.9.19 recording of Panos correcting the absolute-zero comparison in temperature.mjs and rerunning the failing test.",
 				"caption": "Panos changes the guard to allow zero Kelvin, then checks the fix with the project’s tests."
 			},
 			"env": {
@@ -641,7 +638,7 @@
 			"shots": {
 				"tui-experiment-contract": {
 					"label": "Validation contract",
-					"alt": "PanCode 0.9.14 window with a project validation.yaml declaring a numerical tolerance, a test command and a rejection rule, followed by the doctor check.",
+					"alt": "PanCode 0.9.19 window with a project validation.yaml declaring a numerical tolerance, a test command and a rejection rule, followed by the doctor check.",
 					"caption": "Record the tolerance in .pancode/validation.yaml and check that pancode doctor can parse it before running the experiment."
 				}
 			}
@@ -707,12 +704,12 @@
 			"shots": {
 				"tui-context": {
 					"label": "/context",
-					"alt": "PanCode 0.9.14 with the context window broken down by prompt, tools, agents, project, messages and results, plus the space left for the next request.",
+					"alt": "PanCode 0.9.19 with the context window broken down by prompt, tools, agents, project, messages and results, plus the space left for the next request.",
 					"caption": "Run /context to see what occupies the window and how much room remains."
 				},
 				"panterm-context-board": {
 					"label": "/context board",
-					"alt": "PanCode 0.9.14 with the context board beside the temperature fix, showing the token breakdown, cache and compaction threshold.",
+					"alt": "PanCode 0.9.19 with the context board beside the temperature fix, showing the token breakdown, cache and compaction threshold.",
 					"caption": "Keep /context board open beside the conversation to track what fills the window."
 				}
 			},
@@ -805,17 +802,17 @@
 			"shots": {
 				"tui-settings-models": {
 					"label": "Models",
-					"alt": "PanCode 0.9.14 with a healthy local connection selected under Models, its default model and the maximum answer length.",
+					"alt": "PanCode 0.9.19 with a healthy local connection selected under Models, its default model and the maximum answer length.",
 					"caption": "In Settings, open Models to check the default model or add a connection."
 				},
 				"tui-settings-workers": {
 					"label": "Workers",
-					"alt": "PanCode 0.9.14 with Workers at once set to Automatic and the explanation of how the limit is chosen.",
+					"alt": "PanCode 0.9.19 with Workers at once set to Automatic and the explanation of how the limit is chosen.",
 					"caption": "Open Workers to review how many workers can run at once."
 				},
 				"tui-settings-fleet": {
 					"label": "Workers",
-					"alt": "PanCode 0.9.14 with Add SSH host selected under Workers, above the worker limits and run history settings.",
+					"alt": "PanCode 0.9.19 with Add SSH host selected under Workers, above the worker limits and run history settings.",
 					"caption": "Choose Add SSH host under Workers to start guided setup. The host is not added until you confirm."
 				}
 			},
@@ -970,17 +967,17 @@
 			"shots": {
 				"cli-hub-list-plugin": {
 					"label": "Plugins",
-					"alt": "PanCode 0.9.14 listing plugin names, versions, publishers and licenses in the terminal.",
+					"alt": "PanCode 0.9.19 listing plugin names, versions, publishers and licenses in the terminal.",
 					"caption": "Run pancode hub search --kind plugin to inspect the catalog without installing anything."
 				},
 				"tui-hub-skill-tdd": {
 					"label": "Browse",
-					"alt": "PanCode 0.9.14 with the tdd skill selected in PanHub, its origin and the option to preview installation.",
+					"alt": "PanCode 0.9.19 with the tdd skill selected in PanHub, its origin and the option to preview installation.",
 					"caption": "Search for tdd in /hub and review its source before installing it."
 				},
 				"tui-hub-installed": {
 					"label": "Installed",
-					"alt": "PanCode 0.9.14 with tdd active in the project scope and the skill directory under .pancode/plugins.",
+					"alt": "PanCode 0.9.19 with tdd active in the project scope and the skill directory under .pancode/plugins.",
 					"caption": "Switch to Installed and select Project to check where the skill is active."
 				}
 			},
@@ -1063,12 +1060,12 @@
 			"shots": {
 				"panterm-routes": {
 					"label": "/routes",
-					"alt": "PanCode 0.9.14 showing the main chat, agent groups and memory with their assigned models in Who does what.",
+					"alt": "PanCode 0.9.19 showing the main chat, agent groups and memory with their assigned models in Who does what.",
 					"caption": "Use /routes to compare model assignments for this session, this folder or all projects."
 				},
 				"tui-interop": {
 					"label": "Local agents",
-					"alt": "PanCode 0.9.14 with proposed local coding agents and a separate list of agents not on PATH.",
+					"alt": "PanCode 0.9.19 with proposed local coding agents and a separate list of agents not on PATH.",
 					"caption": "Review the agents PanCode found before you connect one."
 				}
 			}
@@ -1250,17 +1247,17 @@
 			"shots": {
 				"tui-usage": {
 					"label": "/usage",
-					"alt": "PanCode 0.9.14 with the Activity tab selected in /usage and separate totals for fresh and cached tokens.",
+					"alt": "PanCode 0.9.19 with the Activity tab selected in /usage and separate totals for fresh and cached tokens.",
 					"caption": "Open /usage to compare fresh and cached tokens. An unmeasured cost is not a zero cost."
 				},
 				"tui-tree": {
 					"label": "/tree",
-					"alt": "PanCode 0.9.14 with a forked session in /tree, showing the parent session and the turns leading to the fix.",
+					"alt": "PanCode 0.9.19 with a forked session in /tree, showing the parent session and the turns leading to the fix.",
 					"caption": "Use /tree to find the fork point and choose a turn to continue from."
 				},
 				"cli-telemetry-session": {
 					"label": "Session record",
-					"alt": "PanCode 0.9.14 showing why the session closed, its verified record and the calls and tokens per turn.",
+					"alt": "PanCode 0.9.19 showing why the session closed, its verified record and the calls and tokens per turn.",
 					"caption": "Use the same session ID for telemetry why-stopped, verify and cost --by turn."
 				}
 			},
@@ -1320,7 +1317,7 @@
 			"shots": {
 				"tui-poll": {
 					"label": "Poll approval",
-					"alt": "PanCode 0.9.14 asks for approval to run a poll on the choice of test runner, listing the proposed participants and their routes.",
+					"alt": "PanCode 0.9.19 asks for approval to run a poll on the choice of test runner, listing the proposed participants and their routes.",
 					"caption": "Check each participant’s route before you approve the poll. Esc cancels it before anyone votes."
 				}
 			},
@@ -1398,12 +1395,12 @@
 			"shots": {
 				"tui-worker-list-home": {
 					"label": "Agents",
-					"alt": "PanCode 0.9.14 with a running coder selected in Agents, its current activity and the shortcuts to steer or cancel it.",
+					"alt": "PanCode 0.9.19 with a running coder selected in Agents, its current activity and the shortcuts to steer or cancel it.",
 					"caption": "Open Agents to check a worker’s current task and status."
 				},
 				"tui-worker-list": {
 					"label": "Workers",
-					"alt": "PanCode 0.9.14 with the running coder selected and the Steer coder field open below its task in bookshelf-api.",
+					"alt": "PanCode 0.9.19 with the running coder selected and the Steer coder field open below its task in bookshelf-api.",
 					"caption": "Select a running worker and press Space to send it a correction."
 				}
 			},
@@ -1634,27 +1631,27 @@
 			"shots": {
 				"cli-extension-validate": {
 					"label": "Validate",
-					"alt": "PanCode 0.9.14 initializing lint-status, reporting its missing license, listing the extension permissions and running its test.",
+					"alt": "PanCode 0.9.19 initializing lint-status, reporting its missing license, listing the extension permissions and running its test.",
 					"caption": "Run extensions validate to review the commands and permissions an extension declares."
 				},
 				"cli-playbook-graph": {
 					"label": "Graph",
-					"alt": "PanCode 0.9.14 validating the sdlc playbook and printing its execution waves, agent routes and retry loops.",
+					"alt": "PanCode 0.9.19 validating the sdlc playbook and printing its execution waves, agent routes and retry loops.",
 					"caption": "Use playbook validate to check the plan and playbook graph to inspect the order of work."
 				},
 				"cli-hub-dry-run": {
 					"label": "Dry run",
-					"alt": "PanCode 0.9.14 showing the project destination, version, source, checksum and dependencies for the tdd installation plan.",
+					"alt": "PanCode 0.9.19 showing the project destination, version, source, checksum and dependencies for the tdd installation plan.",
 					"caption": "Add --dry-run to preview the install. Use --json to inspect the plan before writing files."
 				},
 				"cli-interop-inspect": {
 					"label": "Inspect",
-					"alt": "PanCode 0.9.14 listing detected and missing agent CLIs, the available adapters and the next configuration steps.",
+					"alt": "PanCode 0.9.19 listing detected and missing agent CLIs, the available adapters and the next configuration steps.",
 					"caption": "Run pancode interop inspect to tell an installed CLI from a connected agent."
 				},
 				"cli-store-stat": {
 					"label": "Store",
-					"alt": "PanCode 0.9.14 saving a CSV under the results tag and displaying its content hash, local path and drift status.",
+					"alt": "PanCode 0.9.19 saving a CSV under the results tag and displaying its content hash, local path and drift status.",
 					"caption": "Check the stored file with store stat before reusing it."
 				}
 			}
@@ -1878,32 +1875,32 @@
 			"shots": {
 				"cli-report-preview": {
 					"label": "Report preview",
-					"alt": "PanCode 0.9.14 previewing a public issue with the host and project path masked and a notice that nothing has been sent.",
+					"alt": "PanCode 0.9.19 previewing a public issue with the host and project path masked and a notice that nothing has been sent.",
 					"caption": "Use pancode report bug --dry-run to check the redactions before sending a report."
 				},
 				"cli-diffusion-mercury": {
 					"label": "Mercury connection",
-					"alt": "PanCode 0.9.14 listing Mercury models from the offline provider catalog, marked as not verified live.",
+					"alt": "PanCode 0.9.19 listing Mercury models from the offline provider catalog, marked as not verified live.",
 					"caption": "pancode models --offline lists catalog entries without testing access."
 				},
 				"cli-local-runtimes": {
 					"label": "Local runtimes",
-					"alt": "PanCode 0.9.14 listing local HTTP runtimes, key requirements and connection counts.",
+					"alt": "PanCode 0.9.19 listing local HTTP runtimes, key requirements and connection counts.",
 					"caption": "Use pancode configure --list to find the runtime for a local server."
 				},
 				"cli-flow-trust": {
 					"label": "Approve the policy",
-					"alt": "PanCode 0.9.14 showing the information-flow rules in .pancode/safety.yaml and approval of the reviewed content hash.",
+					"alt": "PanCode 0.9.19 showing the information-flow rules in .pancode/safety.yaml and approval of the reviewed content hash.",
 					"caption": "Approve the hash you reviewed with pancode config trust safety."
 				},
 				"cli-lab-import": {
 					"label": "Import",
-					"alt": "PanCode 0.9.14 importing lab-pancode.yaml, listing the local endpoint and model, and reporting that LAB_API_KEY is unset.",
+					"alt": "PanCode 0.9.19 importing lab-pancode.yaml, listing the local endpoint and model, and reporting that LAB_API_KEY is unset.",
 					"caption": "An imported setup file can name an environment variable without containing its value."
 				},
 				"cli-project-tighten": {
 					"label": "Only stricter",
-					"alt": "PanCode 0.9.14 reporting ignored attempts to relax the user’s settings and accepting a stricter project spending limit.",
+					"alt": "PanCode 0.9.19 reporting ignored attempts to relax the user’s settings and accepting a stricter project spending limit.",
 					"caption": "Use pancode config inspect to see which project limits took effect."
 				}
 			}
@@ -1971,7 +1968,7 @@
 			"shots": {
 				"cli-recorded-run": {
 					"label": "Semantic inbox",
-					"alt": "PanCode 0.9.14 semantic inbox preview lists the README, tests, package manifest and temperature module without truncating the list.",
+					"alt": "PanCode 0.9.19 semantic inbox preview lists the README, tests, package manifest and temperature module without truncating the list.",
 					"caption": "Use pancode semantic inbox preview to check the files before adding a directory."
 				}
 			},
@@ -2035,7 +2032,7 @@
 			"stopAtEnd": true,
 			"capture": {
 				"label": "First launch",
-				"alt": "PanCode 0.9.14 recording from detection of a local model server to the first Ask Panos prompt.",
+				"alt": "PanCode 0.9.19 recording from detection of a local model server to the first Ask Panos prompt.",
 				"caption": "Start pancode and accept the detected server. After a test message, PanCode opens the first chat."
 			},
 			"env": {
@@ -2118,7 +2115,7 @@
 			],
 			"capture": {
 				"label": "Unattended run",
-				"alt": "PanCode 0.9.14 recording of a stream-json run and two jq queries for its answer and run_end event.",
+				"alt": "PanCode 0.9.19 recording of a stream-json run and two jq queries for its answer and run_end event.",
 				"caption": "Read the test outcome from the answer in run.jsonl. A successful PanCode run can report a failing test."
 			}
 		},
@@ -2203,7 +2200,7 @@
 			],
 			"capture": {
 				"label": "Secret refused",
-				"alt": "PanCode 0.9.14 recording of the secret_path_bash rule blocking a request to count the bytes in .env.",
+				"alt": "PanCode 0.9.19 recording of the secret_path_bash rule blocking a request to count the bytes in .env.",
 				"caption": "The secret-file rule blocks access to .env even when the request comes from you."
 			}
 		},
@@ -2342,7 +2339,7 @@
 			],
 			"capture": {
 				"label": "Let it work",
-				"alt": "PanCode 0.9.14 recording of a workspace check, a rebuild on a scratch branch and a /rewind preview that finds nothing to restore.",
+				"alt": "PanCode 0.9.19 recording of a workspace check, a rebuild on a scratch branch and a /rewind preview that finds nothing to restore.",
 				"caption": "Use /rewind to preview what would change before restoring a snapshot."
 			}
 		},
@@ -2421,17 +2418,17 @@
 				"gui-task": {
 					"image": "assets/gui-task.webp",
 					"label": "Task",
-					"alt": "PanCode 0.9.14 web workspace showing the resumed terminal session, the temperature fix and the passing test result.",
+					"alt": "PanCode 0.9.19 web workspace showing the resumed terminal session, the temperature fix and the passing test result.",
 					"caption": "Reopen the terminal session in the web workspace to review the edit and check its result."
 				},
 				"gui-approval": {
 					"label": "Session autonomy",
-					"alt": "PanCode 0.9.14 web workspace with Default selected in the session autonomy menu and the approval rules for both modes.",
+					"alt": "PanCode 0.9.19 web workspace with Default selected in the session autonomy menu and the approval rules for both modes.",
 					"caption": "Open the autonomy menu to check when PanCode will ask for approval in this session."
 				},
 				"gui-home": {
 					"label": "Project history",
-					"alt": "PanCode 0.9.14 web workspace listing a saved calibration-lab session and a New session button.",
+					"alt": "PanCode 0.9.19 web workspace listing a saved calibration-lab session and a New session button.",
 					"caption": "Open a saved conversation from the project or start a new session."
 				}
 			},
@@ -2519,7 +2516,7 @@
 			"shots": {
 				"cli-data-analytics-setup": {
 					"label": "Data analytics pack",
-					"alt": "PanCode 0.9.14 installing the data-analytics plugin for one project, listing its skills and warning that network access was not granted.",
+					"alt": "PanCode 0.9.19 installing the data-analytics plugin for one project, listing its skills and warning that network access was not granted.",
 					"caption": "A project install adds the analytics skills without changing your user network policy."
 				}
 			}
