@@ -53,21 +53,22 @@ export function boxInk(theme: PancodeTheme): BoxInk {
 export function cutRule(line: BoxInk["line"], width: number, left: string, share = 1, tail = 0, right = ""): string {
 	const { laneRule: heavy, meterHalf: stop, meterEmpty: thin } = GLYPH;
 	const start = asciiOnly() ? heavy : "╺";
-	const at = 5 + visibleWidth(left);
+	const at = left ? 5 + visibleWidth(left) : 0;
 	const cells = width - at - 1 - tail;
-	if (cells < 1) return line(heavy.repeat(width));
+	if (cells < 1) return left && right ? cutRule(line, width, left) : line(heavy.repeat(width));
 	const fill = share > 0 && share < 1 ? heavy.repeat(Math.round((cells - 1) * share)) + stop : "";
-	const track = start + fill.padEnd(cells + (right ? 0 : tail), share >= 1 ? heavy : thin);
-	const lead = `${line(heavy + heavy + stop, 0, width)} ${left} `;
+	const track = (left ? start : heavy) + fill.padEnd(cells + (right ? 0 : tail), share >= 1 ? heavy : thin);
+	const lead = left ? `${line(heavy + heavy + stop, 0, width)} ${left} ` : "";
 	if (!right) return lead + line(track, at, width);
 	const end = start + heavy.repeat(tail - visibleWidth(right) - 4);
 	return `${lead}${line(track + stop, at, width)} ${right} ${line(end, width - end.length, width)}`;
 }
 
 /** The input box: the first two cells of a row are free, and the mark stands in the first row's. */
-export function drawBox(rows: readonly string[], width: number, ink: BoxInk, enter = ""): string[] {
+export function drawBox(rows: readonly string[], width: number, ink: BoxInk, enter = "", right = ""): string[] {
 	const rule = ink.line(GLYPH.laneRule.repeat(width));
-	const top = enter ? cutRule(ink.line, width, `${ink.mark(GLYPH.enterKey)} ${enter}`) : rule;
+	const left = enter && `${ink.mark(GLYPH.enterKey)} ${enter}`;
+	const top = left || right ? cutRule(ink.line, width, left, 1, right ? visibleWidth(right) + 6 : 0, right) : rule;
 	const [first = "", ...rest] = rows;
 	const lead = leadingCopyMark(first)?.length ?? 0;
 	return [top, `${first.slice(0, lead)}${ink.mark(GLYPH.user)} ${first.slice(lead + 2)}`, ...rest, rule];
