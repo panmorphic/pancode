@@ -925,23 +925,20 @@ function wrapDetachControlCallbacks(input: {
 	const { state, spawnOpts, nowFn, sendFrame } = input;
 	const begin = (kind: DeliveryControlKind, requestId: string, requestBody: unknown, timeoutMs: number, seq: number) => {
 		const control = { ...state.controlLogCtx, kind, requestId };
+		let recorded: ReturnType<typeof recordDeliveryControlRequest>;
 		try {
-			const recorded = recordDeliveryControlRequest({
+			recorded = recordDeliveryControlRequest({
 				...control,
 				requestBody,
 				controlSeq: seq,
 				deadlineAtMs: Math.max(0, Math.floor(nowFn() + timeoutMs)),
 			});
-			if (recorded.action === "reuse") {
-				sendFrame()(recorded.decision);
-				return false;
-			}
-			if (recorded.action !== "execute") return false;
-			markDeliveryControlExecuting(control);
-			return true;
+			if (recorded.action === "execute") markDeliveryControlExecuting(control);
 		} catch (error) {
 			return state.failControl(error);
 		}
+		if (recorded.action === "reuse") sendFrame()(recorded.decision);
+		return recorded.action === "execute";
 	};
 	return {
 		...(spawnOpts?.onGrantRequest
@@ -1053,20 +1050,22 @@ function createDetachableSendFn(
 		if (remote.phase === "stopping" || remote.phase === "settled") return false;
 		if (isRecord(value) && (value.type === "permission_decision" || value.type === "hook_result")) {
 			if (typeof value.requestId !== "string" || !value.requestId) return false;
+			let answer: ReturnType<typeof recordDeliveryControlAnswer>;
 			try {
-				const answer = recordDeliveryControlAnswer({
+				answer = recordDeliveryControlAnswer({
 					...state.controlLogCtx,
 					kind: value.type === "permission_decision" ? "grant_request" : "hook_request",
 					requestId: value.requestId,
 					decision: value,
 				});
-				// Only the durable log replays answers, never the link's volatile resend queue.
-				return (
-					remote.phase === "reconnecting" || (remote.phase === "live" && remote.channel.send?.(answer.decision) === true)
-				);
 			} catch (error) {
 				return state.failControl(error);
 			}
+			if (answer === null) return false;
+			// Only the durable log replays answers, never the link's volatile resend queue.
+			return (
+				remote.phase === "reconnecting" || (remote.phase === "live" && remote.channel.send?.(answer.decision) === true)
+			);
 		}
 		if (remote.phase === "reconnecting") return state.move({ type: "hold", frame: value });
 		return sendRemembered(state, remote.phase === "live" ? remote.channel : getPrimaryWorker(), value);

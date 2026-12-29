@@ -37,6 +37,7 @@ import { parseAgentRecipeSchema } from "../../src/domains/agents/recipe-schema.j
 import { validateCodeReport } from "../../src/domains/agents/result-contract-code-report.js";
 import { normalizeAgentSpec, resolveAgentToolCompatibility } from "../../src/domains/agents/spec.js";
 import { computeSettingsFingerprint } from "../../src/domains/config/settings-fingerprint.js";
+import { readDeliveryControlAnswers } from "../../src/domains/dispatch/delivery-controls.js";
 import {
 	createDeliveryStager,
 	reconstructContiguousCursors,
@@ -880,7 +881,7 @@ describe("worker channel facts", () => {
 		});
 	}
 
-	it("replays the saved hook answer after a lost write and a killed attach, and stops on answer ENOSPC", {
+	it("replays the saved hook answer, stops on answer ENOSPC and ignores competing permission replies", {
 		timeout: 30_000,
 		skip: process.platform === "win32",
 	}, async (t) => {
@@ -920,11 +921,20 @@ describe("worker channel facts", () => {
 				control({kind:"announce",attestation:{...${JSON.stringify(baseSshAttestation(bulkFixtureSpec, 515151))},specDigest}});
 				await lines.next();
 				const spool=openWorkerDetachSpool({...spec.detach,attempt:0,pid:process.pid,specDigest,stateDir,scheduleSweeper:false});
-				process.stdout.write(spool.appendBulk(JSON.stringify({type:"pancode_hook_request",payload:{requestId:"q",hookId:"fixture",point:"before_tool",tool:"read"}})));
-				const line=(await lines.next()).value;
-				if(line)appendFileSync(received,line+"\\n");
-				await spool.finish(0);
-				process.exit(255);
+				if(spec.detach.runId==="control-race"){
+					process.stdout.write(spool.appendBulk(JSON.stringify({type:"pancode_permission_escalated",payload:{requestId:"card"}})));
+					for await(const line of lines){
+						if(JSON.parse(line).type==="steer")break;
+						appendFileSync(received+".race",line+"\\n");
+					}
+					process.stderr.write(WORKER_DETACH_EXITED_MARKER+JSON.stringify(await spool.finish(0))+"\\n");
+				}else{
+					process.stdout.write(spool.appendBulk(JSON.stringify({type:"pancode_hook_request",payload:{requestId:"q",hookId:"fixture",point:"before_tool",tool:"read"}})));
+					const line=(await lines.next()).value;
+					if(line)appendFileSync(received,line+"\\n");
+					await spool.finish(0);
+					process.exit(255);
+				}
 			}
 			process.stdin.destroy();
 		`,
@@ -972,6 +982,28 @@ describe("worker channel facts", () => {
 				[answer, answer, answer],
 			);
 		}
+
+		const runId = "control-race";
+		const worker = createSshWorkerTransport({ id: "ws", host: "ws.invalid" }, { sshBinary }).spawn({
+			...bulkFixtureSpec,
+			telemetryContext: { sessionId: null, runId, agent: { role: "worker", id: runId } },
+		});
+		t.after(() => worker.delivery?.releaseClaim());
+		const approval = { type: "permission_decision", requestId: "card", decision: "approve" };
+		deepStrictEqual((await worker.events.next()).value, {
+			type: "pancode_permission_escalated",
+			payload: { requestId: "card" },
+		});
+		strictEqual(worker.send?.(approval), true);
+		strictEqual(worker.send?.({ ...approval, decision: "deny" }), false);
+		strictEqual(worker.send?.({ ...approval, requestId: "unknown" }), false);
+		strictEqual(worker.send?.({ type: "steer", sequence: 1, text: "continue" }), true);
+		const result = await worker.promise;
+		strictEqual(result.exitCode, 0, result.stderrTail);
+		ok(worker.delivery);
+		ok(worker.delivery.getVerifiedMeta());
+		deepStrictEqual(readDeliveryControlAnswers(worker.delivery), [approval]);
+		strictEqual(readFileSync(`${received}.race`, "utf8"), `${JSON.stringify(approval)}\n`);
 	});
 
 	// A reattached SSH process can exit before Node delivers the last bytes from its pipes.

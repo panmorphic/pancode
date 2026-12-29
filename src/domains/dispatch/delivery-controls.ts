@@ -11,7 +11,7 @@
  * for the entire delivery, even if a previous link accepted a write to stdin.
  */
 
-import { existsSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { canonicalJsonStrict } from "../../core/canonical-json.js";
 import { sha256Hex } from "../../core/hash.js";
 import { isRecord } from "../../core/type-guards.js";
@@ -138,6 +138,8 @@ function parseControlEntry(value: unknown, source: string): DeliveryControlEntry
 	const recordedAtMs = assertNonNegInt(value.recordedAtMs, `${source}.recordedAtMs`);
 	const answeredAtMs =
 		value.answeredAtMs === null ? null : assertNonNegInt(value.answeredAtMs, `${source}.answeredAtMs`);
+	if ((value.state === "answered") !== (decision !== null) || (value.state === "answered") !== (answeredAtMs !== null))
+		throw new Error(`${source} has inconsistent answer state`);
 	return {
 		deliveryId: value.deliveryId,
 		kind: value.kind as DeliveryControlKind,
@@ -175,7 +177,7 @@ function readControlsLog(ctx: ControlLogContext, replay = false): { log: Deliver
 	}
 	const paths = homeDeliveryPaths(ctx.stateDir, ctx.runId);
 	const privateKeyPem = ctx.privateKeyPem ?? readHomeReceiptPrivateKeyPem(ctx.stateDir, ctx.runId);
-	if (!existsSync(paths.controlsPath)) {
+	if (!lstatSync(paths.controlsPath, { throwIfNoEntry: false })) {
 		return {
 			log: { version: 1, runId: ctx.runId, deliveryId: ctx.deliveryId, entries: [] },
 			privateKeyPem,
@@ -251,7 +253,15 @@ export function recordDeliveryControlRequest(
 		policyId?: string | null;
 	},
 ): RecordControlRequestResult {
-	const fingerprint = fingerprintControlRequest(ctx.requestBody);
+	if (!ctx.requestId || ctx.requestId.length > 256 || !Number.isSafeInteger(ctx.deadlineAtMs)) {
+		return { action: "conflict", reason: "invalid control request identity or deadline" };
+	}
+	let fingerprint: string;
+	try {
+		fingerprint = fingerprintControlRequest(ctx.requestBody);
+	} catch {
+		return { action: "conflict", reason: "invalid control request body" };
+	}
 	const nowMs = Math.max(0, Math.floor(ctx.opts?.clock?.wallNowMs() ?? Date.now()));
 	const { log, privateKeyPem } = readControlsLog(ctx);
 	const index = findEntryIndex(log.entries, ctx.kind, ctx.requestId);
@@ -321,7 +331,8 @@ export function markDeliveryControlExecuting(
 /**
  * Durably record the exact `permission_decision` or `hook_result` payload BEFORE
  * sending it across SSH so reconnects resend the identical answer without
- * re-running the handler.
+ * re-running the handler. A stale card or a competing answer cannot replace
+ * the first recorded decision.
  */
 export function recordDeliveryControlAnswer(
 	ctx: ControlLogContext & {
@@ -329,18 +340,14 @@ export function recordDeliveryControlAnswer(
 		requestId: string;
 		decision: Record<string, unknown>;
 	},
-): DeliveryControlEntry {
+): DeliveryControlEntry | null {
 	const nowMs = Math.max(0, Math.floor(ctx.opts?.clock?.wallNowMs() ?? Date.now()));
 	const { log, privateKeyPem } = readControlsLog(ctx);
 	const index = findEntryIndex(log.entries, ctx.kind, ctx.requestId);
-	if (index < 0) {
-		throw new Error(`control entry not found for ${ctx.kind} '${ctx.requestId}'`);
-	}
+	if (index < 0) return null;
 	const current = log.entries[index] as DeliveryControlEntry;
 	if (current.state === "answered") {
-		if (canonicalJsonStrict(current.decision) !== canonicalJsonStrict(ctx.decision))
-			throw new Error(`conflicting answer for ${ctx.kind} '${ctx.requestId}'`);
-		return structuredClone(current);
+		return canonicalJsonStrict(current.decision) === canonicalJsonStrict(ctx.decision) ? structuredClone(current) : null;
 	}
 	const updated: DeliveryControlEntry = {
 		...current,
