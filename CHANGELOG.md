@@ -16,17 +16,18 @@
 
 ### Changed, look here first
 
-- The setting `interface.smoothStreaming` is gone, because text now always shows as it arrives. If your `settings.yaml` still names it, the upgrade takes the line out and keeps your old file beside it as `settings.yaml.before-0.9.19`. After an update with npm, run `pancode doctor --fix --yes` instead, because PanCode does not start while the line is there.
-- Your extensions need your permission again, once. The upgrade installs those from PanHub again and updates your other packages. The installer asks for each permission when you run it in a terminal. Otherwise an extension stays off, and `pancode upgrade` prints the `pancode hub allow` command for it. After an update in the background, `/extensions` shows that command.
-- Some extensions you have to install again yourself: those from a folder, for which the upgrade prints the command, and those in a project's `.pancode/`. If you update PanCode with npm, run `pancode upgrade --post-install` afterwards. An install from a bundle file only prints the commands, because it uses no network.
+- The setting `interface.smoothStreaming` is gone. If your `settings.yaml` still names it, the upgrade takes the line out and keeps your old file beside it as `settings.yaml.before-0.9.19`.
+- If you update PanCode with npm, run two commands afterwards: first `pancode doctor --fix --yes`, because PanCode does not start while that setting is there, then `pancode upgrade --post-install`, which brings your packages along.
+- Your extensions need your permission again, once. The upgrade installs those from PanHub again and updates your other packages. The installer asks for each permission when you run it in a terminal. `pancode upgrade` leaves the extension off and prints the `pancode hub allow` command for it. After an update in the background, `/extensions` shows that command.
+- Some extensions you have to install again yourself: those from a folder, for which the upgrade prints the command, and those in a project's `.pancode/`. An install from a bundle file only prints the commands, because it uses no network.
 - An upgrade that cannot ask you leaves a package as it is when the new version needs a permission you gave before, and prints the command to update it.
 - `pancode config trust extensions` is gone. `pancode config trust plugins` covers both, and a project's extensions need that yes again.
 - `pancode hub install` without a terminal, or with `--yes`, accepts text only. Name the rest with `--allow program,servers,network,model,credentials`.
 - `--from <index>` in `pancode hub` reads only the index you name.
 - The tools `steer` and `limitation` are gone. `monitor` guides, cancels and approves, and takes `action` and `target`; `tasks` records what could not be checked, and takes a list `ops`. Change the names in your agent files, hooks and tool lists: `pancode agents validate` finds them in agents, `--allow-tools` refuses them, and a hook for them never runs.
-- Several PanHub packages named the old tools and have new versions. `pancode hub update --all` fetches them.
+- Several PanHub packages named the old tools and have new versions. The upgrade fetches them for you. For packages installed in a project, run `pancode hub update --all --project` there.
 - `Alt+F` opens the open points and no longer moves the cursor one word to the right. `Alt+Right` and `Ctrl+Right` still do.
-- `pancode run` exits with 1 and `verify_failed` when a check your task names failed and did not pass afterwards. With `--exit-code`, a failed check without a declared end counts too.
+- `pancode run` exits with 1 and `verify_failed` when a check your task names failed and did not pass afterwards. With `--exit-code`, any failed check does that when the model did not say whether the task is done; the cause is then `incomplete`.
 - `pancode run` no longer exits with 1 because an early dispatch was refused, when a later one ran.
 - `fleet.concurrency: auto` counts the places on your SSH hosts on top of those on this machine.
 - If you go back to 0.9.18, your extensions from before work there as they did. One that got a newer version in the upgrade needs `pancode hub update extension:<name> --force` there. Enable extensions you disabled in this version before you go back, because 0.9.18 loads no plugin while one is listed as disabled. It also cannot read some of the newer run results.
@@ -35,7 +36,7 @@
 
 ### Safety
 
-- An MCP server that a project declares gets no network in a worker's files when another step could have changed them.
+- If a worker, or one before it, could have changed the program of an MCP server your project declares, that server starts for the worker without network access.
 - A worktree whose task says to change nothing is never merged by itself.
 - Cancelling a background command through `monitor` is judged like `kill`, and a message to another session like any agent mail.
 - An extension's yes holds for its permissions and its files. When either changes, it stays off until you allow it again.
@@ -62,11 +63,11 @@
 - `pancode fleet hosts setup --all` sets up all hosts at the same time.
 - A model that repeats itself is asked again, at most twice per turn. The same check with the same result and no change in between is stopped after three runs, and so are small rounds over the same files.
 - A dropped connection to LiteLLM is tried again in every round, also after tools ran.
-- A background command says how long it may still run. A picture that was held back is no longer reported as shown.
-- A warning Anthropic gives for one model family counts for that family only.
+- A background command says how long it may still run. A picture that did not fit is no longer reported as shown to the model.
+- A usage limit or warning from Anthropic for one model family counts for that family only.
 - A briefing for a worker may be up to 32,000 bytes long.
 - A reply reads "Partly done" when the turn left a task blocked or a refused change stayed undone.
-- `/context init` names the model it uses and shows what the run cost. It thinks at medium level at most, unless you gave that agent a level of its own.
+- `/context init` names the model it uses and shows what the run cost. Where Panos thinks at xhigh or max, it thinks at medium, unless you gave that agent a level of its own.
 - An image counts as about 1,200 tokens when Panos reads files, whatever its file size. A few screenshots no longer use up the room for reading.
 
 ### Terminal and web app
@@ -86,13 +87,13 @@
 - Mail from another agent shows its sender and the whole message.
 - Each batch and each command that finishes in the background has a line of its own, with its ID and how it ended.
 - The names of tabs in the PanCode window end on a full word, and a tab's status no longer blinks when a turn starts.
-- YOLO stands in the middle of the footer with a red outline. When no sandbox contains it, the footer says so first, to the right of it.
-- A file shows while the model writes it, also with a model that thinks although its profile says it never does.
+- YOLO stands in the middle of the footer with a red outline. When no sandbox contains it, the footer says so to the right of it.
+- A file shows while the model writes it, with every model. With some models that think first, it stayed invisible until it was finished.
 - Results of workers, mail and background commands that arrive together wake Panos once.
 - Running workers stay visible when the footer is closed.
 - Tabs and panes of Herdr 0.9.5 are recognized.
 - The web app sends a message once when it falls between the end of a turn and the next start, and an answer that streams while you write stays whole.
-- After a reload, the same browser tab has its input box again.
+- After a reload, the same browser tab can write in its session again.
 - A greeting no longer counts as an open question, and a session named after a greeting gets a new name when your first task starts.
 - A window you open from the desktop finds `node` and other programs that your shell's settings put on the `PATH`.
 
@@ -103,7 +104,7 @@
 ### The window
 
 - With the dark theme, the window has a gunmetal frame around the black chat: title bar, sidebar, tab strip and menus. The light window looks as before.
-- The window is now 0.5.32-24. Macs keep 0.5.32-21.
+- The window is now 0.5.32-24 on Linux and Windows. Macs keep 0.5.32-21.
 
 ## 0.9.18 - 2026-12-27
 
