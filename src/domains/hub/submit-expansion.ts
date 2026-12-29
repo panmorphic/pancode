@@ -210,7 +210,7 @@ interface SubmitExpansionOptions {
 	onExtract?: (shortPath: string) => void;
 	mcp?: McpSubmitReader;
 	/** `@path` inline file reference expander handed in from the tool layer. */
-	expandFiles?: (
+	expandFiles: (
 		input: string,
 		options?: {
 			cwd?: string;
@@ -389,27 +389,25 @@ function withPluginResources(text: string, template: { name: string; packageRoot
 export function expandSubmitReferences(
 	text: string,
 	cwd: string,
-	options: SubmitExpansionOptions = {},
+	options: SubmitExpansionOptions,
 ): Promise<FileExpansion & { notes: string[] }> {
 	const { signal, onExtract, mcp, expandFiles } = options;
 	return expandMcpMentions(text, mcp, signal, (masked) =>
-		expandFiles
-			? expandFiles(masked, {
-					cwd,
-					includeImages: true,
-					missing: "leave",
-					...(signal ? { signal } : {}),
-					...(onExtract ? { onExtract: (filePath: string) => onExtract(shortAttachmentPath(filePath, cwd)) } : {}),
-				})
-			: Promise.resolve({ text: masked, images: [], diagnostics: [], referencedPaths: [] }),
+		expandFiles(masked, {
+			cwd,
+			includeImages: true,
+			missing: "leave",
+			...(signal ? { signal } : {}),
+			...(onExtract ? { onExtract: (filePath: string) => onExtract(shortAttachmentPath(filePath, cwd)) } : {}),
+		}),
 	);
 }
 
 export async function expandSubmitText(
 	text: string,
 	resources: HubContract | undefined,
-	cwd = process.cwd(),
-	options: SubmitExpansionOptions = {},
+	cwd: string,
+	options: SubmitExpansionOptions,
 ): Promise<SubmitExpansion> {
 	const { signal, mcp } = options;
 	const parsed = resources?.parsePendingSkillRequests(text, cwd) ?? {
