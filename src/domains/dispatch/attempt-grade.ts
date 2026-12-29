@@ -163,7 +163,13 @@ export async function gradeAttemptResult(
 		trustedOutcomeDetails,
 	} = attempt;
 
-	const result = exited.rawResult as SpawnedWorkerResult;
+	const rawResult = exited.rawResult as SpawnedWorkerResult;
+	// v1 SSH deliveries require verified `@pancode-detach-exited/3` coverage even on exit 0 (#41).
+	// Keep the process exit intact for the journal, but classify the missing handback as a host failure.
+	const sshDelivery = attempt.worker.delivery;
+	const verifiedDelivery = sshDelivery?.getVerifiedMeta() ?? null;
+	const missingDelivery = sshDelivery !== undefined && verifiedDelivery === null && rawResult.exitCode === 0;
+	const result: SpawnedWorkerResult = missingDelivery ? { ...rawResult, channelFailure: "ssh_link" } : rawResult;
 	const { capturedOutput, drained, endedAt, steering } = exited;
 	recordingJournal.gap(envelope.id, result.droppedDisplayFrames ?? 0);
 	const malformedFrames = malformedWorkerStdoutLineCount(result);
@@ -187,8 +193,6 @@ export async function gradeAttemptResult(
 		rt.grants.grantBroker.revokeRun(envelope.id, "the worker exited", { final: true });
 		rt.grants.grantRunFallbacks.delete(envelope.id);
 	}
-	const sshDelivery = attempt.worker.delivery;
-	const verifiedDelivery = sshDelivery?.getVerifiedMeta() ?? null;
 	const evidence: RunTerminationEvidence = {
 		exitCode: result.exitCode ?? null,
 		...stopEvidence(activeRun.state),
@@ -199,18 +203,14 @@ export async function gradeAttemptResult(
 		policyDenied: null,
 		stopReason: null,
 	};
-	let { outcome, detail } = resolveRunOutcome(evidence);
-	if (sshDelivery !== undefined && verifiedDelivery === null && outcome === "succeeded") {
-		// v1 SSH deliveries require verified `@pancode-detach-exited/3` coverage before grading as succeeded (#41).
-		evidence.channelFailure = evidence.channelFailure ?? "ssh_link";
-		const unresolved = resolveRunOutcome(evidence);
-		outcome = unresolved.outcome;
-		detail =
-			"SSH delivery ended without verified @pancode-detach-exited/3 final metadata coverage; remote spool retained";
-		attempt.failureMessage = detail;
-	}
+	const { outcome, detail } = resolveRunOutcome(evidence);
 	// The process's end, then one grader over what the host observed (DESIGN 4.8, fleet M9).
 	let terminationDetail = detail;
+	if (missingDelivery && outcome === "failed") {
+		terminationDetail =
+			"SSH delivery ended without verified @pancode-detach-exited/3 final metadata coverage; remote spool retained";
+		attempt.failureMessage = terminationDetail;
+	}
 	if (detail === "permission_required" && attempt.permissionDenialDetail !== null) {
 		terminationDetail = `${detail}; ${attempt.permissionDenialDetail}`;
 		attempt.failureMessage = attempt.permissionDenialDetail;
@@ -556,6 +556,7 @@ export async function gradeAttemptResult(
 	return {
 		refreshCancellation,
 		result,
+		verifiedDelivery,
 		finalCallUsage,
 		endedAt,
 		evidence,

@@ -55,10 +55,9 @@ export function prepareNativeSettlement(
 ): DriverSettlement {
 	const { context } = rt;
 	const sshDelivery = attempt.worker.delivery;
-	const verifiedDelivery = sshDelivery?.getVerifiedMeta() ?? null;
 	let worktreeReceipt = settling.worktreeReceipt;
 	const { checkoutBaseline, envelope, lifecycle, placed, remoteReturn, req } = attempt;
-	const { claimReleased, evidence, hostVerification, observedRunEffects, result } = settling;
+	const { claimReleased, evidence, hostVerification, observedRunEffects, result, verifiedDelivery } = settling;
 
 	if (settling.graded.qualityGateFailure) evidence.qualityGateFailure = true;
 	if (settling.graded.retryObligation !== null) evidence.obligationUnmet = settling.graded.retryObligation;

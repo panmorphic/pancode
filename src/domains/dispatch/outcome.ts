@@ -81,9 +81,6 @@ export function resolveRunOutcome(evidence: RunTerminationEvidence): ResolvedOut
 	if (evidence.permissionFailure || evidence.exitCode === WORKER_EXIT_PERMISSION_REQUIRED) {
 		return { outcome: "failed", detail: "permission_required" };
 	}
-	if (evidence.exitCode === 0) {
-		return { outcome: "succeeded", detail: null };
-	}
 	if (evidence.foundDead === true) {
 		return { outcome: "failed", detail: "its host found the worker dead before it finished" };
 	}
@@ -92,6 +89,9 @@ export function resolveRunOutcome(evidence: RunTerminationEvidence): ResolvedOut
 	}
 	if (evidence.channelFailure === "ssh_link") {
 		return { outcome: "failed", detail: "SSH link to remote host lost" };
+	}
+	if (evidence.exitCode === 0) {
+		return { outcome: "succeeded", detail: null };
 	}
 	const stopSuffix = evidence.stopReason !== null ? ` (stopReason=${evidence.stopReason})` : "";
 	return { outcome: "failed", detail: `exit code ${evidence.exitCode}${stopSuffix}` };

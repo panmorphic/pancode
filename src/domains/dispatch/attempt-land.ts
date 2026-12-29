@@ -96,7 +96,7 @@ export async function landAttemptWorktree(
 			);
 		const commitAgentId = lifecycle.runRole === "builder" ? lifecycle.recipe?.id : undefined;
 		const sshDelivery = attempt.worker.delivery;
-		const verifiedDelivery = sshDelivery?.getVerifiedMeta() ?? null;
+		const { verifiedDelivery } = settling;
 		let existingDeliveryIntent: ApplyIntentRecord | null = null;
 		if (sshDelivery !== undefined) {
 			try {
