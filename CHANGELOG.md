@@ -75,8 +75,11 @@
 - The two lines of the input box are now the brightest thing on the screen. Header and footer are calmer.
 - The input's upper line says what Enter does while PanCode works: steer the run, follow up after it, wait, or send to a worker. For a long draft it shows the number of lines and how much of it is out of view.
 - The input's lower line shows the most urgent loop, with its state, its runs and its next time.
+- When a loop runs or its condition is met, the chat shows one line with its name. `/loop status` has the rest.
 - Words in the chat use the full width of the window. They stopped at 112 columns before.
 - The footer says how many tasks wait for you in the inbox.
+- The opened footer shows how fast the model writes. A `≈` means the number is an estimate.
+- The verb of each action in the chat has the colour of what it does: blue for reading, green for editing, amber for running, violet for giving work to agents, teal for knowledge and silver for the web. One mark at the left edge shows how it ended.
 - YOLO stands in the middle of the footer with a red outline. When no sandbox contains it, the footer says so first, to the right of it.
 - A file shows while the model writes it, also with a model that thinks although its profile says it never does.
 - Results of workers, mail and background commands that arrive together wake Panos once.
