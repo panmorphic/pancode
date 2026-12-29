@@ -4,16 +4,13 @@
 import { existsSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { writeDiagnostic } from "../../core/diagnostics.js";
-import { ownerState } from "../../core/process-identity.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
-import { runRecordEnded } from "../../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { telemetryBundlePath, telemetryJournalPath, telemetryRunDirectory } from "../telemetry/index.js";
 import type { DispatchBundleOptions } from "./bundle-types.js";
 import { discoverRecoverableDeliveryRunIds, recoverPendingDeliveries } from "./delivery-recovery.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { gateDecisionsDirectory } from "./gate-decisions.js";
-import { ledgerCollective } from "./ledger-assignment.js";
 import { recoverAgentLedgers } from "./ledger-recovery.js";
 import { findLocalOrphans, reapLocalOrphan, recoverAbandonedRuns } from "./orphan-recovery.js";
 import { sweepDispatchReservationsAtStartup } from "./reservation-store.js";
@@ -51,20 +48,9 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 		);
 		const recovery = recoverAbandonedRuns(ledger, {
 			...scope,
-			journalUnsealed: (runId, row) => {
+			journalUnsealed: (runId) => {
 				const directory = telemetryRunDirectory(stateDir, runId);
-				if (existsSync(telemetryBundlePath(directory))) return false;
-				if (existsSync(telemetryJournalPath(directory))) return true;
-				// A failed first write can leave a terminal row but no scope. Retry only while the seat
-				// still needs its settlement: never recreate intentionally pruned history from runs.json.
-				if (!runRecordEnded(row) || !row.ledgerLocator || !row.owner || ownerState(row.owner) !== "gone") return false;
-				try {
-					const view = ledgerCollective(row.ledgerLocator);
-					return view !== undefined && !view.close && view.attempts.some((attempt) => attempt.run === runId && !attempt.end);
-				} catch (error) {
-					reportDispatchDiagnostic(`check pending seat of run ${runId}`, error);
-					return false;
-				}
+				return !existsSync(telemetryBundlePath(directory)) && existsSync(telemetryJournalPath(directory));
 			},
 		});
 		// Each abandoned run's record lands before its terminal row does, as a live run's does.

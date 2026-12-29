@@ -64,8 +64,8 @@ interface RunRecoverySummary {
 
 interface RunRecoveryOptions {
 	stateDir?: string;
-	/** Whether the journal still needs a seal, including an open seat whose first journal write failed. */
-	journalUnsealed?: (runId: string, row: Readonly<RunEnvelope>) => boolean;
+	/** Whether the journal still needs a seal. Missing scopes are retried only from open ledger seats. */
+	journalUnsealed?: (runId: string) => boolean;
 	/** Run IDs owned by durable v1 SSH delivery recovery (`runs/<runId>/delivery.json`); never abandoned or reaped (#41). */
 	reservedRunIds?: ReadonlySet<string>;
 	/** Which open rows to look at; all of them without it. */
@@ -259,7 +259,7 @@ export function recoverAbandonedRuns(ledger: RunRegistry, options: RunRecoveryOp
 			row.owner !== undefined
 				? ownerInSameEnvironment(row.owner)
 				: row.identity === undefined || row.identity.host === localHost;
-		return sameHost && options.journalUnsealed(row.id, row);
+		return sameHost && options.journalUnsealed(row.id);
 	};
 	// Select before copying: a finished row with its seal needs no work. A row restored from run.settled
 	// already has its record in hand; queue its missing seal here rather than visiting it again as terminal.
@@ -284,23 +284,11 @@ export function recoverAbandonedRuns(ledger: RunRegistry, options: RunRecoveryOp
 			continue;
 		}
 		const records = (source ?? loadRunTelemetrySource(stateDir, row.id)).records;
-		const usage = runUsageFromJournal(records);
 		if (terminal) {
-			const outcome = runRecordLifecycle(row).outcome as RunOutcome;
-			unsealed.push({
-				runId: row.id,
-				row,
-				settlement: settleUnfinishedRun(row, {
-					terminal: mainAgentTerminalReason(outcome),
-					outcome,
-					detail: row.outcomeDetail ?? "settled from the run's terminal row: its run.settled never landed",
-					endedAt: row.endedAt ?? row.heartbeatAt ?? row.startedAt,
-					processExitCode: row.exitCode ?? null,
-					...(usage !== undefined ? { usage } : {}),
-				}),
-			});
+			unsealed.push({ runId: row.id, row, settlement: terminalRowSettlement(row, records) });
 			continue;
 		}
+		const usage = runUsageFromJournal(records);
 		const detail =
 			row.host?.kind === "ssh"
 				? `abandoned: orchestrator exited while remote worker on host '${row.host.id}' was running`
@@ -346,6 +334,20 @@ export function recoverAbandonedRuns(ledger: RunRegistry, options: RunRecoveryOp
 		});
 	}
 	return { abandoned, sealed, unsealed, remoteOrphans };
+}
+
+/** A correcting run.settled for a terminal row whose journal never recorded the end, or never opened. */
+export function terminalRowSettlement(row: RunEnvelope, records: readonly TelemetryRecord[]): RunSettlement {
+	const outcome = runRecordLifecycle(row).outcome as RunOutcome;
+	const usage = runUsageFromJournal(records);
+	return settleUnfinishedRun(row, {
+		terminal: mainAgentTerminalReason(outcome),
+		outcome,
+		detail: row.outcomeDetail ?? "settled from the run's terminal row: its run.settled never landed",
+		endedAt: row.endedAt ?? row.heartbeatAt ?? row.startedAt,
+		processExitCode: row.exitCode ?? null,
+		...(usage !== undefined ? { usage } : {}),
+	});
 }
 
 /**
