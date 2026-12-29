@@ -93,7 +93,6 @@ export interface FooterDashboardRenderState {
 	dispatchRows: ReadonlyArray<DispatchBoardRow>;
 	throughput?: TokenThroughputSnapshot | null;
 	telemetry: FooterTelemetry;
-	tick: number;
 	now: number;
 	thinking?: ThinkingRailFacts;
 	/** Session-scoped scheduled loops for Row 2 / compact busy Row 1. */
@@ -216,13 +215,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 	let cachedSnapshot: HarnessFactsSnapshot | null = null;
 	let cachedSnapshotTierRev = -1;
 	let cachedReadiness: HarnessRouteReadinessData | null = null;
-	// Sub-second animation ticks reuse the projected render state within the same second when no UI input changed.
-	let cachedProjected: {
-		snapshot: HarnessFactsSnapshot;
-		second: number;
-		uiKey: string;
-		state: FooterDashboardRenderState;
-	} | null = null;
+	let cachedProjected: FooterDashboardRenderState | null = null;
 	/** Alt+U opened the footer into the whole stone; a screen too small for it, or a card there, shows the bar. */
 	let opened = false;
 	const openRoom = (width: number): number | null =>
@@ -255,7 +248,6 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 
 	function composeFooter(width: number, refreshFacts = true): string[] {
 		const now = currentNow();
-		const second = Math.floor(now / 1000);
 		let snapshot = cachedSnapshot;
 		if (refreshFacts || snapshot === null || cachedSnapshotTierRev !== tierRevision()) {
 			snapshot = facts.snapshot();
@@ -276,38 +268,20 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 			backgroundShells.some((shell) => shell.state === "running") ||
 			notices.some((notice) => notice.expiresAt !== null) ||
 			dispatch.some((row) => ACTIVE_DISPATCH_STATUSES.has(row.status));
-		const workspace = deps.getWorkspaceLine?.(width) ?? null;
-		const extensionFacts = deps.getExtensionFacts?.() ?? [];
-		const ask = deps.getAsk?.() ?? null;
-		const scrolledAway = deps.isScrolledAway?.() === true;
-		const uiKey =
-			backgroundShells.length === 0
-				? `${askKey(ask)}|${scrolledAway}|${workspace ?? ""}|${extensionFactsKey(extensionFacts)}`
-				: null;
-		let current: FooterDashboardRenderState;
-		if (
-			uiKey !== null &&
-			cachedProjected !== null &&
-			cachedProjected.snapshot === snapshot &&
-			cachedProjected.second === second &&
-			cachedProjected.uiKey === uiKey
-		) {
-			current = { ...cachedProjected.state, now, tick: animationStep(now) };
-		} else {
-			current = {
-				...projectFooterRenderState(snapshot, {
-					now,
-					readiness: cachedReadiness,
-					...(extensionFacts.length > 0 ? { extensionFacts } : {}),
-					...(workspace ? { workspaceLine: workspace } : {}),
-				}),
-				ask,
-				scrolledAway,
-				...(backgroundShells.length > 0 ? { backgroundShells } : {}),
-			};
-			cachedProjected = uiKey !== null ? { snapshot, second, uiKey, state: current } : null;
-		}
+		if (!cachedProjected || Math.floor(cachedProjected.now / 1000) !== Math.floor(now / 1000))
+			cachedProjected = projectFooterRenderState(snapshot, now);
 		const room = openRoom(width);
+		const current: FooterDashboardRenderState = {
+			...cachedProjected,
+			now,
+			readiness: cachedReadiness,
+			throughput: room !== null && mainBusy ? facts.throughput() : null,
+			workspaceLine: deps.getWorkspaceLine?.(width) ?? null,
+			extensionFacts: deps.getExtensionFacts?.() ?? [],
+			ask: deps.getAsk?.() ?? null,
+			scrolledAway: deps.isScrolledAway?.() === true,
+			backgroundShells,
+		};
 		lastTimeKind = hasTimed ? "second" : "none";
 		let lines: string[];
 		if (room === null) {

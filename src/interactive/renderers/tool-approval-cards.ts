@@ -30,11 +30,10 @@ import { settledStatus, singleActionLine, sublineParts } from "./tool-subline.js
  * Marker for a call parked at admission awaiting operator approval. Rendered
  * in place of the elapsed counter so a parked call never reads as executing work.
  */
-const AWAITING_APPROVAL_TAIL = () =>
-	` ${pancodeTheme().fg("attention", GLYPH.phaseBlocked)}${toolMeta(" awaiting approval")}`;
+const AWAITING_APPROVAL_TAIL = () => pancodeTheme().fg("attention", " awaiting approval");
 
 /** A started call the safety judge still holds: it has not been admitted, so it does not read as running (B01). */
-const AWAITING_JUDGE_TAIL = () => ` ${toolMeta(GLYPH.phaseWaiting)}${toolMeta(" waiting for the safety judge")}`;
+const AWAITING_JUDGE_TAIL = () => toolMeta(" waiting for the safety judge");
 
 /** Subline for an in-flight call the safety judge is reviewing before admission. Nothing runs and nothing ticks. */
 export function renderToolAwaitingJudge(wire: ToolExecutionStart, width: number): string[] {

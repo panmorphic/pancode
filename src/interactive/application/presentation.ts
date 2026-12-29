@@ -11,6 +11,7 @@ import { canOpenBrowser } from "../../core/open-browser.js";
 import { mainRoute } from "../../core/route-layers.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
 import { type PromptRef, promptRefs } from "../../domains/extensions/operator-commands.js";
+import { loopName } from "../../domains/scheduling/index.js";
 import { setDiffusionFramesEnabled } from "../../engine/apis/diffusion-frames.js";
 import { createAgentProgress, TuiAltScreen } from "../../engine/tui.js";
 import { createAttachController } from "../../session-control/attach-host.js";
@@ -23,6 +24,7 @@ import {
 	backgroundShellOutcome,
 } from "../../tools/background-work.js";
 import { rowNeedsInput } from "../activity-marks.js";
+import { renderLoopRow } from "../chat-entry-rows.js";
 import { createCommandClipboard, createTerminalClipboardCopy } from "../command-clipboard.js";
 import { appendNotice, appendReferenceCard, TURN_TIMING_ENTRY } from "../command-output.js";
 import { isTerminalStatus } from "../dispatch-row-model.js";
@@ -436,6 +438,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 			chatRenderer.mutate(() => chatPanel.appendReplayBlock(renderBlock)),
 		requestRender: () => {},
 	};
+	const loopMatch = (text: string) => (width: number) => renderLoopRow(text, width);
 	// Registered during presentation setup (before input/startup) so an early shutdown during lease
 	// adoption can close the sink without racing appStartup initialization or a disposed renderer.
 	let jobNoticesOpen = true;
@@ -444,16 +447,13 @@ export function createAppPresentation(scope: ApplicationScope) {
 		deliver: (notice) => {
 			if (!jobNoticesOpen) return false;
 			let inserted = false;
-			const sink = {
-				appendReplayBlock: (renderBlock: Parameters<typeof chatPanel.appendReplayBlock>[0]) => {
-					chatRenderer.mutate(() => {
-						chatPanel.appendReplayBlock(renderBlock);
-						inserted = true;
-					});
-				},
-				requestRender: () => {},
-			};
-			return appendNotice(notice.level, notice.text, sink) && inserted;
+			chatRenderer.mutate(() => {
+				const sink = { appendReplayBlock: chatPanel.appendReplayBlock, requestRender: () => {} };
+				if (notice.matched) chatPanel.appendReplayBlock(loopMatch(notice.text));
+				else if (!appendNotice(notice.level, notice.text, sink)) return;
+				inserted = true;
+			});
+			return inserted;
 		},
 	});
 	const unregisterHostWarnings = deps.registerHostWarningSink?.((text) => {
@@ -484,6 +484,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 				) {
 					return;
 				}
+				if (notice.kind === "matched") return busNoticeSink.appendReplayBlock(loopMatch(`${loopName(job)} matched`));
 				appendNotice(
 					notice.level,
 					notice.text,

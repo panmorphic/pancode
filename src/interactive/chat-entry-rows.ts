@@ -81,6 +81,7 @@ import {
 	providerFailureHeadline,
 } from "./renderers/provider-error.js";
 import { renderRetryStatus } from "./renderers/retry-status.js";
+import { fitMetricRow } from "./renderers/row-rail.js";
 import { renderSkillSuggestionRow } from "./renderers/skill-rows.js";
 import { RAIL_NORMAL } from "./renderers/tool-call-model.js";
 import { hasToolBody, isTaskFold, renderFoldedGroup, type ToolFoldFamily } from "./renderers/tool-fold.js";
@@ -363,7 +364,6 @@ function trimLeadingBlanks(rows: string[]): string[] {
  * stop at the first row the way a voice glyph does.
  */
 const SKILL_INVOCATION = /^\/skill\s+\S+/u;
-const LOOP_LABEL_CHARS = 32;
 
 /** Render the typed body lines of an operator prompt under `prefix`, preserving blank lines and `/skill` highlighting. */
 function renderUserPromptBodyLines(
@@ -559,6 +559,19 @@ export function userRowSpeaker(origin: string | undefined): "You" | "PanCode" {
 	return origin === WORKER_RESULT_ORIGIN || selfSentHeading(origin) !== undefined ? "PanCode" : "You";
 }
 
+export function renderLoopRow(text: string, chatWidth: number, marks = false): string[] {
+	const width = readingWidth(chatWidth, marks);
+	const theme = pancodeTheme();
+	const clock = theme.fg("wordmarkCode", GLYPH.scheduled);
+	const hint = "/loop status";
+	if (chatWidth < hint.length) return [clock];
+	const left = `${clock} ${theme.fg("heading", sanitizeCallTargetText(text))}`;
+	const row = fitMetricRow(left, theme.fg("annotation", hint), width);
+	return row === null
+		? [truncateToWidth(left, width, GLYPH.ellipsis), theme.fg("annotation", hint.padStart(width))]
+		: [row];
+}
+
 export function renderUserLines(
 	text: string,
 	chatWidth: number,
@@ -566,30 +579,12 @@ export function renderUserLines(
 	origin?: string,
 	marks = false,
 ): string[] {
-	const width = readingWidth(chatWidth, marks);
 	// A pending row whose submit joined the active run's queue hides here:
 	// the live queue preview tail shows it until delivery commits the turn.
 	if (status === "queued") return [];
+	if (origin?.startsWith("job ")) return renderLoopRow(text, chatWidth, marks);
+	const width = readingWidth(chatWidth, marks);
 	const contentWidth = Math.max(1, width - PROSE_GUTTER_WIDTH);
-	if (origin?.startsWith("job ")) {
-		const task = sanitizeMultilineDisplayText(text).text;
-		const flat = task.replace(/\s+/gu, " ").trim();
-		const label =
-			flat.length <= LOOP_LABEL_CHARS
-				? flat
-				: `${flat.slice(0, LOOP_LABEL_CHARS - visibleWidth(GLYPH.ellipsis)).trimEnd()}${GLYPH.ellipsis}`;
-		// Two loops can run at once, so the row says which one fired. A task the label holds whole needs no second row.
-		// A row too narrow for the hint gives `/loop status` a row of its own, so the command is never split.
-		const lead = `Scheduled loop "${label}"`;
-		const hint = "/loop status";
-		const oneRow = `${lead} ${GLYPH.sep} ${hint}`;
-		const header = visibleWidth(oneRow) <= contentWidth ? [oneRow] : [...wrapTextWithAnsi(lead, contentWidth), hint];
-		const ink = (line: string): string => pancodeTheme().fg("annotation", line);
-		return [
-			...hangProseLines(header.map(ink), ink(`${GLYPH.scheduled} `)),
-			...(label === flat ? [] : hangProseLines(wrapTextWithAnsi(ink(task), contentWidth))),
-		];
-	}
 	const speaker = userRowSpeaker(origin);
 	const committed = status === "committed";
 	const typed = committed && speaker === "You";

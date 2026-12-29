@@ -182,7 +182,7 @@ export interface InteractiveDeps {
 	/** Install the transcript sink for conversation-owned job notices; confirms actual transcript insertion. */
 	registerJobNoticeSink?: (sink: {
 		canDeliver: () => boolean;
-		deliver: (notice: { level: "info" | "warn"; text: string }) => boolean;
+		deliver: (notice: { level: "info" | "warn"; text: string; matched: boolean }) => boolean;
 	}) => () => void;
 	/** Host-level warning sink (e.g. stale PanTerm workspace recovery updates) delivered into the live transcript. */
 	registerHostWarningSink?: (deliver: (text: string) => void) => () => void;

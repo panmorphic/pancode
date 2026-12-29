@@ -134,6 +134,7 @@ export function createPresentationFacts(scope: PresentationScope) {
 		providers: deps.providers,
 		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
 		getAgentStatus: currentAgentStatus,
+		getThroughput: scope.panelsStage.getThroughput,
 		getContextUsage: () => deps.chat.contextUsage(),
 		getContextLedger: () => deps.chat.contextLedger(),
 		getContextActivity: () => contextActivityStore.current(),

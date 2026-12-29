@@ -112,7 +112,12 @@ export function boardCountFact(details: Record<string, unknown> | null): string 
 	return `${completed}/${total} done${blocked > 0 ? `${SEP}${blocked} blocked` : ""}`;
 }
 
-function classFacts(finished: ToolExecutionFinished, row: ResolvedToolRow, provenance = true): string[] {
+function classFacts(
+	finished: ToolExecutionFinished,
+	row: ResolvedToolRow,
+	provenance: boolean,
+	measurements: boolean,
+): string[] {
 	const skill = skillLoadFacts(finished);
 	if (skill !== null) {
 		return [
@@ -128,6 +133,7 @@ function classFacts(finished: ToolExecutionFinished, row: ResolvedToolRow, prove
 		case "observe":
 		case "search":
 		case "knowledge": {
+			if (!measurements) break;
 			const range = observation === null ? null : lineRange(finished, observation);
 			const count = observation === null ? null : countSummary(observation);
 			if (range !== null) parts.push(range);
@@ -145,7 +151,8 @@ function classFacts(finished: ToolExecutionFinished, row: ResolvedToolRow, prove
 			// Only a structured exit status is stated: a tool with no exit code
 			// (panes, an unknown tool classified by admission) never shows one.
 			const exitCode = structuredExitCode(finished);
-			if (exitCode !== null) parts.push(`exit ${exitCode}`);
+			if (exitCode !== null && (measurements || exitCode !== "0")) parts.push(`exit ${exitCode}`);
+			if (!measurements) break;
 			const lines =
 				state === "ran" || state === "still_running" || (state === "stopped" && finished.fact?.of !== undefined)
 					? resultLineCount(finished.result)
@@ -157,7 +164,11 @@ function classFacts(finished: ToolExecutionFinished, row: ResolvedToolRow, prove
 		}
 		case "network": {
 			const status = numberField(details, "status");
-			if (status !== null) parts.push(String(status));
+			if (status !== null && (measurements || status >= 400)) parts.push(String(status));
+			if (!measurements) {
+				if (details?.truncated === true) parts.push("truncated");
+				break;
+			}
 			const format = stringField(details, "format");
 			if (format !== null) parts.push(format);
 			const bytesRead = numberField(details, "bytesRead");
@@ -174,7 +185,7 @@ function classFacts(finished: ToolExecutionFinished, row: ResolvedToolRow, prove
 			if (row.toolName === ToolNames.Dispatch && details?.mode === "detached") {
 				if (finished.cardsSettled === undefined) parts.push("running in the background");
 				const batch = stringField(details, "batchId");
-				if (batch !== null && provenance) parts.push(`batch ${batch}`);
+				if (batch !== null && provenance && measurements) parts.push(`batch ${batch}`);
 				break;
 			}
 			const runCount = numberField(details, "runCount");
@@ -201,6 +212,7 @@ function classFacts(finished: ToolExecutionFinished, row: ResolvedToolRow, prove
 			else if (details?.operatorChoiceUnanswered === true) parts.push("unanswered, nothing chosen");
 			break;
 		case "external": {
+			if (!measurements) break;
 			const count = numberField(details, "count");
 			const total = numberField(details, "total");
 			if (count !== null) parts.push(total !== null && total !== count ? `${count} of ${total} found` : `${count} found`);
@@ -470,10 +482,11 @@ export function ledgerTail(
 	finished: ToolExecutionFinished,
 	row: ResolvedToolRow,
 	provenance = true,
+	measurements = true,
 ): { facts: string; offload: string } {
 	const state = callFactRowState(finished.fact);
 	const executed = state !== undefined && !didNotRun(finished);
-	const parts = executed ? classFacts(finished, row, provenance) : [];
+	const parts = executed ? classFacts(finished, row, provenance, measurements) : [];
 	if (state === "held") parts.push("held");
 	if (executed) {
 		if (isTruncatedResult(finished) && !parts.includes("truncated")) parts.push("truncated");
@@ -481,7 +494,7 @@ export function ledgerTail(
 	}
 	if (finished.excludeFromContext === true) parts.push("not sent to model");
 	if (finished.evictedReason !== undefined) parts.push("evicted", finished.evictedReason);
-	const stat = executed && state === "ran" ? changeStat(finished.result) : null;
+	const stat = measurements && executed && state === "ran" ? changeStat(finished.result) : null;
 	// Every fact is held together, so a narrow row wraps between facts
 	// (`… · exit 0 ·` then `18 lines`), never inside one.
 	const statText =

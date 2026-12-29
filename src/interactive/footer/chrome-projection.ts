@@ -10,21 +10,12 @@
 
 import { dataClassOf } from "../../core/data-class.js";
 import { dataClassWord } from "../../core/views/data-class-words.js";
-import type { HarnessFactsSnapshot, HarnessRouteReadinessData, HarnessThinkingFacts } from "../harness-facts.js";
-import { animationStep } from "../theme/index.js";
+import type { HarnessFactsSnapshot, HarnessThinkingFacts } from "../harness-facts.js";
 import { thinkingNoteWords } from "../thinking-note.js";
 import type { ThinkingRailFacts } from "./context-rail.js";
 import type { FooterDashboardRenderState } from "./dashboard.js";
-import type { ExtensionFact } from "./extension-facts.js";
 import { routeFirstOutput, silenceNoteForms } from "./silence-note.js";
 import { footerTelemetry } from "./spend.js";
-
-export interface FooterRenderUiContext {
-	readonly now: number;
-	readonly readiness?: HarnessRouteReadinessData | null;
-	readonly extensionFacts?: ReadonlyArray<ExtensionFact>;
-	readonly workspaceLine?: string | null;
-}
 
 export function projectThinkingRail(facts: HarnessThinkingFacts): ThinkingRailFacts {
 	if (facts.alwaysThinks) {
@@ -52,13 +43,9 @@ export function projectThinkingRail(facts: HarnessThinkingFacts): ThinkingRailFa
 	};
 }
 
-/** Project one immutable data-only `HarnessFactsSnapshot` plus footer UI state into `FooterDashboardRenderState`. */
-export function projectFooterRenderState(
-	snapshot: HarnessFactsSnapshot,
-	ui: FooterRenderUiContext,
-): FooterDashboardRenderState {
+/** Project the snapshot once per second. The dashboard adds live readings at draw time. */
+export function projectFooterRenderState(snapshot: HarnessFactsSnapshot, now: number): FooterDashboardRenderState {
 	const { route, autonomy, activity, context, work, telemetry, workspace, notices } = snapshot;
-	const frame = animationStep(ui.now);
 	const routeDataClassWord =
 		route.connectionStatus?.connection !== undefined
 			? dataClassWord(
@@ -68,15 +55,13 @@ export function projectFooterRenderState(
 	const silenceNotes = activity.hasStatusProducer
 		? silenceNoteForms(
 				activity.status,
-				ui.now,
+				now,
 				snapshot.retrySettings,
 				() => routeFirstOutput(telemetry.view, route.connectionId, route.modelId),
 				route.runtimeTier,
 			)
 		: null;
 	return {
-		...(ui.extensionFacts && ui.extensionFacts.length > 0 ? { extensionFacts: ui.extensionFacts } : {}),
-		...(ui.workspaceLine ? { workspaceLine: ui.workspaceLine } : {}),
 		updateHint: snapshot.extensions.lifecycleHint,
 		quota: telemetry.quota,
 		...(route.runtimeId && route.wireModelId
@@ -119,10 +104,8 @@ export function projectFooterRenderState(
 		status: activity.status,
 		dispatchRows: work.liveRows,
 		telemetry: footerTelemetry(telemetry.view),
-		tick: frame,
-		now: ui.now,
+		now,
 		thinking: projectThinkingRail(snapshot.thinking),
 		loops: snapshot.work.loops,
-		...(ui.readiness !== undefined ? { readiness: ui.readiness } : {}),
 	};
 }

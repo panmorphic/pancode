@@ -11,6 +11,8 @@ export {
 	jobHasUnresolvedCleanup,
 	jobIsComplete,
 	jobPendingConditions,
+	loopCommandText,
+	loopName,
 	matchesJobPredicate,
 	normalizeJobSpec,
 	projectJobPredicate,

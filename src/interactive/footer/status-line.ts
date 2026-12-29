@@ -17,6 +17,7 @@ import { taskBoardCounts } from "../../domains/session/task-board.js";
 import { getKeybindings, stripTerminalSequences } from "../../engine/tui.js";
 import { describeCallAction, sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
+import { tokensPerSecondText } from "../../session-control/assistant-generation-timing.js";
 import { rowNeedsInput } from "../activity-marks.js";
 import { contextActivityWords } from "../context-activity.js";
 import type { DispatchBoardRow } from "../dispatch-row-model.js";
@@ -432,6 +433,7 @@ export function openFooterFacts(
 ): OpenStoneFacts & { choices: FooterChoice[] } {
 	const work = runningWork(state);
 	const facts = stoneFacts(state, work, true);
+	const rate = state.throughput?.tokensPerSecond ?? 0;
 	const things = runningThings(state, work);
 	const weekly = state.quotaRoute ? routeWeeklyQuota(state.quotaRoute, state.quota ?? []) : null;
 	const opens = `${GLYPH.enterKey} opens`;
@@ -452,6 +454,7 @@ export function openFooterFacts(
 		...(chosen?.kind === "tasks" ? { tasksKey: opens } : {}),
 		things: things.map((thing) => (thing.id === chosen?.id ? { ...thing, keys } : thing)),
 		foot: loop >= 0 ? [chosenLoop(loops, loop), "x stops"] : lastWords(state),
+		speed: Number.isFinite(rate) && rate > 0 ? tokensPerSecondText(rate, state.throughput?.estimated === true) : null,
 		window: windowSize(state),
 		week: weekly?.used ?? null,
 		cost: state.telemetry.cost,

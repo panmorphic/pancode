@@ -2,10 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { realpathSync } from "node:fs";
 import { isAbsolute } from "node:path";
+import { commandName } from "../../core/command-words.js";
 import { sha256Hex } from "../../core/hash.js";
 import { JOB_PREDICATE_OPS } from "../../core/job-types.js";
 import { snapshotTurnConstraints } from "../../core/turn-constraints.js";
 import { isRecord } from "../../core/type-guards.js";
+import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
+import { redactSecretString } from "../../lib/secrets/redaction.js";
 import type {
 	JobCondition,
 	JobCreateInput,
@@ -28,6 +31,18 @@ export const JOB_EVENT_IDS_LIMIT = 256;
 /** The protocol bounds an event cursor at 4096 bytes. */
 export const JOB_EVENT_CURSOR_BYTES = 4096;
 const MAX_DURATION_MS = 31 * 24 * 60 * 60_000;
+
+export function loopCommandText([program = "", ...rest]: readonly string[]): string {
+	return [commandName(program), ...rest].join(" ");
+}
+
+/** Name the schedule, not the occurrence or the payload it sends to the model. */
+export function loopName(job: JobRecord): string {
+	const run = job.spec.runner;
+	const task =
+		run.kind === "main" ? run.prompt : run.kind === "command" ? loopCommandText(run.argv) : `${run.server} ${run.event}`;
+	return redactSecretString(sanitizeCallTargetText(task)) || "Loop";
+}
 
 function integer(value: unknown, min: number, max: number, label: string): asserts value is number {
 	if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > max)

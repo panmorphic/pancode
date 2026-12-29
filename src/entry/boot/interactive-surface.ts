@@ -353,7 +353,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 					if (!sink.canDeliver() || session?.current()?.id !== notice.owner.sessionId) {
 						return { handedOff: false, reason: "The job's session is no longer active in this terminal." };
 					}
-					return sink.deliver({ level: notice.level, text: notice.text })
+					return sink.deliver({ level: notice.level, text: notice.text, matched: notice.kind === "match" })
 						? { handedOff: true, summary: "Condition notice inserted into terminal transcript." }
 						: { handedOff: false, reason: "Terminal transcript did not accept the job notice." };
 				},

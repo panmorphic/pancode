@@ -2,9 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { clockLocal } from "../../core/format-time.js";
 import { type JobRecord, jobPollFailure } from "../../core/job-types.js";
-import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
-import { redactSecretString } from "../../lib/secrets/redaction.js";
-import { loopLabel } from "../../session-control/loop-command.js";
+import { loopName } from "../../domains/scheduling/index.js";
 
 const priority = { failing: 0, running: 1, waiting: 2, paused: 3 };
 
@@ -40,7 +38,7 @@ export function loopWords(jobs: readonly JobRecord[]) {
 	const count = spec.count;
 	return {
 		state,
-		name: sanitizeCallTargetText(redactSecretString(loopLabel(job, Infinity).slice(1, -1))),
+		name: loopName(job),
 		count: count === null ? `${settled} ${settled === 1 ? "run" : "runs"}` : `${settled}/${count}`,
 		share: count === null ? null : settled / count,
 		more: jobs.length > 1 ? `  +${jobs.length - 1}` : "",
