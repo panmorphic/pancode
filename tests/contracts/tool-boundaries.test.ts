@@ -20,8 +20,15 @@ import { ToolNames } from "../../src/core/tool-names.js";
 import { writeWikiMeta } from "../../src/domains/context/wiki/meta.js";
 import { createSafetyPolicyEngine } from "../../src/domains/safety/policy-engine.js";
 import { READONLY_SCOPE, WORKSPACE_SCOPE } from "../../src/domains/safety/scope.js";
+import { validateEngineToolArguments } from "../../src/engine/ai.js";
+import { wireParameterSchema } from "../../src/tools/agent-tools.js";
 import { codeNavTool } from "../../src/tools/codewiki/code-nav.js";
 import { codeNavToolSurface } from "../../src/tools/codewiki/code-nav-surface.js";
+import {
+	buildDispatchParameters,
+	COORDINATOR_DISPATCH_ARGUMENTS,
+	coordinatorDispatchParameters,
+} from "../../src/tools/dispatch-schema.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import type { ToolSpec } from "../../src/tools/tool-spec.js";
 import { webFetchTool, webReadTool } from "../../src/tools/web-fetch.js";
@@ -46,6 +53,44 @@ describe("tool boundary contract", () => {
 	});
 
 	afterEach(() => scratch.restore());
+
+	it("keeps dispatch items order-free on the wire but validates every field against the gateway schema", () => {
+		const wire = wireParameterSchema(coordinatorDispatchParameters());
+		const canonical = buildDispatchParameters();
+		const item = wire.properties.tasks.items;
+		ok(!Object.hasOwn(item, "properties"), "a property list forces the local grammar's key order");
+		const validate = (parameters: typeof wire | typeof canonical, args: Record<string, unknown>) =>
+			validateEngineToolArguments(
+				{ name: "dispatch", description: "", parameters },
+				{
+					type: "toolCall",
+					id: "batch",
+					name: "dispatch",
+					arguments: args,
+				},
+			) as Record<string, unknown>;
+		const receive = (task: Record<string, unknown>) => {
+			const prepared = COORDINATOR_DISPATCH_ARGUMENTS.prepare({ tasks: [task] });
+			const restored = COORDINATOR_DISPATCH_ARGUMENTS.restore(validate(wire, prepared));
+			return validate(canonical, restored);
+		};
+		const intent = { write_roots: ["src/a.ts"], expected_outputs: ["src/a.ts"] };
+		const fields = {
+			agent: "coder",
+			task: "Edit a.ts",
+			host: "blade",
+			route: "lab/fast",
+			worktree: true,
+			apply: "merge",
+		};
+		deepStrictEqual(receive({ ...fields, intent: JSON.stringify(intent), context: '{"mode":"fork"}' }), {
+			tasks: [{ ...fields, intent, context: { mode: "fork" } }],
+		});
+		deepStrictEqual(receive({ intent, ...fields }), { tasks: [{ ...fields, intent }] });
+		throws(() => receive({ ...fields, hots: "local" }), /tasks\.0\.hots: unknown field/u);
+		throws(() => receive({ ...fields, worktree: "perhaps" }), /tasks\.0\.worktree: expected boolean/u);
+		throws(() => receive({ agent: "coder" }), /tasks\.0\.task: missing/u);
+	});
 
 	it("normalizes write declarations without turning files, prefixes, or escapes into subtrees", () => {
 		deepStrictEqual(normalizePathBoundary(["docs//guide.md", "src/", "src/"]), ["docs/guide.md", "src/"]);

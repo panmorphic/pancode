@@ -631,14 +631,11 @@ describe("dispatch admission boundary", () => {
 		);
 	});
 
-	it("advertises object tasks with scalar pins but accepts string tasks and ordered host and route lists", () => {
+	it("accepts string tasks and ordered host and route lists beside free-form wire items", () => {
 		const wire = wireParameterSchema(coordinatorDispatchParameters());
 		const canonical = buildDispatchParameters();
-		strictEqual(wire.properties.tasks.items.type, "object");
-		for (const fields of [wire.properties, wire.properties.tasks.items.properties]) {
-			strictEqual(fields.host.type, "string");
-			strictEqual(fields.route.type, "string");
-		}
+		strictEqual(wire.properties.host.type, "string");
+		strictEqual(wire.properties.route.type, "string");
 		const args = {
 			host: ["mini", "local"],
 			route: ["main", "backup"],
@@ -660,6 +657,43 @@ describe("dispatch admission boundary", () => {
 			...args,
 			tasks: [{ task: "Inspect the parser" }, ...args.tasks.slice(1)],
 		});
+	});
+
+	it("preserves per-task worktrees and lifts only a unanimous apply before sealing the batch", () => {
+		const admission = createDispatchAdmissionController({
+			dispatch: {} as DispatchToolDeps["dispatch"],
+			getAgentSpecs: () => CAP_SPECS,
+		});
+		const first = { agent: "coder", task: "Edit a.ts", host: "blade", route: "lab/fast", worktree: true };
+		const second = { task: "Edit b.ts", agent: "coder", host: "mini", route: "lab/other", worktree: true };
+		const tasks = [first, second].map((item) => ({ ...item, apply: "preserve" }));
+		const prepared = admission.prepareAdmissionArguments({ tasks });
+		const snapshot = admission.state.trustedExecutionSnapshots.get(prepared);
+		ok(snapshot?.kind === "dispatch", refusalOf(admission, prepared));
+		strictEqual(prepared.apply, "preserve");
+		deepStrictEqual(prepared.tasks, [first, second]);
+		deepStrictEqual(
+			snapshot.requests.map((r) => [r.host, r.route, r.worktree, r.apply]),
+			[
+				["blade", "lab/fast", true, "preserve"],
+				["mini", "lab/other", true, "preserve"],
+			],
+		);
+		const mixed = admission.prepareAdmissionArguments({
+			tasks: [first, { agent: "scout", task: "Read b.ts", worktree: false }],
+		});
+		const admitted = admission.state.trustedExecutionSnapshots.get(mixed);
+		ok(admitted?.kind === "dispatch", refusalOf(admission, mixed));
+		deepStrictEqual(
+			admitted.requests.map((r) => r.worktree === true),
+			[true, false],
+		);
+		for (const input of [
+			{ tasks: [tasks[0], second] },
+			{ tasks: [tasks[0], { ...second, apply: "merge" }] },
+			{ tasks, apply: "merge" },
+		])
+			match(refusalOf(admission, admission.prepareAdmissionArguments(input)) ?? "", /tasks\[.+\]\.apply.*on the call/u);
 	});
 
 	it("carries council, review and compete routes under the route key from the call and the settings roster", () => {

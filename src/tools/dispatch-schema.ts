@@ -50,9 +50,10 @@ export function dispatchSchemaCompositionFor(fleet: FleetShape): DispatchSchemaC
 
 const TARGET_FIELDS = ["host", "route"] as const;
 
-// Carry lists through the attached string schema as JSON, then restore them for canonical validation.
-function encodeTargetLists(args: Record<string, unknown>): Record<string, unknown> {
+// Only call-level pins are strings on the attached surface. Item pins pass through unchanged.
+function prepareAttachedCall(args: Record<string, unknown>): Record<string, unknown> {
 	let encoded: Record<string, unknown> | undefined;
+	if (typeof args.intent === "string") encoded = { ...args, intent: parseJsonStringArg(args.intent, true) };
 	for (const key of TARGET_FIELDS) {
 		const value = args[key];
 		if (!Array.isArray(value)) continue;
@@ -65,14 +66,11 @@ function encodeTargetLists(args: Record<string, unknown>): Record<string, unknow
 /** The compact schema drops an empty or whitespace-only `task` and decodes off-schema JSON fields. */
 export const COORDINATOR_DISPATCH_ARGUMENTS = {
 	prepare(args: Record<string, unknown>): Record<string, unknown> {
-		const call = encodeTargetLists(args);
+		const call = prepareAttachedCall(args);
 		if (!Array.isArray(call.tasks)) return call;
 		// The permanent schema shows only the object form. Keep accepting the
 		// string shorthand that gateway describe and the canonical tool allow.
-		const tasks = call.tasks.map((item: unknown) => {
-			if (typeof item === "string") return { task: item };
-			return isRecord(item) ? encodeTargetLists(item) : item;
-		});
+		const tasks = call.tasks.map((item: unknown) => (typeof item === "string" ? { task: item } : item));
 		return { ...call, tasks };
 	},
 	restore(args: Record<string, unknown>): Record<string, unknown> {
@@ -98,7 +96,6 @@ const HostTargetSchema = Type.Union([Type.String(), Type.Array(Type.String(), { 
 /** Ordinary delegation on the permanent surface. Advanced composition is described on demand. */
 export function coordinatorDispatchParameters() {
 	const intent = Type.Object({
-		// No description: intent renders twice here and every request resends it.
 		// An absolute outside read root and the Scout's outside cwd are taught on demand by the admission
 		// refusals that meet an absolute path (OUTSIDE_READ_FORMS) (#433).
 		read_roots: Type.Optional(Type.Array(Type.String())),
@@ -134,16 +131,15 @@ export function coordinatorDispatchParameters() {
 		worktree: Type.Optional(Type.Boolean()),
 		apply: Type.Optional(StringEnum(["merge", "preserve"], { description: "worktree: merge (default) or preserve." })),
 		detach: Type.Optional(Type.Boolean()),
-		// Last for the same reason: a batch stays reachable after any option a model opens with.
+		// llama.cpp emits required keys first, then optional keys in schema order.
+		// Listing item properties here can silently make host, route or worktree
+		// unreachable after agent. The canonical schema still checks every field.
 		tasks: Type.Optional(
 			Type.Array(
-				Type.Object({
-					host: Type.Optional(Type.String({ description: "Worker machine for this task: fleet host id or local." })),
-					route: Type.Optional(Type.String({ description: "Model for this task: connection/model." })),
-					agent: Type.Optional(Type.String()),
-					task: Type.String(),
-					briefing: Type.Optional(Type.String()),
-					intent: Type.Optional(intent),
+				Type.Unsafe<Record<string, unknown>>({
+					type: "object",
+					description:
+						"{task, agent?, host?: machine for this task (fleet host id or local), route?: model for this task (connection/model), worktree?, apply?, briefing?, intent?: {read_roots?, write_roots?, expected_outputs?, verification?}}",
 				}),
 			),
 		),
@@ -283,11 +279,10 @@ function offSchemaFields(): { call: ReadonlyMap<string, TSchema>; task: Readonly
 	if (offSchema !== undefined) return offSchema;
 	const canonical = buildDispatchParameters().properties;
 	const attached = coordinatorDispatchParameters().properties;
-	const hidden = (all: Record<string, TSchema>, shown: Record<string, TSchema>) =>
-		new Map(Object.entries(all).filter(([key]) => !Object.hasOwn(shown, key)));
 	offSchema = {
-		call: hidden(canonical, attached),
-		task: hidden(canonical.tasks.items.anyOf[1].properties, attached.tasks.items.properties),
+		call: new Map(Object.entries(canonical).filter(([key]) => !Object.hasOwn(attached, key))),
+		// The item is a free object on the wire: all its fields need canonical decoding.
+		task: new Map(Object.entries(canonical.tasks.items.anyOf[1].properties)),
 	};
 	return offSchema;
 }
@@ -356,6 +351,19 @@ function judgeSchema(composition: DispatchSchemaComposition) {
 }
 
 export function buildDispatchParameters(composition: DispatchSchemaComposition = FULL_DISPATCH_SCHEMA_COMPOSITION) {
+	const routing = Type.Optional(
+		Type.Object(
+			{
+				maxCostUsd: Type.Optional(Type.Number({ exclusiveMinimum: 0 })),
+				deadlineMs: Type.Optional(Type.Integer({ exclusiveMinimum: 0 })),
+				requiredCapabilities: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
+			},
+			{
+				additionalProperties: false,
+				description: "Hard routing bounds: cost ceiling, deadline, and required model capabilities.",
+			},
+		),
+	);
 	const modes = [
 		"parallel",
 		"sequential",
@@ -425,59 +433,68 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 			Type.Array(
 				Type.Union([
 					Type.String(),
-					// A task carries only what varies per task. persona, tool_profile,
-					// cwd, and apply come from the batch defaults (admission still reads
-					// them when a caller sends them; the schema does not spend the
-					// tokens advertising them twice).
-					Type.Object({
-						task: Type.String({ description: "The assignment, with expected output and constraints." }),
-						id: Type.Optional(
-							Type.String({
-								description:
-									"Step id. Ids make the batch one approval-gated dependency plan; every task then names one, and mode, review and detach stay off.",
-							}),
-						),
-						depends_on: Type.Optional(
-							Type.Array(Type.String(), {
-								description: "Ids whose results this task needs; it starts after they succeed and receives their handoffs.",
-							}),
-						),
-						record: Type.Optional(Type.Boolean({ description: "Override the shared recording choice for this task." })),
-						context: Type.Optional(WorkerContextSchema),
-						briefing: Type.Optional(
-							Type.String({ description: `Per-task parent context, max ${DISPATCH_BRIEFING_MAX_BYTES} UTF-8 bytes.` }),
-						),
-						agent: Type.Optional(
-							Type.String({
-								description:
-									"Recipe id for this task: set scout/documenter explicitly in a mixed pipeline; names in task text do not select recipes, and omission inherits the batch's, else the job's.",
-							}),
-						),
-						budget: Type.Optional(DispatchBudgetSchema),
-						route: Type.Optional(
-							Type.Union([Type.String(), Type.Array(Type.String(), { minItems: 1 })], {
-								description: "Route target or fallback list (`connection[/model][:thinking]`, `main`, or `off`).",
-							}),
-						),
-						host: Type.Optional(
-							Type.Union([Type.String(), Type.Array(Type.String(), { minItems: 1 })], {
-								description: "Fleet host id or fallback list: local or fleet.hosts ids.",
-							}),
-						),
-						worktree: Type.Optional(
-							Type.Boolean({ description: "true runs this writer in an isolated git worktree; false works in place." }),
-						),
-						tags: Type.Optional(DispatchStoreTagsSchema),
-						intent: Type.Optional(DispatchIntentSchema),
-						gate: Type.Optional(Type.String({ description: "One declared check id, shorthand for intent.verification." })),
-						result_summary_max_bytes: Type.Optional(
-							Type.Integer({
-								minimum: 1,
-								maximum: RESULT_SUMMARY_MAX_BYTES_CEILING,
-								description: "This task's inline summary allowance; mutation-report workers (coder, documenter) only.",
-							}),
-						),
-					}),
+					Type.Object(
+						{
+							task: Type.String({ description: "The assignment, with expected output and constraints." }),
+							cwd: Type.Optional(Type.String()),
+							persona: Type.Optional(Type.String()),
+							tool_profile: Type.Optional(StringEnum(TOOL_PROFILE_NAMES)),
+							continue_run: Type.Optional(Type.String()),
+							routing,
+							id: Type.Optional(
+								Type.String({
+									description:
+										"Step id. Ids make the batch one approval-gated dependency plan; every task then names one, and mode, review and detach stay off.",
+								}),
+							),
+							depends_on: Type.Optional(
+								Type.Array(Type.String(), {
+									description: "Ids whose results this task needs; it starts after they succeed and receives their handoffs.",
+								}),
+							),
+							record: Type.Optional(Type.Boolean({ description: "Override the shared recording choice for this task." })),
+							context: Type.Optional(WorkerContextSchema),
+							briefing: Type.Optional(
+								Type.String({ description: `Per-task parent context, max ${DISPATCH_BRIEFING_MAX_BYTES} UTF-8 bytes.` }),
+							),
+							agent: Type.Optional(
+								Type.String({
+									description:
+										"Recipe id for this task: set scout/documenter explicitly in a mixed pipeline; names in task text do not select recipes, and omission inherits the batch's, else the job's.",
+								}),
+							),
+							budget: Type.Optional(DispatchBudgetSchema),
+							route: Type.Optional(
+								Type.Union([Type.String(), Type.Array(Type.String(), { minItems: 1 })], {
+									description: "Route target or fallback list (`connection[/model][:thinking]`, `main`, or `off`).",
+								}),
+							),
+							host: Type.Optional(
+								Type.Union([Type.String(), Type.Array(Type.String(), { minItems: 1 })], {
+									description: "Fleet host id or fallback list: local or fleet.hosts ids.",
+								}),
+							),
+							worktree: Type.Optional(
+								Type.Boolean({ description: "true runs this writer in an isolated git worktree; false works in place." }),
+							),
+							apply: Type.Optional(
+								StringEnum(["merge", "preserve"], {
+									description: "Batch-wide: set apply on the call or identically on every task.",
+								}),
+							),
+							tags: Type.Optional(DispatchStoreTagsSchema),
+							intent: Type.Optional(DispatchIntentSchema),
+							gate: Type.Optional(Type.String({ description: "One declared check id, shorthand for intent.verification." })),
+							result_summary_max_bytes: Type.Optional(
+								Type.Integer({
+									minimum: 1,
+									maximum: RESULT_SUMMARY_MAX_BYTES_CEILING,
+									description: "This task's inline summary allowance; mutation-report workers (coder, documenter) only.",
+								}),
+							),
+						},
+						{ additionalProperties: false },
+					),
 				]),
 				{ description: "Batch of assignments; one string or object is wrapped." },
 			),
@@ -669,19 +686,7 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 				description: "Default fleet host id or fallback list (omit for automatic placement).",
 			}),
 		),
-		routing: Type.Optional(
-			Type.Object(
-				{
-					maxCostUsd: Type.Optional(Type.Number({ exclusiveMinimum: 0 })),
-					deadlineMs: Type.Optional(Type.Integer({ exclusiveMinimum: 0 })),
-					requiredCapabilities: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
-				},
-				{
-					additionalProperties: false,
-					description: "Hard routing bounds: cost ceiling, deadline, and required model capabilities.",
-				},
-			),
-		),
+		routing,
 		cwd: Type.Optional(Type.String({ description: "Default worker working directory." })),
 		timeout_ms: Type.Optional(Type.Number({ description: "Abort the dispatch after this many ms." })),
 		max_output_bytes: Type.Optional(
@@ -723,21 +728,49 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 let canonicalFields: ReadonlySet<string> | undefined;
 
 /**
- * The refusal for a call naming a top-level field the canonical schema does not have, or null. Dispatch reads only
- * the fields it knows, so an unknown one would be dropped without a word: `advanced: { review }` ran ungated. Every
- * field is top-level; nothing unwraps a wrapper object.
+ * Check even callers that bypass provider validation: an unknown wrapper such as
+ * `advanced: { review }` used to run ungated. Only the freshly prepared container is changed.
  */
-export function unknownDispatchFieldRefusal(
-	args: Readonly<Record<string, unknown>>,
+export function normalizeDispatchFields(
+	args: Record<string, unknown>,
 	composition: DispatchSchemaComposition = FULL_DISPATCH_SCHEMA_COMPOSITION,
 ): string | null {
 	canonicalFields ??= new Set(Object.keys(buildDispatchParameters().properties));
 	const known = canonicalFields;
 	const unknown = Object.keys(args).filter((key) => !known.has(key));
-	if (unknown.length === 0) return null;
-	return [
-		`dispatch: unknown field${unknown.length === 1 ? "" : "s"} ${unknown.join(", ")}; nothing was dispatched.`,
-		" Every dispatch field is a top-level argument, never wrapped in another object.",
-		` Fields: ${Object.keys(buildDispatchParameters(composition).properties).join(", ")}`,
-	].join("");
+	if (unknown.length)
+		return [
+			`dispatch: unknown field${unknown.length === 1 ? "" : "s"} ${unknown.join(", ")}; nothing was dispatched.`,
+			" Every dispatch field is a top-level argument, never wrapped in another object.",
+			` Fields: ${Object.keys(buildDispatchParameters(composition).properties).join(", ")}`,
+		].join("");
+	if (!Array.isArray(args.tasks)) return null;
+	const fields = offSchemaFields().task;
+	let apply = args.apply;
+	let onItems = 0;
+	for (const [index, item] of args.tasks.entries()) {
+		if (!isRecord(item)) continue;
+		const extra = Object.keys(item).find((key) => !fields.has(key));
+		if (extra !== undefined)
+			return `dispatch: tasks[${index}].${extra} is an unknown field; use ${[...fields.keys()].join(", ")}.`;
+		if (item.apply === undefined) continue;
+		if (item.apply !== "merge" && item.apply !== "preserve")
+			return `dispatch: tasks[${index}].apply must be merge or preserve`;
+		if (apply !== undefined && apply !== item.apply)
+			return `dispatch: tasks[${index}].apply conflicts with the batch; set one apply ("merge" or "preserve") on the call.`;
+		apply = item.apply;
+		onItems++;
+	}
+	if (!onItems) return null;
+	// Pipeline landing reads the call-level choice. A partial declaration cannot
+	// silently change how another writer's results land.
+	if (args.apply === undefined && onItems !== args.tasks.length)
+		return 'dispatch: tasks[i].apply must agree on every task; set apply ("merge" or "preserve") on the call instead.';
+	args.apply = apply;
+	args.tasks = args.tasks.map((item: unknown) => {
+		if (!isRecord(item) || !Object.hasOwn(item, "apply")) return item;
+		const { apply: _apply, ...rest } = item;
+		return rest;
+	});
+	return null;
 }

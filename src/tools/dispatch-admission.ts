@@ -35,6 +35,7 @@ import {
 import { deepFreeze } from "./dispatch-dependency-plan.js";
 import { derivedGrantsNarrow, dispatchInputChangesOnlyIntent, dispatchRewriteNarrows } from "./dispatch-narrowing.js";
 import { type DispatchPlanView, describeDispatchPlan, type ResolvedDispatchPlanArtifact } from "./dispatch-plan.js";
+import { normalizeDispatchFields } from "./dispatch-schema.js";
 import type { DispatchExecutionSnapshot, DispatchSnapshotGateInput, DispatchToolDeps } from "./dispatch-types.js";
 import type { HostEffectCall, ToolInvokeOptions } from "./registry/contract.js";
 
@@ -548,6 +549,8 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 		const args = prepareDispatchArguments(rawArgs);
 		const notices: string[] = [];
 		const scope = admissionScope(deps, state, notices);
+		const invalid = normalizeDispatchFields(args, deps.getSchemaComposition?.());
+		if (invalid !== null) return scope.fail(args, invalid);
 		if (operator && !checkedMessages.has(operator.message) && !hasStandaloneOperation(args)) {
 			const workspace = deps.getWorkspaceRoot?.() ?? deps.dispatch.owner?.().cwd ?? process.cwd();
 			const targets = normalizeOperatorTargets(operator, args, workspace, scope.checkoutRoot);

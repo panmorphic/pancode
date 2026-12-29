@@ -50,7 +50,6 @@ import {
 import { normalizeDispatchAdmission } from "../dispatch-normalize.js";
 import { dispatchPlanTopology, type ResolvedDispatchPlanArtifact } from "../dispatch-plan.js";
 import { admitPlaybookCall } from "../dispatch-playbook.js";
-import { unknownDispatchFieldRefusal } from "../dispatch-schema.js";
 import {
 	loadVerifiedScoutSource,
 	prepareScoutContinuation,
@@ -314,8 +313,6 @@ function prepareWithoutRefused(
 		resolveTask,
 		sealReservedPlan,
 	} = scope;
-	const unknownField = unknownDispatchFieldRefusal(args, deps.getSchemaComposition?.());
-	if (unknownField !== null) return shapeRejection(args, unknownField);
 	if (args.list === true) return trustExecution(args, { kind: "list" });
 	if (args.land !== undefined) return admitLandCall(scope, args);
 	if (args.discard !== undefined) return admitDiscardCall(scope, args);
