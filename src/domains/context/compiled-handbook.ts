@@ -37,7 +37,7 @@ export interface CompiledProjectHandbook {
 }
 
 /** Bumped when the compile's output changes for the same inputs, so an older cache is not reused. */
-export const COMPILE_VERSION = 1;
+export const COMPILE_VERSION = 2;
 
 /** A file the compile read, with the size and mtime it had when it was read. */
 export interface InputStamp {

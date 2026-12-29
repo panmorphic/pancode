@@ -177,6 +177,8 @@ export function formatContextOperationResult(operation: ContextOperation): strin
 		lines.push(`${row.head}${row.tail}.`);
 	}
 	if (operation.tokens) lines.push(`Estimated tokens: ${operation.tokens.before} → ${operation.tokens.after}.`);
+	const notice = operation.notice?.trim();
+	if (notice) lines.push(notice.endsWith(".") ? notice : `${notice}.`);
 	for (const warning of operation.warnings ?? []) lines.push(`Warning: ${warning}`);
 	return lines.join("\n");
 }

@@ -18,7 +18,13 @@ import {
 } from "./bootstrap-grounding.js";
 import { loadBootstrapSiblingFiles, projectName, verificationSection } from "./bootstrap-project.js";
 import { proposalId, readLedgerFile, writeLedgerFile, writeProposalFile } from "./bootstrap-proposals.js";
-import { authoredProjectRules, checkerRuleList, correctedRuleIds, uncoveredCheckerSection } from "./bootstrap-rules.js";
+import {
+	authoredProjectRules,
+	checkerRuleList,
+	correctedRuleIds,
+	ruleIdsIn,
+	uncoveredCheckerSection,
+} from "./bootstrap-rules.js";
 import type {
 	BootstrapGenerateInput,
 	BootstrapStructuredOutput,
@@ -239,7 +245,7 @@ export function verifyHandbookRules(
 			const line = unit.text.trim();
 			if (line.length === 0) continue;
 			const citations = [...line.matchAll(CODE_TOKEN_RE)].map((match) => match[1] ?? "").filter(Boolean);
-			const ids = [...new Set([...line.matchAll(/\brule\d+\b/g)].map((match) => match[0]))];
+			const ids = ruleIdsIn(line);
 			const entry = (
 				verdict: HandbookLedgerEntry["verdict"],
 				reason: string,

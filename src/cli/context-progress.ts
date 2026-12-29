@@ -21,6 +21,7 @@ export function createContextCliProgress(
 } {
 	const started = performance.now();
 	let last: BootstrapProgressEvent | undefined;
+	let phaseModel: string | undefined;
 	let printedAt = 0;
 	const print = (event: BootstrapProgressEvent): void => {
 		const count = event.total !== undefined && event.current !== undefined ? ` ${event.current}/${event.total}` : "";
@@ -37,8 +38,13 @@ export function createContextCliProgress(
 	return {
 		update(event) {
 			const phaseChanged = event.phase !== last?.phase;
+			if (phaseChanged) phaseModel = undefined;
+			const nextModel = event.model ? plain(event.model) : undefined;
+			const modelChanged = nextModel !== undefined && nextModel.length > 0 && nextModel !== phaseModel;
+			if (nextModel !== undefined && nextModel.length > 0) phaseModel = nextModel;
 			last = event;
-			if (phaseChanged || event.status !== "running" || performance.now() - printedAt >= 2000) print(event);
+			if (phaseChanged || modelChanged || event.status !== "running" || performance.now() - printedAt >= 2000)
+				print(event);
 		},
 		stop: () => clearInterval(timer),
 	};

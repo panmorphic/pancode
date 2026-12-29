@@ -3,6 +3,14 @@
 export { adoptionSourcesChanged } from "./adoption.js";
 export { fallbackBootstrapOutput, runBootstrap } from "./bootstrap.js";
 export { acceptHandbookProposal } from "./bootstrap-proposals.js";
+export {
+	type BootstrapRoute,
+	bootstrapRouteModelLabel,
+	CONTEXT_BOOTSTRAP_AGENT_ID,
+	resolveBootstrapRoute,
+	tryResolveBootstrapRoute,
+	withBootstrapRouteDefaultModel,
+} from "./bootstrap-route.js";
 export type {
 	BootstrapFallbackMode,
 	BootstrapGenerate,
@@ -46,6 +54,7 @@ export {
 	homeMapFolderCompletions,
 	renderHomeMapPromptSection,
 } from "./home-map.js";
+export { bootstrapOperationFacts, bootstrapOperationNotice } from "./operation-result.js";
 export {
 	type LoadedOperatorProfile,
 	loadOperatorProfile,

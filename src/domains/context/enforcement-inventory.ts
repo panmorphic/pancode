@@ -203,13 +203,13 @@ function failureHeads(text: string): string[] {
 	return heads;
 }
 
-const CODE_PARTS_RE = /^([A-Za-z]{0,12})(\d{1,4})([a-z]?)$/;
-const COMMENT_ITEM_RE = /^\s*(?:\*|\/\/|#)\s*(\d{1,4})\.\s+(\S.*)$/;
+const CODE_PARTS_RE = /^([A-Za-z]{0,12})(\d{1,4}[a-z]?)$/;
+const COMMENT_ITEM_RE = /^\s*(?:\*|\/\/|#)\s*(\d{1,4}[a-z]?)\.\s+(\S.*)$/;
 const COMMENT_CONTINUATION_RE = /^\s*(?:\*|\/\/|#)\s{2,}(\S.*)$/;
 const RULE_DOC_RE = /\b(?:never|only|must|may not|no|immutable|always|forbid\w*)\b/i;
 const MAX_RULE_CHARS = 700;
 
-/** Numbered list items in comments (`*   8. src/session-control/** never imports ...`), by number. */
+/** Numbered list items in comments (`*   8. src/session-control/** never imports ...`, `*   2b. ...`), by number and optional suffix. */
 function numberedCommentItems(text: string): Map<string, string> {
 	const items = new Map<string, string>();
 	let current: { number: string; parts: string[] } | null = null;
@@ -268,8 +268,8 @@ function checkerRules(text: string, failures: ReadonlyArray<string>): Enforcemen
 		for (const code of head[1].split("/")) {
 			if (seen.has(code)) continue;
 			seen.add(code);
-			const number = CODE_PARTS_RE.exec(code)?.[2];
-			const declared = number !== undefined ? items.get(number) : undefined;
+			const key = CODE_PARTS_RE.exec(code)?.[2];
+			const declared = key !== undefined ? items.get(key) : undefined;
 			if (declared) {
 				rules.push({ code, text: clauseBounded(declared, MAX_RULE_CHARS), source: "declaration" });
 				continue;

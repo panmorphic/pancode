@@ -49,6 +49,8 @@ export interface PancodeProjectState {
 	codewikiVersion?: number;
 	contextSources?: AdoptionSourceSnapshot[];
 	contextSourceHash?: string;
+	/** True once bootstrap has warned that a written PANCODE.md is ignored by Git. */
+	ignoredHandbookWarned?: boolean;
 	lastInitAt?: string;
 	lastSessionAt?: string;
 	lastIndexedAt?: string;
@@ -213,6 +215,13 @@ function isProjectState(value: unknown): value is PancodeProjectState {
 		"contextSourceHash" in obj &&
 		obj.contextSourceHash !== undefined &&
 		(typeof obj.contextSourceHash !== "string" || !/^[0-9a-f]{64}$/.test(obj.contextSourceHash))
+	) {
+		return false;
+	}
+	if (
+		"ignoredHandbookWarned" in obj &&
+		obj.ignoredHandbookWarned !== undefined &&
+		typeof obj.ignoredHandbookWarned !== "boolean"
 	) {
 		return false;
 	}

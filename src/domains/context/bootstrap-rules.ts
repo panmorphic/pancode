@@ -222,12 +222,16 @@ export function handbookRuleTokens(rule: string): ReadonlySet<string> {
 // A path below the root: a root document such as `CONTRIBUTING.md` is cited as the source of unrelated rules.
 const CITED_FILE_RE = /^`[^`\s/]+\/[^`\s]/;
 
+/** Distinct checker rule ids named in handbook prose (`rule3`, `rule2b`). */
+export function ruleIdsIn(text: string): string[] {
+	return [...new Set(text.match(/\brule\d+[a-z]?\b/g) ?? [])];
+}
+
 /** Most words match: two bullets that only cite the same files may state different obligations. */
-/** Two rules that cite different checker ids (`rule3`, `rule9`) are different rules, however alike they read. */
+/** Two rules that cite different checker ids (`rule3`, `rule9`, `rule2b`) are different rules, however alike they read. */
 export function sameRuleIds(a: string, b: string): boolean {
-	const ids = (text: string): string => [...new Set(text.match(/\brule\d+\b/g) ?? [])].sort().join(",");
-	const left = ids(a);
-	const right = ids(b);
+	const left = ruleIdsIn(a).sort().join(",");
+	const right = ruleIdsIn(b).sort().join(",");
 	return left === "" || right === "" || left === right;
 }
 
@@ -333,7 +337,9 @@ export function checkerRuleList(input: BootstrapGenerateInput): CheckerRule[] {
 		}
 	}
 	const number = (code: string): number => Number(/\d+/.exec(code)?.[0] ?? 0);
-	return rules.sort((a, b) => a.path.localeCompare(b.path) || number(a.code) - number(b.code));
+	return rules.sort(
+		(a, b) => a.path.localeCompare(b.path) || number(a.code) - number(b.code) || a.code.localeCompare(b.code),
+	);
 }
 
 /**
@@ -347,7 +353,7 @@ export function correctedRuleIds(
 	report?: HandbookCompileReport,
 ): string {
 	if (rules.length === 0) return line;
-	const ids = [...new Set([...line.matchAll(/\brule\d+\b/g)].map((match) => match[0]))];
+	const ids = ruleIdsIn(line);
 	const id = ids[0];
 	if (ids.length !== 1 || id === undefined || rules.some((rule) => rule.sentence === line)) return line;
 	const tokens = handbookRuleTokens(line.replaceAll(id, " "));
