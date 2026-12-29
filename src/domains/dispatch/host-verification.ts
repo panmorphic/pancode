@@ -368,7 +368,8 @@ export async function compareHostVerificationBase(input: {
 						);
 			if (
 				testFailures &&
-				(exitCode !== check.exitCode || !current.some((line) => /^(?:FAILED \S+::|(?:FAIL|ERROR): \S+ \()/u.test(line)))
+				(exitCode !== check.exitCode ||
+					!current.some((line) => /^(?:NODE "|FAILED \S+::|(?:FAIL|ERROR): \S+ \()/u.test(line)))
 			)
 				continue;
 			const added = current.filter((line) => !known.has(line));

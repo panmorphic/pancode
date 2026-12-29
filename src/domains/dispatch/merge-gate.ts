@@ -141,6 +141,8 @@ interface MergeGateInput {
 	/** Final-tree observed check outcomes; a reported failure settled by an observed pass of the same check is cleared. */
 	checkOutcomes?: ReadonlyMap<string, boolean>;
 	baselineFailures?: ReadonlyMap<string, string>;
+	/** Reported requests answered by the host on this checkout, not by the worker's declaration. */
+	answeredChecks?: ReadonlySet<string>;
 	/** Host verification checks when declared checks were configured for this run. */
 	hostVerification?: { checks: ReadonlyArray<Pick<RunHostVerificationCheck, "check" | "notRun" | "outputTail">> };
 	/** True for an `expect: red` step whose red outcome is host-observed failing checks (K8). */
@@ -380,7 +382,7 @@ function withheldReason(input: MergeGateInput): MergeGateVerdict | null {
 	)
 		return null;
 	const requested = mutationReportDeclaredChecks(input.contract, input.output).filter(
-		(entry) => !NO_CHECK_APPLIES.test(entry),
+		(entry) => !NO_CHECK_APPLIES.test(entry) && !input.answeredChecks?.has(entry),
 	);
 	const first = requested[0];
 	if (first === undefined) return null;

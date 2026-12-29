@@ -721,6 +721,83 @@ describe("settledByObservedPass: final-tree observed passes settle matching repo
 		};
 	}
 
+	for (const [label, state, request, lands] of [
+		["verify red from sibling bugs", "fixed", null, true],
+		["a new failure after a fix", "new", null, false],
+		["a changed assertion in the same test", "changed", null, false],
+		["requested node suite", "fixed", "node --test", true],
+		["annotated package request", "fixed", "npm test (full suite) — intentionally not run: siblings still red", true],
+		["requested green suite", "green", "node --test", true],
+		["requested suite with a new failure", "new", "node --test", false],
+	] as const) {
+		it(`compares the final worker tree to its base: ${label}`, async (t) => {
+			if (sandboxAvailability().backend !== "bwrap") return t.skip("requires sandboxed base replay");
+			const root = project([{ id: "test", command: ["npm", "run", "test"] }]);
+			writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: { test: "node --test" } }));
+			writeFileSync(
+				join(root, "suite.test.cjs"),
+				[
+					"const { test } = require('node:test'), assert = require('node:assert/strict');",
+					"const state = require('node:fs').readFileSync('input.txt', 'utf8').trim();",
+					"test('bug 1', () => assert.notEqual(state, 'base'));",
+					"for (const i of [2,3,4]) test('bug ' + i, () => assert.equal(state === 'green' ? 0 : state === 'changed' ? 2 : 1, 0));",
+					"test('bug 5', () => assert.notEqual(state, 'new'));",
+				].join("\n"),
+			);
+			execFileSync("git", ["-C", root, "add", "package.json", "suite.test.cjs"]);
+			execFileSync("git", ["-C", root, "commit", "-qm", "four bugs"]);
+			const settings = structuredClone(DEFAULT_SETTINGS);
+			settings.fleet.retry.maxRetries = 0;
+			const bundle = makeDispatchBundle(dispatchStubContext({ settings }), {
+				spawnWorker: (_spec, options) => {
+					const cwd = options?.cwd;
+					ok(cwd);
+					writeFileSync(join(cwd, "input.txt"), state);
+					const call = toolCallEvents(cwd);
+					const report = {
+						completion: { state: "done", limitations: [], unverified: [] },
+						mutatedPaths: ["input.txt"],
+						validations: [],
+						...(request ? { declaredChecks: [request] } : {}),
+					};
+					return {
+						pid: null,
+						heartbeatAt: { current: Date.now(), monotonic: 0 },
+						promise: Promise.resolve({ exitCode: 0, signal: null }),
+						events: (async function* () {
+							yield* call("edit", "edit", { path: "input.txt", edits: [] });
+							if (!request) yield* call("suite", "verify", { check: "test" }, true);
+							yield {
+								type: "message_end",
+								message: { role: "assistant", stopReason: "stop", content: JSON.stringify(report) },
+							};
+						})(),
+						abort() {},
+					};
+				},
+			});
+			await bundle.extension.start();
+			try {
+				const handle = await bundle.contract.dispatch({
+					agentId: "coder",
+					task: "Fix input.txt.",
+					executionRole: "builder",
+					requestOrigin: "internal",
+					resultContractOverride: { kind: "mutation-report" },
+					cwd: root,
+					worktree: true,
+				});
+				const receipt = await handle.finalPromise;
+				strictEqual(receipt.worktree?.applied, lands, receipt.outcomeDetail ?? label);
+				strictEqual(readFileSync(join(root, "input.txt"), "utf8").trim(), lands ? state : "base");
+				if (!lands) strictEqual(receipt.outcomeCode, "merge_withheld");
+				else if (state !== "green") match(receipt.outcomeDetail ?? "", /already failing before the change:/u);
+			} finally {
+				await bundle.extension.stop?.();
+			}
+		});
+	}
+
 	it("host replay excuses a remaining old failure, not a new one or a dirty baseline", async () => {
 		const cwd = project([]);
 		const test = join(cwd, "test_legacy.py");
