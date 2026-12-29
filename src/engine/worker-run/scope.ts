@@ -83,8 +83,6 @@ export interface WorkerRunScope {
 	activeEscalation: ActiveEscalation | null;
 	/** Requests the run sent again in place after a transient failure (GAP 2). */
 	recoveryAttempts: number;
-	/** Where the current attempt's messages start; null before a retry, when the failed request is the attempt. */
-	recoveryAttemptFrom: number | null;
 	/** What the run's in-place retries have waited, which the provider-wait budget bounds. */
 	recoveryWaitedMs: number;
 	/** A failed run's agent_end, held off the output while its request goes out again after `delayMs`. */
