@@ -32,6 +32,7 @@ import { renderSkillSurfaceRow } from "../renderers/skill-rows.js";
 import { GLYPH } from "../theme/index.js";
 import { modelNickname } from "../theme/labels.js";
 import type { ChatPanelScope } from "./scope.js";
+import { createTextFlow } from "./text-flow.js";
 
 export function createChatEvents(scope: ChatPanelScope) {
 	const { transcript, now, stamp, messageConnection } = scope;
@@ -52,8 +53,17 @@ export function createChatEvents(scope: ChatPanelScope) {
 	} = scope.segments;
 	const { onToolExecutionStart, onToolApprovalState, onToolExecutionUpdate, onToolExecutionEnd } = scope.toolEvents;
 	const { noteRunRetries, closeRunEntries, settleRun } = scope.runSettle;
+	const flow = scope.options.textFlow;
+	const text =
+		flow &&
+		createTextFlow(flow.clock, flow.enabled, (entry) => {
+			invalidateEntryCache(entry);
+			markDirty();
+			scope.options.requestRender?.();
+		});
 
 	const applyEvent = (event: ChatLoopEvent): void => {
+		if (event.type !== "text_delta" && event.type !== "thinking_delta" && event.type !== "agent_status") text?.finish();
 		if (event.type === "agent_start") {
 			scope.receipts.flushDeferred();
 			scope.lastSettledReceipt = null;
@@ -230,6 +240,7 @@ export function createChatEvents(scope: ChatPanelScope) {
 			const assistant = ensureAssistant();
 			assistant.pending = true;
 			appendTextDelta(assistant, event.delta);
+			if (scope.replayStampMs === undefined) text?.append(assistant, event.delta.length);
 			markDirty();
 			return;
 		}
@@ -246,6 +257,9 @@ export function createChatEvents(scope: ChatPanelScope) {
 			const assistant = ensureAssistant();
 			assistant.pending = true;
 			appendThinkingDelta(assistant, event.delta);
+			if (scope.replayStampMs === undefined && scope.currentDetail().reasoningRows > 0)
+				text?.append(assistant, event.delta.length);
+			else text?.finish();
 			markDirty();
 			return;
 		}
@@ -460,5 +474,5 @@ export function createChatEvents(scope: ChatPanelScope) {
 		}
 	};
 
-	return { applyEvent };
+	return { applyEvent, finishText: text?.finish };
 }

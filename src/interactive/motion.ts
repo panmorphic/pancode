@@ -8,6 +8,7 @@
  */
 
 import type { FrameClock, FrameClockTimerHandle } from "../core/frame-clock.js";
+import { terminalHost } from "../core/terminal-host.js";
 import { motionEnabled } from "../core/terminal-preferences.js";
 
 /** Canonical PanCode motion timings (`MOTION_BASE_MS` matches `site/design-system.json`; `MOTION_FLOW_MS` deliberately paces all continuous TUI brand-shimmer loops at a calmer 3.6 s). */
@@ -43,6 +44,10 @@ export function tuiMotionAllowed(env: NodeJS.ProcessEnv = process.env): boolean 
 	if (!motionEnabled(env)) return false;
 	if (env.SSH_CONNECTION || env.SSH_TTY || env.SSH_CLIENT) return false;
 	return true;
+}
+
+export function pantermMotion(): boolean {
+	return tuiMotionAllowed() && terminalHost().panterm !== null;
 }
 
 /** Continuous loops (shimmer) also stay off in CI in addition to all `tuiMotionAllowed` gates. */

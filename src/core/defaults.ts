@@ -274,6 +274,7 @@ interface InterfaceSettings {
 	mode: TuiMode;
 	/** Target refresh rate in frames per second for terminal updates (1 to 1000). */
 	frameRate: number;
+	smoothText: boolean;
 	/** Fullscreen transcript scrollbar visibility. */
 	fullscreenScrollbar: FullscreenScrollbar;
 	/**

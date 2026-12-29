@@ -1489,6 +1489,7 @@ export const SETTINGS_SCHEMA = {
 				"fontFamily",
 				"fontSize",
 				"frameRate",
+				"smoothText",
 				"guiTurnCapacity",
 				"terminalProgress",
 				"desktopNotifications",
@@ -1563,6 +1564,13 @@ export const SETTINGS_SCHEMA = {
 					place: at("chat", "Transcript"),
 					flags: ["menu", "guiHidden"],
 					presets: ["30", "60", "120", "144", "240"],
+				},
+				smoothText: {
+					check: BOOL,
+					default: true,
+					kind: "hotReload",
+					place: at("chat", "Replies"),
+					flags: ["menu", "guiHidden"],
 				},
 				fullscreenScrollbar: {
 					check: oneOf(["hidden", "auto", "always"]),
