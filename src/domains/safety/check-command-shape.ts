@@ -423,10 +423,22 @@ export function finalListAfterPlainSteps(
 		if (position >= last) return true;
 		if (!discardEarlierChecks && (isCheckStep(step) || declaredSteps.has(position))) return false;
 		if (step.tokens.some((token) => token.hiddenContent === true || token.unterminated === true)) return false;
-		const argv = step.argv.slice(step.index);
-		if (step.argv.slice(0, step.index + 1).some((word) => COMPOUND_COMMAND_WORDS.has(word))) return false;
+		// Unlike a transparent wrapper, exec replaces the shell before it can reach the final list.
+		const index = discardEarlierChecks
+			? commandTokenIndex(step.argv, 0, (wrapper) => wrapper.word !== "exec" && wrapper.changes !== "input")
+			: step.index;
+		if (index === null) return false;
+		const argv = step.argv.slice(index);
+		if (step.argv.slice(0, index + 1).some((word) => COMPOUND_COMMAND_WORDS.has(word))) return false;
 		if (LIST_BENDING_BUILTINS.has(argv[0] ?? "") || segmentShellScript(step.argv) !== null) return false;
-		if (discardEarlierChecks && (SHELL_SETUP_STEPS.has(argv[0] ?? "") || /[$`]/u.test(argv[0] ?? ""))) return false;
+		if (
+			discardEarlierChecks &&
+			(SHELL_SETUP_STEPS.has(argv[0] ?? "") ||
+				/[$`]/u.test(argv[0] ?? "") ||
+				argv[0] === "suspend" ||
+				(argv[0] === "printf" && argv[1]?.startsWith("-v")))
+		)
+			return false;
 		return (
 			(inlinePythonVerdict(command, step) ?? stepVerdict(argv, false)) !== "unknown" ||
 			!SHELL_STATE_BUILTINS.has(argv[0] ?? "")

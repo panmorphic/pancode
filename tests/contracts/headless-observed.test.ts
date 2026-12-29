@@ -554,6 +554,9 @@ test("only an attributable zero-exit && list settles individual checks, after an
 	}
 	for (const command of [
 		"npm test; node --test b.js",
+		'command ex""ec true; npm test',
+		"suspend; npm test",
+		"printf -v PATH /x; npm test",
 		"echo before || npm test",
 		"echo before & npm test",
 		"! false && npm test",

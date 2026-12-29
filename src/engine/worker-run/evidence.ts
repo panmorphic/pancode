@@ -56,7 +56,7 @@ function hiddenChecks(facts: readonly CallFact[]): Map<string, string> {
 			fact.delivery !== "ran" ||
 			fact.revision !== revision ||
 			!fact.check ||
-			fact.check.settled ||
+			(fact.check.settled && !fact.check.members) ||
 			fact.check.observedOnly
 		)
 			continue;
@@ -66,7 +66,8 @@ function hiddenChecks(facts: readonly CallFact[]): Map<string, string> {
 			// A failing `check | head` is unsettled, but its observed name has already lost the pipe.
 			if (!step.joinedBy && !(steps.length === 1 && fact.outcome === "failed")) continue;
 			const command = observedValidationCommand(name.slice(step.tokens[0]?.start, step.tokens.at(-1)?.end));
-			commands.set(checkIdentity(command), command);
+			const identity = checkIdentity(command);
+			if (!fact.check.members?.some((member) => member.identity === identity)) commands.set(identity, command);
 		}
 	}
 	return commands;
