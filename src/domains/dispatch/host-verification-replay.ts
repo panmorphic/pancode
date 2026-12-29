@@ -121,6 +121,13 @@ const ANSI_ESCAPE_RE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[ -/]*[@
 
 const PASSING_LINE_RE = /^(?:✔|✓|√|ok\b|PASS\b)/u;
 
+// Package managers check for their own updates on a timer. The task may see the notice while the offline base
+// cannot. Drop only their notices and update banners, not warnings about the project or arbitrary boxed output.
+const NPM_NOTICE =
+	/^npm (?:notice(?:\s|$)|warn (?:update[- ]notifier\b|new (?:major |minor |patch )?version of npm\b|to update run\b|changelog: https:\/\/github\.com\/npm\/cli\/))/iu;
+const UPDATE_BOX = /^[ \t]*[╭┌]─+[╮┐][ \t]*\r?\n((?:[ \t]*│[^\r\n]*│[ \t]*\r?\n){1,16})[ \t]*[╰└]─+[╯┘][ \t]*$/gmu;
+const UPDATE_TITLE = /│\s*Update available[!:]?\s+v?\d+\.\d+\.\d+\S*\s+(?:→|->|=>)\s+v?\d+\.\d+\.\d+\S*\s*│/iu;
+
 /**
  * A check's output as lines comparable across two checkouts: escape codes
  * stripped, each checkout root replaced, every digit run (line and column
@@ -130,8 +137,10 @@ const PASSING_LINE_RE = /^(?:✔|✓|√|ok\b|PASS\b)/u;
 export function outputLines(output: string, roots: ReadonlyArray<string>, testFailures = false): string[] {
 	const ordered = [...new Set(roots)].sort((left, right) => right.length - left.length);
 	const lines = new Set<string>();
-	for (const raw of redactCommandOutputSecrets(output).split(/\r?\n/u)) {
-		let line = raw.replace(ANSI_ESCAPE_RE, "");
+	const plain = redactCommandOutputSecrets(output).replace(ANSI_ESCAPE_RE, "");
+	const comparable = plain.replace(UPDATE_BOX, (box, body: string) => (UPDATE_TITLE.test(body) ? "" : box));
+	for (let line of comparable.split(/\r?\n/u)) {
+		if (NPM_NOTICE.test(line.trimStart())) continue;
 		for (const root of ordered) line = line.split(root).join("<root>");
 		line = line.replace(/\s+/gu, " ").trim();
 		if (testFailures) {

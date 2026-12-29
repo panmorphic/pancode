@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { withoutRepositoryEnv } from "../../core/internal-git.js";
+import { gitExecFileSync } from "../../core/internal-git-run.js";
+import { checkoutHead, repositoryRoot } from "../../core/project-root.js";
 import { telemetryRunDirectory } from "../../core/telemetry/paths.js";
 import { sleep } from "../../core/timers.js";
+import { ToolNames } from "../../core/tool-names.js";
 import { runRecordEnded } from "../../core/views/run-lifecycle.js";
 import type { DispatchContract } from "../../domains/dispatch/contract.js";
 import { withoutLandCardClause } from "../../domains/dispatch/merge-gate.js";
@@ -10,6 +14,7 @@ import { type RunCallUsage, runUsageFromCallRecords } from "../../domains/dispat
 import type { RunEnvelope, RunOutcome } from "../../domains/dispatch/types.js";
 import { readCallJournalSync } from "../../domains/telemetry/call-journal.js";
 import { READ_MODEL_FOLD } from "../../domains/telemetry/read-model/primitives.js";
+import { readVerifiedRun } from "../../domains/telemetry/run-record.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import {
 	type CollectivesViewScope,
@@ -17,8 +22,10 @@ import {
 	createCollectivesViewFollower,
 	isCollectiveSettled,
 } from "../../session-control/collectives-view.js";
-import type { RunJsonDispatchedRunOutcome } from "./run-json-schema.js";
+import type { HeadlessMainAgentRunStats } from "./headless-run-types.js";
+import type { RunJsonDispatchedRunOutcome, RunJsonVerifyResult } from "./run-json-schema.js";
 import type { SettledRunEnvelope } from "./run-json-schema-v2.js";
+import { verifyBaseOf } from "./run-verify.js";
 
 const SETTLE_POLL_MS = 500;
 
@@ -60,10 +67,7 @@ export interface DispatchedRunsSettlement {
 	 * already sealed failed; its entry here still reads canceled and names that attempt's ending in its detail.
 	 */
 	canceled: ReadonlyArray<RunEnvelope>;
-	/**
-	 * Schema v2 only (CLI-5): final attempts that did not deliver but a later dispatch of the same task by the same
-	 * agent and parent did, so they no longer fail the run. Always empty unless the caller asks for it.
-	 */
+	/** Failures made good by a later delivery; the JSON envelope lists these separately (CLI-5). */
 	superseded: ReadonlyArray<RunEnvelope>;
 }
 
@@ -83,22 +87,6 @@ function dispatchedBy(dispatch: Pick<DispatchContract, "listRuns">, rootRunId: s
 	// The ledger selects before it copies rows; a fake that ignores `where` is still filtered here.
 	const ours = (run: Readonly<RunEnvelope>): boolean => run.id !== rootRunId && run.lineage?.rootRunId === rootRunId;
 	return dispatch.listRuns(undefined, ours).filter(ours);
-}
-
-/**
- * Whether a later run of the same task delivered: same agent, same parent, byte-identical task, started after it and
- * sealed `succeeded`. A reworded task is a different task, so its failure still counts.
- */
-function supersededBy(failed: RunEnvelope, runs: ReadonlyArray<RunEnvelope>): boolean {
-	return runs.some(
-		(later) =>
-			later.id !== failed.id &&
-			later.outcome === "succeeded" &&
-			later.agentId === failed.agentId &&
-			later.task === failed.task &&
-			(later.lineage?.parentRunId ?? null) === (failed.lineage?.parentRunId ?? null) &&
-			later.startedAt > failed.startedAt,
-	);
 }
 
 /**
@@ -176,15 +164,14 @@ async function waitForHeadlessSettlement(
  * settle, then report the runs that did not deliver. Detached runs are children of this process, so exiting while they
  * run drains and cancels them; before D3 a coordinator that ended its turn early silently discarded its whole fan-out.
  * Waiting stops when the process starts shutting down (a signal or `--timeout`), and whatever is still live is
- * returned so the caller can name it. With `supersede` (schema v2), a failure a later dispatch of the same task made
- * good moves to `superseded`.
+ * returned so the caller can name it. Delivery is reconciled against the final checkout after acceptance checks.
  */
 export async function settleDispatchedRuns(
 	dispatch: Pick<DispatchContract, "listRuns" | "canceledBySteer">,
 	rootRunId: string,
 	startedAt: string,
 	isShuttingDown: () => boolean,
-	options: { supersede?: boolean; collectives?: HeadlessCollectiveWaitOptions } = {},
+	options: { collectives?: HeadlessCollectiveWaitOptions } = {},
 ): Promise<DispatchedRunsSettlement> {
 	if (options.collectives !== undefined) {
 		await waitForHeadlessSettlement(dispatch, rootRunId, startedAt, isShuttingDown, options.collectives);
@@ -208,16 +195,159 @@ export async function settleDispatchedRuns(
 	// The dispatch domain's typed marker, never the outcome text: only a cancel the monitor tool issued leaves the list.
 	const steerCanceled = failed.filter((run) => dispatch.canceledBySteer?.(run.id) === true);
 	const undeliveredCandidates = failed.filter((run) => !steerCanceled.includes(run));
-	const superseded = options.supersede === true ? undeliveredCandidates.filter((run) => supersededBy(run, runs)) : [];
 	const canceled = steerCanceled.map(asSteerCanceled);
 	// Oldest first; the sort is stable, so runs that started together keep the ledger's order.
 	const ordered = [...runs].sort((a, b) => (a.startedAt < b.startedAt ? -1 : a.startedAt > b.startedAt ? 1 : 0));
 	return {
 		runs: ordered.map((run) => canceled.find((entry) => entry.id === run.id) ?? run),
 		live: runs.filter((run) => !runRecordEnded(run)),
-		undelivered: undeliveredCandidates.filter((run) => !superseded.includes(run)),
+		undelivered: undeliveredCandidates,
 		canceled,
-		superseded,
+		superseded: [],
+	};
+}
+
+function sealedWork(run: RunEnvelope, stateDir: string) {
+	try {
+		const record = readVerifiedRun(stateDir, run.id);
+		if (!record || record.settled.outcome !== run.outcome || record.settled.outcomeCode !== (run.outcomeCode ?? null))
+			return null;
+		const tree = record.result?.state === "resolved" ? record.result.value.worktree : null;
+		if (
+			!tree?.root ||
+			!tree.commit ||
+			tree.commit === tree.base ||
+			!tree.changedPaths?.length ||
+			tree.reason === "operator_discarded"
+		)
+			return null;
+		return {
+			root: tree.root,
+			commit: tree.commit,
+			applied: record.settled.worktree?.applied === true && tree.landing?.changed !== false,
+			landedCommit: tree.landing?.after ?? tree.commit,
+			paths: new Set(tree.changedPaths),
+			deleted: new Set(tree.deletedPaths),
+		};
+	} catch {
+		// An unreadable or unsealed result proves no delivery.
+		return null;
+	}
+}
+
+/** Only a pinned commit counts. A kept branch may have moved or been deleted since settlement. */
+function containsCommit(root: string, head: string, commit: string): boolean {
+	if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(commit)) return false;
+	try {
+		gitExecFileSync(["-C", root, "merge-base", "--is-ancestor", commit, head], {
+			stdio: "ignore",
+			timeout: 5_000,
+			env: { ...withoutRepositoryEnv(), GIT_NO_REPLACE_OBJECTS: "1" },
+		});
+		return true;
+	} catch {
+		// A missing object or ancestry proof leaves the original failure standing.
+		return false;
+	}
+}
+
+type SealedWork = NonNullable<ReturnType<typeof sealedWork>>;
+
+/** A retry can change the prompt and worktree path, but must land every earlier output, including deletions. */
+function replacesWork(original: SealedWork, replacement: SealedWork | null, head: string): boolean {
+	if (!replacement?.applied || replacement.root !== original.root) return false;
+	for (const path of original.paths) {
+		if (!replacement.paths.has(path) || replacement.deleted.has(path) !== original.deleted.has(path)) return false;
+	}
+	return containsCommit(original.root, head, replacement.landedCommit);
+}
+
+/** A pass before a manual merge cannot certify it. Pin HEAD at launch, not at collection or turn end. */
+export function trackDispatchChecks(stats: HeadlessMainAgentRunStats) {
+	const launched = new Map<string, string>();
+	let verifyHead: string | null = null;
+	const head = () => {
+		const root = repositoryRoot(process.cwd());
+		return root === null ? null : (checkoutHead(root) ?? verifyBaseOf(root)?.commit ?? null);
+	};
+	return {
+		start(id: string) {
+			if (!stats.toolStats.has(ToolNames.Dispatch)) return;
+			const call = stats.pendingCalls.get(id);
+			if (
+				!call ||
+				(!call.planStepIds &&
+					call.tool !== ToolNames.Verify &&
+					call.tool !== ToolNames.Bash &&
+					call.tool !== ToolNames.RunScript)
+			)
+				return;
+			const commit = head();
+			if (!commit) return;
+			if (call.planStepIds) {
+				for (const step of call.planStepIds) launched.set(`${id}:${step}`, commit);
+			} else launched.set(id, commit);
+		},
+		startVerify(settlement: DispatchedRunsSettlement) {
+			if (settlement.undelivered.some((run) => run.outcomeCode === "merge_withheld")) verifyHead = head();
+		},
+		/** Only the parent's delivery decision changes. The worker's sealed failure remains in dispatch.runs. */
+		reconcile(
+			settlement: DispatchedRunsSettlement,
+			stateDir: string,
+			verify: RunJsonVerifyResult[] | null,
+			supersedeSameTask: boolean,
+		) {
+			if (!settlement.undelivered.length) return;
+			const work = new Map<RunEnvelope, SealedWork | null>();
+			const read = (run: RunEnvelope) => {
+				if (!work.has(run)) work.set(run, sealedWork(run, stateDir));
+				return work.get(run) ?? null;
+			};
+			let final: ReturnType<typeof verifyBaseOf> | undefined;
+			let checked: boolean | undefined;
+			const superseded: RunEnvelope[] = [];
+			const succeeded = settlement.runs.filter((run) => run.outcome === "succeeded");
+			settlement.undelivered = settlement.undelivered.filter((failed) => {
+				const later = succeeded.filter(
+					(run) =>
+						run.agentId === failed.agentId &&
+						(run.lineage?.parentRunId ?? null) === (failed.lineage?.parentRunId ?? null) &&
+						run.startedAt > failed.startedAt,
+				);
+				if (!later.length && failed.outcomeCode !== "merge_withheld") return true;
+				const original = read(failed);
+				if (!original) {
+					// CLI-5's byte-identical redispatch rule for tasks without committed outputs.
+					if (
+						supersedeSameTask &&
+						failed.outcomeCode !== "merge_withheld" &&
+						later.some((run) => run.task === failed.task)
+					) {
+						superseded.push(failed);
+						return false;
+					}
+					return true;
+				}
+				if (final === undefined) final = verifyBaseOf(process.cwd());
+				if (!final || original.root !== final.root || failed.outcome !== "failed") return true;
+				const { root, commit } = final;
+				for (const run of later) {
+					if (failed.endedAt === null || run.startedAt < failed.endedAt) continue;
+					if (!replacesWork(original, read(run), commit)) continue;
+					superseded.push(failed);
+					return false;
+				}
+				if (failed.outcomeCode !== "merge_withheld") return true;
+				checked ??=
+					(verifyHead === commit && verify?.some((check) => check.passed)) ||
+					stats.runEffects.currentCheckCalls().some((id) => launched.get(id) === commit);
+				if (!checked || !containsCommit(root, commit, original.commit)) return true;
+				stats.mergedTaskWorktrees++;
+				return false;
+			});
+			settlement.superseded = superseded;
+		},
 	};
 }
 

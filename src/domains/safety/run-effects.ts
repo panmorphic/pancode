@@ -80,6 +80,8 @@ export interface RunEffectsRecorder {
 	start(toolCallId: string, toolName: string, args: Record<string, unknown> | undefined): void;
 	finish(toolCallId: string, failed: boolean, result?: unknown, fact?: CallFact): void;
 	snapshot(): RunEffects;
+	/** Launch ids of passing checks that still speak for this workspace, not dispatch summaries or stale runs. */
+	currentCheckCalls(): readonly string[];
 	checkFreshness(): CheckFreshness;
 	readonly gitHelpers: boolean;
 }
@@ -391,6 +393,7 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 	};
 
 	return {
+		currentCheckCalls: fold.currentCheckCalls,
 		get gitHelpers() {
 			cachedGitHelpers ??= gitRunsConfiguredHelpers(cwd, options.env);
 			return cachedGitHelpers;
