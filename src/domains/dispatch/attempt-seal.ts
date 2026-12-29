@@ -151,7 +151,11 @@ export function prepareNativeSettlement(
 		accounted: settling.accounted,
 		claimReleased,
 		discardIdleWorktree:
-			idleBuilderOutcome(graded.outcomeCode) &&
+			(idleBuilderOutcome(graded.outcomeCode) ||
+				(req.inspectionWorktree === true &&
+					graded.outcome === "succeeded" &&
+					req.taskWorktree !== undefined &&
+					worktreeReceipt?.commit === req.taskWorktree.base)) &&
 			evidence.obligationUnmet === undefined &&
 			!rt.retry.writeRootPark.isStaged(envelope.id),
 		receipt: (failureClass) => {

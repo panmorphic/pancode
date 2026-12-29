@@ -82,44 +82,7 @@ export function toolCallFloodAbortReason(assessment: Extract<ToolCallFloodAssess
 }
 
 const REPETITION_REPROMPT_TOOL = "pancode_repetition_reprompt";
-export const REPETITION_REPROMPT_NOTICE_KEY = "turn.repetition-reprompt";
-
-/**
- * Recoveries one operator turn may spend on stopped repetition. The first is a plain nudge that keeps the request
- * and its cached prefix. A plain nudge does not break every model's loop (nemotron loops again, SC-5), so when its
- * run is stopped too the second changes the request: a firmer instruction, sent with thinking one step lower. A
- * stop after that ends the turn on its reason.
- */
-const REPETITION_RECOVERY_STAGES = 2;
-
 type RepetitionRecoveryStage = 1 | 2;
-
-/** The recovery a stopped repetition gets next in this operator turn, or null when there is none to run. */
-export function repetitionRecoveryStage(state: {
-	readonly repetitionAbortReason: string | null;
-	readonly activeInterruptReason: string | null;
-	readonly activeUserTurnId: string | null;
-	readonly repetitionRepromptTurnId: string | null;
-	readonly repetitionRepromptStages: number;
-}): RepetitionRecoveryStage | null {
-	if (state.repetitionAbortReason === null || state.activeInterruptReason !== null || state.activeUserTurnId === null)
-		return null;
-	const spent = state.repetitionRepromptTurnId === state.activeUserTurnId ? state.repetitionRepromptStages : 0;
-	return spent === 0 ? 1 : spent < REPETITION_RECOVERY_STAGES ? 2 : null;
-}
-
-/**
- * What the stopped attempt's `message_end` and `agent_end` carry when a recovery follows: the attempt closes, the
- * turn goes on, so it has no outcome of its own (bt-48-1). The shape is the retry ladder's forecast, which every
- * reader already takes to mean exactly that.
- */
-export function repetitionRecoveryForecast(stage: RepetitionRecoveryStage): {
-	attempt: number;
-	maxAttempts: number;
-	recovery: true;
-} {
-	return { attempt: stage, maxAttempts: REPETITION_RECOVERY_STAGES, recovery: true };
-}
 
 function repetitionRepromptText(stoppedFor: string, stage: RepetitionRecoveryStage): string {
 	const flood = stoppedFor.startsWith(TOOL_CALL_FLOOD_REASON_PREFIX);

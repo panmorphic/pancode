@@ -18,7 +18,7 @@ import { ToolNames } from "../../core/tool-names.js";
 import { isRecord } from "../../core/type-guards.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { createRedactionTally, redactSecretsText } from "../../lib/secrets/redact.js";
-import { isVerifyQuery } from "../safety/index.js";
+import { isVerifyQuery, prepareVerifyArguments } from "../safety/index.js";
 import type { CheckFreshness, RunEffects } from "../safety/run-effects.js";
 import type {
 	RunHostVerification,
@@ -92,20 +92,6 @@ export function settledVerifyCall(
  */
 const VERIFY_IDENTITY_FIELDS = ["check", "path", "cwd", "browser"] as const;
 
-function verifyScriptArgs(value: unknown): unknown {
-	// The tool accepts `args` as a JSON-encoded array from weak models
-	// (`prepareVerifyArguments`), so both spellings must name one check.
-	if (typeof value !== "string") return value;
-	try {
-		const parsed = JSON.parse(value) as unknown;
-		return Array.isArray(parsed) ? parsed : value;
-	} catch {
-		// A malformed string is still a distinct argument; keying on it as given
-		// keeps it apart from every other spelling.
-		return value;
-	}
-}
-
 /**
  * The canonical identity of the check one `verify` call ran, read from the
  * call's own arguments. Two calls with the same identity ran the same check,
@@ -119,7 +105,7 @@ export function verifyCheckIdentity(args: unknown): string | null {
 		const value = args[field];
 		if (typeof value === "string" && value.trim().length > 0) identity[field] = value.trim();
 	}
-	const scriptArgs = verifyScriptArgs(args.args);
+	const scriptArgs = prepareVerifyArguments(args).args;
 	if (scriptArgs !== undefined && !(Array.isArray(scriptArgs) && scriptArgs.length === 0)) identity.args = scriptArgs;
 	try {
 		return canonicalJsonStrict(identity);

@@ -44,6 +44,7 @@ import {
 	isContextGuardStop,
 	isStreamStallMessage,
 	isThinkingOnlyLengthStop,
+	retryStatusText,
 	turnCallsNotRunSentence,
 	turnNoAnswerSentence,
 } from "../../session-control/chat-loop/messages.js";
@@ -302,6 +303,8 @@ function withAnswerEntries(
  * after it, because the silence it ended was minutes long.
  */
 export function retryStatusLine(status: Extract<ChatLoopEvent, { type: "retry_status" }>["status"]): string | null {
+	if (status.phase === "retrying" && status.cause === "repetition")
+		return retryStatusText(status, { modelName: (id) => id });
 	const { attempt, delayMs = 0, retryAfterMs, waitBudgetMs, waitedMs = 0 } = status;
 	if (status.phase === "exhausted" && retryAfterMs !== undefined && waitedMs + retryAfterMs > (waitBudgetMs ?? Infinity))
 		return `provider asked to wait ${formatStatedWait(retryAfterMs)}, until ${stampLocal(Date.now() + retryAfterMs)}, longer than a run waits, so it stopped`;

@@ -588,6 +588,7 @@ export function createWorkerStreamFn(scope: WorkerRunScope) {
 						[
 							workerResponseStage(currentModel, attemptContext, {
 								locked: lockedRound,
+								hasResultContract: input.resultContract !== undefined,
 								responseSeconds:
 									input.limits !== undefined
 										? input.limits.time.responseMs / 1000

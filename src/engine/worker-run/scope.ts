@@ -82,11 +82,17 @@ export interface WorkerRunScope {
 	permissionFailure: boolean;
 	activeEscalation: ActiveEscalation | null;
 	/** Requests the run sent again in place after a transient failure (GAP 2). */
-	recoveryAttempts: number;
+	providerRetries: number;
+	repetitionRetries: number;
 	/** What the run's in-place retries have waited, which the provider-wait budget bounds. */
 	recoveryWaitedMs: number;
 	/** A failed run's agent_end, held off the output while its request goes out again after `delayMs`. */
-	heldRunEnd: { event: Extract<AgentEvent, { type: "agent_end" }>; message: string; delayMs: number } | null;
+	heldRunEnd: {
+		event: Extract<AgentEvent, { type: "agent_end" }>;
+		message: string;
+		delayMs: number;
+		repeating: boolean;
+	} | null;
 	/** The retry's continue is starting, so its agent_start stays off the output. */
 	recoveryResuming: boolean;
 	/** Aborts an in-flight recovery backoff wait when a bound, seal or stop fires during the delay. */

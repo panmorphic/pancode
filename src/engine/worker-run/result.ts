@@ -94,7 +94,13 @@ export function createWorkerResult(scope: WorkerRunScope) {
 		if (!isRecord(completion) || completion.state !== "done") return null;
 		const { facts } = summarizeTurnCalls(scope.settledFacts);
 		const checks = turnAuthoredChecks(scope.settledFacts, contractCwd);
-		const { doubts } = sealCompletion(null, facts, [], checks);
+		// workerCheckRepair asks for missing reds by name. A reported red belongs to the host's base comparison.
+		const { doubts } = sealCompletion(
+			null,
+			facts.filter((fact) => fact !== "failed_check"),
+			[],
+			checks,
+		);
 		return doubts ? formatDoubtReturnMessage(doubts) : null;
 	};
 	const readToolsAdmitted = activeWorkerTools.filter((tool) => EXPLORATION_TOOL_NAMES.has(tool));
@@ -143,14 +149,17 @@ export function createWorkerResult(scope: WorkerRunScope) {
 		if (unfinished !== null) return unfinished;
 		const unobserved = unobservedReportReason();
 		if (unobserved !== null) return unobserved;
-		// Plain reports pass this check at message_end. An open-work submission gets the
-		// same feedback as a tool error, without closing work or starting a repair round.
+		// The tool result itself carries the repair. Count it against the same return
+		// as a plain report, without adding a second prompt or closing work tools.
 		if (mutationResult && submitted !== undefined && canReturn() && phase.lastRound === null) {
-			const reason = workerCheckRepair(input, JSON.stringify(checked.structured.data), runEffects);
-			if (reason !== null) return reason;
+			const reason =
+				workerCheckRepair(input, JSON.stringify(checked.structured.data), runEffects, scope.settledFacts) ??
+				builderDoubtFor(checked.structured.data.completion);
+			if (reason !== null) {
+				scope.resultContractRepairsQueued += 1;
+				return reason;
+			}
 		}
-		const doubt = mutationResult ? builderDoubtFor(checked.structured.data.completion) : null;
-		if (doubt !== null) return doubt;
 		scope.acceptedHelperResult = checked.structured;
 		emit({ type: "pancode_helper_result", payload: checked.structured });
 		return null;
@@ -369,6 +378,8 @@ export function createWorkerResult(scope: WorkerRunScope) {
 		// Detect the whole terminal batch before any call is prepared/executed.
 		// beforeToolCall rejects every sibling, regardless of ordering or parallelism.
 		if (helperSchema !== null && event.type === "message_end" && isAssistantMessage(event.message)) {
+			// A partial handoff from a cut batch must not lock the retry into the result phase.
+			if (event.message.stopReason === "aborted" || event.message.stopReason === "error") return;
 			const calls = event.message.content.filter((block) => block.type === "toolCall");
 			if (calls.some((call) => call.name === INTERNAL_HELPER_RESULT_TOOL)) {
 				if (mutationResult && calls.length === 1 && phase.name === "work") return;
@@ -480,7 +491,7 @@ export function createWorkerResult(scope: WorkerRunScope) {
 			// unsupported pass is an unmet obligation, not a malformed result.
 			const checkRepair =
 				contractViolation === null && canReturn()
-					? workerCheckRepair(input, assistantMessageText(event.message), runEffects)
+					? workerCheckRepair(input, assistantMessageText(event.message), runEffects, scope.settledFacts)
 					: null;
 			const builderDoubt =
 				contractViolation === null && checkRepair === null && canReturn()

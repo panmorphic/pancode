@@ -9,8 +9,6 @@
 
 import { classifyCallFailure, type trackCallFetch } from "../../core/call-failure.js";
 import { CODE_NAV_TASK_STEERING, codeNavTaskSteering } from "../../core/profiles.js";
-import { validateResultContract } from "../../domains/agents/result-contract.js";
-import { nodeResultContractFilesystem } from "../../domains/agents/result-contract-filesystem.js";
 import { resultContractShape } from "../../domains/agents/result-contract-repair.js";
 import { abortReasonCause } from "../../domains/telemetry/call-facts.js";
 import {
@@ -26,7 +24,7 @@ import {
 	isTerminalAssistantMessage,
 } from "../worker-assistant-reply.js";
 import type { WorkerRunResult } from "../worker-run-types.js";
-import { recoverWorkerRun } from "./recovery.js";
+import { hasTerminalArtifact, recoverWorkerRun } from "./recovery.js";
 import type { WorkerRunScope } from "./scope.js";
 import { formatTaskPrompt } from "./task-prompt.js";
 
@@ -111,7 +109,6 @@ export async function finishWorkerRun(scope: WorkerRunScope): Promise<WorkerRunR
 		agent,
 		unsubscribe,
 		inheritedCount,
-		contractCwd,
 		helperSchema,
 		synthesisTimer,
 		wallTimer,
@@ -147,22 +144,13 @@ export async function finishWorkerRun(scope: WorkerRunScope): Promise<WorkerRunR
 			}
 			return { messages, exitCode: 1 };
 		}
-		const hasTerminalArtifact =
-			input.resultContract?.kind === "architect-plan" &&
-			validateResultContract({
-				contract: input.resultContract,
-				output: null,
-				cwd: contractCwd,
-				networkAllowed: true,
-				filesystem: nodeResultContractFilesystem(),
-			}).conformance === "pass";
 		// #425: an idle loop after a tool result or aborted/empty response never delivered a final answer.
 		// A locked synthesis reply the sanitizer reduced to its fallback notice
 		// (after the one re-prompt) is text, but not an answer.
 		const fallbackOnly = isLockedSynthesisFallbackOnly(messages.at(-1));
 		if (
 			scope.acceptedHelperResult === null &&
-			!hasTerminalArtifact &&
+			!hasTerminalArtifact(scope) &&
 			(fallbackOnly || !isTerminalAssistantMessage(messages.at(-1)) || !assistantMessageText(messages.at(-1)))
 		) {
 			const lastAssistant = [...messages].reverse().find(isAssistantMessage);

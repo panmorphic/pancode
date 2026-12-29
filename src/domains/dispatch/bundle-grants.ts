@@ -379,7 +379,6 @@ export function createGrantDesk(rt: DispatchRuntime) {
 	 * Answers another PanCode process gave through a run's grant records, by request id, until their resolution is
 	 * published: the resolution then names that process instead of reading like this process's own card.
 	 */
-	const answeredElsewhere = new Map<string, ForeignAnswerOrigin>();
 	const answeredElsewhereReason = (decision: "approve" | "deny", origin: ForeignAnswerOrigin): string =>
 		`${decision === "approve" ? "approved" : "denied"} by the operator in another PanCode process (pid ${origin.pid}${origin.host !== null ? ` on ${origin.host}` : ""})`;
 	const publishGrantChange = (record: GrantRecord, previous: GrantState | null): void => {
@@ -480,7 +479,6 @@ export function createGrantDesk(rt: DispatchRuntime) {
 									? "safety-judge"
 									: record.issuer
 						: "worker";
-		answeredElsewhere.delete(record.requestId);
 		emitApproval(context.bus, "approval.resolved", {
 			status,
 			tool: record.tool,
@@ -539,17 +537,10 @@ export function createGrantDesk(rt: DispatchRuntime) {
 			const record = grantBroker.get(requestId);
 			return record === null ? null : { attempt: record.attempt, argDigest: record.argDigest };
 		},
-		resolve: (runId, requestId, decision, answeredBy) => {
-			answeredElsewhere.set(requestId, answeredBy);
-			try {
-				rt.contract.contract.resolveWorkerPermission?.(runId, requestId, decision);
-			} catch (error) {
-				answeredElsewhere.delete(requestId);
-				throw error;
-			}
-		},
+		resolve: (runId, requestId, decision) => rt.contract.contract.resolveWorkerPermission?.(runId, requestId, decision),
 		follow: options?.workerPermissionResponder === true,
 	});
+	const { answeredElsewhere } = crossProcessFleet;
 	/** Asks a fork adopted from the parked session that held them, by request id; a brokered ask's record holds its own. */
 	const adoptedAsks = new Map<string, { runId: string; sessionId: string }>();
 	/**

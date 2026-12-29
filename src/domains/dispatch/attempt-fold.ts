@@ -15,8 +15,13 @@ import { isRecord } from "../../core/type-guards.js";
 import { durableAssistantTextFromEvent } from "../../core/worker-output.js";
 import { INTERNAL_HELPER_RESULT_TOOL } from "../../engine/worker-tools.js";
 import { WORKER_REFUSAL_LIMIT_PREFIX } from "../../lib/worker-wire/spec-contract.js";
-import { HUB_CONFIRM_RULE_ID, parseStandaloneExtensionCheckArgv, resolveVerifyJudgment } from "../safety/index.js";
-import { isFlowRestrictionSet, mergeFlowRestrictions } from "../safety/information-flow.js";
+import {
+	HUB_CONFIRM_RULE_ID,
+	isFlowRestrictionSet,
+	mergeFlowRestrictions,
+	parseStandaloneExtensionCheckArgv,
+	resolveVerifyJudgment,
+} from "../safety/index.js";
 import type { DriverFoldingAttempt, DriverSpawnedAttempt, DriverStream, SpawnedAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
@@ -658,7 +663,6 @@ export function createNativeAttemptStream(rt: DispatchRuntime, attempt: SpawnedA
 				source === "operator" && typeof event.payload.requestId === "string"
 					? rt.grants.answeredElsewhere.get(event.payload.requestId)
 					: undefined;
-			if (elsewhere !== undefined) rt.grants.answeredElsewhere.delete(event.payload.requestId as string);
 			const decidedBy =
 				elsewhere !== undefined
 					? "operator:another-process"

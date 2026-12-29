@@ -472,6 +472,7 @@ export async function gradeAttemptResult(rt: DispatchRuntime, attempt: Finalizin
 	// unmeasured and says which claim it was.
 	const freshness = runEffects.checkFreshness();
 	const groundingInput: ValidationGroundingInput = {
+		cwd: lifecycle.cwd,
 		contractKind: appliedResultContract?.kind ?? null,
 		output: finalText,
 		// The wider set, matching the wider vocabulary the claim side reads

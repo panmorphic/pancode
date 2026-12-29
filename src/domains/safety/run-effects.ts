@@ -16,7 +16,7 @@ import { toolBaseActionClass } from "./action-classifier.js";
 import { type CheckOutputReader, classifyCall, validationCommandOf } from "./check-classifier.js";
 import { shellStatusMasked } from "./check-command-shape.js";
 import { captureProofSnapshot, readObservedProof } from "./checks/proof.js";
-import { isVerifyListing, isVerifyQuery } from "./checks/surface.js";
+import { isVerifyListing, isVerifyQuery, verifyArgumentScope } from "./checks/surface.js";
 import { type CommandStepReading, readCommand, stepsOf } from "./command-reading.js";
 import { declaredVerifierCommands } from "./declared-checks.js";
 import type { SessionVerifier } from "./finish-contract.js";
@@ -399,7 +399,10 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 			return cachedGitHelpers;
 		},
 		start(id, tool, args) {
-			const proofCheck = tool === ToolNames.Verify && typeof args?.check === "string" ? args.check.trim() : null;
+			const proofCheck =
+				tool === ToolNames.Verify && typeof args?.check === "string" && !verifyArgumentScope(args)
+					? args.check.trim()
+					: null;
 			if (proofCheck !== null) {
 				proofs.delete(proofCheck);
 				latestProofCalls.set(proofCheck, id);
@@ -487,7 +490,9 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 				if (verifyQuery) return;
 				recordVerifyCmd("tool:verify", checkedRev);
 				if (verifyCommand) {
-					const ran = validationCommandOf(ToolNames.Bash, { command: verifyCommand }, "grounding");
+					const ran = out.verifyScope
+						? verifyCommand
+						: validationCommandOf(ToolNames.Bash, { command: verifyCommand }, "grounding");
 					if (ran) recordVerifyCmd(ran, checkedRev);
 					if (call.proofCheck)
 						passedVerifyRuns.set(id, { check: call.proofCheck, command: verifyCommand, revision: launchMutationCount });

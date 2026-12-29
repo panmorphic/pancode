@@ -11,7 +11,7 @@ import { createCallFactProducer } from "./call-fact-producer.js";
 import { validationCommandOf } from "./check-classifier.js";
 import { checkRunsOutside, finalListAfterPlainSteps } from "./check-command-shape.js";
 import { resolveVerifyCall, verifyResolutionArgv } from "./checks/resolve.js";
-import { prepareVerifyArguments } from "./checks/surface.js";
+import { verifyArgumentScope } from "./checks/surface.js";
 import { readCommand } from "./command-reading.js";
 import { type DeclaredVerifierCommand, declaredCheckRuns, declaredVerifierCommands } from "./declared-checks.js";
 import type { FinishContractEvidence, SessionVerifier } from "./finish-contract.js";
@@ -86,7 +86,9 @@ interface StandingEntry extends Omit<StandingPassRecord, "check"> {
 	callId?: string | undefined;
 	launchId?: string;
 	dispatch?: boolean;
-	receiptKeys: string[];
+	outcomeKeys: string[];
+	/** The matcher needs the original id alongside argv, but a focused outcome must not settle that id. */
+	verifyId?: string | undefined;
 	receiptLabel?: string | undefined;
 }
 
@@ -125,28 +127,21 @@ function verifyResolvedCommand(
 
 function addNotRunAliases(
 	tool: string,
-	args: Record<string, unknown> | undefined,
+	verifyName: string | undefined,
 	checkName: string,
 	verifyCommand: string | null,
 	aliasesMap: Map<string, Set<string>>,
 	notRun: Set<string>,
 ): void {
-	const key =
-		tool === ToolNames.Bash
-			? checkName
-			: tool === ToolNames.Verify && typeof args?.check === "string"
-				? args.check.trim()
-				: "";
+	const key = tool === ToolNames.Bash ? checkName : verifyName;
 	if (!key) return;
 	const aliases = new Set<string>(tool === ToolNames.Bash ? [checkName] : (aliasesMap.get(key) ?? []));
 	if (tool === ToolNames.Bash) {
 		const first = readCommand(checkName).checkSteps[0];
 		if (first?.joinedBy === ";") aliases.add(checkName.slice(0, first.tokens.at(-1)?.end));
 	} else {
-		const argv = prepareVerifyArguments(args ?? {}).args;
-		const spell =
-			Array.isArray(argv) && argv.length && argv.every((a) => typeof a === "string") ? `${key} ${shellJoin(argv)}` : null;
-		for (const k of [key, ...(spell ? [spell] : [])]) aliases.add(k).add(`${ToolNames.Verify} ${k}`);
+		aliases.add(key);
+		if (!key.startsWith("verify ")) aliases.add(`verify ${key}`);
 		if (verifyCommand) aliases.add(observedValidationCommand(verifyCommand));
 	}
 	aliasesMap.set(key, aliases);
@@ -244,8 +239,17 @@ export function createFactFold(options: FactFoldOptions) {
 		const launchMutationCount = origin?.mutationCount ?? input.startedAtMutation ?? mutationCount;
 		const base = effectiveBase(root, effectiveArgs);
 		const effectiveCommand = normalizedCommand(effectiveTool, effectiveArgs, base);
+		const verifyId =
+			effectiveTool === ToolNames.Verify && typeof effectiveArgs?.check === "string"
+				? effectiveArgs.check.trim()
+				: undefined;
+		const scope = verifyId ? verifyArgumentScope(effectiveArgs) : null;
+		const verifyName = scope?.name ?? verifyId;
+		const resolved =
+			!running && verifyId && scope?.argv !== null ? verifyResolvedCommand(effectiveArgs, input.result, base) : null;
+		// A result label without the selection must not stand in for the argv the host classified.
 		const verifyCommand =
-			!running && effectiveTool === ToolNames.Verify ? verifyResolvedCommand(effectiveArgs, input.result, base) : null;
+			scope && resolved && check?.identity !== checkIdentity(observedValidationCommand(resolved)) ? null : resolved;
 		const out = (mutated: boolean, checkSettled: boolean) => ({
 			mutated,
 			checkSettled,
@@ -254,6 +258,7 @@ export function createFactFold(options: FactFoldOptions) {
 			effectiveArgs,
 			effectiveCommand,
 			verifyCommand,
+			verifyScope: scope,
 		});
 		if (running) {
 			if (fact.of === undefined) {
@@ -300,7 +305,7 @@ export function createFactFold(options: FactFoldOptions) {
 			const cleared = new Set<string>();
 			for (const [name, e] of entries) {
 				if (e.passed) {
-					cleared.add(e.checkId ?? name);
+					cleared.add(e.checkId ?? e.name);
 					if (!e.dispatch) passRetired = true;
 					entries.delete(name);
 				} else {
@@ -328,7 +333,7 @@ export function createFactFold(options: FactFoldOptions) {
 			if (check) {
 				checkingCalls.set(fact.of ?? input.id, "blocked");
 				if (fact.delivery === "not_started" && onCurrentTree)
-					addNotRunAliases(effectiveTool, effectiveArgs, check.name, verifyCommand, notRunAliases, notRunChecks);
+					addNotRunAliases(effectiveTool, verifyName, check.name, verifyCommand, notRunAliases, notRunChecks);
 			}
 			return out(mutated, false);
 		}
@@ -362,25 +367,24 @@ export function createFactFold(options: FactFoldOptions) {
 							)
 						: checkInfo;
 				if (!observed) continue;
-				const proofCheck =
-					effectiveTool === ToolNames.Verify && typeof effectiveArgs?.check === "string" ? effectiveArgs.check.trim() : "";
-				const receiptKeys =
+				const outcomeKeys =
 					effectiveTool === ToolNames.Verify
-						? proofCheck
-							? [proofCheck, ...(verifyCommand ? [observedValidationCommand(verifyCommand)] : [])]
+						? verifyName
+							? [verifyName, ...(verifyCommand ? [observedValidationCommand(verifyCommand)] : [])]
 							: []
 						: [observed.name];
 				const label = validationCommandOf(effectiveTool, args, "finish-contract");
-				const receiptLabel =
-					verifyCommand && label?.startsWith("npm run ") && !packageScriptId(verifyCommand)
+				const receiptLabel = scope
+					? (verifyCommand ?? scope.name)
+					: verifyCommand && label?.startsWith("npm run ") && !packageScriptId(verifyCommand)
 						? verifyCommand
 						: label || !observed.declared.length
 							? observed.name
 							: undefined;
-				const affected = new Set(receiptKeys);
+				const affected = new Set(outcomeKeys);
 				for (const earlier of entries.values()) {
 					if (earlier.identity !== observed.identity || earlier.name === observed.name) continue;
-					for (const k of earlier.receiptKeys) affected.add(k);
+					for (const k of earlier.outcomeKeys) affected.add(k);
 					if (earlier.passed !== passed) {
 						earlier.passed = passed;
 						earlier.observedAt = at;
@@ -395,11 +399,13 @@ export function createFactFold(options: FactFoldOptions) {
 					for (const a of aliases) notRunChecks.delete(a);
 					notRunAliases.delete(check);
 				}
-				entries.set(observed.name, {
+				// The display label alone can be the same for distinct argv, including in older Facts.
+				const entryKey = scope ? JSON.stringify([scope.name, observed.identity]) : observed.name;
+				entries.set(entryKey, {
 					// Keep the write visible on a single hand-off such as `npm ci && npm test`.
-					name: mutated && members?.length === 1 ? checkInfo.name : observed.name,
+					name: scope?.name ?? (mutated && members?.length === 1 ? checkInfo.name : observed.name),
 					identity: observed.identity,
-					checkId: observed.checkId,
+					checkId: scope ? undefined : observed.checkId,
 					passed,
 					observedAt: at,
 					sealed: true,
@@ -415,7 +421,8 @@ export function createFactFold(options: FactFoldOptions) {
 					turnId: input.turnId ?? null,
 					declared: observed.declared,
 					operatorBash: input.operatorBash,
-					receiptKeys,
+					outcomeKeys,
+					verifyId: scope?.argv === null ? undefined : verifyId,
 					receiptLabel,
 				});
 			}
@@ -452,7 +459,7 @@ export function createFactFold(options: FactFoldOptions) {
 					turnId: input.turnId ?? null,
 					declared: [],
 					dispatchEvidence,
-					receiptKeys: [],
+					outcomeKeys: [],
 				});
 		}
 		return out(mutated, checkSettled);
@@ -536,7 +543,7 @@ export function createFactFold(options: FactFoldOptions) {
 								passed: entry.passed,
 								tool: entry.tool,
 								args: entry.args,
-								keys: entry.receiptKeys,
+								keys: entry.verifyId ? [entry.verifyId, ...entry.outcomeKeys.slice(1)] : entry.outcomeKeys,
 								declared: entry.declared,
 							},
 						]
@@ -566,7 +573,7 @@ export function createFactFold(options: FactFoldOptions) {
 			const validationCommands = new Set<string>();
 			const failedWorkerChecks = new Map<string, string>();
 			for (const e of sealed) {
-				for (const k of e.receiptKeys) checkOutcomes.set(k, e.passed);
+				for (const k of e.outcomeKeys) checkOutcomes.set(k, e.passed);
 				if (e.tool !== ToolNames.Verify) validationOutcomes.set(e.name, e.passed);
 				if (e.passed && currentWorkspaceCheck(e)) {
 					for (const check of e.declared) validationCommands.add(check.id);
@@ -575,7 +582,7 @@ export function createFactFold(options: FactFoldOptions) {
 				if (!e.passed && e.fresh && !e.mutatedSelf && effectiveBase(root, e.args) === root && !e.outsideCwd) {
 					if (e.tool === ToolNames.Verify) {
 						// The resolved command must be the one the host classified, not just a label on the tool result.
-						const [id, resolved] = e.receiptKeys;
+						const [id, resolved] = e.outcomeKeys;
 						if (!id) continue;
 						// Before an SSH return the local tree may not resolve argv. A bare package check still has
 						// its host-assigned script name; never turn a narrowed check into a full-suite run.
@@ -586,7 +593,8 @@ export function createFactFold(options: FactFoldOptions) {
 						const command = resolved ?? e.name;
 						const identity = checkIdentity(command);
 						if (identity !== e.identity && !(bareScript && identity === checkIdentity(e.name))) continue;
-						for (const key of [e.name, e.identity, id, `verify ${id}`, command]) failedWorkerChecks.set(key, command);
+						for (const key of [e.name, e.identity, id, command]) failedWorkerChecks.set(key, command);
+						if (id === e.verifyId) failedWorkerChecks.set(`verify ${id}`, command);
 						continue;
 					}
 					const first = readCommand(e.name).checkSteps[0];

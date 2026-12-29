@@ -197,6 +197,7 @@ function isSubscriptionRateLimitOrQuotaSignal(errorMessage: string | null | unde
 
 export type RecoveryFailureKind =
 	| "cancelled"
+	| "repetition"
 	| "context-overflow"
 	| "auth"
 	| "connection"
@@ -232,11 +233,23 @@ function httpFailure(status: unknown): "transient-provider" | "terminal-provider
 	return code === 408 || code === 429 || code >= 500 ? "transient-provider" : "terminal-provider";
 }
 
+/** Only the guard's stamp can authorize retrying an aborted response, never the provider's error text. */
+export function isRepetitionAbort(message: AgentMessage | undefined): boolean {
+	return (
+		message?.role === "assistant" &&
+		message.stopReason === "aborted" &&
+		(message as { pancodeAbortReason?: unknown }).pancodeAbortReason === "repetition"
+	);
+}
+
 /** Preserve route policy at the recovery boundary, before any backoff decision. */
 export function classifyRecoveryFailure(input: RecoveryFailureInput): RecoveryFailure {
 	const subscription = isSubscriptionRuntime(input.runtimeId);
 	let kind: RecoveryFailureKind;
 	if (input.cancelled) kind = "cancelled";
+	else if (isRepetitionAbort(input.failedResponse)) kind = "repetition";
+	else if (input.failedResponse?.role === "assistant" && input.failedResponse.stopReason === "aborted")
+		kind = "cancelled";
 	// PanCode's own ceiling refused the request before any provider saw it. Its
 	// dollar amounts can contain "500", which the provider pattern reads as a
 	// server error, and another attempt meets the same ceiling (#423).
@@ -268,7 +281,7 @@ export function classifyRecoveryFailure(input: RecoveryFailureInput): RecoveryFa
 			(isEngineRetryableAssistantError(input.message) ? "transient-provider" : "terminal-provider");
 	return {
 		kind,
-		message: input.message,
+		message: kind === "repetition" ? "the model repeated itself" : input.message,
 		runtimeId: input.runtimeId,
 		...(input.cause !== undefined ? { cause: input.cause } : {}),
 		...(input.status !== undefined ? { status: input.status } : {}),
@@ -276,7 +289,17 @@ export function classifyRecoveryFailure(input: RecoveryFailureInput): RecoveryFa
 }
 
 export function isRetryableRecoveryFailure(failure: RecoveryFailure): boolean {
-	return failure.kind === "connection" || failure.kind === "model-loading" || failure.kind === "transient-provider";
+	return (
+		failure.kind === "repetition" ||
+		failure.kind === "connection" ||
+		failure.kind === "model-loading" ||
+		failure.kind === "transient-provider"
+	);
+}
+
+/** Successful tool rounds reset the connection ladder, not the turn's allowance for looping responses. */
+export function repetitionRetryLimit(settings: RetrySettings): number {
+	return Math.min(2, settings.maxRetries);
 }
 
 /** A completed tool exchange is input to the next request, not output from it. */
@@ -321,10 +344,11 @@ export function isRateLimitFailure(failure: RecoveryFailure): boolean {
 	return isEngineRetryableAssistantError(message) && NAMED_RATE_LIMIT_PATTERN.test(message);
 }
 
-/** What a connection's refusal says it is waiting on. Only its own words count: a bare 503 names nothing. */
-export type RetryWaitCause = "model-loading" | "capacity" | "rate-limit";
+/** Why the request goes out again. Only a named provider cause counts: a bare 503 names nothing. */
+export type RetryWaitCause = "model-loading" | "capacity" | "rate-limit" | "repetition";
 
 export function retryWaitCause(failure: RecoveryFailure): RetryWaitCause | null {
+	if (failure.kind === "repetition") return "repetition";
 	if (failure.kind === "model-loading") return "model-loading";
 	if (isRateLimitFailure(failure)) return "rate-limit";
 	return isTransientProviderMessage(failure.message) && CAPACITY_PATTERN.test(failure.message) ? "capacity" : null;
@@ -446,6 +470,7 @@ export function formatStatedWait(ms: number): string {
  * A model load keeps the loading floor, still capped by `maxDelayMs`.
  */
 export function recoveryRetryDelayMs(attempt: number, settings: RetrySettings, failure: RecoveryFailure): number {
+	if (failure.kind === "repetition") return 0;
 	// A keep-alive peer closed the socket between rounds. The next request opens a fresh one.
 	if (attempt === 1 && failure.kind === "connection" && /\bUND_ERR_SOCKET\b/u.test(failure.message)) return 0;
 	const base = engineRetryDelayMs(settings.baseDelayMs, settings.maxDelayMs, Math.max(1, Math.floor(attempt)));
