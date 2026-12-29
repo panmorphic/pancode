@@ -2,11 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * Folds a dispatched worker's event stream into its run record: the token meter, model-call and tool-decision
- * folds, finish-contract entries, run effects and verify calls. The dispatch extension calls these from its event
- * pump; none of them holds state of its own.
+ * folds, finish-contract entries, run effects and verify calls. Live dispatch and SSH replay use the same
+ * per-attempt observation state.
  */
 
 import { isDeepStrictEqual } from "node:util";
+import { outputLimitCutOffToolCallIds } from "../../core/assistant-output.js";
 import { type CallFact, type CallFactStartToken, isCallFact, unsettledCheck } from "../../core/call-fact.js";
 import { readCallFailure } from "../../core/call-failure.js";
 import { modelRoutingObservationFromRecord } from "../../core/model-router-routing.js";
@@ -20,7 +21,11 @@ import { isRecord } from "../../core/type-guards.js";
 import type { ToolRoundRecord } from "../../engine/types.js";
 import { INTERNAL_HELPER_RESULT_TOOL } from "../../engine/worker-tools.js";
 import { createToolCallFacts } from "../safety/index.js";
-import { type RunEffectsRecorder, recordToolExecutionEffects } from "../safety/run-effects.js";
+import {
+	createRunEffectsRecorder,
+	type RunEffectsRecorder,
+	recordToolExecutionEffects,
+} from "../safety/run-effects.js";
 import { callSettlementFromMessage } from "../telemetry/call-facts.js";
 import { TOOL_GUARD_REASON_CODE } from "./failure-headline.js";
 import { type RunCallUsage, type RunUsageFacts, unobservedRunUsageFacts } from "./run-call-usage.js";
@@ -280,7 +285,7 @@ export function appendDispatchFinishContractEntry(
  * is the orchestrator's copy, so the sealed validation measures a mutation
  * report against the run rather than re-reading the model's word for it.
  */
-export function recordWorkerRunEffect(
+function recordWorkerRunEffect(
 	recorder: RunEffectsRecorder,
 	event: Record<string, unknown>,
 	helperResult: boolean,
@@ -291,14 +296,22 @@ export function recordWorkerRunEffect(
 	// run, like any other unknown name, stays opaque (C-14).
 	if (helperResult && (event.toolName === INTERNAL_HELPER_RESULT_TOOL || event.tool === INTERNAL_HELPER_RESULT_TOOL))
 		return;
-	if (typeof event.type === "string")
+	if (event.type === "tool_execution_start" || event.type === "tool_execution_end")
 		recordToolExecutionEffects(recorder, { ...event, type: event.type, fact: endedFact });
 }
 
 /** The parent checks the wire observation against the same producer, never a second classifier. */
-export function createWorkerFactFold(cwd: string, scratchRoots: readonly string[]) {
+export function createWorkerFactFold(
+	cwd: string,
+	scratchRoots: readonly string[],
+	effects: RunEffectsRecorder,
+	{ helperResult, acceptsFacts }: { helperResult: boolean; acceptsFacts: boolean },
+) {
 	const host = createToolCallFacts(cwd, scratchRoots);
 	const calls: VerifiedCallFact[] = [];
+	const reached = new Set<string>();
+	const cut = new Set<string>();
+	let startsCarryIds = true;
 	const pending = new Map<
 		string,
 		{ name: string; tool: string; token: CallFactStartToken; finish?: Record<string, unknown> }
@@ -340,11 +353,7 @@ export function createWorkerFactFold(cwd: string, scratchRoots: readonly string[
 		return fact;
 	}
 
-	function observe(
-		event: Record<string, unknown>,
-		reached: ReadonlySet<string>,
-		cut: ReadonlySet<string>,
-	): CallFact | undefined {
+	function finishFact(event: Record<string, unknown>): CallFact | undefined {
 		if (event.type === "pancode_tool_finish" && isRecord(event.payload) && typeof event.payload.toolCallId === "string") {
 			const start = pending.get(event.payload.toolCallId);
 			if (start && start.name === event.payload.tool && !start.finish) start.finish = event.payload;
@@ -421,7 +430,30 @@ export function createWorkerFactFold(cwd: string, scratchRoots: readonly string[
 				steps.some((step) => step.delivery === "ran" && step.outcome !== "passed"),
 		);
 	}
-	return { host, calls, observe };
+	function observe(event: Record<string, unknown>): CallFact | undefined {
+		if (event.type === "pancode_tool_start" && isRecord(event.payload) && typeof event.payload.tool === "string") {
+			if (typeof event.payload.toolCallId === "string") reached.add(event.payload.toolCallId);
+			else startsCarryIds = false;
+		}
+		if (event.type === "message_end" && isRecord(event.message) && event.message.role === "assistant") {
+			for (const id of outputLimitCutOffToolCallIds(event.message)) cut.add(id);
+		}
+		const fact = acceptsFacts ? finishFact(event) : undefined;
+		recordWorkerRunEffect(effects, event, helperResult, fact);
+		return fact;
+	}
+
+	// Schema refusals have no PanCode start. A cut-off call never ran, and an id-less stream cannot prove absence.
+	function refusedBeforeStart(id: string): boolean {
+		return startsCarryIds && !reached.has(id) && !cut.has(id);
+	}
+	return { host, calls, observe, refusedBeforeStart };
+}
+
+export function replayHelperEffects(cwd: string, options: { scratchRoots: readonly string[]; gitHelpers: boolean }) {
+	const effects = createRunEffectsRecorder(cwd, options);
+	const facts = createWorkerFactFold(cwd, options.scratchRoots, effects, { helperResult: true, acceptsFacts: true });
+	return { observe: facts.observe, snapshot: effects.snapshot };
 }
 
 /** A shell can run a check outside the detector's vocabulary. A verify listing cannot. */

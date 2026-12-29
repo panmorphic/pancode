@@ -9,8 +9,6 @@ import { ToolNames } from "../../core/tool-names.js";
 import { workerRuntimeCapabilities } from "../../engine/worker-runtime-capabilities.js";
 import { WORKER_PERMISSION_HOLD_VERSION, type WorkerPermissionHoldFrame } from "../../lib/worker-wire/protocol.js";
 import type { WorkerDecisionBinding } from "../../worker/stdin-demux.js";
-import { INTERNAL_HELPER_RESULT_KINDS, validateStructuredHelperResult } from "../agents/result-contract.js";
-import { nodeResultContractFilesystem } from "../agents/result-contract-filesystem.js";
 import {
 	compileWorkerFlowPolicy,
 	flowTransferRefusal,
@@ -41,6 +39,7 @@ import type { InFlightCall, ToolFinishPayload } from "./tool-stats.js";
 import type { RunHostIdentity, RunOutcomeCode } from "./types.js";
 import { runKindSupportsLiveSteering } from "./types.js";
 import { sharedPrefixSignature } from "./worker-dynamic-prompt.js";
+import { helperCaptureOptions, type WorkerHelperContext } from "./worker-helper-result.js";
 import type { SpawnedWorker, SshDeliverySpawnContext } from "./worker-spawn.js";
 import { buildWorkReturnPolicy } from "./worker-spec.js";
 import { overlayTaskWorktree } from "./worktree/task-worktree-overlay.js";
@@ -243,6 +242,11 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 	// record leaves a live worker that no cancel or monitor can find. It never rejects.
 	const gitHelpersAnswer = gitRunsConfiguredHelpersAsync(lifecycle.cwd);
 	let gitHelpers: boolean;
+	const acceptsOutcomeCodeEvents =
+		lifecycle.runtimeKind === "http" ||
+		(lifecycle.runtimeKind === "sdk" && lifecycle.connection.runtime.id === "claude-sdk");
+	const contract = dispatchResultContract(req, lifecycle.recipe);
+	let helper: WorkerHelperContext | undefined;
 
 	try {
 		attempt.checkoutBaseline = checkoutBaselineTaken === null ? null : await checkoutBaselineTaken;
@@ -336,6 +340,22 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 			await prepareFleetChangeReturn(remoteReturn.host, remoteReturn.worktree, remoteReturn.fleetWorktree);
 		gitHelpers = await gitHelpersAnswer;
 		preparation?.signal?.throwIfAborted();
+		if (
+			attempt.spec.helperResult === true &&
+			acceptsOutcomeCodeEvents &&
+			contract &&
+			(contract.kind === "mutation-report" ||
+				lifecycle.agentAudience === "shadow" ||
+				lifecycle.agentAudience === "internal")
+		) {
+			helper = {
+				contract,
+				networkAllowed: workerHasNetworkPosture(lifecycle.admission),
+				gitHelpers,
+				scratchRoots: lifecycle.settings?.safety.scratchRoots ?? [],
+			};
+			if (sshDeliveryContext) sshDeliveryContext.helper = helper;
+		}
 		// Each live worker of one head takes its own provider session id on its capacity lease, so every process on this
 		// state dir sees it; the lane frees with the lease (FL-17, M-11).
 		// The head is the system prompt and tool surface alone: the prompt signature also covers each run's task.
@@ -515,14 +535,6 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 	const pendingBashCalls = new Map<string, { tool: "bash" | "verify"; args: Record<string, unknown> }>();
 	const refusedPackageChecks: CapturedRefusedPackageCheck[] = [];
 	const refusedPackageCheckKeys = new Set<string>();
-	// The calls that reached a PanCode tool. A native call the engine refused before that, such as one whose arguments
-	// failed the tool's schema, ends in error without a PanCode start or finish, and still counts as an errored call.
-	const reachedTool = new Set<string>();
-	// A producer without call ids cannot tie a start to its end, so such a stream counts only its PanCode finishes.
-	attempt.startsCarryIds = true;
-	// The calls of a reply the output token limit cut off. The engine fails each without running it, so they are
-	// neither refused nor errored and toolStats leaves them out.
-	const outputLimitCalls = new Set<string>();
 	// A gateway wrapper's finish waits for its result: a chain's settled steps count as the calls they are, so the
 	// wrapper counts only when none settled. Counting both made an N-step chain N + 1 calls (bt-14).
 	const gatewayFinishes = new Map<string, ToolFinishPayload>();
@@ -571,35 +583,12 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 				},
 	);
 	attempt.reportedUntrustedOutcome = false;
-	const acceptsOutcomeCodeEvents =
-		lifecycle.runtimeKind === "http" ||
-		(lifecycle.runtimeKind === "sdk" && lifecycle.connection.runtime.id === "claude-sdk");
 	attempt.workerPolicyPermissionCounter = 0;
 	// The bound the receipt can seal follows the contract this run will be
 	// validated against; a conforming result never arrives clipped.
-	const helperContract = dispatchResultContract(req, lifecycle.recipe);
-	const outputCaptureOptions: Parameters<typeof createWorkerOutputCapture>[0] = {
-		contract: helperContract ?? null,
-		...(attempt.spec.helperResult === true &&
-		acceptsOutcomeCodeEvents &&
-		(helperContract?.kind === "mutation-report" ||
-			lifecycle.agentAudience === "shadow" ||
-			lifecycle.agentAudience === "internal") &&
-		helperContract &&
-		(INTERNAL_HELPER_RESULT_KINDS as readonly string[]).includes(helperContract.kind)
-			? {
-					validateHelper: (data: unknown) =>
-						validateStructuredHelperResult({
-							contract: helperContract,
-							data,
-							cwd: lifecycle.cwd,
-							networkAllowed: workerHasNetworkPosture(lifecycle.admission),
-							observedRunEffects: runEffects.snapshot(),
-							filesystem: nodeResultContractFilesystem(),
-						}).structured,
-				}
-			: {}),
-	};
+	const outputCaptureOptions: Parameters<typeof createWorkerOutputCapture>[0] = helper
+		? helperCaptureOptions(lifecycle.cwd, helper, runEffects.snapshot)
+		: { contract: contract ?? null };
 	const ledgerAdmitted =
 		attempt.ledgerSeat?.board === true &&
 		connectionToolCapability(lifecycle.connection) &&
@@ -660,8 +649,6 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 		pendingBashCalls,
 		refusedPackageChecks,
 		refusedPackageCheckKeys,
-		reachedTool,
-		outputLimitCalls,
 		gatewayFinishes,
 		runEffects,
 		trustedOutcomeCodes,

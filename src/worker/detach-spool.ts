@@ -83,11 +83,12 @@ import {
 } from "./detach-expiry.js";
 import {
 	acceptReceiptAndPurgeSpool,
-	appendEncryptedInboxRecord,
 	assertOwnedSpoolDir,
 	completeReceiptCleanupIfNeeded,
+	createInboxAppender,
 	createRemoteSpoolWriter,
 	type RemoteSpoolPaths,
+	readDurableInbox,
 	readFinalSpoolMeta,
 	readQuarantineConflict,
 	readReceiptTombstone,
@@ -315,9 +316,8 @@ export function openWorkerDetachSpool(opts: OpenWorkerDetachSpoolOptions): Worke
 	let lastAttachLiveAt = Number.NEGATIVE_INFINITY;
 	let inboxTimer: ReturnType<typeof setInterval> | null = null;
 	let inboxOffset = 0;
-	let inboxRemainder = "";
+	let polling: Promise<void> | undefined;
 	let expectedInboxSeq = 1;
-	const inboxDecoder = new StringDecoder("utf8");
 	let inboxHandler: ((line: string) => void) | null = null;
 
 	const reportSpoolError = (error: unknown): void => {
@@ -327,37 +327,13 @@ export function openWorkerDetachSpool(opts: OpenWorkerDetachSpoolOptions): Worke
 		opts.onSpoolError?.(error, writer.paths.dir);
 	};
 
-	const pollInbox = (): void => {
+	const readInbox = async (): Promise<void> => {
 		const onPlaintext = inboxHandler;
 		if (onPlaintext === null || spoolFailed || finishedMeta !== null) return;
-		let chunk: Buffer | null = null;
 		try {
-			const fd = openSync(writer.paths.inbox, fsConstants.O_RDONLY | O_NOFOLLOW);
-			try {
-				const size = fstatSync(fd).size;
-				if (size > inboxOffset) {
-					const buf = Buffer.allocUnsafe(size - inboxOffset);
-					const read = readSync(fd, buf, 0, buf.byteLength, inboxOffset);
-					chunk = buf.subarray(0, read);
-				}
-			} finally {
-				closeSync(fd);
-			}
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-				appendDiagnosticInternal(
-					`detach spool inbox read failed: ${error instanceof Error ? error.message : String(error)}`,
-				);
-			}
-			return;
-		}
-		if (chunk === null || chunk.byteLength === 0) return;
-		inboxOffset += chunk.byteLength;
-		const parts = (inboxRemainder + inboxDecoder.write(chunk)).split("\n");
-		inboxRemainder = parts.pop() ?? "";
-		for (const rawLine of parts) {
-			if (rawLine.length === 0) continue;
-			try {
+			const chunk = await readDurableInbox(writer.paths, inboxOffset, storeOptions);
+			if (!chunk || spoolFailed) return;
+			for (const rawLine of chunk.toString("utf8").slice(0, -1).split("\n")) {
 				const envelope = parseEncryptedRecordEnvelopeLine(rawLine, "inbox.ndjson");
 				const plaintext = decryptDeliveryRecord({
 					key: keys.inbox,
@@ -366,16 +342,21 @@ export function openWorkerDetachSpool(opts: OpenWorkerDetachSpoolOptions): Worke
 					expectedSeq: expectedInboxSeq,
 					envelope,
 				});
+				inboxOffset += Buffer.byteLength(rawLine) + 1;
 				expectedInboxSeq += 1;
 				const decoded = plaintext.toString("utf8").replace(/\r?\n$/u, "");
 				if (decoded.length > 0) onPlaintext(decoded);
-			} catch (error) {
-				appendDiagnosticInternal(
-					`rejected invalid inbox record: ${error instanceof Error ? error.message : String(error)}`,
-				);
 			}
+		} catch (error) {
+			appendDiagnosticInternal(
+				`detach spool inbox read failed: ${error instanceof Error ? error.message : String(error)}`,
+			);
 		}
 	};
+	const pollInbox = () =>
+		(polling ??= readInbox().finally(() => {
+			polling = undefined;
+		}));
 
 	const appendControlInternal = (plaintextControlLine: string): string => {
 		if (spoolFailed) throw new Error("detach spool has failed");
@@ -433,7 +414,7 @@ export function openWorkerDetachSpool(opts: OpenWorkerDetachSpoolOptions): Worke
 		startInboxTail(onPlaintextLine: (line: string) => void): void {
 			inboxHandler = onPlaintextLine;
 			if (inboxTimer !== null) return;
-			pollInbox();
+			void pollInbox();
 			inboxTimer = setInterval(pollInbox, TAIL_POLL_MS);
 			inboxTimer.unref?.();
 		},
@@ -443,7 +424,7 @@ export function openWorkerDetachSpool(opts: OpenWorkerDetachSpoolOptions): Worke
 				clearInterval(inboxTimer);
 				inboxTimer = null;
 			}
-			pollInbox();
+			await pollInbox();
 			if (spoolFailed) {
 				throw new Error("cannot commit final spool meta after a spool write failure");
 			}
@@ -463,7 +444,7 @@ export function openWorkerDetachSpool(opts: OpenWorkerDetachSpoolOptions): Worke
 					...(opts.fault !== undefined ? { fault: opts.fault } : {}),
 				});
 			}
-			finishedMeta = writer.commitFinalMeta({ exitCode, work: workSummary, includeWorkLanes });
+			finishedMeta = await writer.commitFinalMeta({ exitCode, work: workSummary, includeWorkLanes });
 			if (
 				opts.scheduleSweeper !== false &&
 				opts.clock === undefined &&
@@ -677,7 +658,7 @@ async function handleStatusHandshake(input: {
 	stderr: NodeJS.WritableStream;
 }): Promise<number> {
 	const { req, paths, keys, clock, io, stdout, stderr } = input;
-	const response = await withSpoolLockAsync(paths, io, () => {
+	const response = await withSpoolLockAsync(paths, () => {
 		const view = inspectAuthenticatedSpool(paths, req.runId, req.deliveryId, keys);
 		if (view.tombstone === null && view.finalMeta === null && view.runningMeta === null) {
 			return null;
@@ -832,7 +813,7 @@ async function handleReceiptHandshake(input: {
 		return 0;
 	};
 
-	const decision = await withSpoolLockAsync(paths, io, () => {
+	const decision = await withSpoolLockAsync(paths, () => {
 		const view = inspectAuthenticatedSpool(paths, req.runId, req.deliveryId, keys);
 
 		if (view.tombstone !== null) {
@@ -955,7 +936,7 @@ async function handleAttachReplayHandshake(input: {
 	const { req, paths, keys, clock, io, storeOptions, lines, closeReadline, stdout, stderr } = input;
 	const secretsToMask = [req.token];
 
-	const initialCheck = await withSpoolLockAsync(paths, io, () => {
+	const initialCheck = await withSpoolLockAsync(paths, () => {
 		const view = inspectAuthenticatedSpool(paths, req.runId, req.deliveryId, keys);
 		if (view.tombstone !== null) return { kind: "gone" as const };
 		if (view.quarantine !== null) return { kind: "conflict" as const };
@@ -999,6 +980,7 @@ async function handleAttachReplayHandshake(input: {
 
 	touchMtime(paths.attachBeatPath);
 	let stdinClosed = false;
+	let inboxFailed = false;
 	let rejectedAck = false;
 	let stdoutBroken = false;
 	const onStdoutError = (): void => {
@@ -1008,6 +990,7 @@ async function handleAttachReplayHandshake(input: {
 
 	// Accept allowlisted inbound control frames only; reject `attach_ack`, `admit`, etc.
 	const stdinLoop = (async () => {
+		const append = createInboxAppender({ paths, deliveryId: req.deliveryId, keys, storeOptions });
 		try {
 			for await (const rawLine of lines) {
 				if (rawLine.length === 0) continue;
@@ -1027,18 +1010,12 @@ async function handleAttachReplayHandshake(input: {
 				if (typeof frame.type !== "string" || !ALLOWED_ATTACH_INBOX_TYPES.has(frame.type)) {
 					continue;
 				}
-				try {
-					await appendEncryptedInboxRecord({
-						paths,
-						deliveryId: req.deliveryId,
-						keys,
-						plaintextLine: `${rawLine}\n`,
-						storeOptions,
-					});
-				} catch {
-					// Inbox may have frozen during finalization; stop accepting new inbound controls.
-				}
+				await append(`${rawLine}\n`);
 			}
+		} catch (error) {
+			inboxFailed = true;
+			stderr.write(`[worker] attach inbox failed: ${maskDeliveryDiagnostics(String(error), secretsToMask)}\n`);
+			closeReadline();
 		} finally {
 			stdinClosed = true;
 		}
@@ -1079,7 +1056,7 @@ async function handleAttachReplayHandshake(input: {
 	hb.unref?.();
 
 	const shouldAbortLive = (): boolean => stdoutBroken || stdinClosed || rejectedAck;
-	const shouldAbortFinished = (): boolean => stdoutBroken || rejectedAck;
+	const shouldAbortFinished = (): boolean => stdoutBroken || rejectedAck || inboxFailed;
 
 	try {
 		while (!shouldAbortFinished()) {
@@ -1107,7 +1084,7 @@ async function handleAttachReplayHandshake(input: {
 					stderr.write("[worker] attach cursor exceeds committed spool sequence\n");
 					return 255;
 				}
-				const leaseCheck = await withSpoolLockAsync(paths, io, () => {
+				const leaseCheck = await withSpoolLockAsync(paths, () => {
 					const evalResult = evaluateSpoolExpiry(
 						{
 							finishedBootId: meta.finishedBootId,
@@ -1372,7 +1349,7 @@ export async function runWorkerReap(
 		return targetAlive(pid) ? 1 : 0;
 	}
 
-	return withSpoolLockAsync(paths, io, async () => {
+	return withSpoolLockAsync(paths, async () => {
 		if (!existsSync(paths.dir)) return targetAlive(pid) ? 1 : 0;
 
 		// Fence v1 recoverable deliveries: never kill or delete active, retained, or quarantined v1 spools.

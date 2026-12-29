@@ -168,6 +168,7 @@ export function createRunTable(rt: DispatchRuntime) {
 			assignmentCompleted?: boolean;
 		},
 		error: unknown,
+		pendingDelivery = false,
 	): Promise<void> {
 		const { runRegistryRef, envelope } = state;
 		reportDispatchDiagnostic(`finalize run ${envelope.id}`, error);
@@ -177,6 +178,13 @@ export function createRunTable(rt: DispatchRuntime) {
 			rt.grants.grantBroker.revokeRun(envelope.id, reason, { final: true });
 			rt.grants.grantRunFallbacks.delete(envelope.id);
 		};
+		if (pendingDelivery) {
+			// Keep the joined row and unsealed journal for the delivery owner on restart.
+			settleGrantState("SSH delivery pending recovery");
+			active.delete(envelope.id);
+			rt.capacity.capacityAdmission.releaseAssignment(rt.control.controlRootOf(run.runId));
+			return;
+		}
 		const landed = state.runJournal?.landed()?.facts;
 		if (landed !== undefined) {
 			settleGrantState("the worker exited");

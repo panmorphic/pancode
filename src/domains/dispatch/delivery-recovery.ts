@@ -24,7 +24,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
+import { setImmediate, setTimeout as sleep } from "node:timers/promises";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { type RunOwnerTelemetryContext, workerAgent } from "../../core/telemetry/context.js";
 import { readWorkerTelemetryRecord } from "../../core/telemetry/forwarder.js";
@@ -55,16 +55,16 @@ import {
 	withinFrameBudget,
 } from "../../lib/worker-wire/protocol.js";
 import { readRunJournalRecords, readSettledRun, telemetryRunDirectory } from "../telemetry/index.js";
-import { markDeliveryControlConsumed, readPendingDeliveryControls } from "./delivery-controls.js";
+import { readDeliveryControlAnswers } from "./delivery-controls.js";
 import { deliverSignedHomeReceipt, verifyLocalSealedDelivery } from "./delivery-receipt.js";
 import { type DeliveryGitRunner, returnStagedWork } from "./delivery-return.js";
 import {
-	assembleStagedWorkArtifacts,
+	createDeliveryStager,
+	isStageIoFailure,
 	type ReconstructedStage,
 	reconstructContiguousCursors,
-	type StageDeliveryRecordResult,
+	recoverStageLog,
 	stageAndVerifyFinalMeta,
-	stageDeliveryRecord,
 } from "./delivery-stage.js";
 import {
 	acquireDeliveryClaim,
@@ -85,6 +85,7 @@ import {
 	readHomeWorkReturnSidecar,
 	readOwnedRegularFileSync,
 	releaseDeliveryClaim,
+	resolveHomeDeliveryIo,
 	unwrapHomeToken,
 	updateHomeDeliveryRecord,
 	verifyDeliveryClaim,
@@ -106,6 +107,9 @@ import {
 	withSharedLogin,
 } from "./transport.js";
 import type { RunOutcome, RunResultDraft } from "./types.js";
+import { createDeliveryDrain } from "./worker-channel/delivery-drain.js";
+import { replayHelperEffects } from "./worker-event-fold.js";
+import { helperCaptureOptions } from "./worker-helper-result.js";
 
 const ATTACH_EXIT_REFUSED = 2;
 const ATTACH_EXIT_CONFLICT = 3;
@@ -129,7 +133,7 @@ export interface DialAttachSessionInput {
 	fromControlSeq: number;
 	pendingControlAnswers: ReadonlyArray<Record<string, unknown>>;
 	cancelRequested: boolean;
-	onDeliveryRecord: (frame: DeliveryRecordWireFrame) => StageDeliveryRecordResult;
+	onDeliveryRecord: (frame: DeliveryRecordWireFrame) => Promise<void>;
 	onDetachFinalMeta: (meta: FinalSpoolMeta) => void;
 }
 
@@ -264,7 +268,7 @@ function inferExecutionRole(seedRole: string | null): ExecutionRole {
 
 /**
  * Pure observation replay of unjournaled worker telemetry frames from verified
- * staged `bulk/*.rec` records into the run journal, deduplicating strictly against
+ * staged bulk records into the run journal, deduplicating strictly against
  * records already present on disk (0 duplicate calls, 0 duplicate usage, never
  * re-executing tools, commands, hooks, or grants).
  */
@@ -275,6 +279,7 @@ async function replayUnjournaledTelemetry(
 	runContext: RunOwnerTelemetryContext;
 	runJournal: Awaited<ReturnType<typeof openRunTelemetry>>;
 	output: RunResultDraft["output"];
+	helperSubmitted: boolean;
 }> {
 	const telemetryDir = telemetryRunDirectory(rt.stateDir, rt.runId);
 	const existingRecords = readRunJournalRecords(rt.stateDir, rt.runId);
@@ -303,35 +308,52 @@ async function replayUnjournaledTelemetry(
 					...(rt.seed.parentRunId !== null ? { parentRunId: rt.seed.parentRunId } : {}),
 				};
 
+	const { cwd, helper } = rt.seed;
+	const effects = helper && replayHelperEffects(cwd, helper);
+	const output = createWorkerOutputCapture(helper && effects ? helperCaptureOptions(cwd, helper, effects.snapshot) : {});
+	let helperSubmitted = false;
 	const runJournal = await openRunTelemetry(runContext, telemetryDir);
-	const output = createWorkerOutputCapture();
-	for (const rec of reconstructed.bulkRecords) {
-		const trimmed = rec.plaintext.toString("utf8").trim();
-		if (trimmed.length === 0) continue;
-		const parsed = parseBulkFrame(trimmed);
-		if (!parsed.ok) continue;
-		// Use the live worker's bounded answer fold. Tool-use preambles are not council answers.
-		const frame = parsed.value;
-		if (isRecord(frame) && (frame.type === "result" || frame.type === "text") && typeof frame.text === "string")
-			output.observe({ type: "message_end", message: { role: "assistant", content: frame.text } });
-		else if (isRecord(frame) && frame.type === "text_delta")
-			output.observe({ type: "message_update", assistantMessageEvent: frame });
-		else output.observe(frame);
-		const telemetryRec = readWorkerTelemetryRecord(parsed.value, runContext);
-		if (telemetryRec === null) continue;
-		if (seenRecordIds.has(telemetryRec.id)) continue;
-		if (telemetryRec.k === "call.started" && seenCallStarted.has(telemetryRec.data.callId)) continue;
-		if (telemetryRec.k === "call.settled" && seenCallSettled.has(telemetryRec.data.callId)) continue;
-		rt.deps.fault?.("journal.append", { runId: rt.runId, recordId: telemetryRec.id, kind: telemetryRec.k });
-		if (runJournal.worker(parsed.value)) {
-			seenRecordIds.add(telemetryRec.id);
-			if (telemetryRec.k === "call.started") seenCallStarted.add(telemetryRec.data.callId);
-			else if (telemetryRec.k === "call.settled") seenCallSettled.add(telemetryRec.data.callId);
+	try {
+		let yieldAt = performance.now() + 50;
+		for (const rec of reconstructed.bulkRecords) {
+			if (performance.now() >= yieldAt) {
+				await setImmediate();
+				yieldAt = performance.now() + 50;
+			}
+			const trimmed = rec.plaintext.toString("utf8").trim();
+			if (trimmed.length === 0) continue;
+			const parsed = parseBulkFrame(trimmed);
+			if (!parsed.ok) continue;
+			// Use the live worker's bounded answer fold. Tool-use preambles are not council answers.
+			const frame = parsed.value;
+			if (isRecord(frame)) {
+				if (frame.type === "pancode_helper_result") helperSubmitted = true;
+				effects?.observe(frame);
+			}
+			if (isRecord(frame) && (frame.type === "result" || frame.type === "text") && typeof frame.text === "string")
+				output.observe({ type: "message_end", message: { role: "assistant", content: frame.text } });
+			else if (isRecord(frame) && frame.type === "text_delta")
+				output.observe({ type: "message_update", assistantMessageEvent: frame });
+			else output.observe(frame);
+			const telemetryRec = readWorkerTelemetryRecord(parsed.value, runContext);
+			if (telemetryRec === null) continue;
+			if (seenRecordIds.has(telemetryRec.id)) continue;
+			if (telemetryRec.k === "call.started" && seenCallStarted.has(telemetryRec.data.callId)) continue;
+			if (telemetryRec.k === "call.settled" && seenCallSettled.has(telemetryRec.data.callId)) continue;
+			rt.deps.fault?.("journal.append", { runId: rt.runId, recordId: telemetryRec.id, kind: telemetryRec.k });
+			if (runJournal.worker(parsed.value)) {
+				seenRecordIds.add(telemetryRec.id);
+				if (telemetryRec.k === "call.started") seenCallStarted.add(telemetryRec.data.callId);
+				else if (telemetryRec.k === "call.settled") seenCallSettled.add(telemetryRec.data.callId);
+			}
 		}
+		await runJournal.flush();
+		rt.deps.fault?.("journal.checkpoint", { runId: rt.runId });
+		return { runContext, runJournal, output: output.snapshot(), helperSubmitted };
+	} catch (error) {
+		await runJournal.close().catch(() => undefined);
+		throw error;
 	}
-	await runJournal.flush();
-	rt.deps.fault?.("journal.checkpoint", { runId: rt.runId });
-	return { runContext, runJournal, output: output.snapshot() };
 }
 
 function buildRecoveredSettlement(input: {
@@ -498,6 +520,7 @@ async function sendReceiptForSealedDelivery(
 	const receiptRes = await deliverSignedHomeReceipt({
 		stateDir: rt.stateDir,
 		runId: rt.runId,
+		helperKind: rt.seed.helper?.contract.kind ?? null,
 		claim: rt.claim,
 		sendReceipt: (frame) => sendReceiptFn(rt.pinnedHost, frame),
 		opts: rt.deliveryOpts,
@@ -551,15 +574,20 @@ async function recoverFromExistingSettlement(
 	if (expectedRoot === null && existsSync(paths.finalMetaPath)) {
 		try {
 			const rawMeta = parseStrictJsonObject(
-				readOwnedRegularFileSync(paths.finalMetaPath).toString("utf8").trim(),
+				readOwnedRegularFileSync(paths.finalMetaPath, resolveHomeDeliveryIo(rt.deps.io)).toString("utf8").trim(),
 				"stage/meta.json",
 			);
 			const parsedMeta = parseFinalSpoolMeta(rawMeta, "stage/meta.json");
 			if (parsedMeta.deliveryId === delivery.deliveryId && parsedMeta.runId === rt.runId) {
 				expectedRoot = parsedMeta.rootDigest;
 			}
-		} catch {
-			expectedRoot = null;
+		} catch (error) {
+			return {
+				runId: rt.runId,
+				deliveryId: delivery.deliveryId,
+				status: "incomplete",
+				reason: `cannot recover staged metadata: ${maskDeliveryDiagnostics(String(error), rt.secretsToMask)}`,
+			};
 		}
 	}
 
@@ -623,7 +651,7 @@ async function completeFromFinalMeta(
 	delivery: HomeDeliveryRecord,
 	rawMeta: unknown,
 ): Promise<RecoverOneDeliveryResult | null> {
-	const verified = stageAndVerifyFinalMeta({
+	const verified = await stageAndVerifyFinalMeta({
 		stateDir: rt.stateDir,
 		runId: rt.runId,
 		delivery,
@@ -631,8 +659,17 @@ async function completeFromFinalMeta(
 		meta: rawMeta,
 		...(rt.deps.io !== undefined ? { io: rt.deps.io } : {}),
 		...(rt.deps.fault !== undefined ? { fault: rt.deps.fault } : {}),
-	});
+	}).catch((error: unknown) => ({
+		ok: false as const,
+		conflict: false,
+		reason: maskDeliveryDiagnostics(String(error), rt.secretsToMask),
+		ioFailure: true,
+	}));
 	if (!verified.ok) {
+		if ("ioFailure" in verified) {
+			safeUpdateDelivery(rt, (current) => ({ ...current, phase: "incomplete", reasonCode: "stage_failed" }));
+			return { runId: rt.runId, deliveryId: delivery.deliveryId, status: "incomplete", reason: verified.reason };
+		}
 		if (verified.conflict) {
 			safeUpdateDelivery(rt, (current) => ({ ...current, phase: "conflict", reasonCode: "conflict" }));
 			return {
@@ -657,9 +694,9 @@ async function completeFromFinalMeta(
 			rootDigest: verified.rootDigest,
 			work: {
 				...current.work,
-				state: verified.workManifest !== null ? "staged" : "none",
-				unaccountedWork: verified.workManifest?.unaccountedWork ?? (current.work.policyRef === null ? false : null),
-				unreturnedCount: verified.workManifest?.unreturned.length ?? (current.work.policyRef === null ? 0 : null),
+				state: verified.work !== null ? "staged" : "none",
+				unaccountedWork: verified.work?.manifest.unaccountedWork ?? (current.work.policyRef === null ? false : null),
+				unreturnedCount: verified.work?.manifest.unreturned.length ?? (current.work.policyRef === null ? 0 : null),
 			},
 		})) ?? delivery;
 
@@ -668,18 +705,29 @@ async function completeFromFinalMeta(
 	if (existingCheck !== null) return existingCheck;
 
 	// Replay any unjournaled worker telemetry frames idempotently before computing usage or settling.
-	const { runJournal, output } = await replayUnjournaledTelemetry(rt, verified.reconstructed);
+	const { runJournal, output, helperSubmitted } = await replayUnjournaledTelemetry(rt, verified.reconstructed);
+	// A terminal helper has no following answer. Never trade its only copy for a seal over a preamble or empty text.
+	const helperRequired = rt.seed.helper && verified.meta.exitCode === 0 && !verifiedDelivery.cancelRequested;
+	if ((helperSubmitted || helperRequired) && !output?.structured) {
+		await runJournal.close();
+		safeUpdateDelivery(rt, (current) => ({ ...current, phase: "incomplete", reasonCode: "helper_result_unverified" }));
+		return {
+			runId: rt.runId,
+			deliveryId: delivery.deliveryId,
+			status: "incomplete",
+			reason: "SSH helper result missing or not validated against the admitted contract; remote copy retained",
+		};
+	}
 
 	// Import & reconcile work artifacts locally when work delivery + return sidecar exist.
 	let workApplyPhase: "none" | "applied" | "held" = "none";
 	let workApplyReason: string | undefined;
 	let workSidecar: HomeWorkReturnSidecar | null = null;
 
-	if (verified.workManifest !== null) {
+	if (verified.work !== null) {
 		try {
 			workSidecar = readHomeWorkReturnSidecar(rt.stateDir, rt.runId, delivery.deliveryId, rt.privateKeyPem);
 			if (workSidecar === null) throw new Error("SSH work return: frozen stage/return.enc work-return policy is missing");
-			const assembled = assembleStagedWorkArtifacts(verified.reconstructed, delivery.deliveryId, verified.workManifest);
 			const holdReason = verifiedDelivery.cancelRequested
 				? "run was canceled; automatic worktree apply withheld"
 				: verified.meta.exitCode !== 0
@@ -698,7 +746,7 @@ async function completeFromFinalMeta(
 						: {}),
 				},
 				policy: workSidecar.policy,
-				...assembled,
+				...verified.work,
 				// The frozen policy enforces the original roots and protected paths on restart.
 				writeRoots: [],
 				protectedPaths: [],
@@ -734,7 +782,7 @@ async function completeFromFinalMeta(
 		delivery: verifiedDelivery,
 		meta: verified.meta,
 		rootDigest: verified.rootDigest,
-		workManifest: verified.workManifest,
+		workManifest: verified.work?.manifest ?? null,
 		workSidecar,
 		output,
 		workApplyPhase,
@@ -801,16 +849,21 @@ async function dialPinnedSshAttach(input: DialAttachSessionInput): Promise<DialA
 	};
 
 	return new Promise<DialAttachSessionResult>((resolve) => {
+		const rejected = (error: unknown) => appendStderr(`[recovery] ${String(error)}\n`);
+		const bulk = createDeliveryDrain(child.stdout, rejected);
+		const control = createDeliveryDrain(child.stderr, rejected);
 		let settled = false;
 		const finish = (exitCode: number | null): void => {
 			if (settled) return;
 			settled = true;
 			clearTimeout(stallTimer);
-			resolve({
-				exitCode: timedOut ? 255 : exitCode,
-				finalMeta,
-				...(stderrTail.length > 0 ? { stderrTail } : {}),
-			});
+			void Promise.all([bulk.drain(), control.drain()]).then(() =>
+				resolve({
+					exitCode: timedOut ? 255 : exitCode,
+					finalMeta,
+					...(stderrTail.length > 0 ? { stderrTail } : {}),
+				}),
+			);
 		};
 
 		let stallTimer = setTimeout(() => {
@@ -843,7 +896,7 @@ async function dialPinnedSshAttach(input: DialAttachSessionInput): Promise<DialA
 				const parsed = parseStrictJsonObject(trimmed, "attach.stdout");
 				if (parsed.type !== "delivery_record") return;
 				const frame = parseDeliveryRecordWireFrame(parsed, "attach.stdout");
-				input.onDeliveryRecord(frame);
+				bulk.track(trimmed.length, input.onDeliveryRecord(frame));
 			} catch {
 				// Ignore malformed non-delivery stdout lines; final coverage verification fails closed.
 			}
@@ -858,7 +911,7 @@ async function dialPinnedSshAttach(input: DialAttachSessionInput): Promise<DialA
 					const parsed = parseStrictJsonObject(body, "attach.stderr");
 					const frame = parseDeliveryRecordWireFrame(parsed, "attach.stderr");
 					if (frame.lane === "stderr" && frame.file === "stderr.log") {
-						input.onDeliveryRecord(frame);
+						control.track(rawLine.length, input.onDeliveryRecord(frame));
 					}
 				} catch {
 					// Coverage check rejects missing/corrupt stderr records.
@@ -968,25 +1021,26 @@ async function recoverByPinnedAttach(
 			};
 		}
 
-		const before = reconstructContiguousCursors(rt.stateDir, rt.runId, delivery.deliveryId, rt.keys);
+		const before = await reconstructContiguousCursors(rt.stateDir, rt.runId, delivery.deliveryId, rt.keys, rt.deps.fault);
 		if (before.corrupt !== null) {
 			const reason = `corrupt local stage (${before.corrupt.lane}#${before.corrupt.seq}): ${before.corrupt.reason}`;
 			safeUpdateDelivery(rt, (current) => ({ ...current, phase: "conflict", reasonCode: "conflict" }));
 			return { runId: rt.runId, deliveryId: delivery.deliveryId, status: "conflict", reason };
 		}
 
-		let pendingControlEntries: ReturnType<typeof readPendingDeliveryControls>["answered"] = [];
+		let pendingAnswers: Record<string, unknown>[];
 		try {
-			pendingControlEntries = readPendingDeliveryControls(controlCtx).answered;
-		} catch {
-			pendingControlEntries = [];
+			pendingAnswers = readDeliveryControlAnswers(controlCtx);
+		} catch (error) {
+			const reason = `cannot replay SSH controls: ${maskDeliveryDiagnostics(String(error), rt.secretsToMask)}`;
+			safeUpdateDelivery(rt, (current) => ({ ...current, phase: "incomplete", reasonCode: "control_replay_failed" }));
+			return { runId: rt.runId, deliveryId: delivery.deliveryId, status: "incomplete", reason };
 		}
-		const pendingAnswers = pendingControlEntries
-			.map((entry) => entry.decision)
-			.filter((decision): decision is Record<string, unknown> => decision !== null);
 
 		let observedFinalMeta: FinalSpoolMeta | null = null;
 		let stageConflict: string | null = null;
+		let stageFailure: string | null = null;
+		const stage = createDeliveryStager({ claim: rt.claim, keys: rt.keys, ...rt.deliveryOpts }, before);
 
 		const dial: DialAttachSessionInput = {
 			host: rt.pinnedHost,
@@ -998,23 +1052,13 @@ async function recoverByPinnedAttach(
 			fromControlSeq: before.controlSeq,
 			pendingControlAnswers: pendingAnswers,
 			cancelRequested: delivery.cancelRequested,
-			onDeliveryRecord: (frame) => {
-				if (frame.deliveryId !== delivery.deliveryId) {
-					return { status: "conflict", seq: frame.record.seq, reason: "deliveryId mismatch" };
+			onDeliveryRecord: async (frame) => {
+				try {
+					const staged = await stage(frame);
+					if (staged.status === "conflict") stageConflict = staged.reason;
+				} catch (error) {
+					stageFailure ??= maskDeliveryDiagnostics(error instanceof Error ? error.message : String(error), rt.secretsToMask);
 				}
-				const staged = stageDeliveryRecord({
-					stateDir: rt.stateDir,
-					runId: rt.runId,
-					deliveryId: delivery.deliveryId,
-					keys: rt.keys,
-					lane: frame.lane,
-					file: frame.file,
-					envelope: frame.record,
-					...(rt.deps.io !== undefined ? { io: rt.deps.io } : {}),
-					...(rt.deps.fault !== undefined ? { fault: rt.deps.fault } : {}),
-				});
-				if (staged.status === "conflict") stageConflict = staged.reason;
-				return staged;
 			},
 			onDetachFinalMeta: (meta) => {
 				observedFinalMeta = meta;
@@ -1022,17 +1066,13 @@ async function recoverByPinnedAttach(
 		};
 		const attachRes = await withSharedLogin(rt.pinnedHost, rt.sshBinary, () => dialPinnedSshAttach(dial));
 
-		for (const entry of pendingControlEntries) {
-			try {
-				markDeliveryControlConsumed({ ...controlCtx, kind: entry.kind, requestId: entry.requestId });
-			} catch {
-				// Best-effort control consumption update.
-			}
-		}
-
 		if (stageConflict !== null) {
 			safeUpdateDelivery(rt, (current) => ({ ...current, phase: "conflict", reasonCode: "conflict" }));
 			return { runId: rt.runId, deliveryId: delivery.deliveryId, status: "conflict", reason: stageConflict };
+		}
+		if (stageFailure !== null) {
+			safeUpdateDelivery(rt, (current) => ({ ...current, phase: "incomplete", reasonCode: "stage_failed" }));
+			return { runId: rt.runId, deliveryId: delivery.deliveryId, status: "incomplete", reason: stageFailure };
 		}
 
 		const finalMeta = attachRes.finalMeta ?? observedFinalMeta;
@@ -1107,7 +1147,7 @@ async function recoverByPinnedAttach(
 			};
 		}
 
-		const after = reconstructContiguousCursors(rt.stateDir, rt.runId, delivery.deliveryId, rt.keys);
+		const after = await reconstructContiguousCursors(rt.stateDir, rt.runId, delivery.deliveryId, rt.keys);
 		const madeProgress = after.totalStagedBytes > before.totalStagedBytes;
 		delayMs = madeProgress ? RETRY_INITIAL_DELAY_MS : Math.min(RETRY_MAX_DELAY_MS, delayMs * 2);
 		delivery =
@@ -1270,6 +1310,22 @@ async function recoverOneDelivery(input: {
 			}
 		}
 
+		// Repair any interrupted append under the claim before judging a settlement against the stage.
+		try {
+			if ((await recoverStageLog(claim)) === "lost") {
+				safeUpdateDelivery(rt, (current) => ({ ...current, phase: "incomplete", reasonCode: "legacy_stage_lost" }));
+				return {
+					runId: rt.runId,
+					deliveryId: delivery.deliveryId,
+					status: "incomplete",
+					reason: "SSH delivery lost: staged by an older build; check the remote checkout",
+				};
+			}
+		} catch (error) {
+			const reason = maskDeliveryDiagnostics(error instanceof Error ? error.message : String(error), rt.secretsToMask);
+			safeUpdateDelivery(rt, (current) => ({ ...current, phase: "incomplete", reasonCode: "stage_unavailable" }));
+			return { runId: rt.runId, deliveryId: delivery.deliveryId, status: "incomplete", reason };
+		}
 		// Tier 3: `run.settled` already landed in journal without complete verified seal.
 		const fromSettlement = await recoverFromExistingSettlement(rt, delivery);
 		if (fromSettlement !== null) return fromSettlement;
@@ -1293,7 +1349,18 @@ async function recoverOneDelivery(input: {
 		}
 
 		// Tier 5: Live / admitting / reconnecting / unfinished -> dial pinned `--attach`.
-		return await recoverByPinnedAttach(rt, delivery);
+		try {
+			return await recoverByPinnedAttach(rt, delivery);
+		} catch (error) {
+			if (!isStageIoFailure(error)) throw error;
+			safeUpdateDelivery(rt, (current) => ({ ...current, phase: "incomplete", reasonCode: "stage_unavailable" }));
+			return {
+				runId: rt.runId,
+				deliveryId: delivery.deliveryId,
+				status: "incomplete",
+				reason: maskDeliveryDiagnostics(String(error), rt.secretsToMask),
+			};
+		}
 	} finally {
 		releaseDeliveryClaim(claim, deliveryOpts);
 	}

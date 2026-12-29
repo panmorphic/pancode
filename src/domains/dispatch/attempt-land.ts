@@ -108,8 +108,8 @@ export async function landAttemptWorktree(
 			(attempt.remoteImport?.unaccountedWork === true ||
 				attempt.remoteImport?.applyPhase === "held" ||
 				existingDeliveryIntent?.phase === "held" ||
-				verifiedDelivery?.workManifest?.unaccountedWork === true ||
-				verifiedDelivery?.workManifest?.complete === false);
+				verifiedDelivery?.work?.manifest.unaccountedWork === true ||
+				verifiedDelivery?.work?.manifest.complete === false);
 		const apply =
 			mergeWithheld ||
 			deliveryWithholdsMerge ||

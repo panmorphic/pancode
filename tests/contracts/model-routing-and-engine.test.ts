@@ -1456,7 +1456,7 @@ describe("prefix stagger", () => {
 					runId,
 					stateDir,
 					deliveryId,
-					getVerifiedMeta: () => ({ meta: { deliveryId }, rootDigest, workManifest: null }),
+					getVerifiedMeta: () => ({ meta: { deliveryId }, rootDigest, work: null }),
 					async sendSignedReceipt() {
 						const check = verifyLocalSealedDelivery(stateDir, runId, deliveryId, rootDigest);
 						events.push(check.ok ? "verified seal" : check.reason);

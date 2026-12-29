@@ -2,11 +2,21 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { deepStrictEqual, doesNotMatch, match, ok, rejects, strictEqual, throws } from "node:assert/strict";
-import { type ChildProcess, spawn } from "node:child_process";
-import { EventEmitter } from "node:events";
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { EventEmitter, once } from "node:events";
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	realpathSync,
+	statSync,
+	truncateSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, Socket } from "node:net";
 import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
 import { describe, it } from "node:test";
@@ -22,14 +32,26 @@ import { shellQuote } from "../../src/core/shell-quote.js";
 import type { EventPayload } from "../../src/core/telemetry/events.js";
 import { validPayload } from "../../src/core/telemetry/events.js";
 import type { FactSum } from "../../src/core/telemetry/fact.js";
+import { durableAssistantTextFromEvent } from "../../src/core/worker-output.js";
 import { parseAgentRecipeSchema } from "../../src/domains/agents/recipe-schema.js";
 import { validateCodeReport } from "../../src/domains/agents/result-contract-code-report.js";
 import { normalizeAgentSpec, resolveAgentToolCompatibility } from "../../src/domains/agents/spec.js";
 import { computeSettingsFingerprint } from "../../src/domains/config/settings-fingerprint.js";
+import { readDeliveryControlAnswers } from "../../src/domains/dispatch/delivery-controls.js";
 import {
+	createDeliveryStager,
+	reconstructContiguousCursors,
+	recoverStageLog,
+	stageAndVerifyFinalMeta,
+} from "../../src/domains/dispatch/delivery-stage.js";
+import {
+	acquireDeliveryClaim,
 	homeDeliveryPaths,
+	readHomeDeliveryRecord,
 	readHomeReceiptPrivateKeyPem,
 	readOwnedRegularFileSync,
+	releaseDeliveryClaim,
+	resolveHomeDeliveryIo,
 	unwrapHomeToken,
 } from "../../src/domains/dispatch/delivery-state.js";
 import { isDeterministicOutcomeCode } from "../../src/domains/dispatch/failure-classification.js";
@@ -63,6 +85,8 @@ import type { SafetyDecision } from "../../src/domains/safety/contract.js";
 import { workerPermissionCacheKey } from "../../src/engine/worker-escalation.js";
 import {
 	DELIVERY_TTL_MS,
+	deriveDeliveryKeys,
+	encryptDeliveryRecord,
 	generateReceiptKeyPair,
 	SHA256_HEX_RE,
 	signHomeReceipt,
@@ -74,6 +98,7 @@ import {
 	parseControlFrame,
 	toolSignatureOf,
 	WORKER_BULK_FRAME_MAX_BYTES,
+	WORKER_DETACH_EXITED_MARKER,
 	WORKER_EVENT_QUEUE_MAX_FRAMES,
 	WORKER_PERMISSION_HOLD_VERSION,
 	WORKER_PROTOCOL_VERSION,
@@ -83,7 +108,8 @@ import {
 } from "../../src/lib/worker-wire/protocol.js";
 import { evaluateSpoolExpiry, type SpoolClock, sweepExpiredRemoteSpools } from "../../src/worker/detach-expiry.js";
 import { openWorkerDetachSpool, runWorkerReap } from "../../src/worker/detach-spool.js";
-import { projectWorkerEventForStdout } from "../../src/worker/event-projection.js";
+import { createInboxAppender, remoteSpoolPaths, withSpoolLockAsync } from "../../src/worker/detach-store.js";
+import { createRemoteEventSink, projectWorkerEventForStdout } from "../../src/worker/event-projection.js";
 import { createOrderedSteerHandler, createWorkerStdinDemux } from "../../src/worker/stdin-demux.js";
 import { makeDispatchBundle } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
@@ -241,6 +267,37 @@ describe("worker boundary", () => {
 		strictEqual(toolSignatureOf(["write", "read"]), sha256Hex(JSON.stringify(["read", "write"])));
 		strictEqual(endpointIdentityHash(undefined), sha256Hex("pancode.endpoint:none"));
 		strictEqual(endpointIdentityHash("https://example.test/v1/"), sha256Hex("pancode.endpoint:https://example.test:/v1"));
+	});
+
+	it("batches remote increments without delaying the first token or crossing content and evidence boundaries", (t) => {
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		const sent: unknown[] = [];
+		const sink = createRemoteEventSink((event) => sent.push(event));
+		const delta = (delta: string, contentIndex = 0, type = "text_delta") => ({
+			type: "message_update",
+			assistantMessageEvent: { type, contentIndex, delta },
+		});
+		sink.emit(delta("first"));
+		for (let i = 0; i < 100; i++) sink.emit(delta("x"));
+		deepStrictEqual(sent, [delta("first")]);
+		t.mock.timers.tick(100);
+		deepStrictEqual(sent.splice(0), [delta("first"), delta("x".repeat(100))]);
+		sink.emit(delta("a"));
+		sink.emit(delta("b", 1));
+		sink.emit(delta("c", 1));
+		sink.emit(delta("d", 1, "toolcall_delta"));
+		sink.emit(delta("e", 1, "toolcall_delta"));
+		const end = { type: "message_end" };
+		sink.emit(end);
+		sink.flush();
+		deepStrictEqual(sent, [
+			delta("a"),
+			delta("b", 1),
+			delta("c", 1),
+			delta("d", 1, "toolcall_delta"),
+			delta("e", 1, "toolcall_delta"),
+			end,
+		]);
 	});
 
 	it("projects incremental events and preserves terminal evidence under backpressure", () => {
@@ -415,7 +472,10 @@ async function waitFor(check: () => boolean, timeoutMs: number): Promise<boolean
 }
 
 /** One OpenAI-compatible endpoint that counts every request a worker sends it. */
-async function withModelFixture(run: (url: string, requests: () => number) => Promise<void>): Promise<void> {
+async function withModelFixture(
+	run: (url: string, requests: () => number) => Promise<void>,
+	content = "done",
+): Promise<void> {
 	let requests = 0;
 	const server = createServer(async (req, res) => {
 		await readRequestBody(req);
@@ -423,7 +483,7 @@ async function withModelFixture(run: (url: string, requests: () => number) => Pr
 		res.setHeader("content-type", "text/event-stream");
 		const chunk = {
 			model: "fixture",
-			choices: [{ index: 0, delta: { role: "assistant", content: "done" }, finish_reason: "stop" }],
+			choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: "stop" }],
 		};
 		res.end(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`);
 	});
@@ -435,11 +495,12 @@ async function withModelFixture(run: (url: string, requests: () => number) => Pr
 	}
 }
 
-/** The spec production dispatch writes for a scout routed to the fixture endpoint. */
+/** The spec production dispatch writes for a worker routed to the fixture endpoint. */
 async function dispatchedWorkerSpec(
 	url: string,
 	cwd: string,
 	contractKind: "provenance-report" | "external-delegation" = "provenance-report",
+	agentId: "scout" | "coder" = "scout",
 ): Promise<WorkerSpec> {
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.fleet.retry.maxRetries = 0;
@@ -456,9 +517,9 @@ async function dispatchedWorkerSpec(
 	try {
 		await rejects(
 			bundle.contract.dispatch({
-				agentId: "scout",
-				executionRole: "explorer",
-				task: "Inspect the fixture.",
+				agentId,
+				executionRole: agentId === "coder" ? "builder" : "explorer",
+				task: agentId === "coder" ? "Update result.txt." : "Inspect the fixture.",
 				cwd,
 				requestOrigin: "internal",
 				resultContractOverride: { kind: contractKind },
@@ -652,6 +713,54 @@ describe("worker channel facts", () => {
 	const DETACH_SPOOL_MOD = fileURLToPath(new URL("../../src/worker/detach-spool.ts", import.meta.url));
 	const TSX_LOADER_PATH = fileURLToPath(import.meta.resolve("tsx"));
 
+	it("publishes one durable batch before acknowledging originals or repeats and fences a failed sync", async (t) => {
+		const env = await isolatePancodeEnv();
+		t.after(() => env.restore());
+		const stateDir = join(env.dir, "state");
+		const runId = "group-commit";
+		const deliveryId = "b".repeat(32);
+		const keys = deriveDeliveryKeys("a".repeat(64), deliveryId);
+		const lock = acquireDeliveryClaim({ stateDir, runId, deliveryId });
+		ok(lock.acquired);
+		t.after(() => releaseDeliveryClaim(lock.claim));
+		const dir = homeDeliveryPaths(stateDir, runId).deliveryStageDir(deliveryId);
+		mkdirSync(dir, { recursive: true, mode: 0o700 });
+		const frame = (seq: number) => ({
+			type: "delivery_record" as const,
+			deliveryId,
+			lane: "bulk" as const,
+			file: "bulk.ndjson" as const,
+			record: encryptDeliveryRecord({ key: keys.bulk, deliveryId, lane: "bulk", seq, plaintext: `line ${seq}` }).envelope,
+		});
+		const input = { stateDir, runId, deliveryId, keys, claim: lock.claim };
+		const trace: string[] = [];
+		const stage = createDeliveryStager({
+			...input,
+			fault(point) {
+				if (point === "stage.publish.durable") trace.push("durable");
+				if (point === "stage.publish.fsync" && trace.length) throw new Error("disk failed");
+			},
+		});
+		const first = frame(1);
+		await Promise.all(
+			[first, first, frame(2)].map(async (record) => {
+				const result = await stage(record);
+				trace.push(`${result.status}:${result.seq}`);
+			}),
+		);
+		deepStrictEqual(trace, ["durable", "staged:1", "duplicate:1", "staged:2"]);
+		await rejects(stage(frame(3)), /disk failed/);
+		await rejects(stage(frame(4)), /disk failed/);
+		await recoverStageLog(lock.claim);
+		const prior = await reconstructContiguousCursors(stateDir, runId, deliveryId, keys);
+		strictEqual(prior.bulkSeq, 3);
+		const resume = createDeliveryStager(input, prior);
+		strictEqual((await resume(first)).status, "duplicate");
+		strictEqual((await resume(frame(1))).status, "conflict");
+		mkdirSync(join(dir, "bulk"));
+		strictEqual(await recoverStageLog(lock.claim), "lost");
+	});
+
 	const makeNodeShim = (dir: string, name: string, body: string): string => {
 		const script = join(dir, `${name}.mjs`);
 		const bin = join(dir, name);
@@ -695,6 +804,226 @@ describe("worker channel facts", () => {
 			},
 		};
 	};
+
+	for (const failure of ["stage.publish.fsync", "stage.claim.read", "stage.read"]) {
+		it(`replays a finished worker once under the original claim after EIO at ${failure}`, {
+			skip: process.platform === "win32",
+		}, async (t) => {
+			const env = await isolatePancodeEnv();
+			t.after(() => env.restore());
+			const runId = "stage-write-error";
+			const spec = {
+				...bulkFixtureSpec,
+				telemetryContext: { sessionId: null, runId, agent: { role: "worker" as const, id: runId } },
+			};
+			const shim = join(env.dir, "worker.mts");
+			const sshBinary = join(env.dir, "ssh");
+			const starts = join(env.dir, "starts");
+			writeFileSync(
+				sshBinary,
+				`#!/bin/sh\nexec ${shellQuote(process.execPath)} --import ${shellQuote(TSX_LOADER_PATH)} ${shellQuote(shim)} "$@"\n`,
+				{ mode: 0o700 },
+			);
+			writeFileSync(
+				shim,
+				`
+			import {appendFileSync} from "node:fs";
+			import {createInterface} from "node:readline";
+			import {openWorkerDetachSpool,runWorkerAttach} from ${JSON.stringify(DETACH_SPOOL_MOD)};
+			import {workerSpecDigest,WORKER_DETACH_EXITED_MARKER} from "${new URL("../../src/lib/worker-wire/protocol.ts", import.meta.url).href}";
+			const stateDir=${JSON.stringify(join(env.dir, "remote"))};
+			const attach=process.argv.at(-1).endsWith("--attach");
+			appendFileSync(${JSON.stringify(starts)},attach?"attach\\n":"launch\\n");
+			if(attach) process.exit(await runWorkerAttach(stateDir));
+			const rl=createInterface({input:process.stdin});
+			const lines=rl[Symbol.asyncIterator]();
+			const spec=JSON.parse((await lines.next()).value);
+			const specDigest=workerSpecDigest(spec);
+			const attestation={...${JSON.stringify(baseSshAttestation(spec, 515151))},specDigest};
+			process.stderr.write(${JSON.stringify(CONTROL_FRAME_PREFIX)}+JSON.stringify({kind:"announce",attestation})+"\\n");
+			await lines.next();
+			const spool=openWorkerDetachSpool({...spec.detach,attempt:0,pid:process.pid,specDigest,stateDir,scheduleSweeper:false});
+			const records=["one","two"].map(text=>spool.appendBulk(JSON.stringify({type:"message_end",message:{role:"assistant",content:text}})));
+			const meta=await spool.finish(0);
+			process.stdout.write(records.join(""));
+			process.stderr.write(WORKER_DETACH_EXITED_MARKER+JSON.stringify(meta)+"\\n");
+			rl.close();
+			process.stdin.destroy();
+		`,
+			);
+			let failed = false;
+			const worker = createSshWorkerTransport(
+				{ id: "ws", host: "ws.invalid" },
+				{
+					sshBinary,
+					reconnectBudgetMs: 5_000,
+					deliveryOptions: {
+						fault(point) {
+							if (point !== failure || failed) return;
+							failed = true;
+							throw Object.assign(new Error(`local I/O failed at ${point}`), { code: "EIO" });
+						},
+					},
+				},
+			).spawn(spec);
+			t.after(() => worker.delivery?.releaseClaim());
+			const result = await worker.promise;
+			strictEqual(result.exitCode, 0, result.stderrTail);
+			ok(failed);
+			ok(worker.delivery?.getVerifiedMeta());
+			const seen: unknown[] = [];
+			for await (const event of worker.events) seen.push(event);
+			deepStrictEqual(
+				seen,
+				["one", "two"].map((content) => ({ type: "message_end", message: { role: "assistant", content } })),
+			);
+			strictEqual(readFileSync(starts, "utf8"), "launch\nattach\n");
+		});
+	}
+
+	it("replays the saved hook answer, stops on answer ENOSPC and ignores competing permission replies", {
+		timeout: 30_000,
+		skip: process.platform === "win32",
+	}, async (t) => {
+		const env = await isolatePancodeEnv();
+		t.after(() => env.restore());
+		const answer = { type: "hook_result", requestId: "q", effects: [] };
+		const received = join(env.dir, "received");
+		const shim = join(env.dir, "control.mts");
+		const sshBinary = join(env.dir, "ssh");
+		writeFileSync(
+			sshBinary,
+			`#!/bin/sh\nexec ${shellQuote(process.execPath)} --import ${shellQuote(TSX_LOADER_PATH)} ${shellQuote(shim)} "$@"\n`,
+			{ mode: 0o700 },
+		);
+		writeFileSync(
+			shim,
+			`
+			import {appendFileSync,readFileSync} from "node:fs";
+			import {createInterface} from "node:readline";
+			import {openWorkerDetachSpool} from ${JSON.stringify(DETACH_SPOOL_MOD)};
+			import {workerSpecDigest,WORKER_DETACH_EXITED_MARKER,CONTROL_FRAME_PREFIX} from "${new URL("../../src/lib/worker-wire/protocol.ts", import.meta.url).href}";
+			const cmd=process.argv.at(-1);
+			if(cmd.includes("kill -0"))process.exit(0);
+			const stateDir=${JSON.stringify(join(env.dir, "remote"))};
+			const received=${JSON.stringify(received)};
+			const lines=createInterface({input:process.stdin})[Symbol.asyncIterator]();
+			const spec=JSON.parse((await lines.next()).value);
+			const control=(frame)=>process.stderr.write(CONTROL_FRAME_PREFIX+JSON.stringify(frame)+"\\n");
+			if(cmd.endsWith("--attach")){
+				control({kind:"heartbeat"});
+				const line=(await lines.next()).value;
+				if(spec.runId==="control-lost") appendFileSync(received+".lost",line+"\\n");
+				else {
+					appendFileSync(received,line+"\\n");
+					if(readFileSync(received,"utf8").trim().split("\\n").length===2)process.kill(process.pid,"SIGKILL");
+				}
+				process.stderr.write(WORKER_DETACH_EXITED_MARKER+readFileSync(stateDir+"/runs/remote-"+spec.runId+"/meta.json","utf8"));
+			}else{
+				const specDigest=workerSpecDigest(spec);
+				control({kind:"announce",attestation:{...${JSON.stringify(baseSshAttestation(bulkFixtureSpec, 515151))},specDigest}});
+				await lines.next();
+				const spool=openWorkerDetachSpool({...spec.detach,attempt:0,pid:process.pid,specDigest,stateDir,scheduleSweeper:false});
+				if(spec.detach.runId==="control-race"){
+					process.stdout.write(spool.appendBulk(JSON.stringify({type:"pancode_permission_escalated",payload:{requestId:"card"}})));
+					for await(const line of lines){
+						if(JSON.parse(line).type==="steer")break;
+						appendFileSync(received+".race",line+"\\n");
+					}
+					process.stderr.write(WORKER_DETACH_EXITED_MARKER+JSON.stringify(await spool.finish(0))+"\\n");
+				}else{
+					process.stdout.write(spool.appendBulk(JSON.stringify({type:"pancode_hook_request",payload:{requestId:"q",hookId:"fixture",point:"before_tool",tool:"read"}})));
+					const line=(await lines.next()).value;
+					if(line)appendFileSync(received,line+"\\n");
+					await spool.finish(0);
+					process.exit(255);
+				}
+			}
+			process.stdin.destroy();
+		`,
+		);
+		for (const runId of ["control-replay", "control-full", "control-lost"]) {
+			const full = runId === "control-full";
+			let calls = 0;
+			let sent: boolean | undefined;
+			let lostWrite = false;
+			const worker = createSshWorkerTransport(
+				{ id: "ws", host: "ws.invalid" },
+				{
+					sshBinary,
+					reconnectBudgetMs: 5000,
+					reconnectInitialDelayMs: 50,
+					deliveryOptions: {
+						fault(point) {
+							if (full && point === "control.answer.fsync")
+								throw Object.assign(new Error("control disk full"), { code: "ENOSPC" });
+						},
+					},
+				},
+			).spawn(
+				{ ...bulkFixtureSpec, telemetryContext: { sessionId: null, runId, agent: { role: "worker", id: runId } } },
+				{
+					onHookRequest() {
+						calls++;
+						// Close the live stdin during send, before link-lost can reach the transport.
+						const write =
+							runId === "control-lost"
+								? t.mock.method(Socket.prototype, "write", function (this: Socket) {
+										lostWrite = true;
+										this.destroy();
+										throw Object.assign(new Error("closed stdin"), { code: "EPIPE" });
+									})
+								: null;
+						try {
+							sent = worker.send?.(answer);
+						} finally {
+							write?.mock.restore();
+						}
+					},
+				},
+			);
+			t.after(() => worker.delivery?.releaseClaim());
+			const result = await worker.promise;
+			strictEqual(calls, 1, result.stderrTail);
+			strictEqual(lostWrite, runId === "control-lost");
+			strictEqual(sent, !full);
+			if (full) match(result.pendingDelivery ?? "", /control disk full/);
+			else {
+				strictEqual(result.exitCode, 0, result.stderrTail);
+				ok(worker.delivery?.getVerifiedMeta());
+			}
+			if (lostWrite) strictEqual(readFileSync(`${received}.lost`, "utf8"), `${JSON.stringify(answer)}\n`);
+			deepStrictEqual(
+				readFileSync(received, "utf8")
+					.trim()
+					.split("\n")
+					.map((s) => JSON.parse(s)),
+				[answer, answer, answer],
+			);
+		}
+
+		const runId = "control-race";
+		const worker = createSshWorkerTransport({ id: "ws", host: "ws.invalid" }, { sshBinary }).spawn({
+			...bulkFixtureSpec,
+			telemetryContext: { sessionId: null, runId, agent: { role: "worker", id: runId } },
+		});
+		t.after(() => worker.delivery?.releaseClaim());
+		const approval = { type: "permission_decision", requestId: "card", decision: "approve" };
+		deepStrictEqual((await worker.events.next()).value, {
+			type: "pancode_permission_escalated",
+			payload: { requestId: "card" },
+		});
+		strictEqual(worker.send?.(approval), true);
+		strictEqual(worker.send?.({ ...approval, decision: "deny" }), false);
+		strictEqual(worker.send?.({ ...approval, requestId: "unknown" }), false);
+		strictEqual(worker.send?.({ type: "steer", sequence: 1, text: "continue" }), true);
+		const result = await worker.promise;
+		strictEqual(result.exitCode, 0, result.stderrTail);
+		ok(worker.delivery);
+		ok(worker.delivery.getVerifiedMeta());
+		deepStrictEqual(readDeliveryControlAnswers(worker.delivery), [approval]);
+		strictEqual(readFileSync(`${received}.race`, "utf8"), `${JSON.stringify(approval)}\n`);
+	});
 
 	// A reattached SSH process can exit before Node delivers the last bytes from its pipes.
 	function exitedChannel() {
@@ -861,6 +1190,120 @@ describe("worker channel facts", () => {
 		} finally {
 			env.restore();
 		}
+	});
+
+	it("recovers the answer and work over --attach after SIGKILL during a blocked final drain", {
+		timeout: 45_000,
+		skip: process.platform !== "linux",
+	}, async (t) => {
+		const env = await isolatePancodeEnv("pancode-frozen-drain-");
+		t.after(() => env.restore());
+		const cwd = join(env.dir, "checkout");
+		mkdirSync(cwd);
+		const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+		git("init", "-q", "-b", "work");
+		writeFileSync(join(cwd, ".gitignore"), "output.bin\n");
+		git("add", ".gitignore");
+		git("-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-qm", "base");
+		const base = git("rev-parse", "HEAD");
+		const runId = "run-frozen-drain";
+		const remote = join(env.dir, "remote");
+		const meta = join(remote, "runs", `remote-${runId}`, "meta.json");
+		const trace = join(env.dir, "trace");
+		const attach = writeDetachRunner(env.dir, "attach", "runWorkerAttach", remote);
+		// Hold stdout completely still. A heartbeat after publication proves the worker
+		// is alive in the drain, not between the rename and the directory sync.
+		const sshBinary = makeNodeShim(
+			env.dir,
+			"ssh-frozen",
+			`
+			import { spawn } from "node:child_process";
+			import { appendFileSync, existsSync } from "node:fs";
+			const log = line => appendFileSync(${JSON.stringify(trace)}, line + "\\n");
+			const cmd = process.argv.at(-1);
+			if (cmd.includes("--attach")) {
+				log("attach");
+				const child = spawn(process.execPath, ["--import", ${JSON.stringify(TSX_LOADER_PATH)}, ${JSON.stringify(attach)}], {stdio: "inherit"});
+				child.on("exit", code => process.exit(code ?? 1));
+			} else if (cmd.includes("kill -0")) process.exit(0);
+			else {
+				log("start");
+				const child = spawn(process.execPath, [${JSON.stringify(WORKER_ENTRY)}], {
+					cwd: ${JSON.stringify(cwd)}, detached: true, env: {...process.env, PANCODE_STATE_DIR: ${JSON.stringify(remote)}}
+				});
+				process.stdin.pipe(child.stdin);
+				child.stderr.pipe(process.stderr);
+				let stderr = "";
+				child.stderr.on("data", chunk => {
+					stderr += chunk;
+					if (chunk.includes('"heartbeat"') && existsSync(${JSON.stringify(meta)})) {
+						log(stderr.includes(${JSON.stringify(WORKER_DETACH_EXITED_MARKER)}) ? "early marker" : "frozen");
+						child.kill("SIGKILL");
+					}
+				});
+				setTimeout(() => child.kill("SIGKILL"), 15000);
+				child.on("exit", (code, signal) => { log(signal ?? code); process.exit(255); });
+			}
+		`,
+		);
+		const answer = "whole answer ".repeat(32_000).trim();
+		await withModelFixture(async (url, requests) => {
+			const spec = await dispatchedWorkerSpec(url, cwd, "external-delegation", "coder");
+			const output = Buffer.alloc(150_000, 37);
+			writeFileSync(join(cwd, "result.txt"), "changed\n");
+			writeFileSync(join(cwd, "output.bin"), output);
+			const worker = createSshWorkerTransport(
+				{ id: "ws", host: "ws.invalid" },
+				{ sshBinary, reconnectInitialDelayMs: 50, reconnectBudgetMs: 8_000 },
+			).spawn(
+				{
+					...spec,
+					telemetryContext: { sessionId: null, runId, agent: { role: "worker", id: runId } },
+				},
+				{
+					cwd,
+					deliveryContext: {
+						sessionId: null,
+						attempt: 0,
+						agentId: spec.agentId,
+						executionRole: "builder",
+						origin: "internal",
+						project: { id: runId, root: cwd, kind: "git-worktree", baseline: base },
+						limits: spec.limits,
+						protectedPaths: [],
+						workReturn: {
+							baseCommit: base,
+							branch: "work",
+							worktreePath: cwd,
+							writeRoots: ["result.txt", "output.bin"],
+							protectedPaths: [],
+							declaredOutputs: ["output.bin"],
+						},
+					},
+				},
+			);
+			const answers: string[] = [];
+			try {
+				for await (const event of worker.events) {
+					const text = durableAssistantTextFromEvent(event);
+					if (text) answers.push(text);
+				}
+				const result = await worker.promise;
+				strictEqual(result.exitCode, 0, result.stderrTail);
+				strictEqual(readFileSync(trace, "utf8"), "start\nfrozen\nSIGKILL\nattach\n");
+				strictEqual(requests(), 1);
+				deepStrictEqual(answers, [answer]);
+				const verified = worker.delivery?.getVerifiedMeta();
+				deepStrictEqual(verified?.meta, JSON.parse(readFileSync(meta, "utf8")));
+				const work = verified?.work;
+				ok(work?.manifest.complete && work.bundleBytes);
+				strictEqual(work.manifest.tip, git("rev-parse", "HEAD"));
+				strictEqual(work.manifest.entries.find((e) => e.path === "result.txt")?.sha256, sha256Hex("changed\n"));
+				deepStrictEqual(work.filePayloads.get("output.bin"), output);
+			} finally {
+				worker.delivery?.releaseClaim();
+			}
+		}, answer);
 	});
 
 	it("real worker entry survives an SSH link drop (stderr EPIPE), replays frames on reattach, and handles abort + orphan reap (219b)", {
@@ -1053,6 +1496,33 @@ describe("worker channel facts", () => {
 					deliveryId: delivery.deliveryId,
 					wrappedText: readOwnedRegularFileSync(homePaths.tokenPath).toString("utf8"),
 				});
+				// A previous process could have died after meta.json appeared but before syncing stage/.
+				const record = readHomeDeliveryRecord(delivery.stateDir, detachRunId);
+				ok(record);
+				const syncs: string[] = [];
+				const io = resolveHomeDeliveryIo();
+				await rejects(
+					stageAndVerifyFinalMeta({
+						stateDir: delivery.stateDir,
+						runId: detachRunId,
+						delivery: record,
+						keys: deriveDeliveryKeys(deliveryToken, delivery.deliveryId),
+						meta: verified.meta,
+						io: {
+							fsyncFileSync(fd) {
+								io.fsyncFileSync(fd);
+								syncs.push("file");
+							},
+							fsyncDirSync(dir) {
+								syncs.push(dir);
+								throw Object.assign(new Error("stage parent sync failed"), { code: "EIO" });
+							},
+						},
+					}),
+					/stage parent sync failed/,
+				);
+				deepStrictEqual(syncs, ["file", homePaths.stageDir]);
+				ok(existsSync(remoteSpoolDir));
 				const receiptPayload = {
 					kind: "home" as const,
 					deliveryId: delivery.deliveryId,
@@ -1184,6 +1654,53 @@ describe("worker channel facts", () => {
 		}
 	});
 
+	it("repairs only the torn inbox suffix before the next append and before final freeze", async (t) => {
+		const env = await isolatePancodeEnv();
+		t.after(() => env.restore());
+		const stateDir = join(env.dir, "remote");
+		const runId = "inbox-repair";
+		const deliveryId = "d".repeat(32);
+		const token = "a".repeat(64);
+		const keys = deriveDeliveryKeys(token, deliveryId);
+		const paths = remoteSpoolPaths(runId, stateDir);
+		const spool = openWorkerDetachSpool({
+			runId,
+			deliveryId,
+			token,
+			stateDir,
+			attempt: 0,
+			pid: process.pid,
+			specDigest: "e".repeat(64),
+			receiptPublicKey: generateReceiptKeyPair().publicKeyBase64,
+			scheduleSweeper: false,
+		});
+		const append = createInboxAppender({ paths, deliveryId, keys });
+		const torn = createInboxAppender({
+			paths,
+			deliveryId,
+			keys,
+			storeOptions: {
+				fault(point) {
+					if (point !== "record.fsync") return;
+					truncateSync(paths.inbox, statSync(paths.inbox).size - 9);
+					throw Object.assign(new Error("inbox full"), { code: "ENOSPC" });
+				},
+			},
+		});
+		const control = (sequence: number) => `${JSON.stringify({ type: "steer", sequence, text: "continue" })}\n`;
+		await append(control(1));
+		const first = readFileSync(paths.inbox, "utf8");
+		await rejects(torn(control(2)), /inbox full/);
+		await append(control(2));
+		const both = readFileSync(paths.inbox, "utf8");
+		ok(both.startsWith(first));
+		await rejects(torn(control(3)), /inbox full/);
+		const meta = await spool.finish(0);
+		strictEqual(readFileSync(paths.inbox, "utf8"), both);
+		strictEqual(meta.lanes.inbox.count, 2);
+		strictEqual(meta.lanes.inbox.sha256, sha256Hex(both));
+	});
+
 	it("delivers permission_decision over attach inbox after stdin EOF and marks attach live (219b)", {
 		timeout: 15_000,
 		skip: process.platform === "win32",
@@ -1203,6 +1720,8 @@ describe("worker channel facts", () => {
 			await demux.readSpec();
 			// Simulate SSH drop (stdin EOF closes demux), then detach reopen + inbox tail.
 			demux.eof();
+			let failInboxSync = true;
+			let syncAttempts = 0;
 			const spool = openWorkerDetachSpool({
 				runId,
 				deliveryId,
@@ -1213,6 +1732,12 @@ describe("worker channel facts", () => {
 				pid: process.pid,
 				stateDir: remoteState,
 				scheduleSweeper: false,
+				fault(point) {
+					if (point === "inbox.poll.fsync" && failInboxSync) {
+						syncAttempts++;
+						throw Object.assign(new Error("inbox sync failed"), { code: "EIO" });
+					}
+				},
 			});
 			strictEqual(spool.isAttachLive(), false);
 			demux.reopen();
@@ -1231,7 +1756,11 @@ describe("worker channel facts", () => {
 				attach.stdin.write(
 					`${JSON.stringify({ type: "permission_decision", requestId: "req-post-drop", decision: "approve" })}\n`,
 				);
+				ok(await waitFor(() => syncAttempts >= 2, 5_000));
+				deepStrictEqual(decisions, [], "visible but unsynced decisions must not reach the demux");
+				failInboxSync = false;
 				ok(await waitFor(() => decisions.length === 1, 5_000), "worker demux must receive permission_decision post-EOF");
+				demux.feed(`${JSON.stringify({ type: "permission_decision", requestId: "req-post-drop", decision: "approve" })}\n`);
 				deepStrictEqual(decisions, [{ requestId: "req-post-drop", decision: "approve" }]);
 				const encryptedInbox = readFileSync(join(spool.dir, "inbox.ndjson"), "utf8");
 				ok(encryptedInbox.length > 0, "inbox.ndjson must contain the encrypted permission_decision");
@@ -1335,6 +1864,56 @@ describe("worker channel facts", () => {
 		}
 	});
 
+	it("admits one spool reclaimer at a time after SIGKILL and recovers a torn lock", {
+		timeout: 20_000,
+		skip: process.platform === "win32",
+	}, async (t) => {
+		const env = await isolatePancodeEnv("pancode-spool-owner-");
+		t.after(() => env.restore());
+		const paths = remoteSpoolPaths("race-reclaim", env.dir);
+		const trace = join(env.dir, "owners");
+		const script = `
+			import { once } from "node:events";
+			import { appendFileSync } from "node:fs";
+			import { setTimeout as sleep } from "node:timers/promises";
+			import { remoteSpoolPaths, withSpoolLockAsync } from "${new URL("../../src/worker/detach-store.ts", import.meta.url).href}";
+			const paths = remoteSpoolPaths("race-reclaim", ${JSON.stringify(env.dir)});
+			process.stdout.write("ready");
+			await once(process.stdin, "data");
+			await withSpoolLockAsync(paths, async () => {
+				if (process.argv[1] === "owner") process.kill(process.pid, "SIGKILL");
+				const log = event => appendFileSync(${JSON.stringify(trace)}, event + ":" + process.pid + "\\n");
+				log("enter");
+				await sleep(125);
+				log("leave");
+			});
+		`;
+		const peer = (mode: string) => {
+			const child = spawn(process.execPath, ["--import", TSX_LOADER_PATH, "--input-type=module", "-e", script, mode], {
+				stdio: ["pipe", "pipe", "inherit"],
+			});
+			t.after(() => child.kill("SIGKILL"));
+			return { child, ready: once(child.stdout, "data"), exit: once(child, "exit") };
+		};
+		const owner = peer("owner");
+		const contenders = [peer("waiter"), peer("waiter")];
+		await Promise.all([owner.ready, ...contenders.map((p) => p.ready)]);
+		owner.child.stdin.end("go");
+		deepStrictEqual(await owner.exit, [null, "SIGKILL"]);
+		const lock = `${paths.dir}.lock`;
+		ok(existsSync(lock));
+		for (const { child } of contenders) child.stdin.end("go");
+		for (const { exit } of contenders) deepStrictEqual(await exit, [0, null]);
+		match(readFileSync(trace, "utf8"), /^enter:(\d+)\nleave:\1\nenter:(\d+)\nleave:\2\n$/u);
+		strictEqual(existsSync(lock), false);
+
+		writeFileSync(lock, '{"pid":', { mode: 0o600 });
+		const stale = new Date(Date.now() - 60_000);
+		utimesSync(lock, stale, stale);
+		await withSpoolLockAsync(paths, () => strictEqual(JSON.parse(readFileSync(lock, "utf8")).pid, process.pid));
+		strictEqual(existsSync(lock), false);
+	});
+
 	it("rejects pgid <= 1, guards reap by meta.json freshness (no PID-reuse kill), and expires unattached spools (219b)", {
 		timeout: 15_000,
 		skip: process.platform === "win32",
@@ -1436,6 +2015,10 @@ describe("worker channel facts", () => {
 			strictEqual(evalExpired.expired, true);
 			strictEqual(evalExpired.remainingMs, 0);
 			strictEqual(evalExpired.reason, "ttl_elapsed");
+			await withSpoolLockAsync(remoteSpoolPaths(v1RunId, remoteState), () => {
+				deepStrictEqual(sweepExpiredRemoteSpools(remoteState, fakeClock).purgedSpools, []);
+				ok(existsSync(v1Spool.dir), "the expiry sweep must respect the writer's lock");
+			});
 			const sweepAfter = sweepExpiredRemoteSpools(remoteState, fakeClock);
 			deepStrictEqual(sweepAfter.purgedSpools, [v1RunId]);
 			strictEqual(existsSync(v1Spool.dir), false, "sweepExpiredRemoteSpools must remove expired spool dir at 8h 00m");

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { isRecord } from "../../core/type-guards.js";
 import { moveActiveRun } from "./active-run-state.js";
 import { sealAttemptReceipt } from "./attempt-seal.js";
 import type { AttemptDriver, DriverRunningAttempt } from "./attempt-state.js";
@@ -26,8 +27,11 @@ export async function startAttemptSettlement<TState>(
 	};
 
 	(async (): Promise<RunResult> => {
+		let pendingDelivery: string | undefined;
 		try {
 			const rawResult = await attempt.spawned.done;
+			if (attempt.worker?.delivery && isRecord(rawResult) && typeof rawResult.pendingDelivery === "string")
+				pendingDelivery = rawResult.pendingDelivery;
 			moveActiveRun(activeRun, { type: "exited" });
 			// #425: stop board traffic as soon as the process settles, before receipt work awaits.
 			attempt.unsubscribeAgentLedger?.();
@@ -41,6 +45,7 @@ export async function startAttemptSettlement<TState>(
 				attempt.toolTelemetryIngestionErrors += 1;
 				reportDispatchDiagnostic(`run ${envelope.id}`, new Error("event stream did not drain before run finalization"));
 			}
+			if (pendingDelivery !== undefined) throw new Error(pendingDelivery);
 			const endedAt = recordFinalRunTimingAndDrops(envelope.id, eventPump, attempt.timing, runRegistryRef);
 			// Closed before taking receipt snapshots so a late acknowledgement cannot race the sealed facts.
 			const exited = {
@@ -54,7 +59,7 @@ export async function startAttemptSettlement<TState>(
 			return await sealAttemptReceipt(rt, attempt, finalizing, exited, settlement);
 		} catch (error) {
 			try {
-				await rt.runs.failFinalization(finalizing, attempt, error);
+				await rt.runs.failFinalization(finalizing, attempt, error, pendingDelivery !== undefined);
 			} finally {
 				// The normal path closes with the feed before publishing. A failure before that point still
 				// needs to seal the recovery settlement, and a close in progress must finish before release.
@@ -63,6 +68,7 @@ export async function startAttemptSettlement<TState>(
 			throw error;
 		} finally {
 			try {
+				if (pendingDelivery !== undefined) attempt.worker.delivery?.releaseClaim();
 				attempt.unsubscribeAgentLedger?.();
 			} finally {
 				launch.release();

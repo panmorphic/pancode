@@ -33,15 +33,16 @@ import {
 	canonicalDeliveryJson,
 	DELIVERY_ID_RE,
 	DELIVERY_TOKEN_RE,
-	type DeliveryLane,
 	parseStrictJsonObject,
 	SHA256_HEX_RE,
 	validateEd25519PublicKeyBase64,
 } from "../../lib/worker-wire/delivery-codec.js";
 import { type DeliveryIo, resolveDeliveryIo } from "../../lib/worker-wire/delivery-io.js";
+import { readDeliveryFile } from "../../lib/worker-wire/delivery-log.js";
 import { validateWorkReturnPolicy, type WorkReturnPolicy } from "../../lib/worker-wire/delivery-work.js";
 import { DETACH_RUN_ID_RE } from "../../lib/worker-wire/spec-contract.js";
 import type { RunLimits } from "./run-limits.js";
+import { helperContract, type WorkerHelperContext } from "./worker-helper-result.js";
 
 const O_NOFOLLOW = fsConstants.O_NOFOLLOW ?? 0;
 const AES_GCM_IV_BYTES = 12;
@@ -107,8 +108,6 @@ export interface HomeDeliveryPaths {
 	readonly finalMetaPath: string;
 	readonly applyIntentPath: string;
 	deliveryStageDir(deliveryId: string): string;
-	laneStageDir(deliveryId: string, lane: DeliveryLane): string;
-	recordPath(deliveryId: string, lane: DeliveryLane, seq: number): string;
 	conflictMarkerPath(deliveryId: string): string;
 }
 
@@ -213,6 +212,7 @@ export interface HomeRecoverySeed {
 	deadlineMs: number | null;
 	cancelRequested: boolean;
 	resultContractKind: string | null;
+	helper?: WorkerHelperContext;
 	checkIds: ReadonlyArray<string>;
 	baseline: string | null;
 	parentRunId: string | null;
@@ -309,15 +309,6 @@ export function homeDeliveryPaths(stateDir: string, runId: string): HomeDelivery
 		deliveryStageDir(deliveryId: string): string {
 			if (!DELIVERY_ID_RE.test(deliveryId)) throw new Error("invalid deliveryId for stage path");
 			return join(stageDir, deliveryId);
-		},
-		laneStageDir(deliveryId: string, lane: DeliveryLane): string {
-			if (!DELIVERY_ID_RE.test(deliveryId)) throw new Error("invalid deliveryId for lane stage path");
-			return join(stageDir, deliveryId, lane);
-		},
-		recordPath(deliveryId: string, lane: DeliveryLane, seq: number): string {
-			if (!DELIVERY_ID_RE.test(deliveryId)) throw new Error("invalid deliveryId for record path");
-			if (!Number.isSafeInteger(seq) || seq < 1) throw new Error("invalid record seq for stage path");
-			return join(stageDir, deliveryId, lane, `${seq}.rec`);
 		},
 		conflictMarkerPath(deliveryId: string): string {
 			if (!DELIVERY_ID_RE.test(deliveryId)) throw new Error("invalid deliveryId for conflict marker path");
@@ -464,12 +455,18 @@ function writeExclusiveHomeFileSync(
 	}
 }
 
-/** Read an owner-checked regular file without following symlinks. */
-export function readOwnedRegularFileSync(filePath: string): Buffer {
+/** A recovered rename is visible before it is durable. When requested, sync the
+ * exact descriptor we read and the directory containing its name. */
+export function readOwnedRegularFileSync(filePath: string, resync?: HomeDeliveryIo): Buffer {
 	assertOwnedHomeFile(filePath);
 	const fd = openSync(filePath, fsConstants.O_RDONLY | O_NOFOLLOW);
 	try {
-		return readFileSync(fd);
+		const bytes = readFileSync(fd);
+		if (resync) {
+			resync.fsyncFileSync(fd);
+			resync.fsyncDirSync(dirname(filePath));
+		}
+		return bytes;
 	} finally {
 		closeSync(fd);
 	}
@@ -947,6 +944,25 @@ function parseHomeDeliveryRecord(value: unknown, source = "delivery.json"): Home
 	};
 }
 
+function parseRecoveryHelper(value: unknown, kind: unknown, source: string): WorkerHelperContext {
+	if (!isRecord(value)) throw new Error(`${source} must be an object`);
+	assertExactKeys(value, ["contract", "networkAllowed", "gitHelpers", "scratchRoots"], source);
+	const contract = helperContract(value.contract, `${source}.contract`);
+	if (contract.kind !== kind) throw new Error(`${source}.contract disagrees with the admitted result contract`);
+	if (
+		typeof value.networkAllowed !== "boolean" ||
+		typeof value.gitHelpers !== "boolean" ||
+		!Array.isArray(value.scratchRoots)
+	)
+		throw new Error(`${source} has invalid validation inputs`);
+	return {
+		contract,
+		networkAllowed: value.networkAllowed,
+		gitHelpers: value.gitHelpers,
+		scratchRoots: value.scratchRoots.map((root) => assertNonEmptyString(root, `${source}.scratchRoots`)),
+	};
+}
+
 function parseRecoverySeed(value: unknown, source = "seed.enc"): HomeRecoverySeed {
 	if (!isRecord(value)) throw new Error(`${source} must be an object`);
 	assertExactKeys(
@@ -969,6 +985,7 @@ function parseRecoverySeed(value: unknown, source = "seed.enc"): HomeRecoverySee
 			"deadlineMs",
 			"cancelRequested",
 			"resultContractKind",
+			"helper",
 			"checkIds",
 			"baseline",
 			"parentRunId",
@@ -1016,6 +1033,9 @@ function parseRecoverySeed(value: unknown, source = "seed.enc"): HomeRecoverySee
 		deadlineMs: value.deadlineMs === null ? null : assertNonNegSafeInt(value.deadlineMs, `${source}.deadlineMs`),
 		cancelRequested: value.cancelRequested,
 		resultContractKind: assertNullableString(value.resultContractKind, `${source}.resultContractKind`, 128),
+		...(value.helper === undefined
+			? {}
+			: { helper: parseRecoveryHelper(value.helper, value.resultContractKind, `${source}.helper`) }),
 		checkIds: [...value.checkIds],
 		baseline: assertNullableString(value.baseline, `${source}.baseline`, 128),
 		parentRunId: assertNullableString(value.parentRunId, `${source}.parentRunId`, 128),
@@ -1403,19 +1423,29 @@ export function acquireDeliveryClaim(input: {
 	);
 }
 
+function claimMatches(claim: DeliveryClaimHandle, onDisk: DeliveryClaimRecord | null): boolean {
+	return (
+		activeInProcessClaims.get(resolve(claim.claimPath)) === claim.nonce &&
+		onDisk !== null &&
+		onDisk.nonce === claim.nonce &&
+		onDisk.runId === claim.runId &&
+		onDisk.deliveryId === claim.deliveryId &&
+		onDisk.pid === process.pid
+	);
+}
+
+/** Keep the ownership read off the coordinator thread too, including single-record groups. */
+export async function verifyDeliveryBatchClaim(claim: DeliveryClaimHandle): Promise<boolean> {
+	const chunks: Buffer[] = [];
+	await readDeliveryFile(claim.claimPath, (chunk) => chunks.push(chunk));
+	const raw = Buffer.concat(chunks).toString("utf8").trim();
+	return claimMatches(claim, parseClaimRecord(parseStrictJsonObject(raw, "recovery.claim")));
+}
+
 /** Verify this process still holds `claim` on disk with matching nonce and delivery identity. */
 export function verifyDeliveryClaim(claim: DeliveryClaimHandle): boolean {
-	const canonicalClaimPath = resolve(claim.claimPath);
-	if (activeInProcessClaims.get(canonicalClaimPath) !== claim.nonce) return false;
 	try {
-		const onDisk = readClaimFileSync(claim.claimPath);
-		return (
-			onDisk !== null &&
-			onDisk.nonce === claim.nonce &&
-			onDisk.runId === claim.runId &&
-			onDisk.deliveryId === claim.deliveryId &&
-			onDisk.pid === process.pid
-		);
+		return claimMatches(claim, readClaimFileSync(claim.claimPath));
 	} catch {
 		return false;
 	}

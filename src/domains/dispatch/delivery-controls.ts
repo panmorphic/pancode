@@ -6,11 +6,12 @@
  *
  * Tracks `grant_request` and `hook_request` entries keyed by `(deliveryId, kind, requestId)`
  * with canonical request fingerprint and durable state transitions
- * (`pending -> executing -> answered -> consumed`) so each control request executes
- * at most once across reconnects and restarts.
+ * (`pending -> executing -> answered`) so each control request executes at most
+ * once. No per-answer acknowledgement crosses SSH: keep the answer replayable
+ * for the entire delivery, even if a previous link accepted a write to stdin.
  */
 
-import { existsSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { canonicalJsonStrict } from "../../core/canonical-json.js";
 import { sha256Hex } from "../../core/hash.js";
 import { isRecord } from "../../core/type-guards.js";
@@ -31,7 +32,7 @@ import {
 const DELIVERY_CONTROL_KINDS = ["grant_request", "hook_request"] as const;
 export type DeliveryControlKind = (typeof DELIVERY_CONTROL_KINDS)[number];
 
-const DELIVERY_CONTROL_STATES = ["pending", "executing", "answered", "consumed"] as const;
+const DELIVERY_CONTROL_STATES = ["pending", "executing", "answered"] as const;
 export type DeliveryControlEntryState = (typeof DELIVERY_CONTROL_STATES)[number];
 
 export interface DeliveryControlEntry {
@@ -46,7 +47,6 @@ export interface DeliveryControlEntry {
 	decision: Record<string, unknown> | null;
 	recordedAtMs: number;
 	answeredAtMs: number | null;
-	consumedAtMs: number | null;
 }
 
 interface DeliveryControlsLog {
@@ -99,7 +99,6 @@ function parseControlEntry(value: unknown, source: string): DeliveryControlEntry
 			"decision",
 			"recordedAtMs",
 			"answeredAtMs",
-			"consumedAtMs",
 		],
 		source,
 	);
@@ -139,8 +138,8 @@ function parseControlEntry(value: unknown, source: string): DeliveryControlEntry
 	const recordedAtMs = assertNonNegInt(value.recordedAtMs, `${source}.recordedAtMs`);
 	const answeredAtMs =
 		value.answeredAtMs === null ? null : assertNonNegInt(value.answeredAtMs, `${source}.answeredAtMs`);
-	const consumedAtMs =
-		value.consumedAtMs === null ? null : assertNonNegInt(value.consumedAtMs, `${source}.consumedAtMs`);
+	if ((value.state === "answered") !== (decision !== null) || (value.state === "answered") !== (answeredAtMs !== null))
+		throw new Error(`${source} has inconsistent answer state`);
 	return {
 		deliveryId: value.deliveryId,
 		kind: value.kind as DeliveryControlKind,
@@ -153,7 +152,6 @@ function parseControlEntry(value: unknown, source: string): DeliveryControlEntry
 		decision,
 		recordedAtMs,
 		answeredAtMs,
-		consumedAtMs,
 	};
 }
 
@@ -173,19 +171,22 @@ function parseControlsLog(raw: string, expectedRunId: string, expectedDeliveryId
 	};
 }
 
-function readControlsLog(ctx: ControlLogContext): { log: DeliveryControlsLog; privateKeyPem: string } {
+function readControlsLog(ctx: ControlLogContext, replay = false): { log: DeliveryControlsLog; privateKeyPem: string } {
 	if (!DELIVERY_ID_RE.test(ctx.deliveryId)) {
 		throw new Error("delivery-controls: invalid deliveryId");
 	}
 	const paths = homeDeliveryPaths(ctx.stateDir, ctx.runId);
 	const privateKeyPem = ctx.privateKeyPem ?? readHomeReceiptPrivateKeyPem(ctx.stateDir, ctx.runId);
-	if (!existsSync(paths.controlsPath)) {
+	if (!lstatSync(paths.controlsPath, { throwIfNoEntry: false })) {
 		return {
 			log: { version: 1, runId: ctx.runId, deliveryId: ctx.deliveryId, entries: [] },
 			privateKeyPem,
 		};
 	}
-	const wrappedText = readOwnedRegularFileSync(paths.controlsPath).toString("utf8");
+	const wrappedText = readOwnedRegularFileSync(
+		paths.controlsPath,
+		replay ? resolveHomeDeliveryIo(ctx.opts?.io) : undefined,
+	).toString("utf8");
 	const plain = decryptHomeSidecar({
 		privateKeyPem,
 		runId: ctx.runId,
@@ -238,7 +239,7 @@ function findEntryIndex(
  * evaluating any handler.
  *
  * - Fresh request -> persisted as `pending`, returns `{ action: "execute" }`.
- * - Identical duplicate already `answered`/`consumed` -> returns `{ action: "reuse", decision }` (no re-execution).
+ * - Identical duplicate already `answered` -> returns `{ action: "reuse", decision }` (no re-execution).
  * - Identical duplicate left in `executing` -> fails closed (`{ action: "uncertain" }`, never runs twice).
  * - Conflicting body for same `(deliveryId, kind, requestId)` -> fails closed (`{ action: "conflict" }`).
  */
@@ -252,7 +253,15 @@ export function recordDeliveryControlRequest(
 		policyId?: string | null;
 	},
 ): RecordControlRequestResult {
-	const fingerprint = fingerprintControlRequest(ctx.requestBody);
+	if (!ctx.requestId || ctx.requestId.length > 256 || !Number.isSafeInteger(ctx.deadlineAtMs)) {
+		return { action: "conflict", reason: "invalid control request identity or deadline" };
+	}
+	let fingerprint: string;
+	try {
+		fingerprint = fingerprintControlRequest(ctx.requestBody);
+	} catch {
+		return { action: "conflict", reason: "invalid control request body" };
+	}
 	const nowMs = Math.max(0, Math.floor(ctx.opts?.clock?.wallNowMs() ?? Date.now()));
 	const { log, privateKeyPem } = readControlsLog(ctx);
 	const index = findEntryIndex(log.entries, ctx.kind, ctx.requestId);
@@ -265,7 +274,7 @@ export function recordDeliveryControlRequest(
 				reason: `conflicting ${ctx.kind} body for requestId '${ctx.requestId}'`,
 			};
 		}
-		if ((existing.state === "answered" || existing.state === "consumed") && existing.decision !== null) {
+		if (existing.state === "answered" && existing.decision !== null) {
 			return {
 				action: "reuse",
 				decision: structuredClone(existing.decision),
@@ -294,7 +303,6 @@ export function recordDeliveryControlRequest(
 		decision: null,
 		recordedAtMs: nowMs,
 		answeredAtMs: null,
-		consumedAtMs: null,
 	};
 	log.entries.push(entry);
 	writeControlsLog(ctx, privateKeyPem, log, "control.intent");
@@ -323,7 +331,8 @@ export function markDeliveryControlExecuting(
 /**
  * Durably record the exact `permission_decision` or `hook_result` payload BEFORE
  * sending it across SSH so reconnects resend the identical answer without
- * re-running the handler.
+ * re-running the handler. A stale card or a competing answer cannot replace
+ * the first recorded decision.
  */
 export function recordDeliveryControlAnswer(
 	ctx: ControlLogContext & {
@@ -331,16 +340,14 @@ export function recordDeliveryControlAnswer(
 		requestId: string;
 		decision: Record<string, unknown>;
 	},
-): DeliveryControlEntry {
+): DeliveryControlEntry | null {
 	const nowMs = Math.max(0, Math.floor(ctx.opts?.clock?.wallNowMs() ?? Date.now()));
 	const { log, privateKeyPem } = readControlsLog(ctx);
 	const index = findEntryIndex(log.entries, ctx.kind, ctx.requestId);
-	if (index < 0) {
-		throw new Error(`control entry not found for ${ctx.kind} '${ctx.requestId}'`);
-	}
+	if (index < 0) return null;
 	const current = log.entries[index] as DeliveryControlEntry;
-	if (current.state === "answered" || current.state === "consumed") {
-		return structuredClone(current);
+	if (current.state === "answered") {
+		return canonicalJsonStrict(current.decision) === canonicalJsonStrict(ctx.decision) ? structuredClone(current) : null;
 	}
 	const updated: DeliveryControlEntry = {
 		...current,
@@ -353,41 +360,8 @@ export function recordDeliveryControlAnswer(
 	return structuredClone(updated);
 }
 
-/** Mark an `answered` control entry as `consumed` once transmitted/acknowledged on the remote worker. */
-export function markDeliveryControlConsumed(
-	ctx: ControlLogContext & { kind: DeliveryControlKind; requestId: string },
-): DeliveryControlEntry | null {
-	const nowMs = Math.max(0, Math.floor(ctx.opts?.clock?.wallNowMs() ?? Date.now()));
-	const { log, privateKeyPem } = readControlsLog(ctx);
-	const index = findEntryIndex(log.entries, ctx.kind, ctx.requestId);
-	if (index < 0) return null;
-	const current = log.entries[index] as DeliveryControlEntry;
-	if (current.state === "consumed") return structuredClone(current);
-	if (current.state !== "answered") return structuredClone(current);
-	const updated: DeliveryControlEntry = {
-		...current,
-		state: "consumed",
-		consumedAtMs: nowMs,
-	};
-	log.entries[index] = updated;
-	writeControlsLog(ctx, privateKeyPem, log, "control.consume");
-	return structuredClone(updated);
-}
-
-/** Rehydrate pending, answered-unconsumed, and uncertain control entries independently of transport cursors. */
-export function readPendingDeliveryControls(ctx: ControlLogContext): {
-	pending: DeliveryControlEntry[];
-	answered: DeliveryControlEntry[];
-	uncertain: DeliveryControlEntry[];
-} {
-	const { log } = readControlsLog(ctx);
-	const pending: DeliveryControlEntry[] = [];
-	const answered: DeliveryControlEntry[] = [];
-	const uncertain: DeliveryControlEntry[] = [];
-	for (const entry of log.entries) {
-		if (entry.state === "pending") pending.push(structuredClone(entry));
-		else if (entry.state === "answered") answered.push(structuredClone(entry));
-		else if (entry.state === "executing") uncertain.push(structuredClone(entry));
-	}
-	return { pending, answered, uncertain };
+/** Re-establish the log's durability after an interrupted rename before replay. */
+export function readDeliveryControlAnswers(ctx: ControlLogContext): Record<string, unknown>[] {
+	const { log } = readControlsLog(ctx, true);
+	return log.entries.flatMap((entry) => (entry.state === "answered" && entry.decision !== null ? [entry.decision] : []));
 }

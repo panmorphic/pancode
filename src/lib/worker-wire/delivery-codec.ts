@@ -552,7 +552,7 @@ function assertValidFileName(file: unknown, source: string): DeliveryFileName {
 }
 
 /** Parse and validate one `EncryptedRecordEnvelope` object strictly. */
-export function parseEncryptedRecordEnvelope(value: unknown, source = "record"): EncryptedRecordEnvelope {
+function parseEncryptedRecordEnvelope(value: unknown, source = "record"): EncryptedRecordEnvelope {
 	if (!isRecord(value)) throw new Error(`${source} must be an object`);
 	assertExactKeys(value, ["seq", "iv", "ciphertext", "tag"], source);
 	const seq = assertPositiveSafeInt(value.seq, `${source}.seq`);

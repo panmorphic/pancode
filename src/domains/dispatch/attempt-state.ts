@@ -111,7 +111,6 @@ export interface NativeAttemptState {
 	sendToWorker: ((value: unknown) => boolean) | undefined;
 	callsAtAbort: InFlightCall[] | null;
 	toolTelemetryIngestionErrors: number;
-	startsCarryIds: boolean;
 	runIdForPermissionAudit: string | null;
 	finishContractAssistantText: string;
 	finishContractAssistantTurnId: string | null;
@@ -215,7 +214,7 @@ export interface DriverSpawned {
 export interface DriverStream {
 	events: AsyncIterable<unknown>;
 	prelude?: ReadonlyArray<unknown>;
-	fold(raw: unknown, endedFact?: CallFact): void;
+	fold(raw: unknown): void;
 	observeFinishFact?(event: Record<string, unknown>): CallFact | undefined;
 	progress?(event: unknown): unknown | null;
 }

@@ -5,76 +5,74 @@
  * verification for Single-Host SSH Recovery v1 (#41).
  *
  * Every incoming encrypted record is authenticated and decrypted BEFORE staging,
- * published atomically to `runs/<runId>/stage/<deliveryId>/<lane>/<seq>.rec`
- * with file + directory fsync BEFORE advancing cursors or forwarding to any
- * consumer, and never overwritten on conflicting bytes.
+ * appended to one ordered log per delivery, and synced with its batch BEFORE
+ * advancing cursors or forwarding to any consumer.
  */
 
 import { createHash, type Hash } from "node:crypto";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import {
 	canonicalDeliveryJson,
 	computeRootDigest,
-	DELIVERY_FILE_TO_LANE,
 	DELIVERY_ID_RE,
+	DELIVERY_LANES,
 	type DeliveryFileName,
 	type DeliveryKeys,
 	type DeliveryLane,
+	type DeliveryRecordWireFrame,
 	decryptDeliveryRecord,
-	type EncryptedRecordEnvelope,
 	emptyFileSpan,
+	encodeDeliveryRecordWireFrame,
 	type FileSpan,
 	type FinalSpoolMeta,
 	laneKeyFor,
-	parseEncryptedRecordEnvelope,
-	parseEncryptedRecordEnvelopeLine,
+	parseDeliveryRecordWireFrame,
 	parseFinalSpoolMeta,
 	parseStrictJsonObject,
 	verifyMetaMac,
 } from "../../lib/worker-wire/delivery-codec.js";
 import {
-	computeWorkManifestDigest,
+	appendDeliveryBatch,
+	groupDeliveryWrites,
+	readDeliveryFile,
+	repairDeliveryTail,
+} from "../../lib/worker-wire/delivery-log.js";
+import {
 	EMPTY_SHA256_HEX,
 	parseWorkChunkPayload,
 	summarizeWorkManifest,
 	type WorkChunkPayload,
 	type WorkManifest,
 } from "../../lib/worker-wire/delivery-work.js";
+import { WORKER_DELIVERY_WIRE_FRAME_MAX_BYTES } from "../../lib/worker-wire/protocol.js";
 import {
+	type DeliveryClaimHandle,
 	type DeliveryFaultHook,
-	ensureOwnedPrivateDirSync,
 	type HomeDeliveryIo,
 	type HomeDeliveryRecord,
 	homeDeliveryPaths,
 	readOwnedRegularFileSync,
 	resolveHomeDeliveryIo,
+	verifyDeliveryBatchClaim,
 	writeAtomicHomeFileSync,
 } from "./delivery-state.js";
+import { createLineReader } from "./worker-channel/line-reader.js";
 
-const STAGE_REC_FILE_RE = /^([1-9][0-9]*)\.rec$/u;
-
-export interface StageDeliveryRecordInput {
-	stateDir: string;
-	runId: string;
-	deliveryId: string;
+interface DeliveryStageInput {
 	keys: DeliveryKeys;
-	lane: DeliveryLane;
-	file: DeliveryFileName;
-	envelope: unknown;
+	claim: DeliveryClaimHandle;
 	io?: Partial<HomeDeliveryIo>;
 	fault?: DeliveryFaultHook;
 }
 
-export type StageDeliveryRecordResult =
-	| { status: "staged"; seq: number; plaintext: Buffer; rawBytes: Buffer }
-	| { status: "duplicate"; seq: number; plaintext: Buffer; rawBytes: Buffer }
+type StageDeliveryRecordResult =
+	| { status: "staged" | "duplicate"; seq: number; plaintext: Buffer }
 	| { status: "conflict"; seq: number; reason: string };
 
 export interface StagedRecord {
 	seq: number;
-	envelope: EncryptedRecordEnvelope;
 	plaintext: Buffer;
 	rawBytes: Buffer;
 }
@@ -97,7 +95,7 @@ export interface ReconstructedStage {
 		workFiles: FileSpan;
 	};
 	totalStagedBytes: number;
-	extraRecords: Array<{ lane: DeliveryLane; seq: number }>;
+	logBytes: number;
 	corrupt: { lane: DeliveryLane; seq: number; reason: string } | null;
 }
 
@@ -116,7 +114,7 @@ export type StageAndVerifyFinalMetaResult =
 			ok: true;
 			meta: FinalSpoolMeta;
 			rootDigest: string;
-			workManifest: WorkManifest | null;
+			work: VerifiedStageWork | null;
 			reconstructed: ReconstructedStage;
 	  }
 	| {
@@ -157,67 +155,109 @@ function validateWorkChunkMatchesFile(file: DeliveryFileName, plaintext: Buffer)
 	return chunk;
 }
 
-/**
- * Authenticate, decrypt, and durably stage one encrypted delivery record at
- * `runs/<runId>/stage/<deliveryId>/<lane>/<seq>.rec`.
- *
- * Byte-identical repeats are idempotent no-ops (`duplicate`); differing bytes
- * for an existing sequence write a conflict marker and refuse without overwriting.
- */
-export function stageDeliveryRecord(input: StageDeliveryRecordInput): StageDeliveryRecordResult {
-	if (!DELIVERY_ID_RE.test(input.deliveryId)) {
-		throw new Error("stageDeliveryRecord: invalid deliveryId");
-	}
-	if (DELIVERY_FILE_TO_LANE[input.file] !== input.lane) {
-		throw new Error(`stageDeliveryRecord: file '${input.file}' does not match lane '${input.lane}'`);
-	}
-	const envelope = parseEncryptedRecordEnvelope(input.envelope, `stage(${input.lane})`);
-	const canonicalLine = `${canonicalDeliveryJson(envelope)}\n`;
-	const rawBytes = Buffer.from(canonicalLine, "utf8");
-
-	// Authenticate & decrypt BEFORE touching disk so forged/corrupt records never stage.
+function authenticateRecord(deliveryId: string, keys: DeliveryKeys, frame: DeliveryRecordWireFrame): StagedRecord {
+	if (frame.deliveryId !== deliveryId) throw new Error("deliveryId mismatch on incoming wire record");
+	const { lane, record: envelope } = frame;
 	const plaintext = decryptDeliveryRecord({
-		key: laneKeyFor(input.keys, input.lane),
-		deliveryId: input.deliveryId,
-		lane: input.lane,
+		key: laneKeyFor(keys, lane),
+		deliveryId,
+		lane,
 		expectedSeq: envelope.seq,
 		envelope,
 	});
-	if (input.lane === "work") {
-		validateWorkChunkMatchesFile(input.file, plaintext);
-	}
+	if (lane === "work") validateWorkChunkMatchesFile(frame.file, plaintext);
+	return { seq: envelope.seq, plaintext, rawBytes: Buffer.from(`${canonicalDeliveryJson(envelope)}\n`) };
+}
 
-	const paths = homeDeliveryPaths(input.stateDir, input.runId);
-	const io = resolveHomeDeliveryIo(input.io);
-	const laneDir = paths.laneStageDir(input.deliveryId, input.lane);
-	const targetPath = paths.recordPath(input.deliveryId, input.lane, envelope.seq);
+/** Only the exclusive recovery owner may trim an interrupted append or advertise the surviving prefix. */
+export async function recoverStageLog(claim: DeliveryClaimHandle): Promise<"ready" | "lost"> {
+	if (!(await verifyDeliveryBatchClaim(claim))) throw new Error("home delivery claim lost during recovery");
+	const dir = homeDeliveryPaths(claim.stateDir, claim.runId).deliveryStageDir(claim.deliveryId);
+	if (DELIVERY_LANES.some((lane) => existsSync(join(dir, lane)))) return "lost";
+	const path = join(dir, "records.ndjson");
+	if (lstatSync(path, { throwIfNoEntry: false })) await repairDeliveryTail(path);
+	return "ready";
+}
 
-	if (existsSync(targetPath)) {
-		const existingBytes = readOwnedRegularFileSync(targetPath);
-		if (existingBytes.equals(rawBytes) && sha256Hex(existingBytes) === sha256Hex(rawBytes)) {
-			return { status: "duplicate", seq: envelope.seq, plaintext, rawBytes };
+/** A failed append may be replayed; an authentication or identity conflict must not be retried as I/O. */
+class DeliveryStageWriteError extends Error {}
+
+const RETRYABLE_STORAGE_CODES = new Set([
+	"EIO",
+	"EINTR",
+	"EAGAIN",
+	"EBUSY",
+	"ESTALE",
+	"EMFILE",
+	"ENFILE",
+	"ENOSPC",
+	"EDQUOT",
+	"ETIMEDOUT",
+]);
+
+export function isStageIoFailure(error: unknown): boolean {
+	return (
+		error instanceof DeliveryStageWriteError ||
+		(error instanceof Error && RETRYABLE_STORAGE_CODES.has((error as NodeJS.ErrnoException).code ?? ""))
+	);
+}
+
+/** One writer per claimed delivery. Replays of inbox and work start at 1 even on a suffix attach. */
+export function createDeliveryStager(input: DeliveryStageInput, prior?: ReconstructedStage) {
+	const { claim, keys, fault } = input;
+	const { stateDir, runId, deliveryId } = claim;
+	const path = join(homeDeliveryPaths(stateDir, runId).deliveryStageDir(deliveryId), "records.ndjson");
+	let offset = prior?.logBytes ?? 0;
+	const digest = (rec: StagedRecord) => sha256Hex(rec.rawBytes);
+	const seen: Record<DeliveryLane, string[]> = {
+		bulk: prior?.bulkRecords.map(digest) ?? [],
+		stderr: prior?.controlRecords.map(digest) ?? [],
+		inbox: prior?.inboxRecords.map(digest) ?? [],
+		work: prior ? [...prior.workBundleRecords, ...prior.workFileRecords].map(digest) : [],
+	};
+	const append = groupDeliveryWrites<Buffer>(async (batch) => {
+		fault?.("stage.claim.read", { runId });
+		if (!(await verifyDeliveryBatchClaim(claim))) throw new Error("home delivery claim is no longer held");
+		try {
+			fault?.("stage.publish.write", { path, count: batch.length });
+			offset = await appendDeliveryBatch(path, offset, batch, () => fault?.("stage.publish.fsync", { path }));
+			fault?.("stage.publish.durable", { path, count: batch.length });
+		} catch (error) {
+			throw new DeliveryStageWriteError(error instanceof Error ? error.message : String(error), { cause: error });
 		}
-		const reason = `conflicting bytes for staged record (${input.lane}#${envelope.seq})`;
+	});
+	let durable = Promise.resolve();
+	return async (frame: DeliveryRecordWireFrame): Promise<StageDeliveryRecordResult> => {
+		const { lane } = frame;
+		const { seq, plaintext, rawBytes } = authenticateRecord(deliveryId, keys, frame);
+		const hashes = seen[lane];
+		if (seq > hashes.length + 1) throw new Error(`gap before ${lane}#${seq}`);
+		const hash = sha256Hex(rawBytes);
+		if (seq === hashes.length + 1) {
+			const line = Buffer.from(`${encodeDeliveryRecordWireFrame(frame)}\n`);
+			hashes.push(hash);
+			durable = append(line);
+			await durable;
+			return { status: "staged", seq, plaintext };
+		}
+		// A duplicate can arrive while the first copy is still waiting on disk.
+		await durable;
+		const existing = hashes[seq - 1];
+		if (existing === hash) {
+			return { status: "duplicate", seq, plaintext };
+		}
+		const reason = `conflicting bytes for staged record (${lane}#${seq})`;
 		writeStageConflictMarker({
-			stateDir: input.stateDir,
-			runId: input.runId,
-			deliveryId: input.deliveryId,
+			stateDir,
+			runId,
+			deliveryId,
 			reason,
-			detail: {
-				lane: input.lane,
-				seq: envelope.seq,
-				existingSha256: sha256Hex(existingBytes),
-				observedSha256: sha256Hex(rawBytes),
-			},
-			io,
-			...(input.fault !== undefined ? { fault: input.fault } : {}),
+			detail: { lane, seq, existingSha256: existing, observedSha256: hash },
+			io: resolveHomeDeliveryIo(input.io),
+			...(fault !== undefined ? { fault } : {}),
 		});
-		return { status: "conflict", seq: envelope.seq, reason };
-	}
-
-	ensureOwnedPrivateDirSync(laneDir, io);
-	writeAtomicHomeFileSync(targetPath, rawBytes, io, input.fault, "stage.publish");
-	return { status: "staged", seq: envelope.seq, plaintext, rawBytes };
+		return { status: "conflict", seq, reason };
+	};
 }
 
 function computeSpanFromRecords(records: ReadonlyArray<StagedRecord>): FileSpan {
@@ -239,180 +279,78 @@ function computeSpanFromRecords(records: ReadonlyArray<StagedRecord>): FileSpan 
 	};
 }
 
-function scanLaneContiguous(input: { laneDir: string; deliveryId: string; lane: DeliveryLane; key: Buffer }): {
-	records: StagedRecord[];
-	extraSeqs: number[];
-	corrupt: { lane: DeliveryLane; seq: number; reason: string } | null;
-} {
-	if (!existsSync(input.laneDir)) {
-		return { records: [], extraSeqs: [], corrupt: null };
-	}
-	const entries = readdirSync(input.laneDir);
-	const presentSeqs = new Set<number>();
-	for (const name of entries) {
-		const match = STAGE_REC_FILE_RE.exec(name);
-		if (match?.[1] === undefined) continue;
-		const seq = Number(match[1]);
-		if (Number.isSafeInteger(seq) && seq >= 1) presentSeqs.add(seq);
-	}
-
-	const records: StagedRecord[] = [];
-	let expectedSeq = 1;
-	while (presentSeqs.has(expectedSeq)) {
-		const filePath = join(input.laneDir, `${expectedSeq}.rec`);
-		try {
-			const rawBytes = readOwnedRegularFileSync(filePath);
-			if (rawBytes.byteLength === 0 || rawBytes[rawBytes.byteLength - 1] !== 0x0a) {
-				return {
-					records,
-					extraSeqs: [],
-					corrupt: { lane: input.lane, seq: expectedSeq, reason: "staged record missing trailing LF" },
-				};
-			}
-			const line = rawBytes.subarray(0, rawBytes.byteLength - 1).toString("utf8");
-			const envelope = parseEncryptedRecordEnvelopeLine(line, `${input.lane}#${expectedSeq}`);
-			if (envelope.seq !== expectedSeq) {
-				return {
-					records,
-					extraSeqs: [],
-					corrupt: {
-						lane: input.lane,
-						seq: expectedSeq,
-						reason: `staged record seq ${envelope.seq} disagrees with filename ${expectedSeq}`,
-					},
-				};
-			}
-			const plaintext = decryptDeliveryRecord({
-				key: input.key,
-				deliveryId: input.deliveryId,
-				lane: input.lane,
-				expectedSeq,
-				envelope,
-			});
-			records.push({ seq: expectedSeq, envelope, plaintext, rawBytes });
-			expectedSeq += 1;
-		} catch (error) {
-			return {
-				records,
-				extraSeqs: [],
-				corrupt: {
-					lane: input.lane,
-					seq: expectedSeq,
-					reason: error instanceof Error ? error.message : String(error),
-				},
-			};
-		}
-	}
-
-	const extraSeqs = [...presentSeqs].filter((seq) => seq >= expectedSeq).sort((a, b) => a - b);
-	return { records, extraSeqs, corrupt: null };
-}
-
-/**
- * Rebuild exact contiguous lane cursors, decrypted records, and per-file spans
- * strictly from verified files on disk (ignoring temp files and forward gaps).
- */
-export function reconstructContiguousCursors(
+/** Rebuild each contiguous lane and its exact remote file span from the authenticated log. */
+export async function reconstructContiguousCursors(
 	stateDir: string,
 	runId: string,
 	deliveryId: string,
 	keys: DeliveryKeys,
-): ReconstructedStage {
+	fault?: DeliveryFaultHook,
+): Promise<ReconstructedStage> {
 	if (!DELIVERY_ID_RE.test(deliveryId)) {
 		throw new Error("reconstructContiguousCursors: invalid deliveryId");
 	}
-	const paths = homeDeliveryPaths(stateDir, runId);
-	const bulkScan = scanLaneContiguous({
-		laneDir: paths.laneStageDir(deliveryId, "bulk"),
-		deliveryId,
-		lane: "bulk",
-		key: keys.bulk,
-	});
-	const stderrScan = scanLaneContiguous({
-		laneDir: paths.laneStageDir(deliveryId, "stderr"),
-		deliveryId,
-		lane: "stderr",
-		key: keys.stderr,
-	});
-	const inboxScan = scanLaneContiguous({
-		laneDir: paths.laneStageDir(deliveryId, "inbox"),
-		deliveryId,
-		lane: "inbox",
-		key: keys.inbox,
-	});
-	const workScan = scanLaneContiguous({
-		laneDir: paths.laneStageDir(deliveryId, "work"),
-		deliveryId,
-		lane: "work",
-		key: keys.work,
-	});
-
-	let corrupt = bulkScan.corrupt ?? stderrScan.corrupt ?? inboxScan.corrupt ?? workScan.corrupt;
+	const path = join(homeDeliveryPaths(stateDir, runId).deliveryStageDir(deliveryId), "records.ndjson");
+	const lanes: Record<DeliveryLane, StagedRecord[]> = { bulk: [], stderr: [], inbox: [], work: [] };
 	const workBundleRecords: StagedRecord[] = [];
 	const workFileRecords: StagedRecord[] = [];
-	let seenWorkFiles = false;
-
-	if (corrupt === null) {
-		for (const rec of workScan.records) {
-			try {
-				const parsedObj = parseStrictJsonObject(rec.plaintext.toString("utf8").trim(), `work#${rec.seq}`);
-				const chunk = parseWorkChunkPayload(parsedObj, `work#${rec.seq}`);
-				if (chunk.kind === "bundle") {
-					if (seenWorkFiles) {
-						corrupt = {
-							lane: "work",
-							seq: rec.seq,
-							reason: "bundle chunk appeared after work-files records",
-						};
-						break;
-					}
+	let corrupt: ReconstructedStage["corrupt"] = null;
+	let lane: DeliveryLane = "bulk";
+	let logBytes = 0;
+	try {
+		const reader = createLineReader(
+			WORKER_DELIVERY_WIRE_FRAME_MAX_BYTES,
+			(line, bytes) => {
+				const frame = parseDeliveryRecordWireFrame(parseStrictJsonObject(line, "stage"));
+				lane = frame.lane;
+				if (frame.record.seq !== lanes[lane].length + 1) throw new Error(`unexpected ${lane}#${frame.record.seq}`);
+				if (encodeDeliveryRecordWireFrame(frame) !== line) throw new Error("noncanonical staged record");
+				const rec = authenticateRecord(deliveryId, keys, frame);
+				if (frame.file === "work.bundle.enc") {
+					if (workFileRecords.length) throw new Error("bundle chunk appeared after work-files records");
 					workBundleRecords.push(rec);
-				} else {
-					seenWorkFiles = true;
+				} else if (frame.file === "work-files.enc") {
 					workFileRecords.push(rec);
 				}
-			} catch (error) {
-				corrupt = {
-					lane: "work",
-					seq: rec.seq,
-					reason: error instanceof Error ? error.message : String(error),
-				};
-				break;
-			}
-		}
+				lanes[lane].push(rec);
+				logBytes += bytes;
+			},
+			() => {
+				throw new Error("oversized staged delivery record");
+			},
+		);
+		fault?.("stage.read", { path });
+		if (lstatSync(path, { throwIfNoEntry: false })) await readDeliveryFile(path, reader.write);
+		if (reader.truncated()) throw new Error("incomplete delivery log tail");
+	} catch (error) {
+		if (isStageIoFailure(error)) throw error;
+		corrupt = { lane, seq: lanes[lane].length + 1, reason: error instanceof Error ? error.message : String(error) };
 	}
 
 	const spans = {
-		bulk: computeSpanFromRecords(bulkScan.records),
-		stderr: computeSpanFromRecords(stderrScan.records),
-		inbox: computeSpanFromRecords(inboxScan.records),
+		bulk: computeSpanFromRecords(lanes.bulk),
+		stderr: computeSpanFromRecords(lanes.stderr),
+		inbox: computeSpanFromRecords(lanes.inbox),
 		workBundle: computeSpanFromRecords(workBundleRecords),
 		workFiles: computeSpanFromRecords(workFileRecords),
 	};
-
-	const extraRecords: Array<{ lane: DeliveryLane; seq: number }> = [
-		...bulkScan.extraSeqs.map((seq) => ({ lane: "bulk" as const, seq })),
-		...stderrScan.extraSeqs.map((seq) => ({ lane: "stderr" as const, seq })),
-		...inboxScan.extraSeqs.map((seq) => ({ lane: "inbox" as const, seq })),
-		...workScan.extraSeqs.map((seq) => ({ lane: "work" as const, seq })),
-	];
 
 	const totalStagedBytes =
 		spans.bulk.bytes + spans.stderr.bytes + spans.inbox.bytes + spans.workBundle.bytes + spans.workFiles.bytes;
 
 	return {
-		bulkSeq: bulkScan.records.length,
-		controlSeq: stderrScan.records.length,
-		inboxSeq: inboxScan.records.length,
-		workSeq: workScan.records.length,
-		bulkRecords: bulkScan.records,
-		controlRecords: stderrScan.records,
-		inboxRecords: inboxScan.records,
+		bulkSeq: lanes.bulk.length,
+		controlSeq: lanes.stderr.length,
+		inboxSeq: lanes.inbox.length,
+		workSeq: lanes.work.length,
+		bulkRecords: lanes.bulk,
+		controlRecords: lanes.stderr,
+		inboxRecords: lanes.inbox,
 		workBundleRecords,
 		workFileRecords,
 		spans,
 		totalStagedBytes,
-		extraRecords,
+		logBytes,
 		corrupt,
 	};
 }
@@ -427,18 +365,18 @@ function spansEqual(actual: FileSpan, expected: FileSpan): boolean {
 	);
 }
 
-interface WorkPayloads {
+export interface VerifiedStageWork {
+	manifest: WorkManifest;
 	bundleBytes: Buffer | null;
 	filePayloads: Map<string, Buffer>;
 }
 
-/** Stream the same checks for final metadata and import, retaining bytes only for the latter. */
+/** Keep the bytes we verified for import; do not reopen the entire event log at landing. */
 function verifyWorkPayloadCoverage(
 	input: ReconstructedStage,
 	deliveryId: string,
-	expected: FinalSpoolMeta["work"],
-	payloads?: WorkPayloads,
-): { ok: true; manifest: WorkManifest } | { ok: false; reason: string } {
+	expected: NonNullable<FinalSpoolMeta["work"]>,
+): { ok: true; work: VerifiedStageWork } | { ok: false; reason: string } {
 	if (input.workFileRecords.length < 1) {
 		return { ok: false, reason: "work-files.enc missing encrypted WorkManifest record" };
 	}
@@ -466,19 +404,19 @@ function verifyWorkPayloadCoverage(
 
 	const summary = summarizeWorkManifest(manifest);
 	if (
-		expected !== null &&
-		(summary.manifestDigest !== expected.manifestDigest ||
-			summary.baseCommit !== expected.baseCommit ||
-			summary.tip !== expected.tip ||
-			summary.fileCount !== expected.fileCount ||
-			summary.plainBytes !== expected.plainBytes ||
-			summary.unaccountedWork !== expected.unaccountedWork ||
-			summary.unreturnedCount !== expected.unreturnedCount ||
-			summary.complete !== expected.complete)
+		summary.manifestDigest !== expected.manifestDigest ||
+		summary.baseCommit !== expected.baseCommit ||
+		summary.tip !== expected.tip ||
+		summary.fileCount !== expected.fileCount ||
+		summary.plainBytes !== expected.plainBytes ||
+		summary.unaccountedWork !== expected.unaccountedWork ||
+		summary.unreturnedCount !== expected.unreturnedCount ||
+		summary.complete !== expected.complete
 	) {
 		return { ok: false, reason: "recomputed WorkSummary disagrees with final metadata" };
 	}
 
+	const work: VerifiedStageWork = { manifest, bundleBytes: null, filePayloads: new Map() };
 	// Verify bundle chunks contiguously match manifest.bundle descriptor.
 	if (manifest.bundle === null) {
 		if (input.workBundleRecords.length !== 0) {
@@ -514,7 +452,7 @@ function verifyWorkPayloadCoverage(
 			bundleHash.update(decoded);
 			bundleOffset += decoded.byteLength;
 			if (bundleOffset > manifest.bundle.bytes) return { ok: false, reason: "bundle exceeds declared bytes" };
-			if (payloads) chunks.push(decoded);
+			chunks.push(decoded);
 		}
 		if (bundleOffset !== manifest.bundle.bytes) {
 			return {
@@ -526,7 +464,7 @@ function verifyWorkPayloadCoverage(
 		if (actualBundleSha !== manifest.bundle.sha256) {
 			return { ok: false, reason: "work.bundle plaintext sha256 disagrees with WorkManifest" };
 		}
-		if (payloads) payloads.bundleBytes = Buffer.concat(chunks, bundleOffset);
+		work.bundleBytes = Buffer.concat(chunks, bundleOffset);
 	}
 
 	// Verify separate `source === "files"` entries from remaining workFileRecords.
@@ -572,7 +510,7 @@ function verifyWorkPayloadCoverage(
 		tracker.hash.update(decoded);
 		tracker.offset += decoded.byteLength;
 		if (tracker.offset > tracker.bytes) return { ok: false, reason: "file exceeds declared bytes" };
-		if (payloads) tracker.chunks.push(decoded);
+		tracker.chunks.push(decoded);
 	}
 
 	for (const [entryIndex, tracker] of fileTrackers.entries()) {
@@ -591,32 +529,10 @@ function verifyWorkPayloadCoverage(
 				reason: `work file entry[${entryIndex}] '${entry.path}' sha256 disagrees with manifest`,
 			};
 		}
-		if (payloads) payloads.filePayloads.set(entry.path, Buffer.concat(tracker.chunks, tracker.offset));
+		work.filePayloads.set(entry.path, Buffer.concat(tracker.chunks, tracker.offset));
 	}
 
-	return { ok: true, manifest };
-}
-
-export function assembleStagedWorkArtifacts(
-	reconstructed: ReconstructedStage,
-	deliveryId: string,
-	expectedManifest?: WorkManifest,
-): WorkPayloads & { manifest: WorkManifest } {
-	if (reconstructed.corrupt !== null) {
-		const { lane, seq, reason } = reconstructed.corrupt;
-		throw new Error(`corrupt staged work record (${lane}#${seq}): ${reason}`);
-	}
-	const extra = reconstructed.extraRecords[0];
-	if (extra) throw new Error(`unexpected extra staged record (${extra.lane}#${extra.seq})`);
-	const payloads: WorkPayloads = { bundleBytes: null, filePayloads: new Map() };
-	const checked = verifyWorkPayloadCoverage(reconstructed, deliveryId, null, payloads);
-	if (!checked.ok) throw new Error(checked.reason);
-	if (
-		expectedManifest !== undefined &&
-		computeWorkManifestDigest(checked.manifest) !== computeWorkManifestDigest(expectedManifest)
-	)
-		throw new Error("assembled WorkManifest digest disagrees with verified metadata");
-	return { manifest: checked.manifest, ...payloads };
+	return { ok: true, work };
 }
 
 /**
@@ -625,7 +541,9 @@ export function assembleStagedWorkArtifacts(
  * present, quarantine conflicting existing `stage/meta.json`, and atomically
  * persist `runs/<runId>/stage/meta.json`.
  */
-export function stageAndVerifyFinalMeta(input: StageAndVerifyFinalMetaInput): StageAndVerifyFinalMetaResult {
+export async function stageAndVerifyFinalMeta(
+	input: StageAndVerifyFinalMetaInput,
+): Promise<StageAndVerifyFinalMetaResult> {
 	let parsed: FinalSpoolMeta;
 	try {
 		parsed = parseFinalSpoolMeta(input.meta, "finalMeta");
@@ -672,20 +590,18 @@ export function stageAndVerifyFinalMeta(input: StageAndVerifyFinalMetaInput): St
 		return { ok: false, conflict: false, reason: "recomputed rootDigest disagrees with final metadata" };
 	}
 
-	const reconstructed = reconstructContiguousCursors(input.stateDir, input.runId, delivery.deliveryId, input.keys);
+	const reconstructed = await reconstructContiguousCursors(
+		input.stateDir,
+		input.runId,
+		delivery.deliveryId,
+		input.keys,
+		input.fault,
+	);
 	if (reconstructed.corrupt !== null) {
 		return {
 			ok: false,
 			conflict: false,
 			reason: `corrupt staged record (${reconstructed.corrupt.lane}#${reconstructed.corrupt.seq}): ${reconstructed.corrupt.reason}`,
-		};
-	}
-	if (reconstructed.extraRecords.length > 0) {
-		const firstExtra = reconstructed.extraRecords[0] as { lane: DeliveryLane; seq: number };
-		return {
-			ok: false,
-			conflict: false,
-			reason: `unexpected extra or gapped staged record (${firstExtra.lane}#${firstExtra.seq})`,
 		};
 	}
 
@@ -699,7 +615,7 @@ export function stageAndVerifyFinalMeta(input: StageAndVerifyFinalMetaInput): St
 		return { ok: false, conflict: false, reason: "staged inbox span disagrees with final metadata" };
 	}
 
-	let workManifest: WorkManifest | null = null;
+	let work: VerifiedStageWork | null = null;
 	if (parsed.lanes.work === null) {
 		if (reconstructed.spans.workBundle.count !== 0 || reconstructed.spans.workFiles.count !== 0) {
 			return { ok: false, conflict: false, reason: "staged work records exist when final metadata has no work lanes" };
@@ -720,7 +636,7 @@ export function stageAndVerifyFinalMeta(input: StageAndVerifyFinalMetaInput): St
 		if (!workCheck.ok) {
 			return { ok: false, conflict: false, reason: workCheck.reason };
 		}
-		workManifest = workCheck.manifest;
+		work = workCheck.work;
 	}
 
 	const paths = homeDeliveryPaths(input.stateDir, input.runId);
@@ -728,7 +644,7 @@ export function stageAndVerifyFinalMeta(input: StageAndVerifyFinalMetaInput): St
 	const canonicalMetaBytes = Buffer.from(`${canonicalDeliveryJson(parsed)}\n`, "utf8");
 
 	if (existsSync(paths.finalMetaPath)) {
-		const existingBytes = readOwnedRegularFileSync(paths.finalMetaPath);
+		const existingBytes = readOwnedRegularFileSync(paths.finalMetaPath, io);
 		if (!existingBytes.equals(canonicalMetaBytes)) {
 			const reason = "conflicting final metadata compared to previously staged stage/meta.json";
 			writeStageConflictMarker({
@@ -753,7 +669,7 @@ export function stageAndVerifyFinalMeta(input: StageAndVerifyFinalMetaInput): St
 		ok: true,
 		meta: parsed,
 		rootDigest: recomputedRoot,
-		workManifest,
+		work,
 		reconstructed,
 	};
 }

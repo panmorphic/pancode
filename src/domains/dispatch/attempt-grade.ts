@@ -100,7 +100,7 @@ async function importAttemptRemoteChanges(input: {
 				worktree: remoteReturn.worktree,
 				writeRoots: input.writeBoundaries,
 				protectedPaths: mappedProtectedPaths,
-				...(verifiedDelivery.workManifest !== null ? { expectedManifest: verifiedDelivery.workManifest } : {}),
+				work: verifiedDelivery.work,
 				allowMutate: input.allowMutate,
 			});
 			if (imported.unaccountedWork === true) {
@@ -257,7 +257,7 @@ export async function gradeAttemptResult(rt: DispatchRuntime, attempt: Finalizin
 		remoteReturn?.fleetWorktree &&
 		lifecycle.readOnly &&
 		attempt.spec.envelope.write.mode === "none" &&
-		verifiedDelivery?.workManifest === null;
+		verifiedDelivery?.work === null;
 	if (remoteReturn && outcome === "succeeded" && !readOnlyStep) {
 		const importedResult = await importAttemptRemoteChanges({
 			remoteReturn,

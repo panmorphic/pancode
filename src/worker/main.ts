@@ -53,7 +53,11 @@ import type { WorkerHookTransport } from "../engine/worker-extension-hooks.js";
 import type { WorkerRunHandle, WorkerRunInput } from "../engine/worker-run-types.js";
 import { startWorkerRun, workerProviderSupportsTools } from "../engine/worker-runtime.js";
 import { attestWorkerTools, bareWorkerToolRegistry, workerRequestHead } from "../engine/worker-tools.js";
-import { canonicalDeliveryJson, maskDeliveryDiagnostics } from "../lib/worker-wire/delivery-codec.js";
+import {
+	canonicalDeliveryJson,
+	type FinalSpoolMeta,
+	maskDeliveryDiagnostics,
+} from "../lib/worker-wire/delivery-codec.js";
 import {
 	cancelWorkerDrain,
 	configureStdoutSpool,
@@ -91,7 +95,7 @@ import {
 	writeDetachTerminalMarker,
 } from "./control-lane.js";
 import type { WorkerDetachSpool } from "./detach-spool.js";
-import { projectWorkerEventForStdout } from "./event-projection.js";
+import { createRemoteEventSink, projectWorkerEventForStdout } from "./event-projection.js";
 import { startWorkerHeartbeat } from "./heartbeat.js";
 import { createWorkerAgentLedgerPort } from "./ledger-mirror.js";
 import { observeHostIdentity, observeWorkerResourceFacts } from "./resource-facts.js";
@@ -208,26 +212,15 @@ async function finalizeDetachDelivery(input: {
 		Number.isSafeInteger(input.finalExitCode) && input.finalExitCode >= 0 && input.finalExitCode <= 255
 			? input.finalExitCode
 			: 1;
-	const drained = await drainStdout();
-	const stdoutFailed = hasStdoutFailure();
-	if (input.spoolErrored || stdoutFailed) {
+	if (input.spoolErrored || hasStdoutFailure()) {
 		input.detachSpool.closeOnFailure();
 		return normalized !== 0 ? normalized : 1;
 	}
-	const effectiveExitCode = drained || configureStdoutSpool() ? normalized : normalized !== 0 ? normalized : 1;
+	// Every event is already in the spool. Make the answer and work replayable
+	// before a blocked live reader can hold the worker in its final drain.
+	let finalMeta: FinalSpoolMeta;
 	try {
-		const finalMeta = await input.detachSpool.finish(effectiveExitCode, { exportWork: true });
-		// On live connected completion, send inbox + work records from seq 1 before emitting the v3 terminal marker.
-		if (!input.channelDetached && !configureStdoutSpool()) {
-			const tailOk = await input.detachSpool.writeLiveCompletionTailRecords();
-			if (tailOk) {
-				const tailDrained = await drainStdout();
-				if (tailDrained && !configureStdoutSpool()) {
-					writeDetachTerminalMarker(canonicalDeliveryJson(finalMeta));
-				}
-			}
-		}
-		return finalMeta.exitCode;
+		finalMeta = await input.detachSpool.finish(normalized, { exportWork: true });
 	} catch (error) {
 		input.detachSpool.closeOnFailure();
 		const masked = maskDeliveryDiagnostics(
@@ -237,6 +230,19 @@ async function finalizeDetachDelivery(input: {
 		process.stderr.write(`[worker] detach delivery commit failed: ${masked}\n`);
 		return normalized !== 0 ? normalized : 1;
 	}
+	if (input.channelDetached || !(await drainStdout()) || configureStdoutSpool()) return finalMeta.exitCode;
+	try {
+		if ((await input.detachSpool.writeLiveCompletionTailRecords()) && (await drainStdout()) && !configureStdoutSpool()) {
+			writeDetachTerminalMarker(canonicalDeliveryJson(finalMeta));
+		}
+	} catch (error) {
+		const masked = maskDeliveryDiagnostics(
+			error instanceof Error ? error.message : String(error),
+			input.diagnosticSecrets,
+		);
+		process.stderr.write(`[worker] live delivery failed; committed spool retained: ${masked}\n`);
+	}
+	return finalMeta.exitCode;
 }
 
 async function buildWorkerRunInput(opts: {
@@ -554,6 +560,8 @@ async function main(): Promise<number> {
 
 	// Each extension hook call waits for the orchestrator's answer on stdin.
 	// The channel closing answers none of them, so each fails by its own policy.
+	const remoteEvents = spec.detach === undefined ? null : createRemoteEventSink(emitEvent);
+	const emitBulk = remoteEvents?.emit ?? emitEvent;
 	const pendingHooks = new Map<
 		string,
 		{ resolve: (effects: ReadonlyArray<WorkerHookEffect>) => void; reject: (error: Error) => void }
@@ -589,7 +597,7 @@ async function main(): Promise<number> {
 					reject(error);
 				},
 			});
-			emitEvent({
+			emitBulk({
 				type: WORKER_HOOK_REQUEST_EVENT,
 				payload: { ...request, workspaceRoot: hookWorkspaceRoot, requestId },
 			});
@@ -686,7 +694,7 @@ async function main(): Promise<number> {
 		// carries the full cumulative message twice (top-level + assistantMessageEvent
 		// .partial), which reserializes quadratically on stdout. No worker-stdout
 		// consumer reads those cumulative snapshots (see event-projection.ts).
-		handle = startWorkerRun(input, (event) => emitEvent(projectWorkerEventForStdout(event)));
+		handle = startWorkerRun(input, (event) => emitBulk(projectWorkerEventForStdout(event)));
 		const runHandle = handle;
 		// The demux buffers lines that landed before the runtime handle existed.
 		// Single-shot subprocesses expose no steer method, and an SDK query can race
@@ -696,10 +704,10 @@ async function main(): Promise<number> {
 			createOrderedSteerHandler(
 				(text) => runHandle.steer?.(text) ?? false,
 				({ text, sequence }) =>
-					emitEvent({ type: "pancode_steer_received", payload: { chars: text.trim().length, sequence } }),
+					emitBulk({ type: "pancode_steer_received", payload: { chars: text.trim().length, sequence } }),
 				(reason, { sequence }) => {
 					writeWorkerDiagnostic(`dropped steer: ${reason}`);
-					emitEvent({ type: "pancode_steer_rejected", payload: { sequence, reason: reason.slice(0, 400) } });
+					emitBulk({ type: "pancode_steer_rejected", payload: { sequence, reason: reason.slice(0, 400) } });
 				},
 			),
 		);
@@ -746,6 +754,7 @@ async function main(): Promise<number> {
 		// The unref'd heartbeat stays live through the last pipe write. Backpressure
 		// on the answer must not look like a dead worker to the host watchdog.
 		if (detachSpool !== null) {
+			remoteEvents?.flush();
 			finalExitCode = await finalizeDetachDelivery({
 				detachSpool,
 				finalExitCode,
