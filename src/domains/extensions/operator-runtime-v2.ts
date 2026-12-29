@@ -155,7 +155,8 @@ export const OBSERVATION_BACKLOG = 64;
 const SESSION_CLOSE_MS = 1000;
 
 function identity(entry: InstalledExtension): string {
-	return `${entry.id}:${entry.scope}:${entry.provenance?.canonicalRoot}:${entry.provenance?.contentDigest}`;
+	const content = `${entry.id}:${entry.scope}:${entry.provenance?.canonicalRoot}:${entry.provenance?.contentDigest}`;
+	return `${content}${entry.networkDenied ? ":no-net" : ""}${entry.modelDenied ? ":no-model" : ""}`;
 }
 function servedPlugin(entry: InstalledExtension): ExtensionRuntimeSnapshotV2["plugin"] {
 	return entry.plugin && entry.pluginSource ? { id: entry.plugin, prompts: entry.pluginPrompts ?? [] } : null;
@@ -503,7 +504,6 @@ export class OperatorExtensionRuntimeV2 {
 				: {}),
 			...(unixSockets !== undefined ? { unixSockets } : {}),
 			sandboxMode,
-			...(entry.networkDenied ? { networkDenied: true } : {}),
 			...(this.options.readOnly?.() === true ? { readOnly: true } : {}),
 			...(prepareWriteRoots ? { prepareWriteRoots: true } : {}),
 			onUnhandled: (error) => {

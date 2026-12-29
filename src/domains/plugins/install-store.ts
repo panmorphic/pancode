@@ -166,13 +166,13 @@ function validateServices(value: unknown): void {
 }
 function validateAllow(value: unknown): void {
 	must(isRecord(value), "allow must be an object");
-	const allowedKeys = new Set(["program", "network", "model", "credentials"]);
+	const allowedKeys = new Set(["program", "network", "model"]);
 	for (const key of Object.keys(value)) must(allowedKeys.has(key), `allow.${key} is not a known approval line`);
 	must(
 		value.program === undefined || (typeof value.program === "string" && SHA256_RE.test(value.program)),
 		"allow.program must be a SHA-256 digest",
 	);
-	for (const flag of ["network", "model", "credentials"] as const)
+	for (const flag of ["network", "model"] as const)
 		must(value[flag] === undefined || value[flag] === true, `allow.${flag} must be true when present`);
 }
 function readInstallRecord(key: string, entry: unknown): PluginInstallRecord {

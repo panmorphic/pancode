@@ -141,7 +141,7 @@ export function projectPackageHolds(workspaceRoot: string, entry: ProjectPackage
 				!extension ||
 				extension.id !== id ||
 				candidate.contentDigest !== entry.contentDigest ||
-				(envelope ?? null) !== entry.envelopeDigest
+				(entry.envelopeDigest !== null && envelope !== entry.envelopeDigest)
 			)
 				return null;
 			if (extension.runtimeV2 || extension.capabilities || lexists(path.join(root, "hooks.yaml"))) holds.push("code");
@@ -209,19 +209,13 @@ function recordRefusal(
  * Digest binding an extension's program approval to both its capability envelope
  * and its executable files. Undefined when the extension carries no program.
  */
-export function extensionProgramDigest(root: string, manifest?: PancodeExtensionManifest): string | undefined {
-	const loaded = manifest ?? loadManifestFromRoot(root).manifest;
-	if (!loaded) return undefined;
-	if (!loaded.runtimeV2 && !loaded.capabilities && !lexists(path.join(root, "hooks.yaml"))) return undefined;
-	const envelope = loaded.runtimeV2 ? envelopeDigestOf(capabilityEnvelope(loaded.runtimeV2, loaded.plugin)) : null;
+export function extensionProgramDigest(root: string, loaded: PancodeExtensionManifest, expected: string): string {
 	return sha256Hex(
 		JSON.stringify({
-			envelope,
-			entrypoint: loaded.runtimeV2?.entrypoint ?? null,
-			config: loaded.runtimeV2?.config ?? null,
+			runtime: loaded.runtimeV2 ?? null,
 			capabilities: loaded.capabilities ?? null,
 			plugin: loaded.plugin ?? null,
-			files: extensionFilesDigest(root),
+			files: extensionFilesDigest(root, expected, loaded.runtimeV2?.entrypoint),
 		}),
 	);
 }
@@ -256,12 +250,11 @@ function verifyExtensionContent(
 		// Disk integrity is verified separately from program consent: refusing the
 		// program leaves a valid installed copy on disk that does not load until allowed.
 		let consentPending: true | undefined;
-		const currentProgram = extensionProgramDigest(root, extension);
-		if (currentProgram !== undefined) {
+		if (extension?.runtimeV2 || extension?.capabilities || lexists(path.join(root, "hooks.yaml"))) {
 			const envelopeOk =
 				!extension?.runtimeV2 ||
 				saved.envelopeDigest === envelopeDigestOf(capabilityEnvelope(extension.runtimeV2, extension.plugin));
-			if (!envelopeOk || saved.allow?.program !== currentProgram) consentPending = true;
+			if (!envelopeOk || saved.allow?.program !== result.digest) consentPending = true;
 		}
 		const bytes = manifestPath !== root ? result.captured.get(manifestName) : undefined;
 		return {

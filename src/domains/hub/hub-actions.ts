@@ -801,37 +801,33 @@ function buildPackageCard(input: {
 	diagnostics?: string[];
 }): BuiltPackageCard {
 	const { root, kind, name, scope, cwd, installed, mode } = input;
-	const saved = installed?.record;
+	const saved = mode !== "install" && installed?.valid && !installed.trustBlocked ? installed.record : undefined;
 	const carryOverLines: HubApprovalLine[] = [];
 	const carryOverServers: string[] = [];
 
 	if (kind === "extension") {
-		let envReview: ReturnType<typeof reviewExtensionEnvelope> = null;
-		try {
-			envReview = reviewExtensionEnvelope(root, mode === "update" ? installed?.rootPath : undefined);
-		} catch (error) {
-			input.diagnostics?.push(
-				`${kind}:${name} capability envelope unreadable: ${error instanceof Error ? error.message : String(error)}`,
-			);
-		}
 		const manifest = loadManifestFromRoot(root).manifest;
-		const prevManifest = mode === "update" && installed ? loadManifestFromRoot(installed.rootPath).manifest : undefined;
-		const programDigest = extensionProgramDigest(root, manifest);
+		if (!manifest) throw new Error(`${kind}:${name} capability envelope unreadable; review a fresh plan`);
+		const prevManifest =
+			mode === "update" && installed && saved ? loadManifestFromRoot(installed.rootPath).manifest : undefined;
+		const envReview = reviewExtensionEnvelope(manifest, prevManifest);
+		const program = manifest.runtimeV2 || manifest.capabilities || existsSync(path.join(root, "hooks.yaml"));
+		const sameProgram =
+			!!program &&
+			!!saved &&
+			(saved.contentDigest === input.contentDigest ||
+				(!!prevManifest &&
+					!!installed &&
+					extensionProgramDigest(root, manifest, input.contentDigest) ===
+						extensionProgramDigest(installed.rootPath, prevManifest, saved.contentDigest)));
 		const programApproved =
-			programDigest !== undefined &&
-			saved !== undefined &&
-			saved.allow?.program === programDigest &&
-			(!envReview || saved.envelopeDigest === envReview.digest);
+			sameProgram &&
+			saved?.allow?.program === saved?.contentDigest &&
+			(!envReview || saved?.envelopeDigest === envReview.digest);
 		if (programApproved) carryOverLines.push("program");
 		const programGrowth = [...(envReview?.growth ?? [])];
-		if (
-			mode === "update" &&
-			!programApproved &&
-			programGrowth.length === 0 &&
-			saved?.allow?.program !== undefined &&
-			saved.allow.program !== programDigest
-		)
-			programGrowth.push("program files changed");
+		if (mode === "update" && program && !sameProgram && !programGrowth.length)
+			programGrowth.push("program files or declarations changed");
 
 		const wantsNet = manifest?.runtimeV2?.permissions.net === true;
 		const netGrowth: string[] = [];
@@ -858,7 +854,12 @@ function buildPackageCard(input: {
 					);
 			}
 		}
-		const modelApproved = wantsModel && saved?.allow?.model === true && modelGrowth.length === 0;
+		const sameModel =
+			mode !== "update" ||
+			(services?.embedding === prevServices?.embedding &&
+				services?.model?.sessionTokens === prevServices?.model?.sessionTokens &&
+				services?.model?.maxOutputTokens === prevServices?.model?.maxOutputTokens);
+		const modelApproved = wantsModel && saved?.allow?.model === true && sameModel;
 		if (modelApproved) carryOverLines.push("model");
 
 		const assigned = saved?.services?.model
@@ -866,10 +867,10 @@ function buildPackageCard(input: {
 			: undefined;
 		const card = buildStepCardLines({
 			...(input.resources ? { resources: input.resources } : {}),
-			...(envReview || programDigest
+			...(program
 				? {
 						program: {
-							lines: envReview ? envelopeLines(envReview.envelope, name) : ["Extension capabilities or hooks"],
+							lines: envReview ? envelopeLines(envReview.envelope, name, true) : ["Extension capabilities or hooks"],
 							seatBelt: ENVELOPE_SEAT_BELT,
 							...(envReview ? { digest: envReview.digest } : {}),
 							unchanged: programApproved,
@@ -905,6 +906,19 @@ function buildPackageCard(input: {
 					}
 				: {}),
 		});
+		if (mode === "update" && saved) {
+			for (const line of card) {
+				if (line.decision !== "ask") continue;
+				if (
+					(line.kind === "program" && sameProgram) ||
+					(line.kind === "network" && !netGrowth.length) ||
+					(line.kind === "model" && sameModel)
+				) {
+					line.decision = "off";
+					line.note = "unchanged, stays off";
+				}
+			}
+		}
 		return {
 			card,
 			...(envReview
@@ -951,17 +965,26 @@ function buildPackageCard(input: {
 			core: false,
 		});
 		prevServers = new Map(prevLoaded.servers.map((server) => [server.id, server]));
-		if (manifest && installed.manifest) {
+		if (manifest && installed.manifest && saved) {
 			const referenced = loaded.servers
-				.flatMap((server) => (server.url === undefined ? [server.cwd, ...server.args] : []))
+				.flatMap((server) =>
+					server.url === undefined ? [server.command, server.cwd, ...server.args, ...Object.values(server.env)] : [],
+				)
 				.join("\n");
 			try {
 				filesSame =
 					pluginServerFilesDigest(
 						installed.rootPath,
+						saved.contentDigest,
 						Object.values(installed.manifest.pancode.resources).filter(Boolean),
 						referenced,
-					) === pluginServerFilesDigest(root, Object.values(manifest.pancode.resources).filter(Boolean), referenced);
+					) ===
+					pluginServerFilesDigest(
+						root,
+						input.contentDigest,
+						Object.values(manifest.pancode.resources).filter(Boolean),
+						referenced,
+					);
 			} catch {
 				filesSame = false;
 			}
@@ -1046,7 +1069,6 @@ function buildPackageCard(input: {
 		.every((server) => trustMap.get(server.id)?.credentials === true);
 	const credUnchanged =
 		credRoutes.length > 0 &&
-		saved?.allow?.credentials === true &&
 		credGrowth.length === 0 &&
 		(mode === "installed" ? credServersTrusted : credServersTrusted && filesSame);
 	if (credUnchanged) carryOverLines.push("credentials");
@@ -1292,7 +1314,6 @@ function runWriter(
 			program: effective.has("program"),
 			network: effective.has("network"),
 			model: effective.has("model"),
-			credentials: effective.has("credentials"),
 		};
 		stagedPlan.expect = scoped.expect;
 		return commitHubInstallPlan(stagedPlan);
@@ -1352,7 +1373,11 @@ function applyStep(
 		stepBaseline !== null &&
 		result.contentDigest !== undefined &&
 		approveOperatorProjectInstall(plan.cwd, stepBaseline, [
-			{ id: installStateKey(step.identity.name, step.identity.kind), contentDigest: result.contentDigest },
+			{
+				id: installStateKey(step.identity.name, step.identity.kind),
+				contentDigest: result.contentDigest,
+				...(result.allow ? { allow: result.allow } : {}),
+			},
 		]);
 	// A plugin writer reports the copy's listing diagnostics, read before the
 	// approval; an approved copy reports them as they read now.
@@ -1650,11 +1675,9 @@ export function allowHubLines(request: {
 		const grantNetwork = requested.has("network") && hasKind("network");
 		const grantModel = requested.has("model") && hasKind("model");
 		if (grantProgram || grantNetwork || grantModel) {
-			const baseline = copy.scope === "project" && grantProgram ? captureProjectInstallBaseline(cwd) : null;
+			const baseline = copy.scope === "project" ? captureProjectInstallBaseline(cwd) : null;
 			const updated = recordPackageLineApprovals(
-				copy.id,
-				"extension",
-				copy.scope,
+				copy,
 				{
 					...(grantProgram ? { program: true } : {}),
 					...(grantNetwork ? { network: true } : {}),
@@ -1664,7 +1687,11 @@ export function allowHubLines(request: {
 			);
 			if (baseline !== null)
 				approveOperatorProjectInstall(cwd, baseline, [
-					{ id: installStateKey(copy.id, "extension"), contentDigest: updated.contentDigest },
+					{
+						id: installStateKey(copy.id, "extension"),
+						contentDigest: updated.contentDigest,
+						...(updated.allow ? { allow: updated.allow } : {}),
+					},
 				]);
 			if (grantProgram) allowed.push("program");
 			if (grantNetwork) allowed.push("network");
@@ -1676,10 +1703,6 @@ export function allowHubLines(request: {
 		}
 	} else {
 		const grantCredentials = requested.has("credentials") && hasKind("credentials");
-		if (grantCredentials) {
-			recordPackageLineApprovals(copy.id, kind, copy.scope, { credentials: true }, cwd);
-			allowed.push("credentials");
-		}
 		const grantServers = requested.has("servers") && hasKind("servers");
 		const grantNetwork = requested.has("network") && hasKind("network");
 		const hasEgress = (copy.manifest?.pancode.egressPresets?.length ?? 0) > 0;
@@ -1706,9 +1729,10 @@ export function allowHubLines(request: {
 					scope: copy.scope,
 					...(grantServers ? {} : { existingOnly: true }),
 					...(grantNetwork ? { network: true } : {}),
-					...(grantCredentials || copy.record?.allow?.credentials ? { credentials: true } : {}),
+					...(grantCredentials ? { credentials: true } : {}),
 				});
 				if (!res.ok) throw new Error(res.message);
+				if (grantCredentials && res.trusted.length) allowed.push("credentials");
 				if (grantServers) {
 					if (res.trusted.length > 0) allowed.push("servers");
 					else if (copy.trust === "foreign")

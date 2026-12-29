@@ -4,6 +4,7 @@
 import { cpSync, existsSync, lstatSync, readdirSync, renameSync, rmdirSync, rmSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { startedUnderPancodeAgent } from "../../core/agent-environment.js";
 import { recordLifecycleReceipt } from "../../core/hub-receipts.js";
 import { hubRevokedMessage, revokedHubDigests } from "../../core/hub-revocations.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
@@ -43,7 +44,6 @@ import {
 } from "./install-store.js";
 import { pluginContentDigest } from "./integrity.js";
 import {
-	extensionProgramDigest,
 	listInstalledPackages,
 	listInstalledPlugins,
 	newlyBrokenDependents,
@@ -52,6 +52,7 @@ import {
 } from "./listing.js";
 import { extensionBaseDir, packageBaseDir, pluginBaseDir, pluginDataDir } from "./paths.js";
 import type {
+	InstalledPlugin,
 	PackageLineApprovals,
 	PluginDiagnostic,
 	PluginDiagnosticCode,
@@ -144,6 +145,8 @@ export function observePluginCopy(
 		tree,
 		enabled: !state.disabled.includes(key),
 		...(saved ? { recordedDigest: saved.contentDigest, kind: saved.kind, trust: saved.trust, origin: saved.origin } : {}),
+		...(saved?.allow ? { allow: saved.allow } : {}),
+		...(saved?.envelopeDigest ? { envelopeDigest: saved.envelopeDigest } : {}),
 	};
 }
 
@@ -195,7 +198,11 @@ function refuseBrokenDependents(
 }
 
 export function installExtension(sourcePath: string, options: ExtensionInstallOptions = {}): ExtensionInstallResult {
-	const { plugin, ...rest } = installPlugin(sourcePath, { ...options, expectedKind: "extension" });
+	const { plugin, ...rest } = installPlugin(sourcePath, {
+		approvals: { program: true },
+		...options,
+		expectedKind: "extension",
+	});
 	return { ...rest, ...(plugin?.extension ? { extension: plugin.extension } : {}) };
 }
 
@@ -424,20 +431,8 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 			// The staged manifest is the one whose bytes were just digested, so approvals bind what was installed.
 			// An assigned model stays while the package still asks for one: each call checks its route again.
 			const assignedServices = staged.extension?.runtimeV2?.services?.model ? previous?.services : undefined;
-			const programDigest = isExtension ? extensionProgramDigest(target, staged.extension) : undefined;
-			const explicit = options.approvals;
-			const approveProgram = isExtension && programDigest !== undefined && (explicit ? explicit.program === true : true);
-			const wantsNet = staged.extension?.runtimeV2?.permissions.net === true;
-			const wantsModel =
-				staged.extension?.runtimeV2?.services?.model !== undefined ||
-				staged.extension?.runtimeV2?.services?.embedding === true;
-			const allow: PackageLineApprovals = {
-				...(approveProgram ? { program: programDigest } : {}),
-				...(wantsNet && (explicit ? explicit.network === true : true) ? { network: true as const } : {}),
-				...(wantsModel && (explicit ? explicit.model === true : true) ? { model: true as const } : {}),
-				...(!isExtension && explicit?.credentials === true ? { credentials: true as const } : {}),
-			};
-			const approvedEnvelope = approveProgram ? envelope : undefined;
+			const allow = approvedLines(staged, target, options.approvals);
+			const approvedEnvelope = allow.program ? envelope : undefined;
 			state.installed[stateKey] = {
 				kind,
 				// Unchanged content keeps its date, so a no-op update keeps the trust of the plugin's servers.
@@ -513,6 +508,7 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 		return {
 			...(plugin ? { plugin } : {}),
 			contentDigest: digest,
+			...(state.installed[stateKey]?.allow ? { allow: state.installed[stateKey].allow } : {}),
 			...(moved && preserveBackup ? { recovery: { packageBackup: backup } } : {}),
 			diagnostics,
 		};
@@ -615,54 +611,55 @@ export function assignExtensionModel(
 	});
 }
 
-/**
- * Record per-line capability approvals on an already-installed copy after verifying
- * that its files on disk still match its recorded contentDigest.
- */
+function approvedLines(
+	{ candidate, extension }: ReturnType<typeof readPackageManifest>,
+	root: string,
+	grant: PluginInstallOptions["approvals"],
+): PackageLineApprovals {
+	if (!grant || startedUnderPancodeAgent()) return {};
+	const runtime = extension?.runtimeV2;
+	const program = extension && (runtime || extension.capabilities || lexists(path.join(root, "hooks.yaml")));
+	return {
+		...(program && grant.program && candidate.contentDigest ? { program: candidate.contentDigest } : {}),
+		...(runtime?.permissions.net && grant.network ? { network: true } : {}),
+		...(grant.model && (runtime?.services?.model || runtime?.services?.embedding) ? { model: true } : {}),
+	};
+}
+
 export function recordPackageLineApprovals(
-	id: string,
-	kind: HubEntryKind,
-	scope: PluginScope,
-	grant: { program?: boolean; network?: boolean; model?: boolean; credentials?: boolean },
+	copy: InstalledPlugin,
+	grant: NonNullable<PluginInstallOptions["approvals"]>,
 	cwd = process.cwd(),
-): { contentDigest: string; envelopeDigest?: string } {
+): PluginInstallRecord {
+	const { id, scope, kind = "plugin" } = copy;
 	const key = installStateKey(id, kind);
 	const root = path.join(packageBaseDir(kind, scope, cwd), id);
 	return withPluginScopeLock(scope, cwd, () => {
-		let out: { contentDigest: string; envelopeDigest?: string } = { contentDigest: "" };
+		let out: PluginInstallRecord | undefined;
 		mutateRecord(
 			scope,
 			cwd,
 			key,
 			kind,
 			(record) => {
-				if (pluginContentDigest(root) !== record.contentDigest)
+				const reviewed = readPackageManifest(root);
+				if (
+					!reviewed.candidate.valid ||
+					!isDeepStrictEqual(record, copy.record) ||
+					reviewed.candidate.contentDigest !== record.contentDigest
+				)
 					throw new Error(`${kind}:${id} files changed on disk since install; inspect drift before allowing`);
-				const allow: PackageLineApprovals = { ...(record.allow ?? {}) };
-				let envelopeDigest = record.envelopeDigest;
-				if (kind === "extension") {
-					const { extension, envelope } = readPackageManifest(root);
-					if (grant.program) {
-						const programDigest = extensionProgramDigest(root, extension);
-						if (!programDigest) throw new Error(`extension:${id} declares no program to allow`);
-						allow.program = programDigest;
-						envelopeDigest = envelope;
-					}
-					if (grant.network && extension?.runtimeV2?.permissions.net) allow.network = true;
-					if (grant.model && (extension?.runtimeV2?.services?.model || extension?.runtimeV2?.services?.embedding))
-						allow.model = true;
-				} else if (grant.credentials) {
-					allow.credentials = true;
-				}
-				out = { contentDigest: record.contentDigest, ...(envelopeDigest ? { envelopeDigest } : {}) };
-				return {
+				const allow = { ...record.allow, ...approvedLines(reviewed, root, grant) };
+				out = {
 					...record,
-					...(envelopeDigest ? { envelopeDigest } : {}),
-					...(Object.keys(allow).length > 0 ? { allow } : {}),
+					...(allow.program && reviewed.envelope ? { envelopeDigest: reviewed.envelope } : {}),
+					allow,
 				};
+				return out;
 			},
 			true,
 		);
+		if (!out) throw new Error(`${kind}:${id} was not updated`);
 		return out;
 	});
 }

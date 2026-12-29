@@ -9,7 +9,7 @@
 export const HUB_APPROVAL_LINES = ["program", "servers", "network", "model", "credentials"] as const;
 export type HubApprovalLine = (typeof HUB_APPROVAL_LINES)[number];
 export type HubCardLineKind = "text" | HubApprovalLine;
-export type HubCardDecision = "included" | "auto" | "unchanged" | "ask";
+export type HubCardDecision = "included" | "auto" | "unchanged" | "off" | "ask";
 
 export interface HubCardLine {
 	kind: HubCardLineKind;
@@ -298,11 +298,13 @@ export function formatHubCardPlain(lines: ReadonlyArray<HubCardLine>): string[] 
 		const badge =
 			line.decision === "included"
 				? "included"
-				: line.decision === "auto"
-					? "no yes needed"
-					: line.decision === "unchanged"
-						? "unchanged, allowed"
-						: "default: no";
+				: line.decision === "off"
+					? "unchanged, off"
+					: line.decision === "auto"
+						? "no yes needed"
+						: line.decision === "unchanged"
+							? "unchanged, allowed"
+							: "default: no";
 		out.push(`  ${line.kind} (${badge}): ${line.summary}`);
 		if (line.growth?.length) {
 			out.push("    grew/changed:");
