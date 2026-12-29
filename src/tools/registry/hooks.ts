@@ -166,7 +166,7 @@ export function createRegistryHooks(reg: RegistryScope) {
 		if (!Value.Check(spec.parameters, rewrite.args))
 			return { refusal: `extension ${rewrite.source} rewrote ${spec.name} input that does not match its schema` };
 		const next: ClassifierCall = { ...call, args: rewrite.args };
-		const admitted = prepareAdmissionCall(spec, next);
+		const admitted = prepareAdmissionCall(spec, next, options);
 		// An operator-approved call keeps its approval only across a rewrite the
 		// tool proves narrows it (WX2), such as a desk confining each dispatched
 		// worker. The grant satisfies only the ask; every refusal still applies.

@@ -84,6 +84,7 @@ export function createChatLoopSessionReset(
 			state.pendingVisionSidecar?.abort();
 			state.pendingCompactionPaint?.abort();
 			state.currentTurnConstraints = state.sessionToolLimits;
+			state.currentOperatorMessage = undefined;
 			// The leaf being left is still `state.lastTurnId`; a navigation clears the chain there.
 			stepStarts.reset({ sessionId: deps.session?.current()?.id ?? null, leafTurnId: state.lastTurnId }, leafTurnId);
 			state.activeSkillSurface = undefined;
