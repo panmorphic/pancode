@@ -11,7 +11,7 @@ import { asciiOnly, type ColorDepth, screenReaderMode } from "../../core/termina
 import { rgbXterm, sgrFor } from "../../core/theme-sgr.js";
 import { stripTerminalSequences, truncateToWidth, visibleWidth } from "../../engine/tui.js";
 import { GLYPH } from "./glyphs.js";
-import { CHROME_LIGHT, STONE_INKS, STONE_TONES } from "./tokens.js";
+import { CHROME_LIGHT, chatGround, STONE_INKS, STONE_TONES } from "./tokens.js";
 
 export type Ink = readonly [number, number, number];
 /** Words in one ink; the third part is bold. */
@@ -80,12 +80,12 @@ export interface StoneFacts {
 	} | null;
 }
 
-type Tones = (typeof STONE_TONES)["dark"];
+type Tones = (typeof STONE_TONES)["dark"] & { readonly ground: Ink };
 
 /** Without the shape nothing lights the ground under the dark words, so they take the ink of the others. */
 export function tonesOn({ light, shape }: StoneColours): Tones {
 	const k = light ? STONE_TONES.light : STONE_TONES.dark;
-	return shape ? k : { ...k, dark: k.ink };
+	return { ...k, ground: chatGround(light), dark: shape ? k.dark : k.ink };
 }
 
 export function mixInk(from: Ink, to: Ink, share: number): Ink {

@@ -25,6 +25,7 @@ import type { SealedCompletion } from "../../tools/finish.js";
 import { closingCompletion } from "../../tools/finish.js";
 import type { ReplayedRunFacts } from "../chat-panel.js";
 import {
+	isThought,
 	lastAssistantIndex,
 	reportsCall,
 	runCallIds,
@@ -152,6 +153,13 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 		scope.runAwaitingRetry = false;
 		const { messages, turnId, replayed } = run;
 		const ending = run.outcome === undefined ? classifyTurnEnding(messages as ReadonlyArray<AgentMessage>) : null;
+		// Notices split a turn. Its thought and receipt belong to the last visible entry after any retry,
+		// never to an empty tail left by a stop or to the previous turn.
+		const firstRunEntry = scope.runStartIndex ?? runStartFallback(transcript, transcript.length);
+		const row = turnRetryRow(transcript);
+		const from = Math.max(firstRunEntry, row === null ? 0 : scope.cache.entryIndex(row) + 1);
+		const last = lastAssistantIndex(transcript, { withOutput: true, from }) ?? lastAssistantIndex(transcript, { from });
+		let target = last === null ? undefined : transcript[last];
 		// A provider that reports no usage still owes the operator the news that nothing answered.
 		if (
 			run.always === true ||
@@ -159,30 +167,11 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 			ending?.kind === "no_answer" ||
 			ending?.kind === "call_not_run"
 		) {
-			// The usage line is a caption on rendered output, so it goes on the
-			// last entry that rendered any. A mid-turn notice splits entries, and
-			// a turn that stops after one leaves an empty tail entry behind: the
-			// run total landed there while the entry above kept its own
-			// message_end line, so one turn printed the identical line twice, once
-			// on each side of the notice. Entries after the caption rendered
-			// nothing and must not carry a second copy.
-			// Only this run's rows can carry its receipt. A run cut off before any output has none, and the previous
-			// turn's receipt is not this turn's to overwrite: it closes under its own prompt, after any retry row.
-			const row = turnRetryRow(transcript);
-			const from = Math.max(
-				scope.runStartIndex ?? runStartFallback(transcript, transcript.length),
-				row === null ? 0 : scope.cache.entryIndex(row) + 1,
-			);
-			const last = lastAssistantIndex(transcript, { withOutput: true, from }) ?? lastAssistantIndex(transcript, { from });
-			// A worker's card hangs under the call that spawned it, so a run stopped there closes under the card, not between
-			// the two.
-			const found = last !== null && transcript[last + 1]?.role === "worker" ? null : last;
-			if (found === null) {
-				transcript.push({ role: "assistant", segments: [], pending: false, isError: false });
+			// Close beneath a worker card, never between the card and the call that spawned it.
+			if (last === null || transcript[last + 1]?.role === "worker") {
+				target = { role: "assistant", segments: [], pending: false, isError: false };
+				transcript.push(target);
 			}
-			const index = found ?? transcript.length - 1;
-			const target = transcript[index];
-			const firstRunEntry = scope.runStartIndex ?? runStartFallback(transcript, index);
 			if (target?.role === "assistant") {
 				invalidateEntryCache(target);
 				scope.lastSettledReceipt = target;
@@ -297,14 +286,18 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 				);
 				trackReceipt(target);
 			}
-			for (let other = firstRunEntry; other < transcript.length; other += 1) {
-				if (other === index) continue;
-				const sibling = transcript[other];
-				if (sibling?.role !== "assistant") continue;
-				if (sibling.turnUsage !== undefined) invalidateEntryCache(sibling);
-				delete sibling.turnUsage;
-				liveReceipts.delete(sibling);
+		}
+		for (let other = firstRunEntry; other < transcript.length; other += 1) {
+			const sibling = transcript[other];
+			if (sibling === target || sibling?.role !== "assistant") continue;
+			if (target?.role === "assistant" && sibling.segments.some(isThought)) {
+				sibling.turnThought = false;
+				target.turnThought = true;
 			}
+			if (sibling.turnThought === false || sibling.turnUsage !== undefined) invalidateEntryCache(sibling);
+			if (!scope.lastSettledReceipt) continue;
+			delete sibling.turnUsage;
+			liveReceipts.delete(sibling);
 		}
 		resetRun();
 		const runWasAborted = messages.some(
@@ -313,7 +306,6 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 		);
 		closeRunEntries(runWasAborted);
 		// An attempt cut off by the cancel leaves its row reading as still underway.
-		const row = turnRetryRow(transcript);
 		if (row && (row.status.phase === "scheduled" || row.status.phase === "waiting" || row.status.phase === "retrying")) {
 			if (runWasAborted) {
 				invalidateEntryCache(row);

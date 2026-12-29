@@ -165,13 +165,11 @@ export function createChatLoopComposition(loop: ChatLoopBase, state: ChatLoopCom
 		isStreaming: () => state.phase.kind === "streaming",
 		isTurnActive: () => state.phase.kind === "streaming" || state.phase.kind === "preparing",
 		isCancelling: () => state.submitOwner?.signal.aborted === true || state.activeInterruptReason !== null,
-		queueFollowUp: (text, origin) => queues.queueFollowUp(text, undefined, { origin })?.id ?? null,
-		steer: (text, origin, interruptCommand) =>
-			queues.steer(text, undefined, {
-				origin,
-				wakesWaits: true,
-				...(interruptCommand === true ? { interruptCommand: true } : {}),
-			})?.id ?? null,
+		queue: ({ text, display, origin, urgent, interruptCommand }) =>
+			(urgent
+				? queues.steer(text, display, { origin, wakesWaits: true, ...(interruptCommand ? { interruptCommand } : {}) })
+				: queues.queueFollowUp(text, display, { origin })
+			)?.id ?? null,
 		headless: deps.headless === true,
 		emitNotice: (text) => emitNotice(text, "warning"),
 	});

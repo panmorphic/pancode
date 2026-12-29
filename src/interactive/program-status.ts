@@ -39,6 +39,28 @@ export function windowTab(env: NodeJS.ProcessEnv = process.env): string | undefi
 	return env[PANTERM_TAB_ENV]?.trim() || undefined;
 }
 
+function subscribeStatus(
+	bus: ProgramStatusReportDeps["bus"],
+	shouldWait: (payload: AgentStatusChangedPayload) => boolean,
+	report: (payload: AgentStatusChangedPayload) => void,
+	onDispose?: () => void,
+): { dispose(): void } {
+	let settling: ReturnType<typeof setTimeout> | undefined;
+	const unsubscribe = bus.subscribe("agent.status_changed", (payload) => {
+		clearTimeout(settling);
+		if (!shouldWait(payload)) return report(payload);
+		settling = setTimeout(() => report(payload), IDLE_SETTLE_MS);
+		settling.unref?.();
+	});
+	return {
+		dispose: () => {
+			clearTimeout(settling);
+			unsubscribe();
+			onDispose?.();
+		},
+	};
+}
+
 /**
  * The mark for this PanCode's tab. A finished turn leaves `done` or `failed` on the tab until the next one starts;
  * a turn the person stopped leaves none, and idle never erases what the turn's end left.
@@ -67,19 +89,18 @@ function createWindowTabReport(
 	let wanted: PantermTabStatus = "idle";
 	const pump = createTabMarkPump(target, env);
 	pump.set("idle");
-	const unsubscribe = bus.subscribe("agent.status_changed", (payload) => {
-		const next = tabStatusFor(payload, wanted);
-		if (next === wanted) return;
-		wanted = next;
-		pump.set(next);
-	});
-	return {
-		dispose: () => {
-			unsubscribe();
-			// The shell PanCode was started from can live on in this tab.
-			pump.drain("idle");
+	return subscribeStatus(
+		bus,
+		(payload) => payload.phase === "idle",
+		(payload) => {
+			const next = tabStatusFor(payload, wanted);
+			if (next === wanted) return;
+			wanted = next;
+			pump.set(next);
 		},
-	};
+		// The shell PanCode was started from can live on in this tab.
+		() => pump.drain("idle"),
+	);
 }
 
 export function createProgramStatusReport(deps: ProgramStatusReportDeps): { dispose(): void } {
@@ -100,19 +121,10 @@ export function createProgramStatusReport(deps: ProgramStatusReportDeps): { disp
 		});
 	};
 	report("idle");
-	// A submit passes through idle for a few milliseconds between preparing and the turn; only an idle that lasts is shown.
-	let settling: ReturnType<typeof setTimeout> | undefined;
-	const unsubscribe = deps.bus.subscribe("agent.status_changed", (payload) => {
-		clearTimeout(settling);
-		const state = selfStateFor(payload.phase, payload.metadata?.toolName);
-		if (state !== "idle") return report(state);
-		settling = setTimeout(() => report("idle"), IDLE_SETTLE_MS);
-		settling.unref?.();
-	});
-	return {
-		dispose: () => {
-			clearTimeout(settling);
-			unsubscribe();
-		},
-	};
+	const stateFor = ({ phase, metadata }: AgentStatusChangedPayload) => selfStateFor(phase, metadata?.toolName);
+	return subscribeStatus(
+		deps.bus,
+		(payload) => stateFor(payload) === "idle",
+		(payload) => report(stateFor(payload)),
+	);
 }

@@ -442,6 +442,8 @@ export type TranscriptEntry =
 			/** The turn's first model is the one the turn before it ended on, so its row would repeat it. */
 			sameModelAsBefore?: boolean;
 			segments: AssistantSegment[];
+			/** A split turn attributes its thinking to the closing entry alone. */
+			turnThought?: boolean;
 			reasoningRenders?: Map<number, ThinkingRender>;
 			/** The joined rows of a live turn's settled leading segments; see `settledHeadFor`. */
 			settledHead?: SettledHead | undefined;
@@ -612,19 +614,16 @@ export function openThinkingSegment(entry: Extract<TranscriptEntry, { role: "ass
 	return tail?.kind === "thinking" && !tail.finalized ? tail : null;
 }
 
-export function hasVisibleOutput(entry: Extract<TranscriptEntry, { role: "assistant" }>): boolean {
-	for (const seg of entry.segments) {
-		if (seg.kind === "tool") return true;
-		if (seg.kind === "text" && seg.text.trim().length > 0) return true;
-		if (seg.kind === "error" && seg.text.trim().length > 0) return true;
-		// A round that only reasoned still drew rows, and the receipt closes the turn beneath them.
-		if (
-			seg.kind === "thinking" &&
-			(seg.text.trim().length > 0 || seg.notRetained || seg.hiddenByProvider || seg.summarizedByProvider)
-		)
-			return true;
-	}
-	return false;
+function hasVisibleOutput(seg: AssistantSegment): boolean {
+	return (
+		seg.kind === "tool" ||
+		seg.text.trim().length > 0 ||
+		(seg.kind === "thinking" && Boolean(seg.notRetained || seg.hiddenByProvider || seg.summarizedByProvider))
+	);
+}
+
+export function isThought(seg: AssistantSegment): boolean {
+	return seg.kind === "thinking" && hasVisibleOutput(seg);
 }
 
 /** Index of the newest assistant entry, optionally restricted to ones that rendered something. */
@@ -635,7 +634,7 @@ export function lastAssistantIndex(
 	for (let index = transcript.length - 1; index >= (options.from ?? 0); index -= 1) {
 		const entry = transcript[index];
 		if (entry?.role !== "assistant") continue;
-		if (options.withOutput === true && !hasVisibleOutput(entry)) continue;
+		if (options.withOutput === true && !entry.segments.some(hasVisibleOutput)) continue;
 		return index;
 	}
 	return null;
