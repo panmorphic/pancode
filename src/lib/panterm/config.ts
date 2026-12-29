@@ -91,10 +91,12 @@ const ANSI_SLOTS: ReadonlyArray<readonly [hue: string, normal: PaletteColor, bri
 	["cyan", "cyanReading", "cyanStrong"],
 ];
 
+const DARK_FRAME_PAPER: Hex = "#2a3439";
+
 /**
  * PanTerm #86 status strip fills: Waiting (`warning`), Done (`orangeFocal`), and Failed (`error`) composite over
- * `colors.background` in sRGB at 0.24 alpha for the active tab and 0.16 alpha for inactive tabs; Working has no
- * status fill or ring.
+ * the strip ground (`DARK_FRAME_PAPER` for dark themes, `colors.background` for light themes) in sRGB at 0.24 alpha
+ * for the active tab and 0.16 alpha for inactive tabs; Working has no status fill or ring.
  */
 const STATUS_SLOT_COLORS: ReadonlyArray<PaletteColor> = ["warning", "orangeFocal", "error"];
 const STATUS_FILL_ACTIVE_ALPHA = 0.24;
@@ -115,16 +117,19 @@ function themeColors(spec: ThemeSpec, contrast: ContrastMode = "normal"): Record
 		effective === "normal" && (spec.id === "pancode-dark" || spec.id === "pancode-light") && spec.overrides === undefined;
 	const projected = projectThemePalette(spec, contrast, isDefaultBrandNormal ? null : bgRgb);
 	const hex = (color: PaletteColor): string => rgbHex(projected[color].rgb);
-	const bgLum = relativeLuminance(bgRgb);
+	const stripRgb = spec.mode === "dark" ? hexRgb(DARK_FRAME_PAPER) : bgRgb;
+	const stripLum = relativeLuminance(stripRgb);
 	const inactiveGrounds = [
-		bgLum,
+		stripLum,
 		...STATUS_SLOT_COLORS.map((slot) =>
-			relativeLuminance(mixRgb(bgRgb, projected[slot].rgb, STATUS_FILL_INACTIVE_ALPHA)),
+			relativeLuminance(mixRgb(stripRgb, projected[slot].rgb, STATUS_FILL_INACTIVE_ALPHA)),
 		),
 	];
 	const activeGrounds = [
-		bgLum,
-		...STATUS_SLOT_COLORS.map((slot) => relativeLuminance(mixRgb(bgRgb, projected[slot].rgb, STATUS_FILL_ACTIVE_ALPHA))),
+		stripLum,
+		...STATUS_SLOT_COLORS.map((slot) =>
+			relativeLuminance(mixRgb(stripRgb, projected[slot].rgb, STATUS_FILL_ACTIVE_ALPHA)),
+		),
 	];
 	const textLevel = contrastFloors(effective).text;
 	const tabs = rgbHex(solveContrast(projected.neutralReading.rgb, inactiveGrounds, textLevel).rgb);

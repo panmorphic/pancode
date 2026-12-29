@@ -892,7 +892,7 @@ index 829e32f..cb96d2e 100644
                      continue;
                  }
                  // Match the grid renderer's actual paint region —
-@@ -742,28 +766,82 @@ impl Renderer {
+@@ -742,28 +766,89 @@ impl Renderer {
                  let cell_h = dim.cell.cell_height as f32;
                  let cols = dim.columns.max(1) as f32;
                  let rows = dim.lines.max(1) as f32;
@@ -948,24 +948,31 @@ index 829e32f..cb96d2e 100644
 +        // backdrop view shows through.
 +        effective_bg.a = self.window_bg_alpha as f64;
 +
-+        let window_update = if self.last_window_bg != Some(effective_bg) {
-+            sugarloaf.set_background_color(Some(effective_bg));
-+            self.last_window_bg = Some(effective_bg);
-+            // Native-window chrome (`setBackgroundColor` on macOS,
-+            // titlebar color on Windows) follows the same value.
-+            Some(crate::context::renderable::WindowUpdate::Background(
-+                crate::context::renderable::BackgroundState::Set(effective_bg),
-+            ))
-+        } else {
-+            None
-+        };
-+
 +        let chrome_bg = [
 +            effective_bg.r as f32,
 +            effective_bg.g as f32,
 +            effective_bg.b as f32,
 +            effective_bg.a as f32,
 +        ];
++
++        let window_update = if self.last_window_bg != Some(effective_bg) {
++            sugarloaf.set_background_color(Some(effective_bg));
++            self.last_window_bg = Some(effective_bg);
++            // Native-window chrome (`setBackgroundColor` on macOS,
++            // titlebar color on Windows) follows the strip's paper.
++            let paper = island::strip_paper(chrome_bg);
++            let frame_bg = rio_backend::sugarloaf::Color {
++                r: paper[0] as f64,
++                g: paper[1] as f64,
++                b: paper[2] as f64,
++                a: effective_bg.a,
++            };
++            Some(crate::context::renderable::WindowUpdate::Background(
++                crate::context::renderable::BackgroundState::Set(frame_bg),
++            ))
++        } else {
++            None
++        };
 +
 +        panterm::frames(
 +            context_manager.current_grid(),
@@ -987,7 +994,7 @@ index 829e32f..cb96d2e 100644
              );
          }
 
-@@ -811,66 +889,34 @@ impl Renderer {
+@@ -811,66 +896,34 @@ impl Renderer {
          let panel_count = self.scrollbar.panel_states().len();
          for i in 0..panel_count {
              let state = self.scrollbar.panel_states()[i];
