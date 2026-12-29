@@ -11,7 +11,7 @@ import {
 	prepareFleetHostCheckout,
 	prepareFleetHostSync,
 } from "./fleet-host-checkout.js";
-import { describeFleetHostInstall, executeFleetHostInstall, prepareFleetHostInstall } from "./fleet-host-install.js";
+import { describeFleetHostInstall, executeFleetHostInstall, packFleetClient, prepareFleetHostInstall } from "./fleet-host-install.js";
 import { fleetHost, removeFleetHost, testFleetHost } from "./fleet-hosts.js";
 import { fleetMachineClaims, type FleetPreflightRecord, runFleetHostPreflight, setupManagesEntry } from "./fleet-preflight.js";
 
@@ -28,6 +28,20 @@ interface FleetHostSetupOptions {
 	/** Test seam for the SSH client binary. */
 	sshBinary?: string;
 	write: (line: string) => void;
+	batch?: ReturnType<typeof fleetSetupBatch>;
+}
+
+/** A setup sweep reserves each machine before changing it, and packs the running client at most once. */
+export function fleetSetupBatch(hosts: ReadonlyArray<FleetHostSettings>) {
+	let client: ReturnType<typeof packFleetClient> | undefined;
+	return {
+		claim: fleetMachineClaims(hosts),
+		prepare: (host: FleetHostSettings) => prepareFleetHostInstall(host, (client ??= packFleetClient())),
+		async cleanup() {
+			// The per-host caller already reported a pack failure and packFleetClient cleaned up its directory.
+			await client?.then((pkg) => pkg.cleanup(), () => undefined);
+		},
+	};
 }
 
 interface FleetHostSetupResult {
@@ -85,7 +99,8 @@ export async function setupFleetHost(id: string, options: FleetHostSetupOptions)
 		return { outcome: "unreachable", record: probe, recorded: false };
 	}
 	// Installing on a machine another host holds would only end in a failed check.
-	const conflict = fleetMachineClaims(effectiveSettings(undefined, projectRoot).fleet.hosts)(id, probe.machine);
+	const claim = options.batch?.claim ?? fleetMachineClaims(effectiveSettings(undefined, projectRoot).fleet.hosts);
+	const conflict = claim(id, probe.machine);
 	if (conflict !== null) {
 		const { twin } = conflict;
 		probe.ok = false;
@@ -105,7 +120,7 @@ export async function setupFleetHost(id: string, options: FleetHostSetupOptions)
 		return { outcome: "needs-attention", record: probe, recorded: false };
 	}
 	const needsInstall = !probe.checks.pancodePresent || !probe.checks.versionMatch;
-	if (needsInstall && !setupManagesEntry(fleetHost(id, projectRoot))) {
+	if (needsInstall && !setupManagesEntry(host)) {
 		write(`  ${probe.detail ?? "the worker entry does not run this build"}`);
 		return { outcome: "needs-attention", record: probe, recorded: false };
 	}
@@ -115,7 +130,7 @@ export async function setupFleetHost(id: string, options: FleetHostSetupOptions)
 			.map((line) => `  ${line}`)
 			.join("\n");
 	if (needsInstall || !probe.checks.pathParity) write(`  ${probe.detail ?? "the host does not run this build"}`);
-	const install = needsInstall ? await prepareFleetHostInstall(id) : null;
+	const install = needsInstall ? await (options.batch?.prepare(host) ?? prepareFleetHostInstall(host)) : null;
 	let checkout: Awaited<ReturnType<typeof prepareFleetHostCheckout>> | null = null;
 	let sync: Awaited<ReturnType<typeof prepareFleetHostSync>> = null;
 	try {
@@ -157,8 +172,7 @@ export async function setupFleetHost(id: string, options: FleetHostSetupOptions)
 			write("  Installed and version-verified.");
 		}
 		if (plannedCheckout !== null) {
-			// A refused or failed clone is this host's finding; the recorded check below still runs, and setup --all
-			// goes on to the next host.
+			// A refused or failed clone is this host's finding; the recorded check below still runs.
 			try {
 				await executeFleetHostCheckout(plannedCheckout);
 				write(`  Created ${plannedCheckout.root} at commit ${plannedCheckout.head.slice(0, 8)}.`);
@@ -177,7 +191,7 @@ export async function setupFleetHost(id: string, options: FleetHostSetupOptions)
 			}
 		}
 	} finally {
-		install?.cleanup();
+		if (!options.batch) install?.cleanup();
 		if (checkout !== null && !("refusal" in checkout)) checkout.cleanup();
 		if (sync !== null && !("refusal" in sync)) sync.cleanup();
 	}

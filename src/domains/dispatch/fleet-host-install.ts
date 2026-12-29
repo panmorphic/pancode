@@ -17,14 +17,17 @@ import { fleetHost } from "./fleet-hosts.js";
 import { fleetConnectionHash } from "./fleet-preflight.js";
 import { buildSshArgs } from "./transport.js";
 
-interface FleetHostInstallPlan {
-	host: FleetHostSettings;
-	connectionHash: string;
+interface FleetClientPackage {
 	version: string;
 	sha256: string;
 	bytes: number;
 	tarball: string;
 	cleanup(): void;
+}
+
+interface FleetHostInstallPlan extends FleetClientPackage {
+	host: FleetHostSettings;
+	connectionHash: string;
 }
 
 const CONTROL_CHARS = /\p{Cc}/u;
@@ -112,8 +115,7 @@ export function fleetPackLaunch(
 }
 
 /** Pack the package this client actually runs; never substitute a registry release. */
-export async function prepareFleetHostInstall(id: string): Promise<FleetHostInstallPlan> {
-	const host = fleetHost(id);
+export async function packFleetClient(): Promise<FleetClientPackage> {
 	const root = resolvePackageRoot();
 	if (!existsSync(join(root, "dist/cli/index.js")))
 		throw new Error("client build is missing; build this checkout before installing hosts");
@@ -134,8 +136,6 @@ export async function prepareFleetHostInstall(id: string): Promise<FleetHostInst
 		const payload = readFileSync(tarball);
 		const sha256 = sha256Hex(payload);
 		return {
-			host,
-			connectionHash: fleetConnectionHash(host),
 			version: readPancodeVersion(),
 			sha256,
 			bytes: payload.byteLength,
@@ -146,6 +146,13 @@ export async function prepareFleetHostInstall(id: string): Promise<FleetHostInst
 		rmSync(directory, { recursive: true, force: true });
 		throw error;
 	}
+}
+
+export async function prepareFleetHostInstall(
+	host: FleetHostSettings,
+	client = packFleetClient(),
+): Promise<FleetHostInstallPlan> {
+	return { host, connectionHash: fleetConnectionHash(host), ...(await client) };
 }
 
 export function describeFleetHostInstall(plan: FleetHostInstallPlan): string {

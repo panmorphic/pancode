@@ -6,6 +6,7 @@ import { remoteJobsByHost } from "../domains/dispatch/delivery-status.js";
 import {
 	addFleetHost,
 	FILES_LEFT_ON_HOST,
+	fleetHost,
 	inspectFleetHosts,
 	readActiveLeaseHosts,
 	removeFleetHost,
@@ -197,7 +198,8 @@ export async function runFleetHosts(args: ReadonlyArray<string>): Promise<number
 			const [id] = command.positional;
 			const describesHost = Object.keys(flags).length > 0;
 			if (all && describesHost) return command.usageError("--all does not take host flags");
-			const known = new Set(readSettings().fleet.hosts.map((host) => host.id));
+			const hosts = readSettings().fleet.hosts;
+			const known = new Set(hosts.map((host) => host.id));
 			const ids = id === undefined ? [...known] : [id];
 			let added = false;
 			if (id !== undefined) {
@@ -215,18 +217,29 @@ export async function runFleetHosts(args: ReadonlyArray<string>): Promise<number
 				process.stdout.write("No remote hosts. Set one up with 'pancode fleet hosts setup <id> --host <host>'.\n");
 				return 0;
 			}
-			const { setupFleetHost } = await import("../domains/dispatch/fleet-host-setup.js");
-			let exit = 0;
-			for (const id of ids) {
-				const result = await setupFleetHost(id, {
-					yes,
-					added,
-					write: (line) => process.stdout.write(`${line}\n`),
-				});
-				if (result.recorded) writeRecord(result.record, true);
-				if (result.outcome !== "ready" && result.outcome !== "previewed") exit = 1;
+			const { fleetSetupBatch, setupFleetHost } = await import("../domains/dispatch/fleet-host-setup.js");
+			const batch = all ? fleetSetupBatch(hosts) : undefined;
+			try {
+				const results = await Promise.all(ids.map(async (id) => {
+					try {
+						const result = await setupFleetHost(id, {
+							yes,
+							added,
+							...(batch ? { batch } : {}),
+							write: (line) => process.stdout.write(`${batch && !line.startsWith(`${id}:`) ? `${id}: ` : ""}${line}\n`),
+						});
+						if (result.recorded) writeRecord(result.record, true);
+						return result.outcome === "ready" || result.outcome === "previewed";
+					} catch (error) {
+						if (!batch) throw error;
+						process.stderr.write(`pancode fleet hosts: ${id}: ${error instanceof Error ? error.message : String(error)}\n`);
+						return false;
+					}
+				}));
+				return results.every(Boolean) ? 0 : 1;
+			} finally {
+				await batch?.cleanup();
 			}
-			return exit;
 		}
 		if (sub === "discover") {
 			const command = readCommand(HOSTS.discover, args.slice(1));
@@ -278,7 +291,7 @@ export async function runFleetHosts(args: ReadonlyArray<string>): Promise<number
 			const { prepareFleetHostInstall, describeFleetHostInstall, executeFleetHostInstall } = await import(
 				"../domains/dispatch/fleet-host-install.js"
 			);
-			const plan = await prepareFleetHostInstall(command.positional[0]);
+			const plan = await prepareFleetHostInstall(fleetHost(command.positional[0]));
 			try {
 				process.stdout.write(`${describeFleetHostInstall(plan)}\n`);
 				if (!command.flags.yes) {
