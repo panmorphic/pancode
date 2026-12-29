@@ -743,7 +743,7 @@ export class PancodeEditor extends Editor {
 		// The keys keep a free row over them, as the card's own do, wherever one is left.
 		const keys = hint ? [...(end < budget ? [""] : []), theme.fg("keyboardHint", hint)] : [];
 		const rows = [...card.slice(0, end), ...keys];
-		return [timerRule(theme, null, width, boxInk(theme).line), ...rows.map((row) => this.keyRow(row, width))];
+		return [theme.fg("divider", GLYPH.rule.repeat(width)), ...rows.map((row) => this.keyRow(row, width))];
 	}
 
 	/** The open list, on a band of its own over the last rows of the chat: the line being typed stays where it is. */
@@ -1012,7 +1012,6 @@ export class PancodeEditor extends Editor {
 			this.dockRows = page.length;
 			return page;
 		}
-		const ink = boxInk(pancodeTheme());
 		const frame = this.readFrame();
 		const { text, mode, steer } = frame;
 		const room = Math.max(1, width - PancodeEditor.DOCK_GUTTER * 2);
@@ -1049,6 +1048,7 @@ export class PancodeEditor extends Editor {
 				return this.surfaceCache.lines;
 			}
 		}
+		const ink = boxInk(pancodeTheme());
 		this.setAutocompleteMaxVisible(PancodeEditor.suggestionListRows(this.dockHost));
 		const list = this.syncSuggestionArming() ? undefined : this.suggestionEngine().autocompleteList;
 		const keptIndex = list?.selectedIndex;

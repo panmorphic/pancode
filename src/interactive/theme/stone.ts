@@ -11,6 +11,7 @@ import type { ColorDepth } from "../../core/terminal-preferences.js";
 import { hexRgb, rgbXterm } from "../../core/theme-sgr.js";
 import { stripTerminalSequences, truncateToWidth, visibleWidth } from "../../engine/tui.js";
 import { GLYPH } from "./glyphs.js";
+import { CHROME_LIGHT } from "./tokens.js";
 
 export type Ink = readonly [number, number, number];
 /** Words in one ink; the third part is bold. */
@@ -112,6 +113,11 @@ export function mixInk(from: Ink, to: Ink, share: number): Ink {
 	const t = Math.max(0, Math.min(1, share));
 	const at = (i: 0 | 1 | 2) => Math.round(from[i] + (to[i] - from[i]) * t);
 	return [at(0), at(1), at(2)];
+}
+
+/** Behind dark lettering, soften the amber towards a light neutral rather than darkening the words' ground. */
+export function pointGround(k: Tones, light: boolean, lettered: boolean): Ink {
+	return lettered && !light ? mixInk(k.mid, k.ink, 0.4) : k.ground;
 }
 
 interface Cell {
@@ -291,20 +297,19 @@ export function drawStone(facts: StoneFacts, cols: number, colours: StoneColours
 	};
 	const deep = colours.light ? 0.2 : 0.13;
 	const lit = colours.light ? 0.62 : 0.44;
+	const wash = (ink: Ink, strength: number) => mixInk(k.ground, ink, strength * CHROME_LIGHT);
+	const point = pointGround(k, colours.light, ask !== null);
 	sheet.shape(where, (piece, x, y) => {
 		const near = 0.08 * (1 - Math.min(1, Math.abs(x - middle) / middle));
 		if (piece === "you")
-			return busy ? mixInk(k.ground, k.youTop, colours.light ? 0.24 : 0.17) : mixInk(k.youTop, k.youFoot, y / 2.5);
-		if (piece === "work") return mixInk(k.ground, k.work, deep + near);
-		if (piece === "done")
-			return mixInk(k.ground, k.work, lit + 0.16 * Math.exp(-(((x - y - left) / done - glint) ** 2) * 30));
+			return busy
+				? wash(k.youTop, colours.light ? 0.24 : 0.17)
+				: mixInk(point, mixInk(k.youTop, k.youFoot, y / 2.5), CHROME_LIGHT);
+		if (piece === "work") return wash(k.work, deep + near);
+		if (piece === "done") return wash(k.work, lit + 0.16 * Math.exp(-(((x - y - left) / done - glint) ** 2) * 30));
 		if (yolo) return piece === "used" ? mixInk(k.yolo, k.white, 0.24) : k.yolo;
 		// The last row ends just short of the foot tone, as the first drawing of it did.
-		return mixInk(
-			k.ground,
-			mixInk(k.contextTop, k.contextFoot, Math.min(0.9999, y / 2)),
-			piece === "used" ? lit : deep + near,
-		);
+		return wash(mixInk(k.contextTop, k.contextFoot, Math.min(0.9999, y / 2)), piece === "used" ? lit : deep + near);
 	});
 
 	const { rows } = facts;

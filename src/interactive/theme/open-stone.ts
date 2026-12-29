@@ -14,6 +14,7 @@ import {
 	type Ink,
 	mixInk,
 	noticeRuns,
+	pointGround,
 	type Run,
 	Sheet,
 	type StoneColours,
@@ -21,6 +22,7 @@ import {
 	tonesOn,
 	wide,
 } from "./stone.js";
+import { CHROME_LIGHT } from "./tokens.js";
 
 /** The rows a screen has to give before it opens, and the most it takes; on a large screen it takes up to `MOST_ROWS`. */
 export const LEAST_OPEN_ROWS = 12;
@@ -85,12 +87,15 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 		if (off > up + 0.8) return x < middle ? "work" : "means";
 		return off < up - 0.8 ? "you" : null;
 	};
-	const deep = colours.light ? 0.2 : 0.12;
+	const deep = (colours.light ? 0.2 : 0.12) * CHROME_LIGHT;
 	const lit = !busy || ask !== null;
+	const point = pointGround(k, colours.light, lit);
 	sheet.shape(where, (piece, x, y) => {
-		const near = 0.09 * (1 - Math.min(1, Math.abs(x - middle) / middle));
+		const near = 0.09 * CHROME_LIGHT * (1 - Math.min(1, Math.abs(x - middle) / middle));
 		if (piece === "you")
-			return lit ? mixInk(k.youTop, k.youFoot, y / (height - 2)) : mixInk(k.ground, k.youTop, colours.light ? 0.24 : 0.17);
+			return lit
+				? mixInk(point, mixInk(k.youTop, k.youFoot, y / (height - 2)), CHROME_LIGHT)
+				: mixInk(k.ground, k.youTop, (colours.light ? 0.24 : 0.17) * CHROME_LIGHT);
 		if (piece === "work") return mixInk(k.ground, k.work, (busy ? deep : deep * 0.7) + near);
 		return yolo ? k.yolo : mixInk(k.ground, mixInk(k.contextTop, k.contextFoot, y / height), deep + near);
 	});
@@ -104,6 +109,7 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 	/** A slab grows from the outer edge towards the middle; its end is cut like the stone. */
 	const slab = (side: "left" | "right", y: number, share: number, ink: Ink): void => {
 		const length = middle - height + y - 5;
+		const fill = side === "right" && yolo ? ink : mixInk(k.ground, ink, CHROME_LIGHT);
 		sheet.shape(
 			(x, at) => {
 				const from = side === "left" ? x - left - 2 : right - 2 - x;
@@ -111,7 +117,7 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 				if (at - y > 0.5 || from < 0 || from > length + slant) return null;
 				return from > share * length + slant ? "rest" : "lit";
 			},
-			(piece, x) => (piece === "lit" ? ink : mixInk(sheet.groundAt(x, y) ?? k.ground, k.ink, 0.07)),
+			(piece, x) => (piece === "lit" ? fill : mixInk(sheet.groundAt(x, y) ?? k.ground, k.ink, 0.07)),
 			y,
 			y + 1,
 		);

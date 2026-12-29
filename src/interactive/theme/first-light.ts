@@ -14,6 +14,7 @@ import { GLYPH } from "../../core/glyphs.js";
 import { hexRgb } from "../../core/theme-sgr.js";
 import { contrastRatio, type Rgb, relativeLuminance } from "../../core/theme-token-hex.js";
 import { visibleWidth } from "../../engine/tui.js";
+import { CHROME_LIGHT } from "./tokens.js";
 
 /** Under this width the letters have no air around them. */
 export const FIRST_LIGHT_MIN_COLS = 60;
@@ -132,7 +133,7 @@ function light(cols: number, ink: FirstLightInk, rows: number, line: number, e: 
 		const along = clamp((x - MARK_AT) / (cols - MARK_AT));
 		const near = mix(ink.left, ink.leftFar, clamp(along / 0.6) ** 0.9);
 		const end = mix(ink.right, ink.rightFar, clamp((1 - along) / 0.75) ** 1.1 * 0.55 + 0.25);
-		const row = mix(near, end, smooth((along - 0.3) / 0.45));
+		const row = mix(ink.ground, mix(near, end, smooth((along - 0.3) / 0.45)), CHROME_LIGHT);
 		lit.push(mix(mix(wing, mix(ink.pan, ink.code, blend), 0.22 * (1 - far)), row, e));
 		edge.push(mix(ink.ground, mix(ink.pan, ink.code, side), 0.75 * (1 - far) ** 1.2));
 	}
@@ -150,7 +151,7 @@ function heart(cells: Cells, ink: FirstLightInk, middle: number, line: number, t
 		cells.fill([box(-MARK_AT, -1, 2 * MARK_AT, 1)], ink.ground, middle, line);
 		for (const [i, deep] of [3, 6, 8, 6, 3].entries()) {
 			const glow = mix(ink.heart, ink.heartLow, 0.5 - 0.15 * Math.abs(i - 2));
-			cells.fill([box(i - 2.5, -1, 1, deep / 8)], glow, middle, line);
+			cells.fill([box(i - 2.5, -1, 1, deep / 8)], mix(ink.ground, glow, CHROME_LIGHT), middle, line);
 		}
 		return;
 	}

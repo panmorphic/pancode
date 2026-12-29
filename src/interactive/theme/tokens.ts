@@ -40,6 +40,10 @@ export type { ThemeBackground } from "../../core/theme-token-hex.js";
 /** Semantic roles plus the named colors a roster member may configure. */
 export type PancodeToken = SemanticRole | NamedColorToken;
 
+/** Strength of the light behind the header and footer, relative to the composer. */
+export const CHROME_LIGHT = 0.6;
+export const EMPTY_PROMPT_INK = { dark: hexRgb("#858d92"), light: hexRgb("#6f777b") };
+
 const PALETTES = new Map<string, Record<PaletteColor, ProjectedColor>>();
 let palettesVersion = terminalColorVersion();
 let overrides: Record<string, { dark: string; light: string }> | undefined;
