@@ -50,7 +50,7 @@ import type {
 import type { FlowRestrictionSet, WorkerFlowPolicyInput } from "../../domains/safety/information-flow.js";
 import type { ProtectedArtifact } from "../../domains/safety/protected-artifacts.js";
 import type { WorkerPermit } from "../../domains/safety/worker-permit.js";
-import { parseWorkerContextSeed } from "./context-seed.js";
+import { validateWorkerContextSeed } from "./context-seed.js";
 import { DELIVERY_ID_RE, DELIVERY_TOKEN_RE, validateEd25519PublicKeyBase64 } from "./delivery-codec.js";
 import {
 	normalizeWorkRelativePath,
@@ -1451,7 +1451,7 @@ export function parseWorkerSpec(value: unknown): WorkerSpec {
 	readString(spec.systemPrompt, "WorkerSpec.systemPrompt", { allowEmpty: true });
 	readWorkerPromptMessages(spec.dynamicPromptMessages, "WorkerSpec.dynamicPromptMessages");
 	if (spec.contextSeed !== undefined) {
-		parseWorkerContextSeed(spec.contextSeed);
+		validateWorkerContextSeed(spec.contextSeed);
 		if (runtimeKind !== "http") throw new Error("worker context: native history seeds require an HTTP/Pi runtime");
 	}
 	readOptionalString(spec, "promptSignature", "WorkerSpec");

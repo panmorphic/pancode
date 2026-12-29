@@ -129,7 +129,7 @@ function validateParentPrefix(value: unknown, fail: () => never): void {
 }
 
 /** Validate at both host admission and the worker wire boundary before any model invocation. */
-export function parseWorkerContextSeed(value: unknown): WorkerContextSeed {
+export function validateWorkerContextSeed(value: unknown): asserts value is WorkerContextSeed {
 	const fail = (): never => {
 		throw new Error("worker context: malformed or digest-mismatched seed");
 	};
@@ -211,7 +211,11 @@ export function parseWorkerContextSeed(value: unknown): WorkerContextSeed {
 		p.bytes !== Buffer.byteLength(JSON.stringify(seed.messages), "utf8")
 	)
 		fail();
-	return structuredClone(seed);
+}
+
+export function parseWorkerContextSeed(value: unknown): WorkerContextSeed {
+	validateWorkerContextSeed(value);
+	return structuredClone(value);
 }
 
 /** The markers whose rendered opening the messages still carry. */
@@ -228,9 +232,7 @@ export function carriedMarkers<T extends { alias: string }>(
  * The seed's recall aliases as the worker reads them. A seed from before the provenance fields names neither: the
  * floor is then the largest alias its text carries in a marker opening, and those markers are the inherited ones.
  */
-export function seedRecallLineage(seed: WorkerContextSeed | undefined): WorkerRecallLineage {
-	if (seed === undefined) return { aliasFloor: 0, inheritedMarkers: [] };
-	const { provenance, messages } = parseWorkerContextSeed(seed);
+function seedRecallLineage({ provenance, messages }: WorkerContextSeed): WorkerRecallLineage {
 	if (provenance.recallAliasFloor !== undefined)
 		return { aliasFloor: provenance.recallAliasFloor, inheritedMarkers: provenance.inheritedMarkers ?? [] };
 	const aliases = [
@@ -242,10 +244,17 @@ export function seedRecallLineage(seed: WorkerContextSeed | undefined): WorkerRe
 	};
 }
 
-export function seededWorkerMessages(seed: WorkerContextSeed | undefined): AgentMessage[] {
-	if (seed === undefined) return [];
+/** The observation store and the agent must start from the same verified history. */
+export function prepareWorkerContext(seed: WorkerContextSeed | undefined): {
+	seedLineage: WorkerRecallLineage;
+	inheritedMessages: AgentMessage[];
+} {
+	if (seed === undefined) return { seedLineage: { aliasFloor: 0, inheritedMarkers: [] }, inheritedMessages: [] };
 	const parsed = parseWorkerContextSeed(seed);
-	return parsed.provenance.mode === "fork" ? parsed.messages : [];
+	return {
+		seedLineage: seedRecallLineage(parsed),
+		inheritedMessages: parsed.provenance.mode === "fork" ? parsed.messages : [],
+	};
 }
 
 export function contextHash(value: unknown): string {

@@ -25,8 +25,7 @@ import {
 import { mergeFlowRestrictions } from "../../domains/safety/information-flow.js";
 import { createProtectedArtifactsRegistration } from "../../domains/safety/protected-artifacts-registration.js";
 import { sessionChangesTree } from "../../domains/safety/run-effects.js";
-import { seedRecallLineage } from "../../lib/worker-wire/context-seed.js";
-import type { WorkerBudget } from "../../lib/worker-wire/spec-contract.js";
+import { prepareWorkerContext } from "../../lib/worker-wire/context-seed.js";
 import { createWorkerGitContext } from "../../tools/git-exec.js";
 import type { RegistryDeps } from "../../tools/registry/contract.js";
 import {
@@ -38,17 +37,12 @@ import {
 } from "../loop-guard.js";
 import type { PancodeWorkerEvent } from "../worker-events.js";
 import { createWorkerExtensionHookRegistrations } from "../worker-extension-hooks.js";
-import type { WorkerRunInput } from "../worker-run-types.js";
 import { createWorkerToolRegistry } from "../worker-tools.js";
 import type { WorkerRunScope } from "./scope.js";
 
-/** Return the admitted worker specification budget unchanged. */
-function resolveWorkerRuntimeBudget(input: Pick<WorkerRunInput, "budget">): WorkerBudget {
-	return input.budget;
-}
 export function createWorkerGating(scope: WorkerRunScope) {
 	const { input, emit, phase, safety, workerSettings, activeWorkerTools } = scope;
-	const workerBudget = resolveWorkerRuntimeBudget(input);
+	const workerBudget = input.budget;
 	const deliveryTools = resolveDeliveryTools(input.allowedTools, input.product);
 	const middlewareToolChoice = createMiddlewareToolChoiceControl();
 	// The model round that may only report: the one after the refusal limit tripped.
@@ -69,7 +63,7 @@ export function createWorkerGating(scope: WorkerRunScope) {
 			if (workerBudget.synthesis) phase.lockTools("tools");
 		},
 	});
-	const seedLineage = seedRecallLineage(input.contextSeed);
+	const { seedLineage, inheritedMessages } = prepareWorkerContext(input.contextSeed);
 	// X3: a writer worker gets the main agent's read-streak rule. Its first note rides the tool result; the second
 	// step is this run's thrash host note, with the streak as its cause. Writing means holding edit or write, not
 	// merely a delivery tool: an orientation run delivers through code_nav.
@@ -253,6 +247,7 @@ export function createWorkerGating(scope: WorkerRunScope) {
 		middlewareToolChoice,
 		loopGuardRegistration,
 		seedLineage,
+		inheritedMessages,
 		workerCanWrite,
 		workerCanPlan,
 		readStreakRegistration,
