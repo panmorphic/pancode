@@ -61,7 +61,6 @@ export function footerState(): FooterDashboardRenderState {
 		dispatchRows: [row],
 		throughput: null,
 		telemetry: footerTelemetry(telemetryViewOf("fixture-session", [])),
-		tick: 0,
 		now: 12000,
 	};
 }

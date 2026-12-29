@@ -54,6 +54,7 @@ export interface OpenStoneFacts extends StoneFacts {
 	/** The key of the chosen tasks, and whether the last row is the chosen one. */
 	readonly tasksKey?: string | undefined;
 	readonly footChosen?: boolean;
+	readonly speed: string | null;
 	/** The size of the context window, `1M`. */
 	readonly window: string;
 	/** Share of the week's budget in use; null where the provider reports none. */
@@ -64,7 +65,7 @@ export interface OpenStoneFacts extends StoneFacts {
 /** `rows` is what the screen can give; the stone takes what its facts need. */
 export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number, colours: StoneColours): string[] {
 	const k = tonesOn(colours);
-	const { ask, clock, tasks, things, yolo, foot, used, week, cost } = facts;
+	const { ask, clock, tasks, things, yolo, foot, speed, used, week, cost } = facts;
 	const busy = clock !== null;
 	const large = cols >= LARGE.cols && rows >= LARGE.rows;
 	const most = Math.min(rows, large ? MOST_ROWS : LEAST_OPEN_ROWS);
@@ -126,10 +127,18 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 	};
 
 	const ink = k.ink;
-	const level = yolo ? (yolo.limit ?? "") : facts.autonomy;
-	const crowded = visibleWidth(level) > room(2) + 4;
-	if (!crowded) onRight(2, [[level, ink]]);
-	const notice = facts.notice ?? (crowded && yolo?.limit ? { forms: [yolo.limit], alarm: true } : null);
+	const mode = yolo ? (yolo.limit ?? "") : facts.autonomy;
+	const crowded = yolo && visibleWidth(mode) > room(2) + 4;
+	const unit = cols <= 80 ? " tok/s" : " tokens/s";
+	const lead = mode && `${mode}  `;
+	if (speed && visibleWidth(lead + speed + unit) <= room(2))
+		onRight(2, [
+			[lead, ink],
+			[speed, ink, true],
+			[unit, "accent"],
+		]);
+	else if (!crowded) onRight(2, [[mode, ink]]);
+	const notice = facts.notice ?? (crowded ? { forms: [mode], alarm: true } : null);
 
 	drawActivity(sheet, facts, k, room(1));
 	let y = 2;

@@ -35,7 +35,7 @@ import type { ContextUsageBreakdown, ContextUsageSnapshot } from "../domains/ses
 import type { ContextLedger } from "../domains/session/context-ledger.js";
 import type { TaskBoardSnapshot } from "../domains/session/task-board.js";
 import type { WorkspaceSnapshot } from "../domains/session/workspace/index.js";
-import type { TelemetryView } from "../domains/telemetry/contract.js";
+import type { TelemetryView, TokenThroughputSnapshot } from "../domains/telemetry/contract.js";
 import { effectiveYoloConfinement } from "../lib/autonomy/autonomy.js";
 import { normalizeRetrySettings } from "../session-control/chat-loop/policy.js";
 import type { AgentStatus, TurnSummary } from "../session-control/status-types.js";
@@ -191,6 +191,7 @@ export interface HarnessFactsProducers {
 	/** How many operator inbox tasks wait for this session; read from the watcher's cache, never the file. */
 	getOperatorInboxWaiting?: () => number;
 	getTelemetry?: () => TelemetryView | null;
+	getThroughput?: () => TokenThroughputSnapshot | null;
 	getQuotaSnapshots?: () => QuotaProviders;
 	getWorkspaceSnapshot?: () => WorkspaceSnapshot | null;
 	getSessionInfo?: () => { id: string | null; name: string | null; turns: number | null };
@@ -247,6 +248,8 @@ export interface HarnessFactsSource {
 	context(): HarnessContextFacts;
 	work(): HarnessWorkFacts;
 	telemetryView(): TelemetryView | null;
+	/** Sample only while drawing the opened footer, never to advance the facts revision. */
+	throughput(): TokenThroughputSnapshot | null;
 	routeReadiness(): HarnessRouteReadinessData | null;
 	/** Memoized immutable data snapshot; returns the same reference while `revision` is unchanged. */
 	snapshot(branchFallback?: string | null): HarnessFactsSnapshot;
@@ -750,6 +753,7 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 		context,
 		work,
 		telemetryView: () => producers.getTelemetry?.() ?? null,
+		throughput: () => producers.getThroughput?.() ?? null,
 		routeReadiness,
 		snapshot,
 	};

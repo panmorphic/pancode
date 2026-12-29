@@ -9,6 +9,7 @@ import { summarizeTrustStatus } from "../../domains/evidence/index.js";
 import { resolveModelRuntimeCapabilitiesForProviders } from "../../domains/providers/index.js";
 import { createQuotaSummaryFeed } from "../../domains/providers/quota/summary-feed.js";
 import type { TUI } from "../../engine/tui.js";
+import { createAssistantGenerationTiming, liveThroughput } from "../../session-control/assistant-generation-timing.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
 import { readWorkerRunResultFacts } from "../../session-control/worker-run-results.js";
 import { createChatPanel } from "../chat-panel.js";
@@ -223,7 +224,13 @@ export function createPresentationPanels(scope: PresentationScope) {
 		const main = settings ? mainRoute(settings) : null;
 		return `${routeKey(main?.connection, main?.model)}#${main?.thinkingLevel ?? "off"}`;
 	};
-	const recordReasoningRoute = (event: ChatLoopEvent): void => {
+	let generation: ReturnType<typeof createAssistantGenerationTiming> | null = null;
+	const recordChatEvent = (event: ChatLoopEvent): void => {
+		if (event.type === "agent_start") {
+			thinkingNotesDelivered.add(thinkingNoteKey());
+			generation = createAssistantGenerationTiming();
+		} else if (event.type === "agent_end") generation = null;
+		generation?.record(event, performance.now());
 		if (event.type !== "thinking_delta" || event.delta.length === 0) return;
 		const current = deps.getSettings?.();
 		const main = current ? mainRoute(current) : null;
@@ -231,10 +238,6 @@ export function createPresentationPanels(scope: PresentationScope) {
 		if (reasoningRoutes.has(key)) return;
 		reasoningRoutes.add(key);
 		deps.tui.requestRender();
-	};
-	const recordChatEvent = (event: ChatLoopEvent): void => {
-		if (event.type === "agent_start") thinkingNotesDelivered.add(thinkingNoteKey());
-		recordReasoningRoute(event);
 	};
 	return {
 		banner,
@@ -247,6 +250,7 @@ export function createPresentationPanels(scope: PresentationScope) {
 		activeTools,
 		visitToolCounts,
 		getLiveWorkspaceSnapshot,
+		getThroughput: () => generation && liveThroughput(generation, performance.now()),
 		hasPlanHistory,
 		keybindings,
 		quotaSummary,

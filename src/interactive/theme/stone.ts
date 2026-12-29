@@ -193,7 +193,7 @@ export class Sheet {
 	lines(): string[] {
 		const { depth, light } = this.colours;
 		const named = (ink: keyof typeof STONE_INKS) => sgrFor({ fg: STONE_INKS[ink] }, depth, light ? "light" : "dark").open;
-		const inks = { error: named("error"), inbox: named("inbox") };
+		const inks = { error: named("error"), accent: named("accent") };
 		const part = (plane: 38 | 48, ink: Run[1] | null): string => {
 			if (ink === null || depth === "none") return "";
 			if (typeof ink === "string") return `;${inks[ink]}`;
@@ -274,7 +274,7 @@ export function shoulder(
 	const space = room - wide(runs);
 	const name = inbox > 0 && model.find((text) => visibleWidth(text) <= space);
 	const inboxGap = name ? Math.min(5, space - visibleWidth(`${inbox} inbox${name}`)) : 0;
-	if (inboxGap >= 2) runs.push([String(inbox), "inbox", true], [` inbox${" ".repeat(inboxGap)}`, k.ink]);
+	if (inboxGap >= 2) runs.push([String(inbox), "accent", true], [` inbox${" ".repeat(inboxGap)}`, k.ink]);
 	const free = room - wide(runs);
 	const opened = form === "open";
 	const tails: [string, number][] = [];
