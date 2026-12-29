@@ -228,9 +228,13 @@ export async function runGatewayDescribe(
 		};
 	}
 	const kind = gatewayCapabilityKind(spec.name);
+	const rosters = name === ToolNames.Dispatch ? spec.describeDispatchRosters?.() : undefined;
 	return {
 		kind: "ok",
-		output: JSON.stringify(describedGatewaySpec(ctx, spec, direct, allowed)),
+		output: JSON.stringify({
+			...(rosters?.length ? { rosters } : {}),
+			...describedGatewaySpec(ctx, spec, direct, allowed),
+		}),
 		details: { op: "describe", described: spec.name, ...(kind === "mcp" ? { catalog: "live" } : {}) },
 	};
 }

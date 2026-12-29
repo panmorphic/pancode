@@ -60,6 +60,86 @@ async function waitUntil(check: () => boolean | Promise<boolean>) {
 }
 
 describe("session HTTP controls and streaming", { concurrency: 4 }, () => {
+	test("plain sends crossing the turn boundary land once even if a retry takes the opposite route", async (t) => {
+		const h = await harness({}, { scenario: "steer", lanes: false });
+		t.after(h.close);
+		const workspace = await h.workspaces.open(h.home.path);
+		const session = await h.supervisor.open(workspace.id);
+		const path = `/api/sessions/${session.id}`;
+		const send = (text: string, key: string) => h.post(`${path}/turns`, { text }, key);
+		const now = (text: string, key: string) => h.post(`${path}/steer`, { text, mode: "next-slot" }, key);
+		const prompt = "[hold] The previous turn already finished";
+		assert.equal((await json(await now(prompt, "late"), routes.steerSession.response)).accepted, true);
+		const { turnId } = await json(await send(prompt, "late"), routes.turn.response);
+		assert.equal(h.supervisor.get(session.id).turns.at(-1)?.prompt, prompt);
+		const direction = "A new turn already started";
+		assert.equal((await json(await send(direction, "early"), routes.turn.response)).turnId, turnId);
+		assert.equal((await json(await now(direction, "early"), routes.steerSession.response)).accepted, true);
+		await h.post(`${path}/steer`, { text: "Later", mode: "end-of-turn" });
+		const queue = await h.supervisor.queue(session.id);
+		assert.deepEqual(queue.steer, [direction]);
+		assert.deepEqual(queue.followUp, ["Later"]);
+		assert.equal(h.supervisor.get(session.id).turns.length, 1);
+		await h.supervisor.cancel(session.id, turnId);
+	});
+
+	test("only a definite work-state refusal may redirect a steer that races the host's final response", async (t) => {
+		const h = await harness({}, { scenario: "steer", lanes: false });
+		t.after(h.close);
+		const workspace = await h.workspaces.open(h.home.path);
+		const session = await h.supervisor.open(workspace.id);
+		const { turnId } = h.supervisor.startTurn(session.id, "[hold] Previous");
+		const path = `/api/sessions/${session.id}/steer`;
+		const refusal = (code: string) =>
+			acpProblem(
+				new AcpProtocolError("refused", {
+					message: "The host refused the message.",
+					data: { _meta: { "pancode/error": { code } } },
+				}),
+			);
+		const steer = t.mock.method(h.supervisor, "steer", async () => {
+			throw refusal("decision-pending");
+		});
+		assert.equal((await h.post(path, { text: "Not taken", mode: "next-slot" })).status, 409);
+		steer.mock.mockImplementation(async () => {
+			throw refusal("invalid-work-state");
+		});
+		assert.equal((await h.post(path, { text: "After only", mode: "end-of-turn" })).status, 409);
+		assert.equal(h.supervisor.get(session.id).turns.length, 1);
+		steer.mock.mockImplementation(async () => {
+			await h.supervisor.cancel(session.id, turnId);
+			throw refusal("invalid-work-state");
+		});
+		const accepted = await h.post(path, { text: "Send once", mode: "next-slot" });
+		assert.equal(accepted.status, 200);
+		assert.deepEqual(
+			h.supervisor.get(session.id).turns.map((turn) => turn.prompt),
+			["[hold] Previous", "Send once"],
+		);
+	});
+
+	test("a wake winning after local prompt admission redirects that exact text to the worker turn once", async (t) => {
+		const h = await harness({}, { scenario: "steer", lanes: false });
+		t.after(h.close);
+		const workspace = await h.workspaces.open(h.home.path);
+		const session = await h.supervisor.open(workspace.id);
+		const entry = h.supervisor.entries.get(session.id);
+		assert.ok(entry);
+		const prompt = t.mock.method(entry.client, "prompt", async () => {
+			throw acpProblem(
+				new AcpProtocolError("refused", {
+					message: "A turn is already running.",
+					data: { _meta: { "pancode/error": { code: "invalid-work-state" } } },
+				}),
+			);
+		});
+		const path = `/api/sessions/${session.id}/turns`;
+		for (let i = 0; i < 2; ++i) assert.equal((await h.post(path, { text: "Focus on parsing" }, "wake")).status, 202);
+		await entry.prompt;
+		assert.equal(prompt.mock.callCount(), 1);
+		assert.deepEqual((await h.supervisor.queue(session.id)).steer, ["Focus on parsing"]);
+	});
+
 	for (const scenario of ["steer", "queue-push"]) {
 		test(`idle parking preserves held operator messages with ${scenario} updates`, { timeout: 20000 }, async (t) => {
 			const h = await harness({}, { scenario, parkAfterMs: 100, lanes: false });

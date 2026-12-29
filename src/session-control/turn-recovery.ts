@@ -20,7 +20,6 @@ import {
 	PROVIDER_WAIT_LIMIT,
 	RATE_LIMIT_WAIT_BUDGET_MS,
 	type RetryWaitCause,
-	recoveryAttemptHasOutput,
 	recoveryRetryDelayMs,
 	statedRetryWaitMs,
 } from "../domains/session/retry.js";
@@ -128,7 +127,6 @@ interface TurnRecovery {
 		agentRuntime: AgentRuntime,
 		text: string,
 		initialFailure: TerminalAssistantFailure,
-		attemptMessages?: ReadonlyArray<AgentMessage>,
 		classification?: RecoveryFailure,
 	): Promise<boolean>;
 	ensureFailureVisibleAndPersisted(failure: TerminalAssistantFailure): void;
@@ -465,14 +463,13 @@ export function createTurnRecovery(deps: TurnRecoveryDeps): TurnRecovery {
 			return openForecast;
 		}
 		if (deps.isCapBlocked?.() === true) return null;
-		const attempted = state.runEvidence.attempt();
 		const classified = classifyRecoveryFailure({
 			message: failure.errorMessage,
 			runtimeId: agentRuntime.runtimeId,
 			...(agentRuntime.lastProviderStatus !== undefined ? { status: agentRuntime.lastProviderStatus } : {}),
 			cancelled:
 				deps.turnSignal?.()?.aborted === true || state.activeInterruptReason !== null || failure.stopReason === "aborted",
-			hasAttemptOutput: recoveryAttemptHasOutput(attempted.includes(message) ? attempted : [...attempted, message]),
+			failedResponse: message,
 		});
 		if (classified.kind === "auth") {
 			openForecast = refreshesAuth(agentRuntime) ? { attempt: 1, maxAttempts: 1 } : null;

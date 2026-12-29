@@ -36,7 +36,8 @@ import { cloneRouteResolutionSummary, type RouteResolutionSummary } from "../dom
 import type { RoutingIntent } from "../domains/dispatch/routing-intent.js";
 import type { DispatchPlanTopology, RunPlanProvenance } from "../domains/dispatch/types.js";
 import type { DispatchFailoverCandidate, DispatchFailoverMode } from "../domains/dispatch/validation.js";
-import { type DispatchRejectedTask, prepareDispatchArguments } from "./dispatch-arguments.js";
+import { COUNCIL_DEFAULT_AGENT_ID, type DispatchRejectedTask, prepareDispatchArguments } from "./dispatch-arguments.js";
+import type { DispatchCouncilSettings, DispatchToolDeps } from "./dispatch-types.js";
 
 export type { DispatchPlanTopology };
 
@@ -494,6 +495,17 @@ function winnerLandPreview(
 	}
 }
 
+function councilSeatText({ label, agent, host, route }: DispatchCouncilSettings["members"][number]): string {
+	const target = typeof route === "string" ? route : route?.join(" -> ");
+	return `${safeField(label)}=${safeField(agent ?? COUNCIL_DEFAULT_AGENT_ID)}${host ? `@${safeField(host)}` : ""}${target ? ` via ${safeField(target)}` : ""}`;
+}
+
+export function describeDispatchRosters(deps: Pick<DispatchToolDeps, "getWorkerRosters">): string[] {
+	return Object.entries(deps.getWorkerRosters?.() ?? {}).map(
+		([name, roster]) => `${safeField(name)}: ${roster.members.map(councilSeatText).join("; ")}`,
+	);
+}
+
 function renderPlanText(
 	topology: DispatchPlanTopology,
 	tasks: ReadonlyArray<DispatchPlanTaskView>,
@@ -507,8 +519,17 @@ function renderPlanText(
 	confirmation?: ResolvedDispatchPlanArtifact["confirmation"],
 ): string {
 	const isWinnerLand = confirmation !== undefined && tasks.length === 0;
+	// Only admitted seats belong here: the operator's text may name a roster the call didn't use.
+	const seats = new Set<string>();
+	if (topology === "council") {
+		for (const task of tasks) {
+			if (task.role !== "member" || !task.council) continue;
+			const route = [task.connection, task.model].filter(Boolean).join("/");
+			seats.add(councilSeatText({ label: task.council.label, agent: task.agent, host: task.host ?? "local", route }));
+		}
+	}
 	const lines = [
-		`dispatch plan: topology=${topology} tasks=${tasks.length}`,
+		`dispatch plan: topology=${topology} tasks=${tasks.length}${seats.size ? ` seats: ${[...seats].join("; ")}` : ""}`,
 		...refused,
 		...(isWinnerLand
 			? []

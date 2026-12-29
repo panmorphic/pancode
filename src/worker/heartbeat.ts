@@ -9,9 +9,8 @@
  * An initial beat fires immediately, so short runs still register once before
  * exit.
  *
- * The interval timer is `unref`'d: it must not keep the worker process alive
- * past the agent run, and the returned stop fn is called from the worker
- * entry once `handle.promise` resolves.
+ * The interval timer is `unref`'d: it reports liveness during the final
+ * stdout drain without keeping the worker alive after the last write.
  */
 
 import { emitControlFrame } from "./control-lane.js";

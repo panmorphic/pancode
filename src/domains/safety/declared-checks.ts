@@ -15,7 +15,8 @@ import type { CommandStepReading } from "./command-reading.js";
 import { readCommand } from "./command-reading.js";
 import type { FinishContractEvidence, SessionVerifier } from "./finish-contract.js";
 import { validationCheckId } from "./finish-entries.js";
-import { packageScriptRun } from "./validation-check-match.js";
+import { hasCheckInputRedirect } from "./shell-segments.js";
+import { checkQueryOnly, packageScriptRun } from "./validation-check-match.js";
 
 /** A declared check as the `&&` segments a shell run must contain, in the cwd it must run from. */
 export interface DeclaredVerifierCommand {
@@ -194,7 +195,8 @@ export function declaredCheckRuns(
 		return left.length === right.length && left.every((word, index) => word === right[index]);
 	};
 	const runs = (segment: ReadonlyArray<string>, step: CommandStepReading | undefined) => {
-		if (step?.literal !== true) return false;
+		if (step?.literal !== true || checkQueryOnly(step.executable, step.args) || hasCheckInputRedirect(step.tokens))
+			return false;
 		return same(segment, step.argv) || same(segment, step.argv.slice(step.command ?? 0));
 	};
 	const firstStateChange = steps.findIndex(changesShellState);

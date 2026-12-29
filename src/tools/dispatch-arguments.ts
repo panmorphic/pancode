@@ -52,7 +52,7 @@ export const dispatchPathRepairs = new WeakMap<DispatchRequest, string[]>();
  * code_nav under that profile, so a member can search the code it is asked
  * about; `researcher` keeps only read under it.
  */
-const COUNCIL_DEFAULT_AGENT_ID = "scout";
+export const COUNCIL_DEFAULT_AGENT_ID = "scout";
 
 type GateSeatRoute = Pick<DispatchRequest, "route" | "host" | "hosts">;
 
@@ -305,6 +305,8 @@ export function parseDispatchHostArg(
 interface DispatchArgumentParserOptions {
 	/** Host workspace used for repository-relative intent and Scout admission (#433). */
 	workspaceRoot?: string;
+	/** Ordinary admission can satisfy apply with an independent host's required tree after read-only narrowing. */
+	resolveWorktreeAtPlacement?: boolean;
 	isReadOnlyScout?: (id: string) => boolean;
 	isReadOnlyShadow?: (id: string) => boolean;
 	resolveFacts?: AgentRoleFactsResolver;
@@ -526,7 +528,7 @@ function dispatchRequestFromArgs(
 	request.requiredCapabilities = routing.intent.requiredCapabilities;
 	let cwd = stringArg(args, "cwd");
 	if (cwd) request.cwd = cwd;
-	// false is the same as omitted (bt-23).
+	// The job spec only carries true. Placement still sees an explicit false in the original item.
 	if (args.worktree !== undefined && args.worktree !== false) {
 		if (args.worktree !== true) return { ok: false, message: "worktree must be true or false; omit it to work in place" };
 		request.worktree = true;
@@ -558,7 +560,16 @@ function dispatchRequestFromArgs(
 				message:
 					"apply cannot combine with mode: 'compete'; compete lands the winner via dispatch apply_winner={branch: ...} (or auto-merges under yolo)",
 			};
-		if (request.worktree !== true) return { ok: false, message: "apply requires worktree: true" };
+		if (request.worktree !== true) {
+			const pending =
+				options.resolveWorktreeAtPlacement &&
+				args.worktree === undefined &&
+				args.mode !== "council" &&
+				args.collective === undefined &&
+				args.id === undefined &&
+				args.depends_on === undefined;
+			if (!pending) return { ok: false, message: "apply requires worktree: true" };
+		}
 		request.apply = args.apply;
 	}
 	if (Object.hasOwn(args, "gate") && isRecord(args.intent) && Object.hasOwn(args.intent, "verification")) {
@@ -757,7 +768,7 @@ export function dispatchRequestsFromArgs(
 				if (!explicitWorktree) Reflect.deleteProperty(itemArgs, "worktree");
 				if (!explicitApply) Reflect.deleteProperty(itemArgs, "apply");
 			} else if (isPipeline) {
-				if (args.apply !== undefined && !explicitWorktree && itemArgs.worktree !== true) {
+				if (args.apply !== undefined && !explicitWorktree && itemArgs.worktree === undefined) {
 					itemArgs.worktree = true;
 				}
 				if (itemArgs.worktree === true && itemArgs.apply === undefined) {
@@ -859,7 +870,11 @@ function withinSharedIntent(
 	if (
 		ceiling.intent.writeRoots.length &&
 		request.intent?.writeRoots.length === 0 &&
-		(memberWriteRoots.length || request.worktree || request.storeTags || request.intent.verification.length)
+		(memberWriteRoots.length ||
+			request.worktree ||
+			request.apply ||
+			request.storeTags ||
+			request.intent.verification.length)
 	) {
 		return { ok: false, message: "intent_scope_widening: the whole workspace exceeds the enclosing write_roots." };
 	}

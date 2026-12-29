@@ -5,10 +5,12 @@
  * sandbox, session hooks it runs with or without, and the spec itself.
  */
 
+import { lstatSync } from "node:fs";
 import { isAbsolute, relative, resolve as resolvePath } from "node:path";
 import { DEFAULT_SETTINGS } from "../../core/defaults.js";
 import { devRootOwnerForWorkers } from "../../core/dev-roots.js";
 import { GUARDRAIL_DEFAULTS } from "../../core/guardrails.js";
+import { asDirectoryPathBoundary } from "../../core/path-boundary.js";
 import { canonicalizeExistingPath } from "../../core/path-canonical.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { protectedResidencyModels } from "../../core/residency-protection.js";
@@ -85,9 +87,11 @@ import {
 import { workerApprovalBackstopMs } from "./worker-approval-window.js";
 import type { WorkerSpec } from "./worker-spawn.js";
 import { shareWorktreeDependencies } from "./worktree/task-worktree-dependencies.js";
+import { gitBytes } from "./worktree/worktree-git.js";
 
 interface DispatchWorkerSpecInput {
 	req: DispatchRequest;
+	initialReview?: true;
 	/** The shared names of an SSH run's granted tags, which the receiving worker verifies. */
 	sharedStoreGrant?: SharedStoreGrant;
 	/** The member seat this attempt was assigned on its collective; absent when the run has no ledger seat. */
@@ -346,6 +350,8 @@ export interface BuildWorkReturnPolicyInput {
 		base: string;
 	};
 	writeRoots: ReadonlyArray<string>;
+	/** Expected outputs are relative to the task, not necessarily the top of its checkout. */
+	cwd?: string;
 	protectedPaths?: ReadonlyArray<string>;
 	expectedOutputs?: ReadonlyArray<string>;
 }
@@ -380,6 +386,52 @@ function normalizePathRuleForWorktree(
 		rejectGlobs: true,
 	});
 	return normalized === null ? { kind: "invalid" } : { kind: "rule", value: normalized };
+}
+
+/**
+ * SSH spells a subtree with a trailing slash. Only a plain directory in this checkout or a tree
+ * in its pinned base proves that spelling; a declared output alone must never widen its root.
+ */
+export function worktreeWriteRoots(
+	worktree: BuildWorkReturnPolicyInput["taskWorktree"],
+	roots: readonly string[],
+): string[] {
+	const directories = new Set<string>();
+	const missing: string[] = [];
+	const names = roots.map((raw) => {
+		const mapped = normalizePathRuleForWorktree(raw, worktree.path, worktree.root, true);
+		return mapped.kind === "rule" ? mapped.value : null;
+	});
+	nextRoot: for (const root of names) {
+		if (root === null) continue;
+		if (root.endsWith("/")) continue;
+		let path = worktree.path;
+		for (const segment of root.split("/")) {
+			path = resolvePath(path, segment);
+			const stat = lstatSync(path, { throwIfNoEntry: false });
+			if (stat === undefined) {
+				missing.push(root);
+				continue nextRoot;
+			}
+			if (!stat.isDirectory()) continue nextRoot;
+		}
+		directories.add(root);
+	}
+	if (missing.length > 0) {
+		const entries = gitBytes(worktree.root, [
+			"--literal-pathspecs",
+			"ls-tree",
+			"-z",
+			"--full-tree",
+			worktree.base,
+			"--",
+			...missing,
+		]);
+		for (const entry of entries.toString("utf8").split("\0")) {
+			if (entry.startsWith("040000 tree ")) directories.add(entry.slice(entry.indexOf("\t") + 1));
+		}
+	}
+	return roots.map((root, index) => (directories.has(names[index] ?? "") ? asDirectoryPathBoundary(root) : root));
 }
 
 /**
@@ -429,7 +481,11 @@ export function buildWorkReturnPolicy(input: BuildWorkReturnPolicyInput): WorkRe
 	const declaredOutputs: string[] = [];
 	const seenOutputLower = new Set<string>();
 	for (const rawOutput of input.expectedOutputs ?? []) {
-		const mapped = normalizePathRuleForWorktree(rawOutput, worktreePath, repoRoot, false);
+		const output =
+			!isAbsolute(rawOutput) && normalizeWorkRelativePath(rawOutput)
+				? resolvePath(input.cwd ?? worktreePath, rawOutput)
+				: rawOutput;
+		const mapped = normalizePathRuleForWorktree(output, worktreePath, repoRoot, false);
 		if (mapped.kind !== "rule") {
 			throw new Error(`dispatch: expected output '${rawOutput}' is not a valid repository-relative file path`);
 		}
@@ -583,7 +639,14 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 	// nothing had asked it for. A caller's summary allowance is folded in by
 	// the same resolver the seal uses, so the two never disagree.
 	const workerResultContract = dispatchResultContract(input.req, input.recipe);
-	if (workerResultContract) spec.resultContract = workerResultContract;
+	if (workerResultContract) {
+		spec.resultContract =
+			input.initialReview &&
+			((workerResultContract.kind === "review-verdict" && !workerResultContract.packet) ||
+				(workerResultContract.kind === "verifier-report" && !workerResultContract.assurance))
+				? { ...workerResultContract, initialReview: true }
+				: workerResultContract;
+	}
 	if (
 		(workerResultContract?.kind === "mutation-report" ||
 			input.recipe?.audience === "shadow" ||

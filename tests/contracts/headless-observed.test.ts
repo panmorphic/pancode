@@ -7,14 +7,17 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { formatHeadlessObservedLine, observeHeadlessRun } from "../../src/cli/modes/headless-observed.js";
 import { runHeadlessMainAgent } from "../../src/cli/modes/print.js";
+import { callFactsIn, standingCallChecks } from "../../src/core/call-fact.js";
 import type { WithheldChecks } from "../../src/core/telemetry/run-schemas.js";
 import { mergeGateVerdict } from "../../src/domains/dispatch/merge-gate.js";
+import { typedValidationFactsFromCallFacts, verifyCallStart } from "../../src/domains/dispatch/run-findings.js";
 import type { RunEnvelope } from "../../src/domains/dispatch/types.js";
 import { inspectRunEvidence } from "../../src/domains/evidence/run-evidence.js";
 import { formatTrustSummary } from "../../src/domains/evidence/trust-projection.js";
 import { composeTrustStatus } from "../../src/domains/evidence/trust-status.js";
 import { createCallFactProducer } from "../../src/domains/safety/call-fact-producer.js";
 import { createStandingChecks, standingChecks, standingChecksFrom } from "../../src/domains/safety/observed-checks.js";
+import { createRunEffectsRecorder } from "../../src/domains/safety/run-effects.js";
 import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
 import { readRunJournal } from "../harness/run-journal.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -217,6 +220,7 @@ async function headlessRun(
 	snapshot: object | null = null,
 	sessionEntries?: ReadonlyArray<object>,
 	workers?: { runs: RunEnvelope[]; afterCall?: (id: string) => void; verify?: string[] },
+	prompt = "fix it",
 ): Promise<{ code: number; stdout: string; stderr: string }> {
 	const entries: object[] = [{ kind: "message", role: "user", payload: {} }];
 	const producer = createCallFactProducer({ cwd: process.cwd() });
@@ -240,14 +244,24 @@ async function headlessRun(
 			for (const [id, tool, actionClass, outcome, args = {}] of calls) {
 				handler({ type: "tool_execution_start", toolCallId: id, toolName: tool, args });
 				const token = outcome === "blocked" ? undefined : producer.start(tool, args);
+				const shellResult =
+					tool === "bash" && outcome !== "blocked"
+						? { kind: outcome, details: { exitCode: outcome === "ok" ? 0 : 1 } }
+						: undefined;
 				const payload = {
 					toolCallId: id,
 					toolName: tool,
 					actionClass,
 					outcome,
 					isError: outcome !== "ok",
-					fact: producer.settle(token, { toolCallId: id, tool, args, verdictOutcome: outcome }),
-					result: {},
+					fact: producer.settle(token, {
+						toolCallId: id,
+						tool,
+						args,
+						verdictOutcome: outcome,
+						...(shellResult ? { result: shellResult } : {}),
+					}),
+					result: shellResult ?? {},
 				};
 				handler({ type: "tool_execution_end", ...payload });
 				workers?.afterCall?.(id);
@@ -284,7 +298,7 @@ async function headlessRun(
 		code = await runHeadlessMainAgent(
 			chat as never,
 			{
-				prompt: "fix it",
+				prompt,
 				mode,
 				readEntries: () => entries,
 				...(workers?.verify
@@ -451,6 +465,213 @@ test("headless delivery needs a checked merge of the sealed commit or a later me
 	} finally {
 		process.chdir(previous);
 		env.restore();
+	}
+});
+
+const initialRed = "npm test 2>&1 | tail -60";
+const teamRerun =
+	"git log --oneline -6 && echo --- && git diff 4b79326..HEAD --stat && echo --- && git diff 4b79326..HEAD && echo ---TEST--- && npm test 2>&1 | tail -12";
+
+test("a green && list answers the named check on the headless exit and the worker receipt", async () => {
+	const env = await isolatePancodeEnv("headless-and-check-");
+	try {
+		const run = (command: string) =>
+			headlessRun(
+				"text",
+				[
+					["before", "bash", "execute", "error", { command: initialRed }],
+					["edit", "edit", "write", "ok", { path: "src/a.js", edits: [] }],
+					["after", "bash", "execute", "ok", { command }],
+				],
+				null,
+				undefined,
+				undefined,
+				"Fix the project and run npm test yourself.",
+			);
+		const fixed = await run(teamRerun);
+		strictEqual(fixed.code, 0, fixed.stderr);
+		match(fixed.stderr, /check passed: npm test/u);
+		const masked = await run("git log -1 && npm test || true");
+		strictEqual(masked.code, 1);
+		match(masked.stderr, /named check failed: npm test/u);
+	} finally {
+		env.restore();
+	}
+});
+
+test("only an attributable zero-exit && list settles individual checks, after any preceding change", () => {
+	const bash = (id: string, command: string, code = 0) => [call(id, "bash", { command }), result(id, code)];
+	const observe = (command: string, code = 0) => {
+		const entries = stampFacts([...bash("red", initialRed, 1), ...bash("after", command, code)]);
+		const calls = [...callFactsIn(entries)];
+		const last = calls.at(-1);
+		ok(last);
+		const observed = observeHeadlessRun({
+			entries,
+			prompt: "run npm test",
+			start: 0,
+			effects: {},
+			toolCalls: 2,
+			refused: 0,
+			writes: 0,
+		});
+		return { entries, calls, last, observed };
+	};
+	for (const command of [
+		teamRerun,
+		"echo before && npm test && git status",
+		"git merge x && npm test",
+		"npm run lint && npm test | tail -12",
+	]) {
+		const { entries, calls, last, observed } = observe(command);
+		strictEqual(observed.namedFailures, undefined, command);
+		if (command.includes("merge")) {
+			strictEqual(last.revisionAfter, 1);
+			strictEqual(last.changes.kind, "unknown");
+		}
+		if (!command.includes("lint")) strictEqual(last.check?.identity, calls[0]?.check?.identity, command);
+		const expected = command.includes("lint") ? ["npm run lint", "npm test"] : ["npm test"];
+		const typed = typedValidationFactsFromCallFacts(
+			calls.map((fact) => ({ tool: "bash", fact })),
+			last.revisionAfter ?? last.revision,
+		);
+		deepStrictEqual(
+			typed.map((t) => [t.sourceId, t.passed]).sort(),
+			expected.map((name) => [`command:${name}`, true]),
+			command,
+		);
+		ok(
+			standingChecksFrom(entries, 0, root).every((check) => check.passed),
+			command,
+		);
+		ok(
+			[...standingCallChecks(entries).checks.values()].every((check) => check.passed),
+			command,
+		);
+	}
+	for (const command of [
+		"echo before; npm test",
+		"echo before\nnpm test",
+		"echo before || npm test",
+		"echo before & npm test",
+		"! false && npm test",
+		"echo before && (npm test || true)",
+		"echo before && { npm test; true; }",
+		"set +o pipefail && npm test | tail -12",
+		"set +o 'pipefail' && npm test | tail -12",
+		"(exit 0) && npm test",
+		"echo x && npm test; true",
+		"echo x && npm test &",
+		"exit 0 && npm test",
+		"exec true && npm test",
+		"cd other && npm test",
+		"echo before && npm test | head -1",
+		"echo before && npm test | grep ok",
+		"npm test && git apply x.patch",
+		"npm test && echo x > src/a.js",
+		"echo before && npm test -- only.test.js",
+		"echo before && npm test && exit 0",
+	]) {
+		const { observed } = observe(command);
+		strictEqual(observed.namedFailures, "npm test", command);
+	}
+	for (const command of ["cd x && npm test", "git merge x && npm test", "npm test && npm run lint"]) {
+		const { last, observed } = observe(command, 1);
+		strictEqual(last.check?.members, undefined);
+		strictEqual(last.check?.identity, `text:${command}`);
+		strictEqual(last.check?.settled, true);
+		strictEqual(observed.namedFailures, "npm test");
+	}
+	const chain = "git status && npm test";
+	const sameList = stampFacts([...bash("earlier", chain, 1), ...bash("later", chain)]);
+	deepStrictEqual([...standingCallChecks(sameList).checks.values()], [{ name: "npm test", passed: true }]);
+	deepStrictEqual(
+		standingChecksFrom(sameList, 0, root).map((check) => [check.name, check.passed]),
+		[["npm test", true]],
+	);
+});
+
+test("help, version and list-only modes give no check evidence, alone or in a list", () => {
+	for (const extra of [["--help"], '["--listTests"]']) {
+		const args = { check: "test", args: extra };
+		const [fact] = [...callFactsIn(stampFacts([call("query", "verify", args), result("query", 0)]))];
+		ok(fact);
+		strictEqual(fact.check?.settled === true, false);
+		strictEqual(verifyCallStart(args).listing, true);
+		const recorder = createRunEffectsRecorder(root);
+		recorder.start("query", "verify", args);
+		recorder.finish("query", false, {}, fact);
+		strictEqual(recorder.snapshot().verificationCommands.size, 0);
+	}
+	for (const query of [
+		"npm test --help",
+		"npm test -- --version",
+		"npm test -- --listTests",
+		"pytest -V",
+		"uv run pytest -V",
+		"python3 -V -m pytest",
+		"npx mocha -V",
+		"tsc --noEmit -v",
+		"pytest -h",
+		"npx playwright test --list",
+		"pytest --collect-only",
+		"python3 -m pytest --co",
+		"npx jest --listTests",
+		"vitest list",
+		"go test -list .",
+		"cargo test -- --list",
+		"ctest -N",
+	]) {
+		for (const command of [query, `echo before && ${query}`]) {
+			const entries = stampFacts([call("query", "bash", { command }), result("query", 0)]);
+			const [fact] = [...callFactsIn(entries)];
+			ok(fact);
+			strictEqual(fact.check?.settled === true, false, command);
+			strictEqual(fact.check?.independent, undefined, command);
+			deepStrictEqual(standingChecksFrom(entries, 0, root), [], command);
+			deepStrictEqual(typedValidationFactsFromCallFacts([{ tool: "bash", fact }], fact.revision), [], command);
+		}
+	}
+});
+
+test("verbose and script-owned flags retain evidence of a real check", () => {
+	for (const command of [
+		"ctest -V",
+		"mvn -V test",
+		"npm test -- -V",
+		"npm test -- -h",
+		"npm test -- --list",
+		"pytest -v",
+	]) {
+		const entries = stampFacts([call("run", "bash", { command }), result("run", 0)]);
+		strictEqual(standingChecksFrom(entries, 0, root).length, 1, command);
+	}
+});
+
+test("a check on another stdin cannot settle a named or worker failure", () => {
+	const failed = "node --check < package.json";
+	for (const command of ["node --check < /dev/null", "echo before && node --check < /dev/null"]) {
+		const entries = stampFacts([
+			call("bad", "bash", { command: failed }),
+			result("bad", 1),
+			call("after", "bash", { command }),
+			result("after", 0),
+		]);
+		const observed = observeHeadlessRun({
+			entries,
+			prompt: `run ${failed}`,
+			start: 0,
+			effects: {},
+			toolCalls: 2,
+			refused: 0,
+			writes: 0,
+		});
+		strictEqual(observed.namedFailures, failed, command);
+		const calls = [...callFactsIn(entries)].map((fact) => ({ tool: "bash", fact }));
+		ok(
+			typedValidationFactsFromCallFacts(calls, 0).some((row) => !row.passed && row.sourceId === `command:${failed}`),
+			command,
+		);
 	}
 });
 

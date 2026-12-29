@@ -50,6 +50,8 @@ interface OwnedLinkBinding {
 interface ChildControlRecord {
 	readonly child: AcpClient;
 	ownerToken: string | null;
+	/** The last grant shown to its holder. A reload may refer to it, but cannot exercise it. */
+	lastGrant?: BoundHostGrant & { clientId: string; principalId: string };
 	/** The host's starter link has a client, or is not wanted any more. */
 	starterClaimed: boolean;
 	/** A client was made the owner and the host is still being told. */
@@ -385,6 +387,10 @@ export class SessionControls {
 			await this.claim(sessionId, workspaceId, clientId, child, grantId);
 			return this.viewOwned(sessionId, workspaceId, clientId, child);
 		}
+		const record = this.children.get(sessionId);
+		if (grantId !== null && record?.child === child && control.holder?.linkId === binding.linkId) {
+			record.lastGrant = { clientId, linkId: binding.linkId, grantId, principalId: control.holder.principalId };
+		}
 		return this.projectView(sessionId, child, control, binding.linkId, grantId, you);
 	}
 
@@ -425,11 +431,26 @@ export class SessionControls {
 		clientId: string,
 		child: AcpClient,
 		held: string | null,
+		reloadGrant?: string,
 	): Promise<BoundHostGrant> {
 		const mine = await this.ensureViewerLink(sessionId, workspaceId, clientId, child);
 		const { control, ownerToken } = await this.hostState(child, sessionId);
 		// From this check to the new owner is one tick, so of two clients that claim at once the second is refused.
 		const record = this.claimable(sessionId, clientId, child, control);
+		// A reload is narrower than a manual reclaim: this exact client's grant must have been the
+		// one lost, not just a grant the owner is now allowed to take back from an absent viewer.
+		if (reloadGrant !== undefined) {
+			const last = record?.lastGrant;
+			if (
+				!last ||
+				last.clientId !== clientId ||
+				last.grantId !== reloadGrant ||
+				control.grantState !== "reserved" ||
+				control.holder !== null ||
+				control.lostHolderPrincipalId !== last.principalId
+			)
+				throw controlRefusal("Control of this session moved on while it was being claimed.");
+		}
 		if (!record) {
 			const holder = control.holder && this.isPresent(sessionId, child, control.holder) ? control.holder : null;
 			const controller =
@@ -441,6 +462,7 @@ export class SessionControls {
 			if (controller && controller.clientId !== clientId) throw refusal(sessionId, controller);
 			throw controlRefusal("A current host control grant is required for this action.");
 		}
+		delete record.lastGrant;
 		this.sessionOwners.set(sessionId, clientId);
 		record.ownerToken = ownerToken ?? null;
 		record.starterClaimed = true;
@@ -544,6 +566,8 @@ export class SessionControls {
 				"PanCode returned an invalid host control action result.",
 			);
 			if (!res.ok) throw new AppProblem("conflict", res.reason);
+		} else if (headerGrantId !== undefined) {
+			await this.claim(sessionId, workspaceId, clientId, child, null, headerGrantId);
 		} else await this.admitOwned(sessionId, workspaceId, clientId, child, undefined);
 		// Never return a new holder's grantId to the departing holder; query the caller's own bound link.
 		return this.viewOwned(sessionId, workspaceId, clientId, child);
@@ -579,6 +603,8 @@ export class SessionControls {
 	 * so every viewing client re-reads `_pancode/control/state` by its own bound link.
 	 */
 	onHostControlUpdate(sessionId: string, child: AcpClient, holder: AcpSessionControlLink | null) {
+		const record = this.children.get(sessionId);
+		if (holder && record?.child === child && record.lastGrant?.linkId !== holder.linkId) delete record.lastGrant;
 		const next = holder && this.identityForLink(sessionId, child, holder);
 		const previous = this.lastNotifiedHolder.get(sessionId) ?? null;
 		this.lastNotifiedHolder.set(sessionId, next);
@@ -628,6 +654,9 @@ export class SessionControls {
 
 	/** Sign-out / revocation hook called by auth routes. Drops owner continuity for the revoked client. */
 	releaseAll(clientId: string) {
+		for (const record of this.children.values()) {
+			if (record.lastGrant?.clientId === clientId) delete record.lastGrant;
+		}
 		for (const [sessionId, ownerId] of [...this.sessionOwners]) {
 			if (ownerId === clientId) this.sessionOwners.delete(sessionId);
 		}

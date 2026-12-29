@@ -40,8 +40,10 @@ import {
 } from "./host-verification.js";
 import { checkedTree } from "./host-verification-memo.js";
 import { failsTheSameOnBase, unavailableHostChecks } from "./host-verification-note.js";
+import { nodeFileHasPass } from "./host-verification-replay.js";
 import { runResolvedCheck } from "./host-verification-runner.js";
 import { comparableTestTree, nodeTestCommand, type ResolvedCheck } from "./host-verification-scope.js";
+import { DISPATCH_INTENT_VERIFICATION_CAP } from "./intent.js";
 import {
 	boundedCheck,
 	compromisedCause,
@@ -184,13 +186,51 @@ async function runRefusedPackageChecks(
 	return finish({ ...(existing ?? {}), status, checks: [...(existing?.checks ?? []), ...ran] }, ranResolvedChecks);
 }
 
+interface WorkerTestInvocation {
+	argv: string[];
+	runner: "node" | "python";
+	files?: string[];
+}
+
+interface WorkerTestRun extends WorkerTestInvocation {
+	command: string;
+	reds: string[];
+	requests: string[];
+	filesToProve: WorkerTestRun[];
+	proof?: { fingerprint: string; baseline: boolean };
+}
+
 /** Only replay plain test invocations with stable, named failure output. No wrappers, fail-fast or plugin flags (#77). */
-function workerTestArgv(command: string): string[] | null {
+function workerTestArgv(command: string): WorkerTestInvocation | null {
 	// Workers often switch pytest's cache off; both host runs get a private one, so the flag changes nothing here.
 	const cleaned = command.replace(/ -p no:cacheprovider(?= |$)/gu, "");
 	const argv = shellLikeArgv(cleaned, { rejectComments: true });
 	if (argv instanceof Error) return null;
-	if (nodeTestCommand(argv)) return cleaned === command ? argv : null;
+	if (nodeTestCommand(argv)) return cleaned === command ? { argv, runner: "node" } : null;
+	// A file selection is never an alias for the suite. Only worker reruns can opt into this narrower command.
+	const [program, verb, script, separator] = argv;
+	const start =
+		program === "node" && verb === "--test"
+			? 2
+			: program === "npm" && verb === "test" && script === "--"
+				? 3
+				: program === "npm" && verb === "run" && script === "test" && separator === "--"
+					? 4
+					: null;
+	if (start !== null) {
+		const files = argv.slice(start);
+		if (
+			cleaned !== command ||
+			!files.length ||
+			!files.every(
+				(file) =>
+					/^(?:\.\/)?(?:[\w@][\w.@-]*\/)*[\w@][\w.@-]*\.[cm]?[jt]s$/u.test(file) &&
+					!file.split("/").includes("node_modules"),
+			)
+		)
+			return null;
+		return { argv, runner: "node", files };
+	}
 	const moduleFlag = argv[1] === "-B" ? 2 : 1;
 	const module = /^python3?$/u.test(argv[0] ?? "") && argv[moduleFlag] === "-m";
 	const [runner, ...args] = module ? argv.slice(moduleFlag + 1) : argv;
@@ -199,7 +239,7 @@ function workerTestArgv(command: string): string[] | null {
 	if (args.some((arg) => !/^(?:-[qv]|discover|[\w.][\w./-]*\.py)$/u.test(arg) || arg.split("/").includes("..")))
 		return null;
 	// Both host runs get fresh private scratch. Neither should depend on (or update) a previous pytest cache.
-	return runner === "pytest" ? [...argv, "-o", "cache_dir=/tmp/pytest-cache"] : argv;
+	return { argv: runner === "pytest" ? [...argv, "-o", "cache_dir=/tmp/pytest-cache"] : argv, runner: "python" };
 }
 
 /** One host execution per command, whether requested, reported red, or observed red under several receipt keys. */
@@ -220,16 +260,45 @@ export async function confirmWorkerChecks(
 		return result;
 	const worktree = verificationBase(req, checkoutBaseline);
 	if (!worktree || sandboxAvailability().backend !== "bwrap") return result;
-	const tests = new Map<string, { argv: string[]; command: string; reds: string[]; requests: string[] }>();
+	const tests = new Map<string, WorkerTestRun>();
+	const schedule = (invocation: WorkerTestInvocation, command: string): WorkerTestRun | null => {
+		const key = JSON.stringify(invocation.argv);
+		const prior = tests.get(key);
+		if (prior) return prior;
+		if (rt.core.safety.evaluate({ tool: ToolNames.Bash, args: { command } }).kind !== "allow") return null;
+		let argv = invocation.argv;
+		if (invocation.files?.length === 1) {
+			// TAP frames test stdout as comments, unlike spec. The host fixes this reporter after validating
+			// the worker's flag-free selection, and admits the exact invocation used on both trees.
+			argv = [...argv.slice(0, -1), "--test-reporter=tap", ...invocation.files];
+			if (rt.core.safety.evaluate({ tool: ToolNames.Bash, args: { command: argv.join(" ") } }).kind !== "allow")
+				return null;
+		}
+		const test: WorkerTestRun = { ...invocation, argv, command, reds: [], requests: [], filesToProve: [] };
+		tests.set(key, test);
+		return test;
+	};
 	const add = (name: string, command: string, kind: "reds" | "requests") => {
-		const argv = workerTestArgv(command);
-		if (!argv) return;
-		const key = JSON.stringify(argv);
-		let test = tests.get(key);
-		if (!test) {
-			if (rt.core.safety.evaluate({ tool: ToolNames.Bash, args: { command } }).kind !== "allow") return;
-			test = { argv, command, reds: [], requests: [] };
-			tests.set(key, test);
+		const invocation = workerTestArgv(command);
+		if (!invocation) return;
+		// Verify's receipt also has the unqualified check id. Never index a file-only red by that wider key.
+		if (invocation.files && kind === "reds" && name !== command) return;
+		const { files, argv } = invocation;
+		if (files && files.length > DISPATCH_INTENT_VERIFICATION_CAP) return;
+		const test = schedule(invocation, command);
+		if (!test) return;
+		// The combined invocation must stand, but spec/TAP totals do not say which file passed. Require
+		// separate evidence per file, sharing it with any other request for that exact selection.
+		if (files && files.length > 1 && !test.filesToProve.length) {
+			const prefix = argv.slice(0, -files.length);
+			const selections: WorkerTestRun[] = [];
+			for (const file of new Set(files)) {
+				const selected = [...prefix, file];
+				const single = schedule({ argv: selected, runner: "node", files: [file] }, selected.join(" "));
+				if (!single) return;
+				selections.push(single);
+			}
+			test.filesToProve = selections;
 		}
 		test[kind].push(name);
 	};
@@ -252,7 +321,8 @@ export async function confirmWorkerChecks(
 		writableRoots: [],
 	};
 	let index = 0;
-	for (const { argv, command, reds, requests } of tests.values()) {
+	for (const test of tests.values()) {
+		const { argv, runner, files } = test;
 		if (signal.aborted) break;
 		const resolvedCheck: ResolvedCheck = {
 			check: `worker-red-${index + 1}`,
@@ -270,28 +340,38 @@ export async function confirmWorkerChecks(
 				env: process.env,
 				signal,
 				shellSandbox,
+				...(files ? { testSelection: { files, worktree } } : {}),
 			});
 			if (completeOutput === undefined || check.notRun || !check.tree || signal.aborted) continue;
+			if (files?.length === 1 && !nodeFileHasPass(completeOutput, files[0] as string)) continue;
 			if (check.exitCode === 0) {
-				if (!/^(?:#|ℹ) tests 0\s*$/mu.test(completeOutput)) for (const name of requests) answered.add(name);
+				if (!/^(?:#|ℹ) tests 0\s*$/mu.test(completeOutput))
+					test.proof = { fingerprint: check.tree.fingerprint, baseline: false };
 				continue;
 			}
 			await compareHostVerificationBase({
 				verification: { status: "rejected", checks: [check] },
-				testOutputs: new Map([[check.check, completeOutput]]),
+				testOutputs: new Map([[check.check, { runner, output: completeOutput }]]),
 				request: { ...req, resolvedVerification: [resolvedCheck] },
 				checkoutBaseline,
 				...(sandbox.homeReads ? { homeReads: sandbox.homeReads } : {}),
 				signal,
 			});
 			if (!signal.aborted && failsTheSameOnBase(check) && check.tree.fingerprint === checkedTree(cwd)?.tree.fingerprint) {
-				for (const name of reds) baselineFailures.set(name, command);
-				for (const name of requests) answered.add(name);
-				if (!reds.length) baselineFailures.set(command, command);
+				test.proof = { fingerprint: check.tree.fingerprint, baseline: true };
 			}
 		} catch (error) {
 			reportDispatchDiagnostic(`compare worker check for ${envelope.id}`, error);
 		}
+	}
+	for (const { command, proof, filesToProve, reds, requests } of tests.values()) {
+		if (!proof || (!reds.length && !requests.length)) continue;
+		if (filesToProve.some((test) => test.proof?.fingerprint !== proof.fingerprint)) continue;
+		if (proof.baseline) {
+			for (const name of reds) baselineFailures.set(name, command);
+			if (!reds.length) baselineFailures.set(command, command);
+		}
+		for (const name of requests) answered.add(name);
 	}
 	return result;
 }

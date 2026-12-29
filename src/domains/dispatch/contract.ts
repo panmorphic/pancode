@@ -349,6 +349,8 @@ export interface DispatchPrefixGroup {
 
 /** Invocation-owned admission bounds; never serialized into model-authored requests. */
 export interface DispatchPreparationOptions {
+	/** A playbook's opening inspection only. Revoked before the first writer starts; never part of a worker request. */
+	onInitialReviewTree?: (cwd: string) => Promise<boolean>;
 	turnConstraints?: TurnConstraints;
 	/** #425: a detached invocation owns its pending grants even before its batch record is durable. */
 	detached?: boolean;
@@ -369,6 +371,8 @@ export interface DispatchPlanTaskResolution {
 	agentId: string;
 	/** Host write decision, not the plan's role or the human-readable writes line. */
 	writeNone?: boolean;
+	/** A writer on an independent checkout returns through an isolated task worktree. */
+	independentWorktree?: true;
 	/** A server can start or reconnect after this worker begins running. */
 	mcpNetworkGranted?: true;
 	/** Stable identity of the recipe surface this route would execute. */
@@ -646,6 +650,8 @@ export interface DispatchContract {
 	 * later placement failure aborts rather than choosing an unapproved host.
 	 */
 	preview?(req: DispatchRequest): DispatchPlanTaskResolution;
+	/** Placement before the writer-set check, which needs to know which tasks share a checkout. */
+	independentWorktreeHost?(req: DispatchRequest): string | null;
 	/**
 	 * Start a wave-aware preview scope for a simultaneous planning group so later members see earlier tentative
 	 * placements and virtual spend before sealing the plan or reservation.

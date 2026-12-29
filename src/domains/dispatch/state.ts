@@ -100,6 +100,8 @@ export interface FleetRunRecord {
 	startedAt: string;
 	endedAt: string | null;
 	resumedFrom: string | null;
+	/** Clean starting commit while an opening inspection is possible. Removed durably before the first writer. */
+	openingReviewHead?: string;
 	/** Run id of the kept task worktree an isolated (`worktree`-scoped) run executes in; a resume continues there. */
 	worktree?: string;
 	/** The scope its caller declared for every step (`dispatch(playbook=..., intent=...)`); a resume runs on it too. */

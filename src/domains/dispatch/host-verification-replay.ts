@@ -129,6 +129,25 @@ const NPM_NOTICE =
 const UPDATE_BOX = /^[ \t]*[╭┌]─+[╮┐][ \t]*\r?\n((?:[ \t]*│[^\r\n]*│[ \t]*\r?\n){1,16})[ \t]*[╰└]─+[╯┘][ \t]*$/gmu;
 const UPDATE_TITLE = /│\s*Update available[!:]?\s+v?\d+\.\d+\.\d+\S*\s+(?:→|->|=>)\s+v?\d+\.\d+\.\d+\S*\s*│/iu;
 
+/** Only Node's TAP test records count. Test stdout is a comment; an empty file passes as its own wrapper. */
+export function nodeFileHasPass(output: string, file: string): boolean {
+	const plain = output.replace(ANSI_ESCAPE_RE, "").replaceAll("\r\n", "\n");
+	if (
+		!/^TAP version 13$/mu.test(plain) ||
+		!/^# tests [1-9]\d*$/mu.test(plain) ||
+		!/^# pass [1-9]\d*$/mu.test(plain) ||
+		!/^# duration_ms [\d.]+$/mu.test(plain)
+	)
+		return false;
+	const leaf = file.split("/").at(-1);
+	for (const [, name, body] of plain.matchAll(/^[ \t]*ok \d+ - (.+)\n[ \t]+---\n([\s\S]*?)^[ \t]+\.\.\.$/gmu)) {
+		if (!name || !body || /\s#\s*(?:SKIP|TODO)\b/iu.test(name)) continue;
+		if (!/^[ \t]+type: ['"]test['"]$/mu.test(body)) continue;
+		if (name.trim().split(/[\\/]/u).at(-1) !== leaf) return true;
+	}
+	return false;
+}
+
 /**
  * Node's spec reporter repeats the failures with diagnostics after its summary; TAP puts them under each `not ok`.
  * Require a finished suite and one complete diagnostic per failure. A file-level crash, cancellation, or a partial

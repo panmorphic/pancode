@@ -134,13 +134,37 @@ export async function runWithBudget(
 
 const STDOUT_FLUSH_TIMEOUT_MS = 1000;
 
-type FlushableStream = {
+type FlushableStream = Pick<NodeJS.WritableStream, "write" | "on" | "off"> & {
 	destroyed?: boolean;
 	writableEnded?: boolean;
-	write(chunk: string, cb?: (err?: Error | null) => void): boolean;
-	on(event: "error", listener: (err: Error) => void): unknown;
-	off(event: "error", listener: (err: Error) => void): unknown;
+	writableLength?: number;
 };
+
+/** Worker pipes can be paused by a busy reader. Other shutdowns keep a fixed wall-clock bound. */
+interface ProgressFlushBound {
+	idleMs: number;
+	stopped(): boolean;
+}
+
+function watchFlush(stdout: FlushableStream, bound: number | ProgressFlushBound, expire: () => void): NodeJS.Timeout {
+	if (typeof bound === "number") return setTimeout(expire, clampTimerDelayMs(bound));
+	// Node charges a whole writev to writableLength until its last byte lands. On a pipe the
+	// libuv queue can also show progress inside that write; fall back to completed writes elsewhere.
+	const pipe = stdout as { _handle?: { writeQueueSize?: number } | null };
+	let queued = stdout.writableLength ?? 0;
+	let pending = pipe._handle?.writeQueueSize ?? 0;
+	let lastProgress = performance.now();
+	return setInterval(() => {
+		if (bound.stopped()) return expire();
+		const nextQueued = stdout.writableLength ?? 0;
+		const nextPending = pipe._handle?.writeQueueSize ?? 0;
+		const now = performance.now();
+		if (nextQueued < queued || nextPending < pending) lastProgress = now;
+		queued = nextQueued;
+		pending = nextPending;
+		if (now - lastProgress >= bound.idleMs) expire();
+	}, 250);
+}
 
 /** How a flush ended: everything queued before it was handed to the OS, the stream failed or was closed, or the timeout passed. */
 type StdoutFlushOutcome = { kind: "flushed" } | { kind: "failed"; error: Error } | { kind: "timed-out" };
@@ -155,7 +179,7 @@ type StdoutFlushOutcome = { kind: "flushed" } | { kind: "failed"; error: Error }
  */
 export async function flushStdout(
 	stdout: FlushableStream = process.stdout,
-	timeoutMs = STDOUT_FLUSH_TIMEOUT_MS,
+	bound: number | ProgressFlushBound = STDOUT_FLUSH_TIMEOUT_MS,
 ): Promise<StdoutFlushOutcome> {
 	if (stdout.destroyed || stdout.writableEnded) return { kind: "failed", error: new Error("stdout is closed") };
 	return await new Promise<StdoutFlushOutcome>((resolve) => {
@@ -164,14 +188,17 @@ export async function flushStdout(
 			if (settled) return;
 			settled = true;
 			clearTimeout(timer);
+			stdout.off("close", onClose);
 			if (outcome.kind !== "failed") stdout.off("error", onError);
 			resolve(outcome);
 		};
 		const failed = (error: unknown): void =>
 			finish({ kind: "failed", error: error instanceof Error ? error : new Error(String(error)) });
 		const onError = (error: Error): void => failed(error);
+		const onClose = (): void => failed(new Error("stdout is closed"));
 		stdout.on("error", onError);
-		const timer = setTimeout(() => finish({ kind: "timed-out" }), clampTimerDelayMs(timeoutMs));
+		stdout.on("close", onClose);
+		const timer = watchFlush(stdout, bound, () => finish({ kind: "timed-out" }));
 		try {
 			stdout.write("", (error) => (error ? failed(error) : finish({ kind: "flushed" })));
 		} catch (error) {

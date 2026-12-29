@@ -38,6 +38,7 @@ interface FleetPlacementDeps {
 /** Side-effect-free placement used to build an immutable approval plan. */
 export interface FleetPlacementPreview {
 	host: RunHostIdentity;
+	independentCheckout?: true;
 	/** An SSH host's recorded OS sandbox, null when it has none; absent for local placement. */
 	sandbox?: FleetHostSandbox | null;
 }
@@ -107,7 +108,7 @@ export function dispatchProjectRoot(req: DispatchRequest): string {
 function selectFleetHost(
 	req: DispatchRequest,
 	deps: FleetPlacementDeps,
-): { config: FleetHostSettings; sandbox: FleetHostSandbox | null } | null | undefined {
+): { config: FleetHostSettings; sandbox: FleetHostSandbox | null; independentCheckout: boolean } | null | undefined {
 	const settings = deps.getSettings();
 	const hosts = settings?.fleet?.hosts ?? [];
 	const fleet = deps.fleet;
@@ -123,21 +124,22 @@ function selectFleetHost(
 	if (remaining.length > 0) {
 		const projectRoot = dispatchProjectRoot(req);
 		let records: ReturnType<typeof readFleetPreflightRecords> | undefined;
-		let firstError: Error | undefined;
+		let firstRefusal: Error | undefined;
+		let firstUnavailable: HostUnavailableError | undefined;
 		for (const requested of remaining) {
 			if (requested === LOCAL_HOST_ID) return null;
 			const host = hosts.find((entry) => entry.id === requested);
 			if (!host) {
-				firstError ??= unknownHostError(requested, settings);
+				firstRefusal ??= unknownHostError(requested, settings);
 				continue;
 			}
 			if (fleet === undefined) {
-				firstError ??= admissionError(`fleet registry unavailable; cannot place on host '${requested}'`);
+				firstRefusal ??= admissionError(`fleet registry unavailable; cannot place on host '${requested}'`);
 				continue;
 			}
 			const snapshot = fleet.channelState(host.id);
 			if (snapshot.state !== "online") {
-				firstError ??= new HostUnavailableError(
+				firstUnavailable ??= new HostUnavailableError(
 					host.id,
 					`is ${snapshot.state}${snapshot.stateReason ? ` (${snapshot.stateReason})` : ""}`,
 				);
@@ -147,12 +149,16 @@ function selectFleetHost(
 			records ??= readFleetPreflightRecords();
 			const preflight = (deps.preflightVerdict ?? fleetPreflightVerdict)(host, projectRoot, records);
 			if (!preflight.ok) {
-				firstError ??= admissionError(preflight.reason ?? `host '${host.id}' is not preflighted`);
+				firstRefusal ??= admissionError(preflight.reason ?? `host '${host.id}' is not preflighted`);
 				continue;
 			}
-			return { config: host, sandbox: (deps.hostSandbox ?? fleetHostSandbox)(host.id, projectRoot, records) };
+			return {
+				config: host,
+				sandbox: (deps.hostSandbox ?? fleetHostSandbox)(host.id, projectRoot, records),
+				independentCheckout: preflight.project?.kind === "independent",
+			};
 		}
-		throw firstError ?? admissionError("no eligible fleet host");
+		throw firstRefusal ?? firstUnavailable ?? admissionError("no eligible fleet host");
 	}
 	// A host exclusion that also excludes local has no eligible host left:
 	// fail closed rather than silently re-running on the excluded local host.
@@ -199,6 +205,7 @@ export function createFleetPlacementPreviewResolver(
 		if (selected === undefined || selected === null) return { host: localHostIdentity() };
 		return {
 			host: { id: selected.config.id, kind: "ssh", host: selected.config.host },
+			...(selected.independentCheckout ? { independentCheckout: true } : {}),
 			sandbox: selected.sandbox,
 		};
 	};

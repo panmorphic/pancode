@@ -30,6 +30,7 @@
  */
 
 import { performance } from "node:perf_hooks";
+import { assistantOutputChars } from "../../core/assistant-output.js";
 import { isCopilotRefusal } from "../../core/copilot-refusal.js";
 import type { RetrySettings } from "../../core/defaults.js";
 import { DEFAULT_SETTINGS } from "../../core/defaults.js";
@@ -218,7 +219,8 @@ export interface RecoveryFailureInput {
 	runtimeId: string;
 	cancelled?: boolean;
 	contextOverflow?: boolean;
-	hasAttemptOutput?: boolean;
+	/** Only the response to this request. One engine attempt can span many tool rounds. */
+	failedResponse?: AgentMessage | undefined;
 	cause?: unknown;
 	status?: unknown;
 }
@@ -253,7 +255,10 @@ export function classifyRecoveryFailure(input: RecoveryFailureInput): RecoveryFa
 	else if (subscription && isSubscriptionRateLimitOrQuotaSignal(input.message, input.status))
 		kind = "transient-provider";
 	else if (input.runtimeId === "litellm")
-		kind = !input.hasAttemptOutput && isLiteLLMConnectionFailure(input.message) ? "connection" : "terminal-provider";
+		kind =
+			isLiteLLMConnectionFailure(input.message) && !recoveryRequestHasOutput(input.failedResponse)
+				? "connection"
+				: "terminal-provider";
 	else if (MODEL_LOADING_PATTERN.test(input.message)) kind = "model-loading";
 	// Copilot's empty response names another attempt as its remedy; it gets the same bounded ladder (bt finding 8).
 	else if (input.runtimeId === "copilot-sdk" && isCopilotTransientFailure(input.message)) kind = "transient-provider";
@@ -274,23 +279,18 @@ export function isRetryableRecoveryFailure(failure: RecoveryFailure): boolean {
 	return failure.kind === "connection" || failure.kind === "model-loading" || failure.kind === "transient-provider";
 }
 
-/** Whether an attempt produced anything of its own: a recorded tool result, a call, text or thinking. */
-export function recoveryAttemptHasOutput(messages: ReadonlyArray<AgentMessage>): boolean {
-	// A reprompt run opens with a host-authored tool exchange; the host wrote it, so it is no output of the attempt.
-	const hostCalls = new Set<string>();
-	for (const message of messages)
-		if (message.role === "assistant" && isHostAuthored(message))
-			for (const block of message.content) if (block.type === "toolCall") hostCalls.add(block.id);
-	return messages.some((message) => {
-		if (message.role === "toolResult") return !hostCalls.has(message.toolCallId);
-		if (message.role !== "assistant" || isHostAuthored(message)) return false;
-		return message.content.some(
+/** A completed tool exchange is input to the next request, not output from it. */
+export function recoveryRequestHasOutput(message: AgentMessage | undefined): boolean {
+	if (message?.role !== "assistant" || isHostAuthored(message)) return false;
+	// An interrupted stream may retain only its raw delta count, or a call without arguments.
+	return (
+		message.content.some(
 			(block) =>
 				block.type === "toolCall" ||
 				(block.type === "text" && block.text.length > 0) ||
 				(block.type === "thinking" && block.thinking.length > 0),
-		);
-	});
+		) || assistantOutputChars(message) > 0
+	);
 }
 
 /**
@@ -446,6 +446,8 @@ export function formatStatedWait(ms: number): string {
  * A model load keeps the loading floor, still capped by `maxDelayMs`.
  */
 export function recoveryRetryDelayMs(attempt: number, settings: RetrySettings, failure: RecoveryFailure): number {
+	// A keep-alive peer closed the socket between rounds. The next request opens a fresh one.
+	if (attempt === 1 && failure.kind === "connection" && /\bUND_ERR_SOCKET\b/u.test(failure.message)) return 0;
 	const base = engineRetryDelayMs(settings.baseDelayMs, settings.maxDelayMs, Math.max(1, Math.floor(attempt)));
 	return failure.kind === "model-loading"
 		? Math.min(Math.max(base, MODEL_LOADING_MIN_DELAY_MS), settings.maxDelayMs)

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { checkQueryOnly } from "../validation-check-match.js";
 
 /** Tolerate the weak-model shape of `args` sent as a JSON string. */
 export function prepareVerifyArguments(args: Record<string, unknown>): Record<string, unknown> {
@@ -24,4 +25,18 @@ export function isVerifyListing(args: unknown): boolean {
 	if (args === null || typeof args !== "object" || Array.isArray(args)) return false;
 	const check = (args as Record<string, unknown>).check;
 	return typeof check !== "string" || check.trim().length === 0;
+}
+
+/** Forwarded runner queries can execute a tool, but like a catalog listing they supply no validation. */
+export function isVerifyQuery(args: unknown): boolean {
+	if (isVerifyListing(args)) return true;
+	if (!args || typeof args !== "object" || !("args" in args)) return false;
+	const extra = prepareVerifyArguments(args as Record<string, unknown>).args;
+	return (
+		Array.isArray(extra) &&
+		checkQueryOnly(
+			"",
+			extra.filter((word): word is string => typeof word === "string"),
+		)
+	);
 }

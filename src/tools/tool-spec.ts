@@ -211,6 +211,8 @@ export interface ToolSpec {
 	disposeAdmissionArguments?(args: Record<string, unknown>): void;
 	/** Trusted admission artifact renderer used by policy after preparation. */
 	describeDispatchPlan?(args: Record<string, unknown>): DispatchPlanView;
+	/** Live council seats for gateway describe only, never part of the attached tool or prompt. */
+	describeDispatchRosters?(): readonly string[];
 	/**
 	 * Whether a before_tool rewrite of prepared admission arguments provably
 	 * narrows the original's authority, so an operator approval of the original

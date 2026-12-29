@@ -101,7 +101,7 @@ export function verificationBase(
 export async function compareHostVerificationBase(input: {
 	verification: RunHostVerification | undefined;
 	/** Host reruns of worker tests need positive failure identities, not just a matching exit or an output tail. */
-	testOutputs?: ReadonlyMap<string, string>;
+	testOutputs?: ReadonlyMap<string, { runner: "node" | "python"; output: string }>;
 	checkoutBaseline?: CheckoutSnapshot | null;
 	request: Pick<DispatchRequest, "resolvedVerification" | "taskWorktree" | "candidateWorktree">;
 	stateDir?: string;
@@ -172,16 +172,14 @@ export async function compareHostVerificationBase(input: {
 	let comparable: boolean | undefined;
 	for (const { check, declared } of candidates) {
 		if (input.signal?.aborted) break;
-		const node = nodeTestCommand(declared.argv);
+		const workerTest = input.testOutputs?.get(check.check);
+		if (input.testOutputs && !workerTest) continue;
 		const testFailures =
-			input.testOutputs !== undefined
-				? node
-					? "node"
-					: "python"
-				: node && (!declared.argv[2] || /^test(?:[:.-]|$)/u.test(declared.argv[2]))
-					? "node"
-					: false;
-		if (testFailures && !input.testOutputs) comparable ??= comparableTestTree(worktree);
+			workerTest?.runner ??
+			(nodeTestCommand(declared.argv) && (!declared.argv[2] || /^test(?:[:.-]|$)/u.test(declared.argv[2]))
+				? "node"
+				: false);
+		if (testFailures && !workerTest) comparable ??= comparableTestTree(worktree);
 		if (testFailures && comparable === false) {
 			check.baseComparison = {
 				status: "not_compared",
@@ -398,9 +396,7 @@ export async function compareHostVerificationBase(input: {
 				incomplete || exitCode === 0
 					? []
 					: outputLines(
-							testFailures
-								? (input.testOutputs?.get(check.check) ?? completeFailures.get(check) ?? "")
-								: taskCheckOutput(check),
+							testFailures ? (workerTest?.output ?? completeFailures.get(check) ?? "") : taskCheckOutput(check),
 							taskRoots(worktree.path),
 							testFailures,
 						);

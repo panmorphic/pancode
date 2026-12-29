@@ -4,7 +4,7 @@ import type { SessionDelta, SessionSnapshot, Turn } from "../../../contracts/ses
 import { AppProblem } from "../../services/problem.js";
 import type { Entry } from "../child-entry.js";
 import { ENGINE_ENDED } from "../child-lifecycle.js";
-import { acpProblem } from "../client.js";
+import { acpProblem, WorkStateRefusal } from "../client.js";
 import { heldTurn, nextTurn, type OpenTurn } from "./turn-life.js";
 
 /** The Supervisor members turn slots read and write. */
@@ -92,10 +92,17 @@ export function begin(
  * Puts a message the agent refused for a job's turn, or because control had moved on, back in the line, first: it held
  * a slot. False for any other refusal and for a message the person stopped.
  */
-export function putBack(host: TurnSlotsHost, entry: Entry, turnId: string, { problem }: AppProblem) {
+export function putBack(host: TurnSlotsHost, entry: Entry, turnId: string, error: AppProblem) {
+	const { problem } = error;
 	const row = host.snapshots.get(entry.id)?.turns.find((turn) => turn.id === turnId);
 	const sent = heldTurn(entry.turn, turnId)?.kind;
-	if (problem.code !== "conflict" || !row || !(sent === "crossed" || (sent === "running" && problem.controlRefusal)))
+	if (
+		!row ||
+		!(
+			(sent === "crossed" && (problem.code === "conflict" || error instanceof WorkStateRefusal)) ||
+			(sent === "running" && problem.code === "conflict" && problem.controlRefusal)
+		)
+	)
 		return false;
 	const held = entry.turn;
 	entry.turn = nextTurn(held, { kind: "put-back" });

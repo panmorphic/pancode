@@ -12,7 +12,7 @@ import { canonicalWriteRoots } from "../domains/dispatch/writer-set.js";
 import type { ToolCallDispatchRole, ToolCallDispatchTask, ToolCallLanding } from "../domains/middleware/index.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import { createDispatchAdmissionController } from "./dispatch-admission.js";
-import type { ResolvedDispatchPlanArtifact } from "./dispatch-plan.js";
+import { describeDispatchRosters, type ResolvedDispatchPlanArtifact } from "./dispatch-plan.js";
 import { playbookHookLanding } from "./dispatch-playbook.js";
 import { buildDispatchParameters, FULL_DISPATCH_SCHEMA_COMPOSITION } from "./dispatch-schema.js";
 import type { DispatchExecutionSnapshot, DispatchToolDeps } from "./dispatch-types.js";
@@ -170,6 +170,7 @@ export function createDispatchTool(inputDeps: DispatchToolDeps): BuiltinToolSurf
 		disposeAdmissionArguments: admission.disposeAdmissionArguments,
 		prepareArguments: admission.prepareArguments,
 		describeDispatchPlan: admission.describeDispatchPlan,
+		describeDispatchRosters: () => describeDispatchRosters(deps),
 		hostEffectCalls: admission.hostEffectCalls,
 		rewriteNarrows: admission.rewriteNarrows,
 		describeHookLanding: (args) =>
