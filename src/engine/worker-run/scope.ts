@@ -15,7 +15,7 @@ import type { CallFact } from "../../core/call-fact.js";
 import type { trackCallFetch } from "../../core/call-failure.js";
 import type { CallSettled } from "../../core/telemetry/schemas.js";
 import type { StructuredHelperResult } from "../../domains/agents/result-contract-types.js";
-import type { WorkerContextParentPrefix } from "../../domains/context/worker/contract.js";
+import type { WorkerContextParentPrefix, WorkerRecallLineage } from "../../domains/context/worker/contract.js";
 import type { WorkerContextGuard } from "../../domains/context/worker/pressure.js";
 import type { createWorkerObservationStore } from "../../domains/context/worker/recall.js";
 import type { RunRole } from "../../domains/dispatch/obligation.js";
@@ -23,7 +23,6 @@ import type { MiddlewareToolChoiceControl } from "../../domains/middleware/tool-
 import type { ThinkingLevel } from "../../domains/providers/index.js";
 import type { FlowRestrictionSet } from "../../domains/safety/information-flow.js";
 import type { RunEffectsRecorder } from "../../domains/safety/run-effects.js";
-import type { seedRecallLineage } from "../../lib/worker-wire/context-seed.js";
 import type { WorkerBudget } from "../../lib/worker-wire/spec-contract.js";
 import type { resolveAgentTools } from "../../tools/agent-tools.js";
 import type { McpCapabilitySource } from "../../tools/gateway/index.js";
@@ -133,7 +132,7 @@ export interface WorkerRunScope {
 	readonly refreshWorkerOAuthKey: () => Promise<string | null>;
 	readonly tools: ReturnType<typeof resolveAgentTools>;
 	readonly observations: ReturnType<typeof createWorkerObservationStore>;
-	readonly seedLineage: ReturnType<typeof seedRecallLineage>;
+	readonly seedLineage: WorkerRecallLineage;
 	readonly loopGuardRegistration: ReturnType<typeof createLoopGuardRegistration>;
 	readonly workerBudget: WorkerBudget;
 	readonly deliveryTools: string[];
