@@ -5,7 +5,12 @@
  * are its assessment's, journaled as evidence.assessed (src/domains/evidence/assessment.ts, #434).
  */
 
-import { type CallFact, checkRevision, type TurnAuthoredCheckSummary } from "../../core/call-fact.js";
+import {
+	type CallFact,
+	checkRevision,
+	recordSettledCheck,
+	type TurnAuthoredCheckSummary,
+} from "../../core/call-fact.js";
 import { canonicalJsonStrict } from "../../core/canonical-json.js";
 import { sha256Hex } from "../../core/hash.js";
 import { OBSERVED_COMMAND_PREFIX } from "../../core/telemetry/trust-vocabulary.js";
@@ -205,7 +210,7 @@ export function typedValidationFactsFromCallFacts(
 			outcomes.push(passed ? "ok" : "error");
 			verify.set(key, outcomes);
 		}
-		commands.set(fact.check.identity, { name: fact.check.name, passed });
+		recordSettledCheck(commands, fact.check, passed);
 	}
 	const facts = [...verify].map(([key, outcomes]) => typedVerifyFact(key, outcomes, outcomes.at(-1) === "ok"));
 	for (const { name, passed } of commands.values())

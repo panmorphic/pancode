@@ -789,6 +789,9 @@ describe("settledByObservedPass: final-tree observed passes settle matching repo
 		["npm forwards a named file", "green", "npm test -- test/parse.test.mjs", true],
 		["npm run forwards a named file", "green", "npm run test -- test/parse.test.mjs", true],
 		["selected tests are skipped", "skipped", "node --test test/parse.test.mjs", false],
+		["an empty file is not a passing test", "green", "node --test test/empty.test.mjs", false],
+		["a green file cannot cover a skipped file", "green", "node --test test/parse.test.mjs test/skip.test.mjs", false],
+		["a green file cannot cover an empty file", "green", "node --test test/parse.test.mjs test/empty.test.mjs", false],
 		["the selected file was edited", "edited", "node --test test/parse.test.mjs", false],
 		["a file selector is not a glob", "green", "node --test test/*.mjs", false],
 		["a file selector cannot include flags", "green", "node --test --test-only test/parse.test.mjs", false],
@@ -812,6 +815,9 @@ describe("settledByObservedPass: final-tree observed passes settle matching repo
 				].join("\n"),
 			);
 			if (request?.includes("link.test.mjs")) symlinkSync("parse.test.mjs", join(root, "test/link.test.mjs"));
+			if (request?.includes("empty.test.mjs")) writeFileSync(join(root, "test/empty.test.mjs"), "");
+			if (request?.includes("skip.test.mjs"))
+				writeFileSync(join(root, "test/skip.test.mjs"), "import test from 'node:test'; test.skip('later', () => {});\n");
 			writeFileSync(
 				join(root, "suite.test.cjs"),
 				[

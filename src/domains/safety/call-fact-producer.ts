@@ -22,6 +22,7 @@ import {
 	callFactsIn,
 	type KilledShellFactInput,
 	type PreExecutionSettlement,
+	unsettledCheck,
 } from "../../core/call-fact.js";
 import { sha256Hex } from "../../core/hash.js";
 import { isRefusalToolResultError } from "../../core/result-disposition.js";
@@ -82,18 +83,22 @@ function checkFiles(
 	created: ReadonlySet<string>,
 	scripts: ReadonlySet<string>,
 	cwd: string,
+	members?: CallFactCheck["members"],
 ) {
 	const { shellCommand: command, base } = reading;
 	const files = new Set(command ? executedFiles(command, base, cwd) : []);
-	const single = command ? shellAndSegments(command) : null;
-	const [program = "", ...args] = single?.length === 1 ? (single[0] ?? []) : [];
-	const run = packageScriptRun(program, args);
 	const manifest = path.join(base, "package.json");
-	if (run && !run.selectors.length && !(program === "bun" && run.script === "test")) {
-		if (scripts.has(`${manifest}:${run.script}`)) files.add(manifest);
-		else files.delete(manifest);
+	let suite = false;
+	for (const name of members?.map((member) => member.name) ?? (command ? [command] : [])) {
+		const single = shellAndSegments(name);
+		const [program = "", ...args] = single?.length === 1 ? (single[0] ?? []) : [];
+		const run = packageScriptRun(program, args);
+		if (run && !run.selectors.length && !(program === "bun" && run.script === "test")) {
+			if (scripts.has(`${manifest}:${run.script}`)) files.add(manifest);
+			else if (!members) files.delete(manifest);
+		}
+		suite ||= SUITES.has(validationMatch(program, args) ?? "") || run?.script.startsWith("test:") === true;
 	}
-	const suite = SUITES.has(validationMatch(program, args) ?? "") || run?.script.startsWith("test:") === true;
 	if (suite) {
 		for (const file of created) {
 			const rel = path.relative(base, file);
@@ -313,8 +318,24 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 		const statusAttributable = echoed !== null || reading.shell?.statusAttributable !== false;
 		const verdictReached = outcome === "passed" || outcome === "failed";
 		let check = checkFactOf(reading, verdictReached && settlement.settled && statusAttributable);
+		if (
+			check?.settled &&
+			outcome === "passed" &&
+			echoed === null &&
+			result?.details?.exitCode === 0 &&
+			(input === undefined || input.tool === ToolNames.Bash) &&
+			reading.shell
+		) {
+			const members = reading.shell.passedMembers();
+			if (members.length)
+				check = {
+					...check,
+					identity: members.length === 1 ? (members[0]?.identity ?? check.identity) : check.identity,
+					members,
+				};
+		}
 		const command = reading.shellCommand;
-		const { files, suite } = checkFiles(reading, createdFiles, scripts, cwd);
+		const { files, suite } = checkFiles(reading, createdFiles, scripts, cwd, check?.members);
 		if (input?.tool === ToolNames.RunScript && typeof input.args?.script === "string")
 			files.add(path.resolve(reading.base, input.args.script));
 		// Keep arbitrary script executions out of the completion classifier and its exit codes.
@@ -364,7 +385,7 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 			return {
 				...rest,
 				changes: { kind: "none" },
-				...(check && !check.observedOnly ? { check: { ...check, settled: false } } : {}),
+				...(check && !check.observedOnly ? { check: unsettledCheck(check) } : {}),
 			};
 		}
 		const launched = backgroundedShells.get(id);
@@ -392,7 +413,7 @@ export function createCallFactProducer(options: CallFactProducerOptions): CallFa
 			revision: startRevision,
 			revisionAfter: currentRevision,
 			...observed,
-			...(check && (launched || !check.observedOnly) ? { check: launched ? check : { ...check, settled: false } } : {}),
+			...(check && (launched || !check.observedOnly) ? { check: launched ? check : unsettledCheck(check) } : {}),
 		};
 		collected.set(storedResult, fact);
 		return fact;

@@ -129,15 +129,22 @@ const NPM_NOTICE =
 const UPDATE_BOX = /^[ \t]*[╭┌]─+[╮┐][ \t]*\r?\n((?:[ \t]*│[^\r\n]*│[ \t]*\r?\n){1,16})[ \t]*[╰└]─+[╯┘][ \t]*$/gmu;
 const UPDATE_TITLE = /│\s*Update available[!:]?\s+v?\d+\.\d+\.\d+\S*\s+(?:→|->|=>)\s+v?\d+\.\d+\.\d+\S*\s*│/iu;
 
-/** Exit zero alone also describes an empty selection or a file whose tests were all skipped. */
-export function nodeTestsPassed(output: string): boolean {
+/** Node reports a file that registered no tests as one passing subtest named after the file itself. */
+export function nodeFileHasPass(output: string, file: string): boolean {
 	const plain = output.replace(ANSI_ESCAPE_RE, "");
-	return (
-		/^(?:#|ℹ) tests [1-9]\d*\s*$/mu.test(plain) &&
-		/^(?:#|ℹ) pass [1-9]\d*\s*$/mu.test(plain) &&
-		/^(?:#|ℹ) fail 0\s*$/mu.test(plain) &&
-		/^(?:#|ℹ) duration_ms [\d.]+\s*$/mu.test(plain)
-	);
+	if (
+		!/^(?:#|ℹ) tests [1-9]\d*\s*$/mu.test(plain) ||
+		!/^(?:#|ℹ) pass [1-9]\d*\s*$/mu.test(plain) ||
+		!/^(?:#|ℹ) duration_ms [\d.]+\s*$/mu.test(plain)
+	)
+		return false;
+	const leaf = file.split("/").at(-1);
+	for (const row of plain.split(/\r?\n/u)) {
+		const name = /^\s*✔ (.+?) \([\d.]+ms\)$/u.exec(row)?.[1] ?? /^\s*ok \d+ - (.+)$/u.exec(row)?.[1];
+		if (!name || /\s#\s*(?:SKIP|TODO)\b/iu.test(name)) continue;
+		if (name.trim().split(/[\\/]/u).at(-1) !== leaf) return true;
+	}
+	return false;
 }
 
 /**

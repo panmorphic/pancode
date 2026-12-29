@@ -341,61 +341,84 @@ export function createFactFold(options: FactFoldOptions) {
 		if (checkInfo?.settled && (fact.outcome === "passed" || fact.outcome === "failed")) {
 			checkSettled = true;
 			const passed = fact.outcome === "passed";
-			const proofCheck =
-				effectiveTool === ToolNames.Verify && typeof effectiveArgs?.check === "string" ? effectiveArgs.check.trim() : "";
-			const receiptKeys =
-				effectiveTool === ToolNames.Verify
-					? proofCheck
-						? [proofCheck, ...(verifyCommand ? [observedValidationCommand(verifyCommand)] : [])]
-						: []
-					: [checkInfo.name];
-			const label = validationCommandOf(effectiveTool, effectiveArgs, "finish-contract");
-			const receiptLabel =
-				verifyCommand && label?.startsWith("npm run ") && !packageScriptId(verifyCommand)
-					? verifyCommand
-					: label || !checkInfo.declared.length
-						? checkInfo.name
-						: undefined;
-			const affected = new Set(receiptKeys);
-			for (const earlier of entries.values()) {
-				if (earlier.identity !== checkInfo.identity || earlier.name === checkInfo.name) continue;
-				for (const k of earlier.receiptKeys) affected.add(k);
-				if (earlier.passed !== passed) {
-					earlier.passed = passed;
-					earlier.observedAt = at;
-					earlier.callId = undefined;
-					earlier.fresh = false;
+			// The call changed the tree (if at all) once, before its checks. Only the host's successful
+			// member reading can settle individual identities, never a fresh parse of an old receipt.
+			const members = check?.members;
+			if (members) entries.delete(checkInfo.name);
+			for (const [index, member] of (members ?? [checkInfo]).entries()) {
+				const args = members ? { ...effectiveArgs, command: member.name } : effectiveArgs;
+				const observed =
+					members && check
+						? resolveCheck(
+								{ ...check, name: member.name, identity: member.identity },
+								effectiveTool,
+								args,
+								base,
+								root,
+								member.name,
+								null,
+								declared,
+								true,
+							)
+						: checkInfo;
+				if (!observed) continue;
+				const proofCheck =
+					effectiveTool === ToolNames.Verify && typeof effectiveArgs?.check === "string" ? effectiveArgs.check.trim() : "";
+				const receiptKeys =
+					effectiveTool === ToolNames.Verify
+						? proofCheck
+							? [proofCheck, ...(verifyCommand ? [observedValidationCommand(verifyCommand)] : [])]
+							: []
+						: [observed.name];
+				const label = validationCommandOf(effectiveTool, args, "finish-contract");
+				const receiptLabel =
+					verifyCommand && label?.startsWith("npm run ") && !packageScriptId(verifyCommand)
+						? verifyCommand
+						: label || !observed.declared.length
+							? observed.name
+							: undefined;
+				const affected = new Set(receiptKeys);
+				for (const earlier of entries.values()) {
+					if (earlier.identity !== observed.identity || earlier.name === observed.name) continue;
+					for (const k of earlier.receiptKeys) affected.add(k);
+					if (earlier.passed !== passed) {
+						earlier.passed = passed;
+						earlier.observedAt = at;
+						earlier.callId = undefined;
+						earlier.fresh = false;
+					}
+					earlier.sealed = true;
+					earlier.sequence = sequence;
 				}
-				earlier.sealed = true;
-				earlier.sequence = sequence;
+				for (const [check, aliases] of notRunAliases) {
+					if (![...affected].some((k) => aliases.has(k) || aliases.has(`${ToolNames.Verify} ${k}`))) continue;
+					for (const a of aliases) notRunChecks.delete(a);
+					notRunAliases.delete(check);
+				}
+				entries.set(observed.name, {
+					// Keep the write visible on a single hand-off such as `npm ci && npm test`.
+					name: mutated && members?.length === 1 ? checkInfo.name : observed.name,
+					identity: observed.identity,
+					checkId: observed.checkId,
+					passed,
+					observedAt: at,
+					sealed: true,
+					fresh: onCurrentTree && (!mutated || passed),
+					outsideCwd: observed.outsideCwd,
+					mutatedSelf: mutated,
+					sequence,
+					callId: index === 0 ? input.id : `${input.id}:check:${index}`,
+					launchId: fact.of ?? input.id,
+					tool: effectiveTool,
+					args,
+					result: input.result,
+					turnId: input.turnId ?? null,
+					declared: observed.declared,
+					operatorBash: input.operatorBash,
+					receiptKeys,
+					receiptLabel,
+				});
 			}
-			for (const [check, aliases] of notRunAliases) {
-				if (![...affected].some((k) => aliases.has(k) || aliases.has(`${ToolNames.Verify} ${k}`))) continue;
-				for (const a of aliases) notRunChecks.delete(a);
-				notRunAliases.delete(check);
-			}
-			entries.set(checkInfo.name, {
-				name: checkInfo.name,
-				identity: checkInfo.identity,
-				checkId: checkInfo.checkId,
-				passed,
-				observedAt: at,
-				sealed: true,
-				fresh: onCurrentTree && (!mutated || passed),
-				outsideCwd: checkInfo.outsideCwd,
-				mutatedSelf: mutated,
-				sequence,
-				callId: input.id,
-				launchId: fact.of ?? input.id,
-				tool: effectiveTool,
-				args: effectiveArgs,
-				result: input.result,
-				turnId: input.turnId ?? null,
-				declared: checkInfo.declared,
-				operatorBash: input.operatorBash,
-				receiptKeys,
-				receiptLabel,
-			});
 		} else if (fact.changes.kind === "unknown" && !mutated && !checkInfo) {
 			const failed = fact.outcome !== "passed" && fact.outcome !== "none";
 			if (failed || entries.size)

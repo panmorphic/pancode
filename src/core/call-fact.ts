@@ -74,6 +74,8 @@ export type CallFactChanges =
 export interface CallFactCheck {
 	readonly identity: string;
 	readonly name: string;
+	/** The host proved these individual checks passed in one && list. The call still has one revision and author. */
+	readonly members?: readonly { readonly name: string; readonly identity: string }[];
 	readonly settled: boolean;
 	readonly declared: readonly string[];
 	readonly authored: readonly string[];
@@ -83,6 +85,11 @@ export interface CallFactCheck {
 	readonly independent?: true;
 	/** A script observation, not a classifier verdict. Never settles a completion obligation. */
 	readonly observedOnly?: true;
+}
+
+/** Duplicate collection and an unconfirmed worker result cannot carry a member pass. */
+export function unsettledCheck({ members: _members, ...check }: CallFactCheck): CallFactCheck {
+	return { ...check, settled: false };
 }
 
 export interface CallFact {
@@ -172,6 +179,16 @@ export function isCallFact(value: unknown): value is CallFact {
 			typeof check.identity !== "string" ||
 			typeof check.name !== "string" ||
 			typeof check.settled !== "boolean" ||
+			(check.members !== undefined &&
+				(value.delivery !== "ran" ||
+					value.outcome !== "passed" ||
+					!check.settled ||
+					check.observedOnly ||
+					!Array.isArray(check.members) ||
+					!check.members.length ||
+					!check.members.every(
+						(item) => isRecord(item) && typeof item.name === "string" && typeof item.identity === "string",
+					))) ||
 			!isStringArray(check.declared) ||
 			!isStringArray(check.authored) ||
 			(check.observedFiles !== undefined && check.observedFiles !== true) ||
@@ -210,6 +227,32 @@ export function checkRevision(fact: CallFact): number {
 	return fact.changes.kind === "none" ? fact.revision : (fact.revisionAfter ?? fact.revision);
 }
 
+/** The identity of a command that cannot be reduced to one literal argv, including a failed && list. */
+export function textCheckIdentity(name: string): string {
+	return `text:${name}`;
+}
+
+/** A successful list answers the identical list's earlier failure as well as its individual checks. */
+export function recordSettledCheck(
+	checks: Map<string, { name: string; passed: boolean }>,
+	check: CallFactCheck,
+	passed: boolean,
+	onSettled?: (check: CallFactCheck, passed: boolean) => void,
+): void {
+	if (passed && check.members) {
+		const identity = textCheckIdentity(check.name);
+		checks.delete(identity);
+		onSettled?.({ ...check, identity }, true);
+		for (const member of check.members) {
+			checks.set(member.identity, { name: member.name, passed });
+			onSettled?.({ ...check, name: member.name, identity: member.identity }, true);
+		}
+		return;
+	}
+	checks.set(check.identity, { name: check.name, passed });
+	onSettled?.(check, passed);
+}
+
 /** The last settled verdict per identity on the current tree. A write retires earlier verdicts, not named obligations. */
 export function standingCallChecks(
 	entries: readonly unknown[],
@@ -233,8 +276,7 @@ export function standingCallChecks(
 		}
 		if (!check.settled) continue;
 		const passed = fact.outcome === "passed";
-		checks.set(check.identity, { name: check.name, passed });
-		if (passed || fact.outcome === "failed") onSettled?.(check, passed);
+		recordSettledCheck(checks, check, passed, passed || fact.outcome === "failed" ? onSettled : undefined);
 	}
 	return { checks, stale };
 }
@@ -261,8 +303,10 @@ export function turnAuthoredChecks(entries: readonly unknown[], cwd: string, tur
 		revision = Math.max(revision, after);
 		const check = fact.check;
 		if (after < revision || fact.delivery !== "ran" || !(check?.settled || check?.observedOnly)) continue;
-		if (fact.outcome === "passed") standing.set(check.identity, check);
-		else if (fact.outcome === "failed") standing.delete(check.identity);
+		for (const member of check.members ?? [check]) {
+			if (fact.outcome === "passed") standing.set(member.identity, check);
+			else if (fact.outcome === "failed") standing.delete(member.identity);
+		}
 	}
 	const passing = [...standing.values()];
 	const files = [...new Set(passing.flatMap((check) => check.authored))].map((file) => relative(cwd, file));
