@@ -59,7 +59,7 @@ import {
 import { deliverSignedHomeReceipt } from "./delivery-receipt.js";
 import {
 	createDeliveryStager,
-	DeliveryStageWriteError,
+	isStageIoFailure,
 	type ReconstructedStage,
 	reconstructContiguousCursors,
 	recoverStageLog,
@@ -786,7 +786,7 @@ interface DetachableRuntimeState {
 	observedFinalMeta: FinalSpoolMeta | null;
 	verifiedSnapshot: VerifiedDeliverySnapshot | null;
 	stageConflictReason: string | null;
-	stageWriteFailure: string | null;
+	stageIoFailure: string | null;
 	failControl(error: unknown): false;
 	bulkSeq: number;
 	controlSeq: number;
@@ -839,8 +839,8 @@ function createDeliveryRecordStager(
 			}
 		} catch (error) {
 			const reason = maskDeliveryDiagnostics(error instanceof Error ? error.message : String(error), ctx.secretsToMask);
-			if (error instanceof DeliveryStageWriteError) {
-				state.stageWriteFailure ??= reason;
+			if (isStageIoFailure(error)) {
+				state.stageIoFailure ??= reason;
 			} else if (state.stageConflictReason === null) {
 				state.stageConflictReason = reason;
 				closeDeliveryRecord(state, "incomplete", "stage_failed");
@@ -855,24 +855,25 @@ async function verifyAndPersistFinalMeta(
 	state: DetachableRuntimeState,
 	meta: FinalSpoolMeta,
 ): Promise<{ verified: boolean; conflict: boolean; reason?: string }> {
-	const current = readHomeDeliveryRecord(ctx.stateDir, ctx.runId);
-	if (current === null) return { verified: false, conflict: false, reason: "delivery.json missing" };
-	const result = await stageAndVerifyFinalMeta({
-		stateDir: ctx.stateDir,
-		runId: ctx.runId,
-		delivery: current,
-		keys: ctx.keys,
-		meta,
-		...(ctx.deliveryOpts?.io !== undefined ? { io: ctx.deliveryOpts.io } : {}),
-		...(ctx.deliveryOpts?.fault !== undefined ? { fault: ctx.deliveryOpts.fault } : {}),
-	}).catch((error: unknown) => {
-		state.stageWriteFailure = maskDeliveryDiagnostics(
+	let result: Awaited<ReturnType<typeof stageAndVerifyFinalMeta>>;
+	try {
+		const current = readHomeDeliveryRecord(ctx.stateDir, ctx.runId);
+		if (current === null) return { verified: false, conflict: false, reason: "delivery.json missing" };
+		result = await stageAndVerifyFinalMeta({
+			stateDir: ctx.stateDir,
+			runId: ctx.runId,
+			delivery: current,
+			keys: ctx.keys,
+			meta,
+			...ctx.deliveryOpts,
+		});
+	} catch (error) {
+		state.stageIoFailure = maskDeliveryDiagnostics(
 			error instanceof Error ? error.message : String(error),
 			ctx.secretsToMask,
 		);
-		return null;
-	});
-	if (!result) return { verified: false, conflict: false };
+		return { verified: false, conflict: false };
+	}
 	if (!result.ok) {
 		if (result.conflict) {
 			state.stageConflictReason = result.reason;
@@ -1128,7 +1129,7 @@ async function runDetachableReconnectLoop(input: {
 
 	let budgetDeadline: number | null = null;
 	let delayMs = reconnectInitialDelayMs;
-	let unresolved = state.stageWriteFailure;
+	let unresolved = state.stageIoFailure;
 
 	for (let attemptIdx = 0; reconnecting() && state.stageConflictReason === null; attemptIdx += 1) {
 		if (attemptIdx > 0) {
@@ -1146,20 +1147,33 @@ async function runDetachableReconnectLoop(input: {
 			if (!reconnecting()) break;
 		}
 
-		if (state.stageWriteFailure !== null) {
-			unresolved = state.stageWriteFailure;
-			budgetDeadline ??= monotonicNow() + reconnectBudgetMs;
-			try {
+		let before: ReconstructedStage;
+		try {
+			if (state.stageIoFailure !== null) {
+				unresolved = state.stageIoFailure;
+				budgetDeadline ??= monotonicNow() + reconnectBudgetMs;
 				if ((await recoverStageLog(ctx.claim)) === "lost") break;
-			} catch (error) {
-				lastAttachErr = maskDeliveryDiagnostics(String(error), ctx.secretsToMask);
-				delayMs = Math.min(reconnectMaxDelayMs, delayMs * 2);
-				continue;
+				state.stageIoFailure = null;
+				state.observedFinalMeta = null;
 			}
-			state.stageWriteFailure = null;
-			state.observedFinalMeta = null;
+			before = await reconstructContiguousCursors(
+				ctx.stateDir,
+				ctx.runId,
+				ctx.deliveryId,
+				ctx.keys,
+				ctx.deliveryOpts?.fault,
+			);
+		} catch (error) {
+			lastAttachErr = maskDeliveryDiagnostics(String(error), ctx.secretsToMask);
+			if (!isStageIoFailure(error)) {
+				state.stageConflictReason = lastAttachErr;
+				break;
+			}
+			state.stageIoFailure = lastAttachErr;
+			budgetDeadline ??= monotonicNow() + reconnectBudgetMs;
+			delayMs = Math.min(reconnectMaxDelayMs, delayMs * 2);
+			continue;
 		}
-		const before = await reconstructContiguousCursors(ctx.stateDir, ctx.runId, ctx.deliveryId, ctx.keys);
 		if (!reconnecting()) break;
 		if (before.corrupt !== null) {
 			state.stageConflictReason = `corrupt local stage (${before.corrupt.lane}#${before.corrupt.seq}): ${before.corrupt.reason}`;
@@ -1214,7 +1228,7 @@ async function runDetachableReconnectLoop(input: {
 		}
 
 		// Read before the stop check: a result that arrived in full stands, whatever was asked since.
-		if (state.observedFinalMeta !== null && state.stageConflictReason === null && state.stageWriteFailure === null) {
+		if (state.observedFinalMeta !== null && state.stageConflictReason === null && state.stageIoFailure === null) {
 			const check = await verifyAndPersistFinalMeta(ctx, state, state.observedFinalMeta);
 			if (check.verified && state.verifiedSnapshot !== null) {
 				const { evidenceIncomplete: _ei, channelFailure: _cf, ...kept } = reattached;
@@ -1234,7 +1248,7 @@ async function runDetachableReconnectLoop(input: {
 			}
 		}
 		if (!reconnecting()) break;
-		if (state.stageWriteFailure !== null) {
+		if (state.stageIoFailure !== null) {
 			delayMs = Math.min(reconnectMaxDelayMs, delayMs * 2);
 			continue;
 		}
@@ -1289,8 +1303,11 @@ async function runDetachableReconnectLoop(input: {
 			break;
 		}
 
-		const after = await reconstructContiguousCursors(ctx.stateDir, ctx.runId, ctx.deliveryId, ctx.keys);
-		const madeProgress = after.totalStagedBytes > before.totalStagedBytes;
+		const madeProgress =
+			state.bulkSeq > before.bulkSeq ||
+			state.controlSeq > before.controlSeq ||
+			state.inboxSeq > before.inboxSeq ||
+			state.workSeq > before.workSeq;
 		if (madeProgress) {
 			budgetDeadline = null;
 			delayMs = reconnectInitialDelayMs;
@@ -1307,14 +1324,14 @@ async function runDetachableReconnectLoop(input: {
 		state.safeUpdateRecord((current) => ({
 			...current,
 			phase: "reconnecting",
-			bulkSeq: after.bulkSeq,
-			controlSeq: after.controlSeq,
-			inboxSeq: after.inboxSeq,
-			workSeq: after.workSeq,
+			bulkSeq: state.bulkSeq,
+			controlSeq: state.controlSeq,
+			inboxSeq: state.inboxSeq,
+			workSeq: state.workSeq,
 		}));
 	}
 
-	if (!confirmedResult) state.stageWriteFailure ??= unresolved;
+	if (!confirmedResult) state.stageIoFailure ??= unresolved;
 	return { confirmedResult, lastAttachErr, failedAttach, terminalPhaseReason };
 }
 
@@ -1373,7 +1390,7 @@ function spawnDetachableSshWorker(
 		observedFinalMeta: null,
 		verifiedSnapshot: null,
 		stageConflictReason: null,
-		stageWriteFailure: null,
+		stageIoFailure: null,
 		failControl(error) {
 			const link =
 				state.remote.phase === "live"
@@ -1381,7 +1398,7 @@ function spawnDetachableSshWorker(
 					: state.remote.phase === "reconnecting"
 						? state.remote.dialing
 						: null;
-			state.stageWriteFailure ??= `cannot persist or replay SSH control: ${maskDeliveryDiagnostics(String(error), ctx.secretsToMask)}`;
+			state.stageIoFailure ??= `cannot persist or replay SSH control: ${maskDeliveryDiagnostics(String(error), ctx.secretsToMask)}`;
 			if (state.stopRemote("request")) {
 				state.sleepAbort.abort();
 				link?.abort();
@@ -1504,7 +1521,7 @@ function spawnDetachableSshWorker(
 			};
 		}
 
-		if (state.observedFinalMeta !== null && state.stageConflictReason === null && state.stageWriteFailure === null) {
+		if (state.observedFinalMeta !== null && state.stageConflictReason === null && state.stageIoFailure === null) {
 			const liveCheck = await verifyAndPersistFinalMeta(ctx, state, state.observedFinalMeta);
 			if (liveCheck.verified && state.verifiedSnapshot !== null) {
 				const { evidenceIncomplete: _ei, ...kept } = result;
@@ -1551,9 +1568,9 @@ function spawnDetachableSshWorker(
 			await reapRemoteOrphan(host, { runId: ctx.runId, hostId: host.id, pid, processGroupId }, sshBinary);
 		}
 
-		if (state.stageWriteFailure !== null && state.stageConflictReason === null) {
+		if (state.stageIoFailure !== null && state.stageConflictReason === null) {
 			closeDeliveryRecord(state, "incomplete", "stage_failed");
-			const pendingDelivery = `SSH delivery ${ctx.runId} pending recovery after a local write failed: ${state.stageWriteFailure}`;
+			const pendingDelivery = `SSH delivery ${ctx.runId} pending recovery after local I/O failed: ${state.stageIoFailure}`;
 			return { ...result, ...remoteEnd, exitCode: 1, pendingDelivery, evidenceIncomplete: pendingDelivery };
 		}
 		state.releaseClaimOnce();

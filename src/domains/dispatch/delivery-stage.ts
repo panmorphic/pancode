@@ -10,7 +10,7 @@
  */
 
 import { createHash, type Hash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import {
@@ -175,12 +175,32 @@ export async function recoverStageLog(claim: DeliveryClaimHandle): Promise<"read
 	const dir = homeDeliveryPaths(claim.stateDir, claim.runId).deliveryStageDir(claim.deliveryId);
 	if (DELIVERY_LANES.some((lane) => existsSync(join(dir, lane)))) return "lost";
 	const path = join(dir, "records.ndjson");
-	if (existsSync(path)) await repairDeliveryTail(path);
+	if (lstatSync(path, { throwIfNoEntry: false })) await repairDeliveryTail(path);
 	return "ready";
 }
 
 /** A failed append may be replayed; an authentication or identity conflict must not be retried as I/O. */
-export class DeliveryStageWriteError extends Error {}
+class DeliveryStageWriteError extends Error {}
+
+const RETRYABLE_STORAGE_CODES = new Set([
+	"EIO",
+	"EINTR",
+	"EAGAIN",
+	"EBUSY",
+	"ESTALE",
+	"EMFILE",
+	"ENFILE",
+	"ENOSPC",
+	"EDQUOT",
+	"ETIMEDOUT",
+]);
+
+export function isStageIoFailure(error: unknown): boolean {
+	return (
+		error instanceof DeliveryStageWriteError ||
+		(error instanceof Error && RETRYABLE_STORAGE_CODES.has((error as NodeJS.ErrnoException).code ?? ""))
+	);
+}
 
 /** One writer per claimed delivery. Replays of inbox and work start at 1 even on a suffix attach. */
 export function createDeliveryStager(input: DeliveryStageInput, prior?: ReconstructedStage) {
@@ -196,6 +216,7 @@ export function createDeliveryStager(input: DeliveryStageInput, prior?: Reconstr
 		work: prior ? [...prior.workBundleRecords, ...prior.workFileRecords].map(digest) : [],
 	};
 	const append = groupDeliveryWrites<Buffer>(async (batch) => {
+		fault?.("stage.claim.read", { runId });
 		if (!(await verifyDeliveryBatchClaim(claim))) throw new Error("home delivery claim is no longer held");
 		try {
 			fault?.("stage.publish.write", { path, count: batch.length });
@@ -264,6 +285,7 @@ export async function reconstructContiguousCursors(
 	runId: string,
 	deliveryId: string,
 	keys: DeliveryKeys,
+	fault?: DeliveryFaultHook,
 ): Promise<ReconstructedStage> {
 	if (!DELIVERY_ID_RE.test(deliveryId)) {
 		throw new Error("reconstructContiguousCursors: invalid deliveryId");
@@ -297,9 +319,11 @@ export async function reconstructContiguousCursors(
 				throw new Error("oversized staged delivery record");
 			},
 		);
-		if (existsSync(path)) await readDeliveryFile(path, reader.write);
+		fault?.("stage.read", { path });
+		if (lstatSync(path, { throwIfNoEntry: false })) await readDeliveryFile(path, reader.write);
 		if (reader.truncated()) throw new Error("incomplete delivery log tail");
 	} catch (error) {
+		if (isStageIoFailure(error)) throw error;
 		corrupt = { lane, seq: lanes[lane].length + 1, reason: error instanceof Error ? error.message : String(error) };
 	}
 
@@ -566,7 +590,13 @@ export async function stageAndVerifyFinalMeta(
 		return { ok: false, conflict: false, reason: "recomputed rootDigest disagrees with final metadata" };
 	}
 
-	const reconstructed = await reconstructContiguousCursors(input.stateDir, input.runId, delivery.deliveryId, input.keys);
+	const reconstructed = await reconstructContiguousCursors(
+		input.stateDir,
+		input.runId,
+		delivery.deliveryId,
+		input.keys,
+		input.fault,
+	);
 	if (reconstructed.corrupt !== null) {
 		return {
 			ok: false,

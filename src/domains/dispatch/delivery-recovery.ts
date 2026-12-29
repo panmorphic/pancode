@@ -60,6 +60,7 @@ import { deliverSignedHomeReceipt, verifyLocalSealedDelivery } from "./delivery-
 import { type DeliveryGitRunner, returnStagedWork } from "./delivery-return.js";
 import {
 	createDeliveryStager,
+	isStageIoFailure,
 	type ReconstructedStage,
 	reconstructContiguousCursors,
 	recoverStageLog,
@@ -987,7 +988,7 @@ async function recoverByPinnedAttach(
 			};
 		}
 
-		const before = await reconstructContiguousCursors(rt.stateDir, rt.runId, delivery.deliveryId, rt.keys);
+		const before = await reconstructContiguousCursors(rt.stateDir, rt.runId, delivery.deliveryId, rt.keys, rt.deps.fault);
 		if (before.corrupt !== null) {
 			const reason = `corrupt local stage (${before.corrupt.lane}#${before.corrupt.seq}): ${before.corrupt.reason}`;
 			safeUpdateDelivery(rt, (current) => ({ ...current, phase: "conflict", reasonCode: "conflict" }));
@@ -1315,7 +1316,18 @@ async function recoverOneDelivery(input: {
 		}
 
 		// Tier 5: Live / admitting / reconnecting / unfinished -> dial pinned `--attach`.
-		return await recoverByPinnedAttach(rt, delivery);
+		try {
+			return await recoverByPinnedAttach(rt, delivery);
+		} catch (error) {
+			if (!isStageIoFailure(error)) throw error;
+			safeUpdateDelivery(rt, (current) => ({ ...current, phase: "incomplete", reasonCode: "stage_unavailable" }));
+			return {
+				runId: rt.runId,
+				deliveryId: delivery.deliveryId,
+				status: "incomplete",
+				reason: maskDeliveryDiagnostics(String(error), rt.secretsToMask),
+			};
+		}
 	} finally {
 		releaseDeliveryClaim(claim, deliveryOpts);
 	}

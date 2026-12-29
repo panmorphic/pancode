@@ -804,27 +804,28 @@ describe("worker channel facts", () => {
 		};
 	};
 
-	it("replays a finished worker once under the original claim after a live stage sync fails", {
-		skip: process.platform === "win32",
-	}, async (t) => {
-		const env = await isolatePancodeEnv();
-		t.after(() => env.restore());
-		const runId = "stage-write-error";
-		const spec = {
-			...bulkFixtureSpec,
-			telemetryContext: { sessionId: null, runId, agent: { role: "worker" as const, id: runId } },
-		};
-		const shim = join(env.dir, "worker.mts");
-		const sshBinary = join(env.dir, "ssh");
-		const starts = join(env.dir, "starts");
-		writeFileSync(
-			sshBinary,
-			`#!/bin/sh\nexec ${shellQuote(process.execPath)} --import ${shellQuote(TSX_LOADER_PATH)} ${shellQuote(shim)} "$@"\n`,
-			{ mode: 0o700 },
-		);
-		writeFileSync(
-			shim,
-			`
+	for (const failure of ["stage.publish.fsync", "stage.claim.read", "stage.read"]) {
+		it(`replays a finished worker once under the original claim after EIO at ${failure}`, {
+			skip: process.platform === "win32",
+		}, async (t) => {
+			const env = await isolatePancodeEnv();
+			t.after(() => env.restore());
+			const runId = "stage-write-error";
+			const spec = {
+				...bulkFixtureSpec,
+				telemetryContext: { sessionId: null, runId, agent: { role: "worker" as const, id: runId } },
+			};
+			const shim = join(env.dir, "worker.mts");
+			const sshBinary = join(env.dir, "ssh");
+			const starts = join(env.dir, "starts");
+			writeFileSync(
+				sshBinary,
+				`#!/bin/sh\nexec ${shellQuote(process.execPath)} --import ${shellQuote(TSX_LOADER_PATH)} ${shellQuote(shim)} "$@"\n`,
+				{ mode: 0o700 },
+			);
+			writeFileSync(
+				shim,
+				`
 			import {appendFileSync} from "node:fs";
 			import {createInterface} from "node:readline";
 			import {openWorkerDetachSpool,runWorkerAttach} from ${JSON.stringify(DETACH_SPOOL_MOD)};
@@ -848,35 +849,36 @@ describe("worker channel facts", () => {
 			rl.close();
 			process.stdin.destroy();
 		`,
-		);
-		let failed = false;
-		const worker = createSshWorkerTransport(
-			{ id: "ws", host: "ws.invalid" },
-			{
-				sshBinary,
-				reconnectBudgetMs: 5_000,
-				deliveryOptions: {
-					fault(point) {
-						if (point !== "stage.publish.fsync" || failed) return;
-						failed = true;
-						throw Object.assign(new Error("local sync failed"), { code: "EIO" });
+			);
+			let failed = false;
+			const worker = createSshWorkerTransport(
+				{ id: "ws", host: "ws.invalid" },
+				{
+					sshBinary,
+					reconnectBudgetMs: 5_000,
+					deliveryOptions: {
+						fault(point) {
+							if (point !== failure || failed) return;
+							failed = true;
+							throw Object.assign(new Error(`local I/O failed at ${point}`), { code: "EIO" });
+						},
 					},
 				},
-			},
-		).spawn(spec);
-		t.after(() => worker.delivery?.releaseClaim());
-		const result = await worker.promise;
-		strictEqual(result.exitCode, 0, result.stderrTail);
-		ok(failed);
-		ok(worker.delivery?.getVerifiedMeta());
-		const seen: unknown[] = [];
-		for await (const event of worker.events) seen.push(event);
-		deepStrictEqual(
-			seen,
-			["one", "two"].map((content) => ({ type: "message_end", message: { role: "assistant", content } })),
-		);
-		strictEqual(readFileSync(starts, "utf8"), "launch\nattach\n");
-	});
+			).spawn(spec);
+			t.after(() => worker.delivery?.releaseClaim());
+			const result = await worker.promise;
+			strictEqual(result.exitCode, 0, result.stderrTail);
+			ok(failed);
+			ok(worker.delivery?.getVerifiedMeta());
+			const seen: unknown[] = [];
+			for await (const event of worker.events) seen.push(event);
+			deepStrictEqual(
+				seen,
+				["one", "two"].map((content) => ({ type: "message_end", message: { role: "assistant", content } })),
+			);
+			strictEqual(readFileSync(starts, "utf8"), "launch\nattach\n");
+		});
+	}
 
 	it("replays the saved hook answer after a lost write and a killed attach, and stops on answer ENOSPC", {
 		timeout: 30_000,
