@@ -10,13 +10,14 @@ import { runHeadlessMainAgent } from "../../src/cli/modes/print.js";
 import { callFactsIn, standingCallChecks } from "../../src/core/call-fact.js";
 import type { WithheldChecks } from "../../src/core/telemetry/run-schemas.js";
 import { mergeGateVerdict } from "../../src/domains/dispatch/merge-gate.js";
-import { typedValidationFactsFromCallFacts } from "../../src/domains/dispatch/run-findings.js";
+import { typedValidationFactsFromCallFacts, verifyCallStart } from "../../src/domains/dispatch/run-findings.js";
 import type { RunEnvelope } from "../../src/domains/dispatch/types.js";
 import { inspectRunEvidence } from "../../src/domains/evidence/run-evidence.js";
 import { formatTrustSummary } from "../../src/domains/evidence/trust-projection.js";
 import { composeTrustStatus } from "../../src/domains/evidence/trust-status.js";
 import { createCallFactProducer } from "../../src/domains/safety/call-fact-producer.js";
 import { createStandingChecks, standingChecks, standingChecksFrom } from "../../src/domains/safety/observed-checks.js";
+import { createRunEffectsRecorder } from "../../src/domains/safety/run-effects.js";
 import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
 import { readRunJournal } from "../harness/run-journal.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -588,6 +589,69 @@ test("only an attributable zero-exit && list settles individual checks, after an
 		standingChecksFrom(sameList, 0, root).map((check) => [check.name, check.passed]),
 		[["npm test", true]],
 	);
+});
+
+test("help, version and list-only modes give no check evidence, alone or in a list", () => {
+	for (const extra of [["--help"], '["--listTests"]']) {
+		const args = { check: "test", args: extra };
+		const [fact] = [...callFactsIn(stampFacts([call("query", "verify", args), result("query", 0)]))];
+		ok(fact);
+		strictEqual(fact.check?.settled === true, false);
+		strictEqual(verifyCallStart(args).listing, true);
+		const recorder = createRunEffectsRecorder(root);
+		recorder.start("query", "verify", args);
+		recorder.finish("query", false, {}, fact);
+		strictEqual(recorder.snapshot().verificationCommands.size, 0);
+	}
+	for (const query of [
+		"npm test --help",
+		"npm test -- --version",
+		"npm test -- --listTests",
+		"pytest --collect-only",
+		"python3 -m pytest --co",
+		"npx jest --listTests",
+		"vitest list",
+		"go test -list .",
+		"cargo test -- --list",
+		"ctest -N",
+	]) {
+		for (const command of [query, `echo before && ${query}`]) {
+			const entries = stampFacts([call("query", "bash", { command }), result("query", 0)]);
+			const [fact] = [...callFactsIn(entries)];
+			ok(fact);
+			strictEqual(fact.check?.settled === true, false, command);
+			strictEqual(fact.check?.independent, undefined, command);
+			deepStrictEqual(standingChecksFrom(entries, 0, root), [], command);
+			deepStrictEqual(typedValidationFactsFromCallFacts([{ tool: "bash", fact }], fact.revision), [], command);
+		}
+	}
+});
+
+test("a check on another stdin cannot settle a named or worker failure", () => {
+	const failed = "node --check < package.json";
+	for (const command of ["node --check < /dev/null", "echo before && node --check < /dev/null"]) {
+		const entries = stampFacts([
+			call("bad", "bash", { command: failed }),
+			result("bad", 1),
+			call("after", "bash", { command }),
+			result("after", 0),
+		]);
+		const observed = observeHeadlessRun({
+			entries,
+			prompt: `run ${failed}`,
+			start: 0,
+			effects: {},
+			toolCalls: 2,
+			refused: 0,
+			writes: 0,
+		});
+		strictEqual(observed.namedFailures, failed, command);
+		const calls = [...callFactsIn(entries)].map((fact) => ({ tool: "bash", fact }));
+		ok(
+			typedValidationFactsFromCallFacts(calls, 0).some((row) => !row.passed && row.sourceId === `command:${failed}`),
+			command,
+		);
+	}
 });
 
 test("a headless run that wrote and then ran a failing check says so on stderr", async () => {

@@ -17,7 +17,7 @@ import {
 	finalListAfterPlainSteps,
 } from "./check-command-shape.js";
 import { resolveVerifyCall, verifyResolutionArgv } from "./checks/resolve.js";
-import { isVerifyListing } from "./checks/surface.js";
+import { isVerifyListing, isVerifyQuery } from "./checks/surface.js";
 import { pythonLauncher } from "./checks/toolchain.js";
 import {
 	extractCommandCdTargets,
@@ -281,6 +281,7 @@ export function validationCommandOf(
 		if (fields.ok && (fields.op === "diff" || fields.op === "status")) return `git ${fields.op}`;
 		return null;
 	}
+	if (toolName === ToolNames.Verify && isVerifyQuery(args)) return null;
 	return typedValidationSummary(toolName, { args: args ?? {} });
 }
 

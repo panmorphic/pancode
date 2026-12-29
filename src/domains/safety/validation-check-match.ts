@@ -6,7 +6,28 @@ import { scanShellLike, shellCommandArguments, splitSegments } from "../../core/
 import { isVerificationScriptName, isWriteCapableScriptName } from "../../core/verification-scripts.js";
 import { gitSubcommand } from "./read-only-steps.js";
 
+/** A successful request for usage, configuration or test discovery did not execute the check. */
+export function checkQueryOnly(executable: string, args: readonly string[]): boolean {
+	if (
+		args.some(
+			(arg) =>
+				arg === "-h" ||
+				arg === "-V" ||
+				/^--(?:help|version|list|list-only|list-?tests|listFilesOnly|collect-only|co|showConfig|gtest_list_tests)(?:=|$)/iu.test(
+					arg,
+				),
+		)
+	)
+		return true;
+	if (executable === "go" && args[0] === "test") return args.some((arg) => /^-list(?:=|$)/u.test(arg));
+	if (executable === "ctest") return args.includes("-N") || args.some((arg) => /^--show-only(?:=|$)/u.test(arg));
+	return (
+		(executable === "vitest" && args[0] === "list") || args.some((arg, i) => arg === "vitest" && args[i + 1] === "list")
+	);
+}
+
 export function checkStepMatch(executable: string, args: ReadonlyArray<string>): boolean {
+	if (checkQueryOnly(executable, args)) return false;
 	return validationMatch(executable, args) !== null || readOnlyCheckMatch(executable, args);
 }
 
