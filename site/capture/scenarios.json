@@ -2727,7 +2727,7 @@
 		{
 			"id": "city-workers",
 			"summary": "Select a queued coder while two of four workers occupy the available slots",
-			"city": { "wall": { "name": "workers-t", "crop": "1000x418+0+296" } },
+			"city": { "wall": { "name": "workers-t", "crop": "1150x481+18+126", "size": "1000x418" } },
 			"repo": "bookshelf-api",
 			"window": { "sidebar": false },
 			"live": true,
@@ -2739,20 +2739,21 @@
 			"steps": [
 				{
 					"wait": "Ask Panos",
-					"type": "Dispatch four coders in parallel in one call. Each should list what one file exports: src/paginate.ts, src/books.ts, src/main.ts and src/server.ts. Do not edit.",
+					"type": "Dispatch four coders in parallel in one call, each with a task of one short sentence: list what src/paginate.ts, src/books.ts, src/main.ts or src/server.ts exports. Do not edit.",
 					"keys": ["Enter"]
 				},
 				{
-					"until": "delegating 4 tasks|◌\\s+◆\\s+coder.*queued",
+					"until": "delegating 4 tasks|2 running, 2 queued",
 					"approve": true,
 					"timeout": 120
 				},
 				{ "keys": ["Down"] },
 				{
-					"wait": "running.*coder[\\s\\S]*running.*coder[\\s\\S]*queued.*coder[\\s\\S]*queued.*coder",
-					"keys": ["Down", "Down"]
+					"wait": "Running · 2[\\s\\S]*Queued · 2",
+					"seek": "Queued · 2.*\\n\\s*❯.*queued.*coder",
+					"max": 4
 				},
-				{ "wait": "❯.*queued.*coder[\\s\\S]*all 2 worker slots", "timeout": 10, "shot": "workers" }
+				{ "wait": "doing\\s+waiting for a worker slot", "timeout": 10, "shot": "workers" }
 			]
 		},
 		{

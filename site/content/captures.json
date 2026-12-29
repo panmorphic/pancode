@@ -825,6 +825,15 @@
 				"climb-t.mp4",
 				"climb-t.webm"
 			]
+		},
+		"city-workers": {
+			"version": "0.9.20",
+			"capturedAt": "2026-12-29",
+			"source": "PanCode 0.9.20-dev (commit 00bac5f, displayed as 0.9.20) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario city-workers) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 840x500 at 2x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }; fleet: { concurrency: 2 }; safety: { sandboxUnconfinedLocalWorkers: true }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). workers. workers-t crop 1150x481+18+126.",
+			"files": [
+				"workers.webp",
+				"workers-t.webp"
+			]
 		}
 	}
 }
