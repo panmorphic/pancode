@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { performance } from "node:perf_hooks";
-import type { PancodeSettings } from "../core/config.js";
 import { isResponseSchemaRejection, UnsupportedResponseSchemaError } from "../core/response-schema.js";
-import { routeOf, targetWithDefaultModel } from "../core/route-layers.js";
-import { agentRole, explainRoute } from "../core/routes.js";
 import { isRecord } from "../core/type-guards.js";
 import type { ConfigContract } from "../domains/config/contract.js";
 import { BOOTSTRAP_DEPTH_POLICY } from "../domains/context/bootstrap-evidence.js";
@@ -19,10 +16,17 @@ import type {
 	BootstrapGenerateInput,
 	BootstrapGenerationTelemetry,
 	BootstrapParserOutcome,
+	BootstrapRoute,
 	BootstrapRunTelemetry,
 	BootstrapStructuredOutput,
 } from "../domains/context/index.js";
-import { fallbackBootstrapOutput } from "../domains/context/index.js";
+import {
+	bootstrapRouteModelLabel,
+	CONTEXT_BOOTSTRAP_AGENT_ID,
+	fallbackBootstrapOutput,
+	resolveBootstrapRoute,
+	withBootstrapRouteDefaultModel,
+} from "../domains/context/index.js";
 import { DispatchAdmissionError } from "../domains/dispatch/admission-error.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import { declaredScopeIntent } from "../domains/dispatch/intent.js";
@@ -34,14 +38,7 @@ import { armInternalDispatchDeadline, eventPayloadString } from "./internal-disp
 
 const BOOTSTRAP_MAX_OUTPUT_BYTES = 256 * 1024;
 
-/**
- * The internal agent that reads a repository and returns the handbook payload.
- * It exists as its own recipe rather than as a prompt layered over Scout: a
- * recipe's `resultContract` is enforced in the worker and sealed by the
- * orchestrator, so a task prompt claiming to override it changes nothing a
- * model is graded on. Scout obeying its own recipe was the bug.
- */
-const CONTEXT_BOOTSTRAP_AGENT_ID = "context-bootstrap";
+export { type BootstrapRoute, resolveBootstrapRoute };
 
 /**
  * Model-driven PANCODE.md generation. Dispatches PanCode's internal
@@ -55,29 +52,6 @@ interface ModelBootstrapGenerateOptions {
 	route?: BootstrapRoute;
 	resolveRoute?: () => BootstrapRoute;
 	onFallback?: (err: Error, mode: BootstrapFallbackMode) => void;
-}
-
-interface BootstrapRoute {
-	connection: string;
-	model?: string;
-	thinkingLevel?: ThinkingLevel;
-}
-
-/**
- * The bootstrap agent's route, resolved through the shared route table (`context-bootstrap` -> `agents.balanced` -> `agents`).
- */
-export function resolveBootstrapRoute(settings: Readonly<PancodeSettings>): BootstrapRoute {
-	const resolution = routeOf(settings, agentRole(CONTEXT_BOOTSTRAP_AGENT_ID, "balanced"));
-	const first = resolution.targets[0];
-	if (resolution.status !== "routed" || first === undefined) {
-		throw new Error(`bootstrap has no route: ${explainRoute(resolution).join("\n")}`);
-	}
-	const route = targetWithDefaultModel(settings, first);
-	return {
-		connection: route.connection,
-		...(route.model ? { model: route.model } : {}),
-		...(route.thinkingLevel ? { thinkingLevel: route.thinkingLevel } : {}),
-	};
 }
 
 /**
@@ -253,6 +227,7 @@ async function attemptBootstrapDispatch(
 	startedAtClock: number,
 	structuredOutputMode: BootstrapRunTelemetry["structuredOutputMode"],
 	timeoutMs: number,
+	modelLabel: string | null,
 	dispatchBootstrap: (nativeSchema: boolean) => ReturnType<DispatchContract["dispatch"]>,
 ): Promise<BootstrapStructuredOutput> {
 	const nativeSchema = structuredOutputMode === "native-schema";
@@ -278,7 +253,8 @@ async function attemptBootstrapDispatch(
 		input.progress?.({
 			phase: "generate",
 			status: "running",
-			message: "bootstrap model is working",
+			...(modelLabel ? { model: modelLabel } : {}),
+			message: modelLabel ? `bootstrap model ${modelLabel} is working` : "bootstrap model is working",
 			detail: `run ${handle.runId}; ${Math.round((performance.now() - startedAtClock) / 1000)}s elapsed; ${timeoutMs / 1000}s ceiling`,
 			timing: { runId: handle.runId, startedAtMs, timeoutMs },
 		});
@@ -371,10 +347,12 @@ async function generateBootstrapWithModel(
 	const scope = declaredScopeIntent({ readRoots: ["."] });
 	if (!scope.ok) throw new Error(`${scope.reason}: ${scope.message}`);
 	const startedAtClock = performance.now();
+	const modelLabel = bootstrapRouteModelLabel(route);
 	input.progress?.({
 		phase: "generate",
 		status: "running",
-		message: "dispatching internal context-bootstrap agent",
+		...(modelLabel ? { model: modelLabel } : {}),
+		message: modelLabel ? `running bootstrap model ${modelLabel}` : "running bootstrap model",
 		detail: `${route?.connection ?? "configured connection"}/${route?.model ?? "configured model"}; ${input.depth ?? "standard"}; ${policy.toolCalls} exploration calls; ${input.evidence?.files.length ?? 0} evidence files`,
 	});
 	// Schema refusal happens before a worker starts, so parser fallback can reuse the same root identity.
@@ -419,6 +397,7 @@ async function generateBootstrapWithModel(
 				startedAtClock,
 				structuredOutputMode,
 				timeoutMs,
+				modelLabel,
 				dispatchBootstrap,
 			);
 		} catch (err) {
@@ -559,7 +538,10 @@ export function modelBootstrapGenerate(options: ModelBootstrapGenerateOptions = 
 			{
 				const lazy = await loadBootstrapDispatch();
 				stop = lazy.stop;
-				const route = options.route ?? resolveBootstrapRoute(lazy.config.get());
+				const settings = lazy.config.get();
+				const route = options.route
+					? withBootstrapRouteDefaultModel(settings, options.route)
+					: resolveBootstrapRoute(settings);
 				return await generateBootstrapWithModel(lazy.dispatch, input, route, runs, startedAtClock);
 			}
 		} catch (err) {
@@ -576,6 +558,7 @@ export function modelBootstrapGenerate(options: ModelBootstrapGenerateOptions = 
 			input.progress?.({
 				phase: "generate",
 				status: "running",
+				model: "",
 				message:
 					fallback.mode === "existing"
 						? "bootstrap agent unavailable; preserving existing PANCODE.md"

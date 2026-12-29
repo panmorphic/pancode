@@ -13,7 +13,7 @@ import {
 	CONTEXT_INIT_FLAG_TABLE,
 	type ContextInitOptions,
 } from "../domains/context/init-options.js";
-import { bootstrapOperationFacts } from "../domains/context/operation-result.js";
+import { bootstrapOperationFacts, bootstrapOperationNotice } from "../domains/context/operation-result.js";
 import { THINKING_LEVELS } from "../domains/providers/index.js";
 import { modelBootstrapGenerate } from "./bootstrap-generate.js";
 import { createContextCliOperation, createContextCliProgress } from "./context-progress.js";
@@ -211,12 +211,19 @@ export async function runInitCommand(args: string[], io: InitCommandIo = PROCESS
 					}
 				: {}),
 		});
+		const notice = bootstrapOperationNotice(result);
 		const conclusion = operation.finish(
 			result.summary.action === "previewed" ? "previewed" : "completed",
 			"Context init finished",
-			{ facts: bootstrapOperationFacts(result), warnings: warnings.slice(0, 8) },
+			{
+				facts: bootstrapOperationFacts(result),
+				warnings: warnings.slice(0, 8),
+				...(notice ? { notice } : {}),
+			},
 		);
-		if (!json) io.stdout(`${formatContextOperationResult(conclusion)}\n`);
+		// Warnings were already written to stderr as bootstrap emitted them; keep them on the operation for --json
+		// without printing them a second time on stdout.
+		if (!json) io.stdout(`${formatContextOperationResult({ ...conclusion, warnings: [] })}\n`);
 		if (json) {
 			io.stdout(
 				`${JSON.stringify({

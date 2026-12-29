@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync } from "node:fs";
-import { isAbsolute, relative, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
+import type { PancodeSettings } from "../../core/config.js";
 import {
 	CONTEXT_OPERATION_CUSTOM_TYPE,
 	contextOperationWarning,
@@ -22,6 +23,7 @@ import { detectProjectTypeHint } from "../session/workspace/project-type.js";
 import { adoptionSourcesChanged } from "./adoption.js";
 import { runBootstrap } from "./bootstrap.js";
 import { acceptHandbookProposal, proposalId } from "./bootstrap-proposals.js";
+import { bootstrapRouteModelLabel, tryResolveBootstrapRoute } from "./bootstrap-route.js";
 import { runContextClear } from "./clear.js";
 import { codemapPath } from "./codewiki/artifact.js";
 import {
@@ -40,6 +42,7 @@ import { readHandbookFreshness } from "./handbook-ledger.js";
 import { ensureHomeMapFresh } from "./home-map.js";
 import {
 	bootstrapOperationFacts,
+	bootstrapOperationNotice,
 	ContextOperationAbortError,
 	clearOperationFacts,
 	refreshOperationFacts,
@@ -115,8 +118,10 @@ function collectStartupHints(
 	cwd: string,
 	options: ContextBundleOptions,
 	pancode = options.noContextFiles === true ? { files: [], errors: [], value: null } : loadProjectPancodeMd(cwd),
+	settings?: Readonly<PancodeSettings>,
 ): StartupHint[] {
 	const { initCommand, suggest } = options.startupHintHost ?? { initCommand: "/context init", suggest: true };
+	const bootstrapModel = bootstrapRouteModelLabel(tryResolveBootstrapRoute(settings));
 	const hints: StartupHint[] = [];
 	const unread = unreadLinksNotice(cwd);
 	if (unread !== null) hints.push({ level: "warning", text: unread });
@@ -134,14 +139,17 @@ function collectStartupHints(
 	// Never written without the command: the session runs on the compile and the operator is told once.
 	const compiled = absent ? compiledProjectHandbook(cwd) : null;
 	if (compiled) {
+		const modelNote = bootstrapModel ? ` (runs model ${bootstrapModel})` : "";
 		hints.push({
 			level: "info",
-			text: `${initCommand} writes a project handbook; until then ${compiled.rules} rule${compiled.rules === 1 ? "" : "s"} compiled from ${compiled.sources.join(", ")} stand in`,
+			text: `${initCommand} writes a project handbook${modelNote}; until then ${compiled.rules} rule${compiled.rules === 1 ? "" : "s"} compiled from ${compiled.sources.join(", ")} stand in`,
 		});
 	} else if (absent && projectType !== "unknown") {
 		hints.push({
 			level: "info",
-			text: `${initCommand} explores this repo; it has no PANCODE.md yet`,
+			text: bootstrapModel
+				? `${initCommand} explores this repo with model ${bootstrapModel}; it has no PANCODE.md yet`
+				: `${initCommand} explores this repo; it has no PANCODE.md yet`,
 		});
 	}
 	if (options.noContextFiles !== true) {
@@ -183,9 +191,12 @@ function collectStartupHints(
 	if (suggest && state.contextSources !== undefined) {
 		const changed = adoptionSourcesChanged(state.contextSources, { recordedOnly: true });
 		if (changed) {
+			const needsGeneration = !existsSync(join(cwd, "PANCODE.md"));
+			const modelNote =
+				needsGeneration && bootstrapModel ? ` (runs model ${bootstrapModel} because PANCODE.md is missing)` : "";
 			hints.push({
 				level: "warning",
-				text: `stale agent context; ${initCommand} --adopt refreshes it from its changed sources`,
+				text: `stale agent context; ${initCommand} --adopt refreshes it from its changed sources${modelNote}`,
 			});
 		}
 	}
@@ -214,7 +225,7 @@ export function createContextBundle(
 		// Compiled off the event loop; this session's prompt reads whatever cache is already on disk.
 		if (pancode.files.length === 0 && pancode.errors.length === 0 && options.noContextFiles !== true)
 			void refreshCompiledHandbook(lastCwd);
-		startupHints = collectStartupHints(lastCwd, options, pancode);
+		startupHints = collectStartupHints(lastCwd, options, pancode, _context.getContract("config")?.get());
 		const sink = options.startupHintHost?.sink;
 		if (sink) for (const hint of startupHints) sink(hint);
 		const homeMap = _context.getContract("config")?.get().context.homeMap;
@@ -453,7 +464,8 @@ export function createContextBundle(
 				spec.committed,
 			);
 			const cwd = input?.cwd ?? process.cwd();
-			if (cwd === lastCwd) startupHints = collectStartupHints(cwd, options);
+			if (cwd === lastCwd)
+				startupHints = collectStartupHints(cwd, options, undefined, _context.getContract("config")?.get());
 			spec.onSuccess(result, { operation, warnings, emitProgress });
 			return result;
 		} catch (err) {
@@ -511,9 +523,11 @@ export function createContextBundle(
 						warnings.push(
 							`Review the proposal, then write it with /context init --accept ${proposalId(result.summary.proposalPath)}.`,
 						);
+					const notice = bootstrapOperationNotice(result);
 					operation.finish(result.summary.action === "previewed" ? "previewed" : "completed", "Context init finished", {
 						facts: bootstrapOperationFacts(result),
 						warnings: warnings.slice(0, 8),
+						...(notice ? { notice } : {}),
 					});
 				},
 			});
@@ -526,7 +540,8 @@ export function createContextBundle(
 				const shown = (path: string): string => relative(cwd, path) || path;
 				if (result.ok) {
 					_context.bus.emit("context.sources_changed", { cwd: resolve(cwd) });
-					if (cwd === lastCwd) startupHints = collectStartupHints(cwd, options);
+					if (cwd === lastCwd)
+						startupHints = collectStartupHints(cwd, options, undefined, _context.getContract("config")?.get());
 					operation.finish("completed", "Proposal accepted", {
 						facts: [
 							{ kind: "updated", unit: "paths", count: 1, paths: [shown(result.handbookPath)] },

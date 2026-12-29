@@ -22,6 +22,7 @@ import type { DoubtReviewer } from "../../core/turn-end.js";
 import { pancodeDataDir } from "../../core/xdg.js";
 import type { ConfigContract } from "../../domains/config/contract.js";
 import type { ContextContract } from "../../domains/context/contract.js";
+import { bootstrapOperationNotice } from "../../domains/context/index.js";
 import { bootstrapInputFromInitOptions } from "../../domains/context/init-options.js";
 import type { DispatchContract } from "../../domains/dispatch/contract.js";
 import type { ExtensionsContract } from "../../domains/extensions/contract.js";
@@ -677,7 +678,7 @@ export function startBootChat(input: BootChatInput) {
 		const useModel = options.heuristic !== true && options.preview !== true;
 		const bootstrapOptions = bootstrapInputFromInitOptions(options);
 		if (!contextDomain) throw new Error("context domain unavailable");
-		return contextDomain.runBootstrap({
+		const result = await contextDomain.runBootstrap({
 			cwd: process.cwd(),
 			...(runIo ? { io: runIo } : {}),
 			adopt: options.adopt === true,
@@ -705,6 +706,9 @@ export function startBootChat(input: BootChatInput) {
 					}
 				: {}),
 		});
+		const notice = bootstrapOperationNotice(result);
+		if (notice) runIo?.stdout(`  ${notice}\n`);
+		return result;
 	};
 
 	// A context operation that writes progress to a RunIo answers an ACP client with what it wrote.

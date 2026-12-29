@@ -15,7 +15,7 @@ import type { BootstrapGenerateInput } from "./bootstrap-types.js";
 import type { Codewiki } from "./codewiki/schema.js";
 import type { PancodeMdSection } from "./pancode-md.js";
 import { type ProjectPreloadClass, selectProjectPreload } from "./preload.js";
-import { type ProjectMetadata, readProjectMetadata } from "./project-metadata.js";
+import { type ProjectMetadata, readmeTitle, readProjectMetadata } from "./project-metadata.js";
 import { renderPromptContext } from "./prompt-context.js";
 import type { SiblingContextFile } from "./sibling-files.js";
 import { contradictingFact, treeFacts } from "./tree-facts.js";
@@ -35,6 +35,52 @@ function titleFromPackageName(raw: string): string {
 		.join(" ");
 }
 
+const README_NAME_CANDIDATES: ReadonlyArray<string> = [
+	"README.md",
+	"README.rst",
+	"README.adoc",
+	"README.asciidoc",
+	"README.org",
+	"README.txt",
+	"README.markdown",
+	"README",
+	"readme.md",
+	"readme.rst",
+	"readme.txt",
+];
+
+function readmeHeadingName(cwd: string): string | null {
+	for (const candidate of README_NAME_CANDIDATES) {
+		const path = join(cwd, candidate);
+		if (!existsSync(path)) continue;
+		try {
+			const content = readFileSync(path, "utf8");
+			if (content.trim().length > 0) return readmeTitle(content);
+		} catch {
+			// Unreadable README: keep checking remaining candidates or fall back to the slug.
+		}
+	}
+	return null;
+}
+
+function slugKey(value: string): string {
+	return value.toLowerCase().replace(/[\s_-]+/g, "");
+}
+
+/**
+ * npm package names are lowercase slugs and cannot carry mixed-case spellings
+ * like `PanCode`. When a root README heading spells the same identifier with
+ * uppercase letters, keep the author's spelling and leave unrelated slugs alone.
+ */
+function packageDisplayName(declared: string, cwd: string): string {
+	const titled = titleFromPackageName(declared);
+	const key = slugKey(titled);
+	if (key.length === 0) return titled;
+	const heading = readmeHeadingName(cwd);
+	if (heading && /[A-Z]/.test(heading) && slugKey(heading) === key) return heading.slice(0, 80);
+	return titled;
+}
+
 /**
  * A name a manifest chose is already the project's own spelling; a name read
  * off a package identifier or a directory is a slug that has to be titled.
@@ -42,7 +88,7 @@ function titleFromPackageName(raw: string): string {
 function projectNameFrom(metadata: ProjectMetadata, cwd: string): string {
 	const declared = metadata.name;
 	if (declared) {
-		return metadata.nameSource === "package.json" ? titleFromPackageName(declared) : declared.slice(0, 80);
+		return metadata.nameSource === "package.json" ? packageDisplayName(declared, cwd) : declared.slice(0, 80);
 	}
 	return titleFromPackageName(parse(cwd).base || "Project");
 }
