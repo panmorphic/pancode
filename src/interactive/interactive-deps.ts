@@ -47,6 +47,7 @@ import type {
 } from "../session-control/slash-command-types.js";
 import type { TerminalHost } from "../session-control/terminal-host.js";
 import type { BackgroundWork } from "../tools/background-work.js";
+import { expandInlineFileReferencesAsync } from "../tools/file-references.js";
 import type { JobOperations } from "../tools/job-types.js";
 import type { ToolRegistry } from "../tools/registry/contract.js";
 import type { ModelPick } from "./overlays/model-scope.js";
@@ -287,4 +288,11 @@ export interface InteractiveDeps {
 
 /** The terminal's name for the shared submit expansion; see `expandSubmitText`. */
 export type InteractiveSubmitExpansion = SubmitExpansion;
-export const expandInteractiveSubmitAsync = expandSubmitText;
+export function expandInteractiveSubmitAsync(
+	text: string,
+	resources: HubContract | undefined,
+	cwd = process.cwd(),
+	options: Parameters<typeof expandSubmitText>[3] = {},
+): Promise<SubmitExpansion> {
+	return expandSubmitText(text, resources, cwd, { expandFiles: expandInlineFileReferencesAsync, ...options });
+}

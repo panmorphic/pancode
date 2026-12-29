@@ -34,7 +34,7 @@ import {
 	createCollectivesViewService,
 	resolveSessionCollectivesScope,
 } from "../../session-control/collectives-view.js";
-import { detectSupportedImageMimeType } from "../../tools/file-references.js";
+import { detectSupportedImageMimeType, expandInlineFileReferencesAsync } from "../../tools/file-references.js";
 import type { BootOptions } from "../boot-options.js";
 import type { BootResult } from "../orchestrator.js";
 import { reloadPluginResourcesAndNotify } from "../plugin-reload.js";
@@ -351,6 +351,7 @@ export async function runAcpSurface(
 				const expansion = await expandSubmitText(text, resources, process.cwd(), {
 					...(signal ? { signal } : {}),
 					...(mcpSubmit ? { mcp: mcpSubmit } : {}),
+					expandFiles: expandInlineFileReferencesAsync,
 				});
 				// The literal `/name` line of a refused prompt is never sent to the model.
 				if (expansion.promptRefusal !== undefined) throw new Error(expansion.promptRefusal);

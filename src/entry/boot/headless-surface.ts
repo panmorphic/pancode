@@ -25,6 +25,7 @@ import {
 } from "../../session-control/collectives-view.js";
 import type { ReloadTarget } from "../../session-control/reload-report.js";
 import { resumeInterruptedPlans } from "../../tools/dispatch-detach.js";
+import { expandInlineFileReferencesAsync } from "../../tools/file-references.js";
 import type { BootOptions } from "../boot-options.js";
 import type { BootResult } from "../orchestrator.js";
 import { createSessionExtensionHosting } from "../session-extension-hosting.js";
@@ -212,6 +213,7 @@ export async function runHeadlessSurface(
 			: expandSubmitReferences(promptExpansion?.expanded ? promptExpansion.text : parsedSkillRequest.text, process.cwd(), {
 					signal: attachmentRead.signal,
 					...(mcpSubmit ? { mcp: mcpSubmit } : {}),
+					expandFiles: expandInlineFileReferencesAsync,
 				})
 		)
 			.catch((err: unknown) => {
