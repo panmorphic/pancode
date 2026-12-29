@@ -13,10 +13,80 @@ import { pancodeCacheDir, pancodeCachePath, pancodeConfigDir, resetXdgCache } fr
 import { withFrontmatterCache, withFrontmatterCacheReadOnly } from "../../src/domains/agents/frontmatter-cache.js";
 import { applyHubAction, planHubAction, releaseHubAction } from "../../src/domains/hub/index.js";
 import { resolveMcpServers } from "../../src/domains/mcp/index.js";
+import { pluginContentDigest } from "../../src/domains/plugins/index.js";
 import { resolveEnvironmentApiKey } from "../../src/domains/providers/auth/api-key.js";
 import { createRuntimeRegistry } from "../../src/domains/providers/registry.js";
 import { loadSkills } from "../../src/domains/skills/skills/loader.js";
+import { captureAsyncStdout } from "../harness/lifecycle-home.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
+
+it("hub --from requires a readable, valid, exclusive catalog even for installed or bundled names", async (t) => {
+	const env = await isolatePancodeEnv();
+	t.after(() => env.restore());
+	const index = join(env.dir, "operator.yaml");
+	const root = join(env.dir, "source");
+	mkdirSync(root);
+	const ref = "plugin:hpc";
+	const manifest = { name: "hpc", version: "0.0.1", description: "Operator copy" };
+	writeFileSync(
+		join(root, "plugin.json"),
+		JSON.stringify({
+			$schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+			...manifest,
+			extensions: { "dev.pancode": { manifestVersion: 1 } },
+		}),
+	);
+	const row = { ...manifest, kind: "plugin", sourceUrl: root, sha256: pluginContentDigest(root) };
+	const run = async (file: string, ...args: string[]) => {
+		const { value, stdout } = await captureAsyncStdout(() => runHubCommand([...args, "--from", file, "--json"]));
+		return { code: value, result: JSON.parse(stdout) };
+	};
+	const install = ["install", ref, "--force", "--yes"];
+	const update = ["update", ref, "--force", "--yes"];
+	const targets = [
+		install,
+		update,
+		["inspect", ref],
+		["enable", ref],
+		["disable", ref],
+		["remove", ref],
+		["register", root],
+	];
+	for (const args of [...targets, ["search"], ["list"], ["update", "--all"]]) {
+		const { code, result } = await run(index, ...args);
+		equal(code, 1, args.join(" "));
+		ok(result.error.includes(index), result.error);
+	}
+	ok(!existsSync(join(pancodeConfigDir(), "plugins", "hpc")));
+	const directory = await run(root, "search");
+	equal(directory.code, 1);
+	ok(directory.result.error.includes(root));
+	writeFileSync(index, JSON.stringify({ entries: [row, { name: "broken" }] }));
+	const invalid = await run(index, ...install);
+	equal(invalid.code, 1);
+	ok(invalid.result.error.includes(index));
+	writeFileSync(index, JSON.stringify({ entries: [row] }));
+	deepEqual(
+		(await run(index, "search")).result.entries.map((entry: { name: string }) => entry.name),
+		["hpc"],
+	);
+	equal((await run(index, ...install)).code, 0);
+	equal((await run(index, ...update)).result.sha256, row.sha256);
+	const state = join(pancodeConfigDir(), "plugins", "state.json");
+	const before = readFileSync(state, "utf8");
+	const absent = join(env.dir, "missing.yaml");
+	const missingUpdate = await run(absent, ...update);
+	equal(missingUpdate.code, 1);
+	ok(missingUpdate.result.error.includes(absent));
+	writeFileSync(index, "entries: []\n");
+	for (const args of targets) {
+		const { code, result } = await run(index, ...args);
+		equal(code, 1, args.join(" "));
+		ok(result.error.includes(`not in ${index}`), result.error);
+	}
+	deepEqual((await run(index, "update", "--all")).result.results, []);
+	equal(readFileSync(state, "utf8"), before);
+});
 
 it("hub --yes installs text without server or network trust; later grants follow only unchanged declarations", async (t) => {
 	const env = await isolatePancodeEnv();

@@ -84,8 +84,20 @@ function projectCatalogPath(cwd: string = process.cwd()): string {
 	return path.join(pancodeProjectRoot(cwd, "hub.yaml"), ".pancode", "hub.yaml");
 }
 
-function parseCatalog(filePath: string, diagnostics: string[]): HubEntry[] {
-	return readPluginCatalog(filePath, diagnostics).map((entry) => ({ ...entry, origin: "index" }));
+function parseCatalog(filePath: string, diagnostics: string[], required = false): HubEntry[] {
+	const entries = readPluginCatalog(filePath, diagnostics, { required });
+	if (required && diagnostics.length) throw new Error(`Invalid hub catalog ${filePath}: ${diagnostics.join("; ")}`);
+	return entries.map((entry) => ({ ...entry, origin: "index" }));
+}
+
+function defaultCatalogEntries(cwd: string | undefined, diagnostics: string[]): HubEntry[] {
+	const bundled = bundledPluginCatalog(diagnostics);
+	return [
+		...bundled,
+		...offeredRemoteRows(bundled, diagnostics),
+		...parseCatalog(catalogPath(), diagnostics),
+		...parseCatalog(projectCatalogPath(cwd), diagnostics),
+	];
 }
 
 export function hubEntryRef(entry: Pick<HubEntry, "kind" | "name">): HubRequirementRef {
@@ -144,11 +156,7 @@ export function searchHubCatalog(options: {
 	provides?: HubComponentKind | "mcp";
 	query?: string;
 }) {
-	const discovery = discoverHub({
-		cwd: options.cwd,
-		...(options.catalog ? { catalog: options.catalog } : {}),
-		includeInstalled: false,
-	});
+	const discovery = discoverHub({ ...options, includeInstalled: false });
 	const query = options.query ?? "";
 	const diagnostics = [...discovery.diagnostics];
 	const catalogByRef = new Map(discovery.entries.map((entry) => [hubEntryRef(entry), entry]));
@@ -158,6 +166,7 @@ export function searchHubCatalog(options: {
 		...(options.scope ? { scope: options.scope } : {}),
 		all: true,
 		catalogByRef,
+		namedCatalog: options.catalog !== undefined,
 	})) {
 		copiesByRef.set(copy.ref, [...(copiesByRef.get(copy.ref) ?? []), copy]);
 		if (
@@ -167,7 +176,7 @@ export function searchHubCatalog(options: {
 			!options.provides &&
 			(!query || hubQueryMatches(query, copy.name, copy.ref, copy.description))
 		) {
-			const delisted = delistedHubCopyNotice(copy, copy.record, discovery.entries);
+			const delisted = options.catalog === undefined && delistedHubCopyNotice(copy, copy.record, discovery.entries);
 			if (delisted && !diagnostics.includes(delisted)) diagnostics.push(delisted);
 		}
 	}
@@ -224,20 +233,13 @@ export function discoverHub(
 	options: { catalog?: string; cwd?: string; includeInstalled?: boolean } = {},
 ): HubDiscoveryResult {
 	const diagnostics: string[] = [];
-	const bundledPlugins = bundledPluginCatalog(diagnostics);
-	const remote = offeredRemoteRows(bundledPlugins, diagnostics);
-	const privatePath = catalogPath();
-	const primary = options.catalog ? parseCatalog(path.resolve(options.catalog), diagnostics) : [];
-	const privateEntries = parseCatalog(privatePath, diagnostics);
+	// A named catalog is an exclusive source, not another layer over the defaults.
+	const file = options.catalog === undefined ? undefined : path.resolve(options.cwd ?? process.cwd(), options.catalog);
+	const rows = file ? parseCatalog(file, diagnostics, true) : defaultCatalogEntries(options.cwd, diagnostics);
 	const byRef = new Map<string, HubEntry>();
 	const revoked = revokedHubDigests();
-	for (const entry of [
-		...bundledPlugins,
-		...remote,
-		...privateEntries,
-		...parseCatalog(projectCatalogPath(options.cwd), diagnostics),
-		...primary,
-	]) {
+	for (const entry of rows) {
+		if (file && byRef.has(hubEntryRef(entry))) throw new Error(`Duplicate ${hubEntryRef(entry)} in ${file}`);
 		const revocation = entry.sha256 ? revoked.get(entry.sha256) : undefined;
 		if (revocation) {
 			const message = `${hubRevokedMessage(entry.name, revocation)}; not offered`;
@@ -247,7 +249,7 @@ export function discoverHub(
 		}
 		byRef.set(hubEntryRef(entry), entry);
 	}
-	if (options.includeInstalled !== false) {
+	if (!file && options.includeInstalled !== false) {
 		const cwd = options.cwd ?? process.cwd();
 		const installed = listInstalledPackages(cwd, { all: true });
 		if (installed.length > 0) {
@@ -278,9 +280,10 @@ export function discoverHub(
 	const entries = [...byRef.values()];
 	for (const entry of entries) {
 		try {
-			resolveHubRequirements(entry, entries);
+			resolveHubRequirements(entry, entries, file);
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
+			if (file) throw new Error(`Invalid hub catalog ${file}: ${message}`);
 			refusals[hubEntryRef(entry)] = message;
 			if (!diagnostics.includes(message)) diagnostics.push(message);
 		}
@@ -294,7 +297,7 @@ export function discoverHub(
 
 const REQUIREMENT_PATTERN = /^(skill|plugin|extension):([A-Za-z0-9][A-Za-z0-9._-]*)$/;
 
-function resolveHubRequirements(entry: HubEntry, catalog: ReadonlyArray<HubEntry>): HubEntry[] {
+function resolveHubRequirements(entry: HubEntry, catalog: ReadonlyArray<HubEntry>, file?: string): HubEntry[] {
 	const byRef = new Map(catalog.map((item) => [hubEntryRef(item), item]));
 	const ordered: HubEntry[] = [];
 	const visiting: string[] = [];
@@ -308,6 +311,7 @@ function resolveHubRequirements(entry: HubEntry, catalog: ReadonlyArray<HubEntry
 		for (const requirement of current.requires ?? []) {
 			if (!REQUIREMENT_PATTERN.test(requirement)) throw new Error("hub_requirement_malformed");
 			const dependency = byRef.get(requirement);
+			if (!dependency && file) throw new Error(`${requirement} not in ${file} (required by ${currentRef})`);
 			if (!dependency)
 				throw new Error(`hub_requirement_missing: ${requirement}, which ${currentRef} requires, is in no hub index`);
 			visit(dependency);
@@ -354,7 +358,11 @@ interface HubScopeOptions {
 }
 
 /** Register verified bytes in one scoped index without installing or enabling them. */
-export function registerHubEntry(source: string, options: HubScopeOptions & { force?: boolean } = {}): HubEntry {
+export function registerHubEntry(
+	source: string,
+	options: HubScopeOptions & { force?: boolean; catalog?: string } = {},
+): HubEntry {
+	const selected = options.catalog !== undefined ? discoverHub(options).entries : undefined;
 	const local = pluginLocalPath(source, options.cwd);
 	if (!existsSync(local)) throw new Error(`no plugin or extension directory at ${local}`);
 	if (isBareSkillDirectory(local)) throw new Error(bareSkillRemedy(local));
@@ -375,6 +383,7 @@ export function registerHubEntry(source: string, options: HubScopeOptions & { fo
 		...(manifest.pancode.requires ? { requires: manifest.pancode.requires } : {}),
 		...(serves ? { plugin: serves } : {}),
 	};
+	if (selected) resolveHubEntry(hubEntryRef(entry), { ...options, entries: selected, catalogOnly: true });
 	const file = options.scope === "project" ? projectCatalogPath(options.cwd) : catalogPath();
 	withStateFileLockSync(file, () => {
 		const diagnostics: string[] = [];
@@ -670,13 +679,13 @@ export function installHubPlan(plan: HubInstallPlan): HubInstallResult {
 	}
 }
 
-/** Existing paths beat catalog IDs, including a directory named like a curated plugin. */
+/** Existing paths beat catalog IDs unless the operator selected a specific catalog. */
 export function resolveHubEntry(
 	source: string,
 	options: { cwd?: string; catalog?: string; catalogOnly?: boolean; entries?: ReadonlyArray<HubEntry> } = {},
 ): PluginCatalogEntry {
 	const local = pluginLocalPath(source, options.cwd);
-	if (!options.catalogOnly && existsSync(local)) {
+	if (options.catalog === undefined && !options.catalogOnly && existsSync(local)) {
 		if (isBareSkillDirectory(local)) throw new Error(bareSkillRemedy(local));
 		const candidate = validateHubEntry(local);
 		if (!candidate.valid || !candidate.manifest) throw new Error(`invalid plugin: ${validationReasons(candidate)}`);
@@ -704,6 +713,7 @@ export function resolveHubEntry(
 	}
 	const entry = matches[0];
 	if (entry) return entry;
+	if (options.catalog !== undefined) throw new Error(`${source} not in ${options.catalog}`);
 	if (parsePluginGithubSource(source))
 		throw new Error("remote plugin installation requires a catalog entry with version and full-tree sha256 pin");
 	throw new Error(
@@ -714,6 +724,7 @@ export function resolveHubEntry(
 export function planHubUpdate(
 	plugin: InstalledPlugin,
 	options: { cwd?: string; scope?: PluginScope; force?: boolean; catalog?: string } = {},
+	entries = discoverHub(options).entries,
 ): HubInstallPlan {
 	const kind = plugin.kind ?? "plugin";
 	const id = `${kind}:${plugin.id}`;
@@ -722,16 +733,16 @@ export function planHubUpdate(
 		throw new Error(`plugin_local_changes: ${id}; use --force to replace local changes`);
 	if (record?.origin.kind === "interop")
 		throw new Error(`Open ${INTEROP_REVIEW} to compare the original and your copy before replacing it.`);
-	const catalogOrigin = record?.origin.kind === "catalog";
-	const discovery = discoverHub(options);
+	const catalogOrigin = options.catalog !== undefined || record?.origin.kind === "catalog";
 	const catalog = catalogOrigin
-		? discovery.entries.find((entry) => entry.kind === kind && entry.name === plugin.id && entry.origin !== "installed")
+		? entries.find((entry) => entry.kind === kind && entry.name === plugin.id && entry.origin !== "installed")
 		: undefined;
 	if (catalogOrigin && !catalog) {
+		if (options.catalog !== undefined) throw new Error(`${id} not in ${options.catalog}`);
 		const delisted = delistedHubCopyNotice(
 			{ ref: `${kind}:${plugin.id}`, kind, name: plugin.id, scope: plugin.scope, state: hubCopyState(plugin) },
 			record,
-			discovery.entries,
+			entries,
 		);
 		throw new Error(
 			delisted ??
@@ -742,7 +753,7 @@ export function planHubUpdate(
 	if (!entry) throw new Error(`plugin has no update source: ${id}`);
 	if (entry.name !== plugin.id || entry.kind !== kind)
 		throw new Error(`hub identity mismatch: expected ${id}, found ${hubEntryRef(entry)}`);
-	const requirements = classifyHubRequirements(entry, discovery.entries, options);
+	const requirements = classifyHubRequirements(entry, entries, options);
 	if (requirements.inactive?.length) throw new Error(formatInactiveRequirementRefusal(requirements, plugin.scope));
 	if (requirements.unsatisfied.length)
 		throw new Error(

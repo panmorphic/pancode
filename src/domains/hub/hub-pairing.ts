@@ -8,8 +8,8 @@
  * The browser, the lifecycle plan and the CLI all read the same answer.
  */
 
-import { type InstalledPlugin, listInstalledPackages, type PluginScope } from "../plugins/index.js";
-import { discoverHub, type HubEntry } from "./hub.js";
+import type { InstalledPlugin, PluginScope } from "../plugins/index.js";
+import type { HubEntry } from "./hub.js";
 import { type HubCopyState, hubCopyState } from "./hub-inventory.js";
 import type { HubRequirementRef } from "./hub-types.js";
 
@@ -84,14 +84,8 @@ export function pairsForTarget(
 	return [...extensions].sort().map((extension) => extensionPair(extension, target.name, catalog, installed));
 }
 
-/**
- * Read the catalog and this machine's installs once and pair them. A row
- * appears under both ends of its pair, so either side finds the other by ref.
- */
-export function readHubPairs(options: { cwd?: string; catalog?: string } = {}): HubPairs {
-	const cwd = options.cwd ?? process.cwd();
-	const catalog = discoverHub({ cwd, ...(options.catalog ? { catalog: options.catalog } : {}) }).entries;
-	const installed = listInstalledPackages(cwd, { all: true });
+/** Pair the same rows the plan resolved, so either side finds the other by ref. */
+export function readHubPairs(catalog: readonly PairEntry[], installed: readonly InstalledPlugin[]): HubPairs {
 	const serving = new Map<string, Set<string>>();
 	const link = (extension: string, plugin: string | undefined): void => {
 		if (!plugin) return;
