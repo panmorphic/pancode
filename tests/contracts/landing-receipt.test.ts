@@ -1,8 +1,17 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, doesNotMatch, notStrictEqual, rejects, strictEqual, throws } from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, truncateSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	realpathSync,
+	truncateSync,
+	unlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -242,6 +251,58 @@ async function filesOnlyDelivery() {
 		writeRoots: [join(worktreePath, "reports")],
 		protectedPaths: [],
 	} as const;
+}
+
+test("a local writer arriving at publication wins and the SSH return is held", async () => {
+	const input = await filesOnlyDelivery();
+	const target = join(input.worktree.path, "reports/first.txt");
+	const returned = await returnStagedWork({
+		...input,
+		fault(point) {
+			if (point === "apply.file.rename") writeFileSync(target, "new local work", { flag: "wx" });
+		},
+	});
+	strictEqual(returned.work.state, "held");
+	strictEqual(readApplyIntent(input.stateDir, input.runId)?.phase, "held");
+	strictEqual(readFileSync(target, "utf8"), "new local work");
+	deepStrictEqual(readdirSync(join(input.worktree.path, "reports")), ["first.txt"]);
+});
+
+for (const interruptedAt of ["apply.file.rename", "apply.file.linked"]) {
+	test(`SSH return resumes after process exit at ${interruptedAt} without deleting unrelated files`, async () => {
+		const input = await filesOnlyDelivery();
+		const child = spawnSync(
+			process.execPath,
+			[
+				"--import",
+				"tsx",
+				"--input-type=module",
+				"-e",
+				`
+			import { readFileSync } from "node:fs";
+			import { returnStagedWork } from "${new URL("../../src/domains/dispatch/delivery-return.ts", import.meta.url).href}";
+			const input = JSON.parse(readFileSync(0, "utf8"));
+			input.filePayloads = new Map(input.policy.declaredOutputs.map(path => [path, Buffer.from(path)]));
+			await returnStagedWork({ ...input, fault(point) {
+				if (point === "${interruptedAt}") process.exit(86);
+			} });
+		`,
+			],
+			{ input: JSON.stringify(input), encoding: "utf8", timeout: 30_000 },
+		);
+		strictEqual(child.status, 86, child.stderr);
+		const reports = join(input.worktree.path, "reports");
+		if (interruptedAt === "apply.file.linked") {
+			const unrelated = join(reports, `.pancode-return-${"0".repeat(32)}.tmp`);
+			writeFileSync(unrelated, "operator", { flag: "wx" });
+			await rejects(returnStagedWork(input), /dirty; preserved/u);
+			strictEqual(readFileSync(unrelated, "utf8"), "operator");
+			unlinkSync(unrelated);
+		}
+		strictEqual((await returnStagedWork(input)).work.state, "applied");
+		deepStrictEqual(readdirSync(reports).sort(), ["first.txt", "second.txt"]);
+		for (const [path, bytes] of input.filePayloads) deepStrictEqual(readFileSync(join(input.worktree.path, path)), bytes);
+	});
 }
 
 test("files-only delivery resumes between nested outputs and never publishes a completed file twice", async () => {
