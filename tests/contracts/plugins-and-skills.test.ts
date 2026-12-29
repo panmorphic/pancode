@@ -11,6 +11,7 @@ import { readPancodeVersion } from "../../src/core/package-root.js";
 import { requestedHubLines } from "../../src/core/views/hub-card.js";
 import { pancodeCacheDir, pancodeCachePath, pancodeConfigDir, resetXdgCache } from "../../src/core/xdg.js";
 import { withFrontmatterCache, withFrontmatterCacheReadOnly } from "../../src/domains/agents/frontmatter-cache.js";
+import { scaffoldExtension } from "../../src/domains/extensions/authoring/scaffold.js";
 import { applyHubAction, planHubAction, releaseHubAction } from "../../src/domains/hub/index.js";
 import { resolveMcpServers } from "../../src/domains/mcp/index.js";
 import { pluginContentDigest } from "../../src/domains/plugins/index.js";
@@ -86,6 +87,21 @@ it("hub --from requires a readable, valid, exclusive catalog even for installed 
 	}
 	deepEqual((await run(index, "update", "--all")).result.results, []);
 	equal(readFileSync(state, "utf8"), before);
+});
+
+it("hub list names an extension whose program is off, with or without a scope", async (t) => {
+	const env = await isolatePancodeEnv();
+	t.after(() => env.restore());
+	const root = scaffoldExtension("list-demo", { dir: join(env.dir, "source") });
+	equal(await runHubCommand(["install", root, "--yes", "--user"]), 0);
+	const list = async (...args: string[]) =>
+		JSON.parse((await captureAsyncStdout(() => runHubCommand(["list", ...args, "--json"]))).stdout).copies;
+	const copies = await list("--kind", "extension");
+	deepEqual(
+		copies.map((copy: { ref: string; state: string }) => [copy.ref, copy.state]),
+		[["extension:list-demo", "pending"]],
+	);
+	deepEqual(copies, await list("--user"));
 });
 
 it("hub --yes installs text without server or network trust; later grants follow only unchanged declarations", async (t) => {

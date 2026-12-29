@@ -562,7 +562,7 @@ The commands of a native worker (`bash`, `run_script`, `verify`) and the MCP ser
 - **Hidden:** the same credentials, secret files and variables as in [the main-session sandbox](#the-main-session-sandbox), and other worktrees of the repository.
 - **Network:** `safety.egress.workers.mode`, default `off`. One MCP server gets network with `pancode mcp trust <id> --network` or, in a user declaration, `network: true`. A writing worker loses that grant for a server whose files it could change.
 
-**Backends** ([availability.ts](../../src/core/sandbox/availability.ts)). Linux: bubblewrap at `/usr/bin/bwrap` or on `PATH`, owned by root and not writable by others, with unprivileged user namespaces allowed. macOS: `sandbox-exec`. Windows and WSL1: none. `pancode version --sandbox` prints the state as JSON, and `pancode doctor` explains it ([Shell sandbox rows](../guide/doctor.md#shell-sandbox-rows)).
+**Backends** ([availability.ts](../../src/core/sandbox/availability.ts)). Linux: bubblewrap at `/usr/bin/bwrap` or on `PATH`, owned by root and not writable by others, with unprivileged user namespaces allowed. macOS: `sandbox-exec`. Windows and WSL1: none. `pancode version --sandbox` prints the state as JSON, and `pancode doctor --verbose` explains it ([Shell sandbox rows](../guide/doctor.md#shell-sandbox-rows)).
 
 ## System One and the safety net
 

@@ -149,7 +149,7 @@ After updating an npm installation by hand, run `pancode upgrade --post-install`
 
 ### Background updates
 
-PanCode looks for a new version once a day while an interactive session runs. An installer install then updates itself while the session is idle, for the next start. An npm, pnpm, Bun or Volta install on Linux or macOS updates after you quit, when your user may write to it. Other installs only show the command. Failures and the last result are in `pancode doctor`.
+PanCode looks for a new version once a day while an interactive session runs. An installer install then updates itself while the session is idle, for the next start. An npm, pnpm, Bun or Volta install on Linux or macOS updates after you quit, when your user may write to it. Other installs only show the command. Failures and the last result are in `pancode doctor --verbose`.
 
 Turn them off with `interface.autoUpdate: false`, `PANCODE_AUTO_UPDATE=0`, or `--no-auto-update` at install. `PANCODE_UPDATE_CHECK=0` or any `NO_UPDATE_NOTIFIER` also stops the check itself. A start during such an update waits up to 120 seconds, then exits 75 and names the log.
 
@@ -159,7 +159,7 @@ The first start opens **What's new** once; `interface.whatsNew: false` stops tha
 
 ### Move to another install method
 
-Install the new way. `pancode doctor` then names the installer root left behind; `pancode uninstall --inactive` removes it and keeps your settings and sessions. A background app stays with its old installation until you run `pancode gui background install --handover`.
+Install the new way. `pancode doctor --verbose` then names the installer root left behind; `pancode uninstall --inactive` removes it and keeps your settings and sessions. A background app stays with its old installation until you run `pancode gui background install --handover`.
 
 ## Clear state with pancode reset
 

@@ -219,7 +219,7 @@ A remote host takes work only with a passing recorded check for this project, no
 pancode fleet hosts test host-a            # probe only; exit 1 when a check fails
 pancode fleet hosts test host-a --record   # record it for this project
 pancode fleet hosts list [--json]          # readiness, check age, runs that still need the host
-pancode doctor [--fix]                     # inspect; --fix also records host checks
+pancode doctor --verbose [--fix]           # inspect; --fix also records host checks
 ```
 
 A changed connection, project, version or build, or an expired record, needs a new recorded check, and a failed
@@ -265,7 +265,7 @@ number is exact. `auto`, the default, takes the smallest of these for this machi
 | cap | 16; the global pool under `auto` is 16 plus the `maxWorkers` of every SSH host |
 
 A refusal names the input, such as `memory-bound at 1 from cgroup headroom; set fleet.concurrency to pin it`.
-`pancode configure` and `pancode doctor` show what `auto` resolves to. The setting applies after a restart.
+`pancode configure` and `pancode doctor --verbose` show what `auto` resolves to. The setting applies after a restart.
 
 ### Worker time limits
 
