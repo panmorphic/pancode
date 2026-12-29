@@ -360,7 +360,10 @@ export function createSchedulingBundle(
 			runCap = cap;
 		},
 		runCostCap: () => runCap,
-		maxWorkers: () => resolveGlobalConcurrency(config.get().fleet.concurrency),
+		maxWorkers: () => {
+			const { concurrency, hosts } = config.get().fleet;
+			return resolveGlobalConcurrency(concurrency, hosts);
+		},
 		localCapacity: () => localCapacity.resolve(config.get().fleet.concurrency),
 		fleet,
 	};

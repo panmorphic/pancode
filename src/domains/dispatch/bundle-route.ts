@@ -42,6 +42,7 @@ import type {
 import type { EffectiveSettings } from "./envelope-stage.js";
 import { agentRoleFactsResolver, dispatchResultContract, requestRunRole } from "./execution-role.js";
 import { requestedWriteNone } from "./obligation.js";
+import { sameFailoverCandidate } from "./recovery-candidates.js";
 import type { LiveRetryOrder } from "./retry-route-plan.js";
 import type { RouteResolutionSummary } from "./route-decision.js";
 import type { RouteHistorySnapshot } from "./route-observer.js";
@@ -115,7 +116,7 @@ function ensureSentencePeriod(text: string): string {
 	return text.endsWith(".") ? text : `${text}.`;
 }
 
-function buildLiveCandidateFacts(input: {
+function orderLiveCandidates(input: {
 	candidates: ReadonlyArray<LiveRouteCandidate>;
 	req: DispatchRequest;
 	settings: EffectiveSettings;
@@ -125,12 +126,11 @@ function buildLiveCandidateFacts(input: {
 	quotaFor: (connection: ConnectionDescriptor, runtime: RuntimeDescriptor, wireModelId: string) => LiveQuotaFact | null;
 	memo?: LiveRouteReads["memo"];
 	remainingCostUsd: number | undefined;
-	callCostLimit: number | undefined;
-	requirePriced: boolean;
-	checkApprovedEnvelope: boolean;
+	batchSize: number;
 	intentCeilingRefusal: (req: DispatchRequest, estimateUsd: number) => string | null;
-	connectionCooldownReason: (connectionId: string, runtimeId: string, wireModelId: string) => string | null;
-}): LiveTargetFacts[] {
+	/** Free retries have already excluded cooling routes. */
+	connectionCooldownReason?: (connectionId: string, runtimeId: string, wireModelId: string) => string | null;
+}) {
 	const {
 		candidates,
 		req,
@@ -141,16 +141,15 @@ function buildLiveCandidateFacts(input: {
 		quotaFor,
 		memo,
 		remainingCostUsd,
-		callCostLimit,
-		requirePriced,
-		checkApprovedEnvelope,
+		batchSize,
 		intentCeilingRefusal,
 		connectionCooldownReason,
 	} = input;
+	const callCostLimit = req.routingIntent?.maxCostUsd ?? undefined;
+	const requirePriced = requirePricedRefusal("none", "check") !== undefined;
 	const needCost = remainingCostUsd !== undefined || callCostLimit !== undefined;
-	const approvedFailover =
-		checkApprovedEnvelope && req.failover === "approved" && (req.allowedCandidates?.length ?? 0) > 0;
-	return candidates.map((candidate) => {
+	const approvedFailover = req.failover === "approved" && (req.allowedCandidates?.length ?? 0) > 0;
+	const facts: LiveTargetFacts[] = candidates.map((candidate) => {
 		const memoKey = `${candidate.connection.id}\0${candidate.runtime.id}\0${candidate.wireModelId}`;
 		let cached = memo?.get(memoKey);
 		if (cached === undefined) {
@@ -179,15 +178,17 @@ function buildLiveCandidateFacts(input: {
 			}
 		}
 		const cooling =
+			connectionCooldownReason !== undefined &&
 			connectionCooldownReason(candidate.connection.id, candidate.runtime.id, candidate.wireModelId) !== null;
 		const outsideApproved =
 			approvedFailover &&
-			!(req.allowedCandidates ?? []).some(
-				(allowed) =>
-					allowed.agentId === req.agentId &&
-					allowed.connection === candidate.connection.id &&
-					allowed.model === candidate.wireModelId &&
-					allowed.host === hostId,
+			!(req.allowedCandidates ?? []).some((allowed) =>
+				sameFailoverCandidate(allowed, {
+					agentId: req.agentId,
+					connection: candidate.connection.id,
+					model: candidate.wireModelId,
+					host: hostId,
+				}),
 			);
 		const unpricedRefused =
 			requirePriced &&
@@ -203,6 +204,14 @@ function buildLiveCandidateFacts(input: {
 				cooling || outsideApproved || unpricedRefused || intentRefused || contextIncompatible || denyToolsIncompatible,
 			modelLabel: candidate.wireModelId,
 		};
+	});
+	return reorderTargetsByLiveFacts({
+		targets: candidates.map((candidate) => candidate.target),
+		facts,
+		...(remainingCostUsd !== undefined ? { remainingCostUsd } : {}),
+		...(callCostLimit !== undefined ? { costLimitUsd: callCostLimit } : {}),
+		batchSize,
+		requirePriced,
 	});
 }
 
@@ -432,39 +441,25 @@ export function createRouteSelection(rt: DispatchRuntime) {
 		return {
 			order({ spec, resolution, candidates }) {
 				if (!isLiveSelectionEligibleRequest(spec, resolution, req) || candidates.length < 2) return resolution;
-				const baseOccupancy = reads.live.occupancy();
 				const baseRemaining = reads.live.remainingCostUsd();
 				const remainingCostUsd =
 					baseRemaining === undefined ? undefined : Math.max(0, baseRemaining - (waveView?.virtualSpendUsd ?? 0));
-				const callCostLimit =
-					req.routingIntent?.maxCostUsd !== undefined && req.routingIntent.maxCostUsd !== null
-						? req.routingIntent.maxCostUsd
-						: undefined;
-				const requirePriced = requirePricedRefusal("none", "check") !== undefined;
-				const facts = buildLiveCandidateFacts({
+				const ordered = orderLiveCandidates({
 					candidates,
 					req,
 					settings,
 					hostId,
-					occupancyFor: (key) =>
-						baseOccupancy === null ? null : (baseOccupancy[key] ?? 0) + (waveView?.placedEndpoints.get(key) ?? 0),
+					occupancyFor: (key) => {
+						const base = reads.live.occupancy();
+						return base === null ? null : (base[key] ?? 0) + (waveView?.placedEndpoints.get(key) ?? 0);
+					},
 					endpointLookup: reads.live.endpointLookup,
 					quotaFor: reads.live.quotaFor,
 					memo: reads.live.memo,
 					remainingCostUsd,
-					callCostLimit,
-					requirePriced,
-					checkApprovedEnvelope: true,
+					batchSize: waveView?.batchSize ?? 1,
 					intentCeilingRefusal: rt.budget.intentCeilingRefusal,
 					connectionCooldownReason: rt.core.connectionCooldownReason,
-				});
-				const ordered = reorderTargetsByLiveFacts({
-					targets: resolution.targets,
-					facts,
-					...(remainingCostUsd !== undefined ? { remainingCostUsd } : {}),
-					...(callCostLimit !== undefined ? { costLimitUsd: callCostLimit } : {}),
-					batchSize: waveView?.batchSize ?? 1,
-					requirePriced,
 				});
 				return applyLiveRouteOrder(resolution, ordered);
 			},
@@ -486,28 +481,25 @@ export function createRouteSelection(rt: DispatchRuntime) {
 				: run.lineage?.rootRunId !== undefined
 					? rt.control.controlRootOf(runId, run.lineage.rootRunId)
 					: runId;
-		const advisory = rt.capacity.advisoryEndpointUsageForAssignment({
-			nowMs,
-			timeoutMs: LIVE_OCCUPANCY_LOCK_TIMEOUT_MS,
-			...(assignmentId !== undefined ? { assignmentId } : {}),
-		});
+		let advisory: ReturnType<typeof rt.capacity.advisoryEndpointUsageForAssignment> | undefined;
 		const quotaLookup = createLiveQuotaLookup({
 			providers,
 			nowMs,
 			...(options?.quotaProviders !== undefined ? { quotaProviders: options.quotaProviders } : {}),
 		});
-		const remainingCostUsd = rt.budget.remainingRouteCostUsd();
-		const callCostLimit =
-			req.routingIntent?.maxCostUsd !== undefined && req.routingIntent.maxCostUsd !== null
-				? req.routingIntent.maxCostUsd
-				: undefined;
-		const requirePriced = requirePricedRefusal("none", "check") !== undefined;
-		const facts = buildLiveCandidateFacts({
+		return orderLiveCandidates({
 			candidates,
 			req,
 			settings,
 			hostId,
 			occupancyFor: (key) => {
+				if (advisory === undefined) {
+					advisory = rt.capacity.advisoryEndpointUsageForAssignment({
+						nowMs,
+						timeoutMs: LIVE_OCCUPANCY_LOCK_TIMEOUT_MS,
+						...(assignmentId !== undefined ? { assignmentId } : {}),
+					});
+				}
 				if (advisory === null) return null;
 				// If reusing the assignment's own endpoint without a proven matching active lease, treat occupancy as unknown.
 				if (ownEndpointKey !== null && key === ownEndpointKey && advisory.ownedEndpointKey !== ownEndpointKey) {
@@ -517,20 +509,9 @@ export function createRouteSelection(rt: DispatchRuntime) {
 			},
 			endpointLookup,
 			quotaFor: quotaLookup,
-			remainingCostUsd,
-			callCostLimit,
-			requirePriced,
-			checkApprovedEnvelope: false,
-			intentCeilingRefusal: rt.budget.intentCeilingRefusal,
-			connectionCooldownReason: rt.core.connectionCooldownReason,
-		});
-		return reorderTargetsByLiveFacts({
-			targets: candidates.map((c) => c.target),
-			facts,
-			...(remainingCostUsd !== undefined ? { remainingCostUsd } : {}),
-			...(callCostLimit !== undefined ? { costLimitUsd: callCostLimit } : {}),
+			remainingCostUsd: rt.budget.remainingRouteCostUsd(),
 			batchSize: 1,
-			requirePriced,
+			intentCeilingRefusal: rt.budget.intentCeilingRefusal,
 		});
 	};
 

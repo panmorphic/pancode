@@ -2945,7 +2945,7 @@ test("a Copilot refusal is surfaced and never retried or moved to another target
 			"failed",
 			null,
 			refused.errorMessage,
-		),
+		).failureClass,
 		"policy",
 	);
 });
@@ -3956,7 +3956,7 @@ describe("copilot worker failure", () => {
 	it("does not retry a Copilot worker that is not signed in", () => {
 		const stderrTail =
 			"[worker] agent ended with stopReason=error: GitHub Copilot is not signed in. Sign in with the official GitHub Copilot CLI (`copilot login`) or the GitHub CLI (`gh auth login`), then retry. PanCode never signs in to Copilot itself.";
-		const failureClass = classifyFailure(evidence, { exitCode: 1, signal: null, stderrTail }, "failed", null);
+		const { failureClass } = classifyFailure(evidence, { exitCode: 1, signal: null, stderrTail }, "failed", null);
 		strictEqual(decideRetry(failureClass, 0, 2).retry, false);
 	});
 });

@@ -38,9 +38,7 @@ function formatWakeMessage(items: ReadonlyArray<Pick<WakeItem, "label" | "result
 		"[PanCode wake]",
 		"Settled:",
 		...items.flatMap((i) => (i.result?.trim() ? [`- ${i.label}`, i.result.trimEnd()] : [`- ${i.label}`])),
-		"",
-		running.length ? "Still running:" : "Still running: none",
-		...running.map((line) => `- ${line}`),
+		...(running.length ? ["", "Still running:", ...running.map((line) => `- ${line}`)] : []),
 	].join("\n");
 }
 

@@ -20,7 +20,7 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, rmSync, statSync, watch } from "node:fs";
+import { readdirSync, readFileSync, rmSync, statSync, watch } from "node:fs";
 import { dirname, join } from "node:path";
 import { Compile } from "typebox/compile";
 import { Value } from "typebox/value";
@@ -42,6 +42,7 @@ import type { ExecutionStepResult } from "./execution-scheduler.js";
 import { pruneGateDecisionArtifacts } from "./gate-decisions.js";
 import type { DispatchIntent } from "./intent.js";
 import { removeRunFeeds } from "./run-feed.js";
+import { readRunLedgerFile } from "./run-rows.js";
 import type { RunEnvelope, RunLedgerLocator, RunStatus } from "./types.js";
 
 export interface CouncilPlanResumeState {
@@ -79,7 +80,11 @@ export interface DispatchPlanState extends DispatchPlanOptions {
 	baseCommit?: string | undefined;
 }
 
-/** One fleet root's durable record. */
+/**
+ * The plan and step verdicts for resume. FleetRootRecord owns process liveness and the saved fleet_end owns
+ * the root verdict. A step may reject a successful worker: its run.settled owns the worker outcome, runs.json
+ * tracks live state, and the agent ledger records which collective seat that run answered.
+ */
 export interface FleetRunRecord {
 	version: 1;
 	id: string;
@@ -153,6 +158,8 @@ export interface RunRegistry {
 	get(id: string): RunEnvelope | null;
 	/** The row itself, uncloned, for a hot read that neither keeps nor mutates it. */
 	peek(id: string): Readonly<RunEnvelope> | null;
+	/** Like peek, for a synchronous scan that neither keeps nor mutates the rows. */
+	forEach(visit: (run: Readonly<RunEnvelope>) => void): void;
 	/** `where` selects rows before they are copied, so a caller after a few rows does not clone the whole ring. */
 	list(opts?: {
 		status?: RunStatus;
@@ -380,28 +387,11 @@ function isValidLedgerLocator(value: unknown): value is RunLedgerLocator | null 
 }
 
 function readRuns(path = runsPath(), agentRoles?: AgentRolesResolver): RunEnvelope[] {
-	if (!existsSync(path)) return [];
-	let parsed: unknown;
-	try {
-		const raw = readFileSync(path, "utf8").trim();
-		if (raw.length === 0) return [];
-		parsed = JSON.parse(raw);
-	} catch (error) {
-		// Nothing writes over such a file: a persist reads it first and fails here. `ledgerReason` reaches an ACP client,
-		// whose wire carries no path and no cause (acp/deferred-boot.ts).
-		const cause = error instanceof Error ? error.message : String(error);
-		const denied = (error as NodeJS.ErrnoException).code === "EACCES";
-		const ledgerReason = denied ? "permission denied" : error instanceof SyntaxError ? "not valid JSON" : "read failed";
-		const detail = denied ? ledgerReason : `${ledgerReason}: ${cause}`;
-		throw Object.assign(
-			new Error(
-				`run ledger ${path} does not read (${detail}). Make it readable, or move it away to start with an empty run list, then run PanCode again.`,
-				{ cause: error },
-			),
-			{ ledgerReason },
-		);
-	}
-	if (!Array.isArray(parsed)) return [];
+	return validatedRunRows(readRunLedgerFile(path), agentRoles);
+}
+
+export function validatedRunRows(parsed: readonly unknown[], agentRoles?: AgentRolesResolver): RunEnvelope[] {
+	if (parsed.length === 0) return [];
 	// The ledger is live fleet state, not history: a file in any other shape is replaced on the next write, never
 	// read, so a row whose spend is not one fact and one sum per quantity drops the whole file (#434).
 	const envelopes: RunEnvelope[] = [];
@@ -440,15 +430,39 @@ export function readLedgerSnapshot(
 	previous: LedgerSnapshot | null,
 	stateDir: string = pancodeStateDir(),
 ): LedgerSnapshot {
-	const path = join(stateDir, "runs.json");
-	const stamp = fileStamp(path);
-	if (stamp === null) return { stamp: null, runs: [] };
-	if (previous !== null && previous.stamp === stamp) return previous;
 	try {
-		return { stamp, runs: Object.freeze(readRuns(path)) };
+		return loadLedgerSnapshot(previous, stateDir);
 	} catch {
 		// The writer replaces the file atomically; a failed parse is a race the next poll wins.
 		return previous ?? { stamp: null, runs: [] };
+	}
+}
+
+function loadLedgerSnapshot(previous: LedgerSnapshot | null, stateDir: string): LedgerSnapshot {
+	const path = join(stateDir, "runs.json");
+	const stamp = fileStamp(path);
+	if (stamp !== null && previous?.stamp === stamp) return previous;
+	return { stamp, runs: Object.freeze(readRuns(path)) };
+}
+
+/** Exact visible id, then unique prefix. The view and its blind-run check use the snapshot that resolved the id. */
+export async function resolveVisibleRun(
+	id: string,
+	seesRun: (run: RunEnvelope) => boolean,
+	waitForLedger: boolean,
+): Promise<{ run: RunEnvelope; ledger: LedgerSnapshot } | { candidates: string[]; ledger: LedgerSnapshot }> {
+	const stateDir = pancodeStateDir();
+	let ledger: LedgerSnapshot | null = null;
+	for (let attempt = 0; ; attempt++) {
+		ledger = loadLedgerSnapshot(ledger, stateDir);
+		const exact = ledger.runs.find((row) => row.id === id);
+		if (exact && seesRun(exact)) return { run: exact, ledger };
+		const matches = ledger.runs.filter((row) => row.id.startsWith(id) && seesRun(row));
+		if (matches.length === 1 && matches[0]) return { run: matches[0], ledger };
+		if (!waitForLedger || matches.length > 0 || attempt >= 20)
+			return { candidates: matches.map((row) => row.id), ledger };
+		// A PanTerm tab can launch before the background persist following run.started lands.
+		await new Promise<void>((resolve) => setTimeout(resolve, 100));
 	}
 }
 
@@ -713,6 +727,11 @@ export function openRunRegistry(opts?: LedgerOptions): RunRegistry {
 		peek(id: string): Readonly<RunEnvelope> | null {
 			syncFromDisk();
 			return runs.find((r) => r.id === id) ?? null;
+		},
+
+		forEach(visit): void {
+			syncFromDisk();
+			runs.forEach(visit);
 		},
 
 		list(opts?: {

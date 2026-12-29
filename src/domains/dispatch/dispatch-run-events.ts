@@ -112,6 +112,35 @@ const REGISTRY_FAILURE_OUTCOME = "failed";
 /** Outcome recorded when a result settled without a readable outcome field. */
 const REGISTRY_UNKNOWN_OUTCOME = "unknown";
 
+function summarizeEvent(summary: DispatchEventSummary, event: unknown): string {
+	summary.count += 1;
+	const type = isRecord(event) && typeof event.type === "string" ? event.type : "unknown";
+	if (type === "attempt_start") {
+		summary.lastAssistantText = "";
+		if (isRecord(event) && typeof event.runId === "string" && event.runId.length > 0)
+			summary.terminalAttemptRunId = event.runId;
+	}
+	const text = durableAssistantTextFromEvent(event);
+	if (text.trim().length > 0) summary.lastAssistantText = text;
+	return type;
+}
+
+/** Gates must finish this drain and stage the terminal answer before joining the receipt promise. */
+export async function drainSingleDispatch(
+	{ runId, events }: Pick<Awaited<ReturnType<DispatchContract["dispatch"]>>, "runId" | "events">,
+	agentId: string,
+	record: DispatchRunEventRegistry["recordEvent"],
+	bus?: TelemetryHub,
+): Promise<DispatchEventSummary> {
+	const summary = { count: 0, lastAssistantText: "", terminalAttemptRunId: runId };
+	for await (const event of events) {
+		const type = summarizeEvent(summary, event);
+		record(runId, agentId, event);
+		if (type !== "heartbeat") bus?.emit("run.progressed", { runId, agentId, event });
+	}
+	return summary;
+}
+
 export function createDispatchRunEventRegistry(
 	options: DispatchRunEventRegistryOptions = {},
 ): DispatchRunEventRegistry {
@@ -192,29 +221,6 @@ export function createDispatchRunEventRegistry(
 		journal?.append(runId, entry);
 	};
 
-	const drainSingle = async (
-		runId: string,
-		agentId: string,
-		events: AsyncIterableIterator<unknown>,
-		bus: TelemetryHub | undefined,
-	): Promise<DispatchEventSummary> => {
-		const summary: DispatchEventSummary = {
-			count: 0,
-			lastAssistantText: "",
-			terminalAttemptRunId: runId,
-		};
-		for await (const event of events) {
-			summary.count += 1;
-			const type = isRecord(event) && typeof event.type === "string" ? event.type : "unknown";
-			if (type === "attempt_start") summary.lastAssistantText = "";
-			const text = durableAssistantTextFromEvent(event);
-			if (text.trim().length > 0) summary.lastAssistantText = text;
-			recordRunEvent(runId, agentId, event);
-			if (type !== "heartbeat") bus?.emit("run.progressed", { runId, agentId, event });
-		}
-		return summary;
-	};
-
 	const drainBatch = async (
 		batchId: string,
 		events: AsyncIterableIterator<unknown>,
@@ -231,10 +237,7 @@ export function createDispatchRunEventRegistry(
 				lastAssistantText: "",
 				terminalAttemptRunId: runId,
 			};
-			summary.count += 1;
-			const type = isRecord(inner) && typeof inner.type === "string" ? inner.type : "unknown";
-			const text = durableAssistantTextFromEvent(inner);
-			if (text.trim().length > 0) summary.lastAssistantText = text;
+			const type = summarizeEvent(summary, inner);
 			summaries.set(runId, summary);
 			recordRunEvent(runId, agentId, inner);
 			if (type !== "heartbeat") bus?.emit("run.progressed", { runId, agentId, event: inner });
@@ -249,7 +252,7 @@ export function createDispatchRunEventRegistry(
 			}
 			activeRuns.add(handle.runId);
 			journal?.open(handle.runId, agentId);
-			const summaryPromise = drainSingle(handle.runId, agentId, handle.events, bus);
+			const summaryPromise = drainSingleDispatch(handle, agentId, recordRunEvent, bus);
 			const completion = Promise.allSettled([summaryPromise, handle.finalPromise]).then(
 				([summaryResult, receiptResult]) => {
 					if (summaryResult.status === "rejected") throw summaryResult.reason;

@@ -375,7 +375,7 @@ async function readCapacity(question: CapacityQuestion): Promise<CapacitySnapsho
 		need,
 		placement: question.host !== null ? [question.host] : routed.length > 0 ? routed : hosts.map((host) => host.id),
 		admission: {
-			limit: resolveGlobalConcurrency(concurrency),
+			limit: resolveGlobalConcurrency(concurrency, settings.fleet.hosts),
 			used: use?.global ?? null,
 			draining: use?.drain ? capacityDrainRefusal("admission", use.drain) : null,
 		},

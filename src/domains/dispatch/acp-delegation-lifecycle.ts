@@ -9,7 +9,6 @@
 
 import { assertOwnerBoundAntigravity, isAntigravityAcp } from "../../core/antigravity-profile.js";
 import { delegationAgentFor, isAntigravityConnection } from "../../core/delegation-agents.js";
-import { sha256Hex } from "../../core/hash.js";
 import { agentRole, type RoleWant, resolveRoute } from "../../core/routes.js";
 import { DEFAULT_DELEGATION_TURN_TIMEOUT_MS } from "../../core/settings-schema.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
@@ -46,13 +45,10 @@ import type {
 import {
 	assertWorkerContextRequest,
 	briefingProvenanceFor,
-	buildDynamicPromptMessages,
+	composeWorkerPrompt,
 	hasCallerPersonaOverride,
 	personaOverrideFor,
-	pipelineProvenanceFor,
-	projectContextProvenanceFor,
 	projectPortablePeerHandbook,
-	promptCompositionHash,
 	promptHash,
 	readWorkspaceRootFacts,
 	workerPersonaBody,
@@ -334,7 +330,13 @@ export function resolveAcpDelegationLifecycle(
 					recipeIds: agents.listSpecs().map((entry) => entry.id),
 				})
 			: undefined;
-	const dynamicPromptMessages = buildDynamicPromptMessages(req, {
+	const {
+		dynamicPromptMessages,
+		compiledPromptHash,
+		dynamicHash,
+		pipeline,
+		projectContext: projectContextProvenance,
+	} = composeWorkerPrompt(req, systemPrompt, {
 		ledgerAssignments: ledgerAssignmentsFor(req, pathScope),
 		agentId,
 		workingContextPaths: pathScope.workingContextPaths,
@@ -352,16 +354,8 @@ export function resolveAcpDelegationLifecycle(
 			turnTimeoutMs: configured.turnTimeoutMs ?? DEFAULT_DELEGATION_TURN_TIMEOUT_MS,
 		}),
 	});
-	const projectContextProvenance = projectContextProvenanceFor(tier, dynamicPromptMessages);
-	const dynamicText = dynamicPromptMessages.map((message) => message.body).join("\n\n");
-	const compiledPromptHash = promptCompositionHash([
-		systemPrompt,
-		dynamicText,
-		...(req.contextSeed ? [req.contextSeed.provenance.contentHash] : []),
-	]);
 	const staticCompositionHash = promptHash(systemPrompt);
 	const sessionShellHash = staticCompositionHash;
-	const dynamicHash = dynamicPromptMessages.length > 0 ? sha256Hex(dynamicText) : sha256Hex("");
 	const personaOverride = personaOverrideFor(req, staticCompositionHash);
 	return {
 		admission,
@@ -379,7 +373,7 @@ export function resolveAcpDelegationLifecycle(
 		toolSignature: null,
 		requestOrigin: requestOriginFor(req),
 		runtimeLimitations: acpRuntimeLimitations(),
-		pipeline: pipelineProvenanceFor(req),
+		pipeline,
 		briefing: briefingProvenanceFor(req),
 		personaOverride,
 		decisionRefs: req.decisionRefs ?? null,

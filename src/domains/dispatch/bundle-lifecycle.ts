@@ -21,21 +21,14 @@ import {
 import { ensureClaudeAgentSdk } from "../install/claude-sdk-install.js";
 import { resolveClaudeLaunchCredential } from "../providers/auth/index.js";
 import { connectionRequiresAuth } from "../providers/index.js";
-import { type WorkerMcpAttestation, workerPermissionModeForPermit } from "../safety/worker-permit.js";
-import {
-	assertStoreGrantAdmissible,
-	type DispatchAdmissionStage,
-	requestOriginFor,
-	resolveDispatchAdmissionStage,
-	withStoreGrantBoundaries,
-} from "./admission-scope.js";
+import type { WorkerMcpAttestation } from "../safety/worker-permit.js";
+import { assertStoreGrantAdmissible, type DispatchAdmissionStage, requestOriginFor } from "./admission-scope.js";
 import type { RouteReads } from "./bundle-route.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { operatorContainedYolo } from "./bundle-support.js";
 import type { DispatchLifecycleStage, PeerPromptComposition } from "./bundle-types.js";
 import {
 	connectionToolCapability,
-	enforceCapabilityGate,
 	type LiveRouteContext,
 	type ResolvedConnection,
 	resolveDispatchConnection,
@@ -43,50 +36,33 @@ import {
 import type { DispatchRequest } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { withStaticHead } from "./envelope.js";
-import {
-	type EffectiveSettings,
-	envelopeStaticHeadInput,
-	judgeRoutedPermit,
-	resolveDispatchEnvelopeStage,
-} from "./envelope-stage.js";
-import { dispatchResultContract } from "./execution-role.js";
+import { type EffectiveSettings, envelopeStaticHeadInput } from "./envelope-stage.js";
+import type { dispatchResultContract } from "./execution-role.js";
 import { sealedAnswerBudgetBytes } from "./handback.js";
-import { type DispatchPathScope, inferredScopeParentTokenNotice, resolveDispatchPathScope } from "./path-scope.js";
+import { type DispatchPathScope, inferredScopeParentTokenNotice } from "./path-scope.js";
 import { type PeerInstructions, peerInstructionsStaleMessage, resolvePeerInstructions } from "./peer-instructions.js";
 import type { FleetPlacementPreview } from "./placement.js";
 import { workerLimitsLine } from "./run-limits.js";
-import {
-	assertDenyToolsEnforceable,
-	assertMainGrantRoutable,
-	assertPostRuntimeToolCompatibility,
-	assertRuntimeCanHonorWorkerPermissionMode,
-	runtimeLimitations,
-} from "./runtime-enforceability.js";
-import { assertTurnConstraintCompatibility } from "./tool-constraints.js";
+import { runtimeLimitations } from "./runtime-enforceability.js";
 import type { RunKind } from "./types.js";
 import {
-	assertWorkerContextRequest,
 	briefingProvenanceFor,
-	buildDynamicPromptWithHandbook,
 	canonicalContextAttached,
+	composeWorkerPrompt,
 	harnessLabel,
 	keepsPeerInstructionFiles,
 	packWorkerScopedRules,
 	pancodeOnlyNames,
 	personaOverrideFor,
-	pipelineProvenanceFor,
-	projectContextProvenanceFor,
-	promptCompositionHash,
 	promptHash,
 	readWorkspaceRootFacts,
 	sisterProjectPrompt,
 	WORKER_HANDBOOK_MAX_CHARS,
 	type WorkerDynamicContext,
-	withoutBoundSkill,
 	workerPersonaBody,
 	workerProjectPrompt,
 } from "./worker-dynamic-prompt.js";
-import { type WorkerMcpNetworkWithheld, workerMcpRuntimeRefusal } from "./worker-mcp.js";
+import type { WorkerMcpNetworkWithheld } from "./worker-mcp.js";
 import { prepareWorkerModelListing, prepareWorkerModelMetadata } from "./worker-model-metadata.js";
 import { resolveEffectiveWorkerBudget, workerSandboxForAsync, workerSandboxPromptLine } from "./worker-spec.js";
 import type { CheckoutRootLookup } from "./worktree/task-worktree.js";
@@ -213,17 +189,8 @@ function replayTargetPermutation(
 export function createLifecycleResolver(rt: DispatchRuntime) {
 	const { context, options } = rt;
 	const emittedSisterNotices = new Set<string>();
-	const {
-		agents,
-		firstNotice,
-		getEffectiveSettings,
-		now,
-		projectContext,
-		prompts,
-		providers,
-		safety,
-		withLiveAutonomy,
-	} = rt.core;
+	const { agents, firstNotice, getEffectiveSettings, now, projectContext, prompts, providers, withLiveAutonomy } =
+		rt.core;
 
 	const publishedPathScopeRoots = new Set<string>();
 
@@ -256,17 +223,9 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 		reads?: RouteReads,
 		live?: LiveRouteContext,
 	): Promise<DispatchLifecycleStage> {
-		const declared = agents.get(req.agentId);
-		if (!declared) {
-			throw new Error(
-				`dispatch: unknown agent recipe: ${req.agentId}; run 'pancode agents' to list available agent recipes`,
-			);
-		}
-		const recipe = req.withoutSkill === undefined ? declared : withoutBoundSkill(declared, req.withoutSkill);
-		const { spec, capabilityMismatch } = rt.preview.assertRecipeAdmissible(req, recipe, settings);
-		const pathScope = withStoreGrantBoundaries(req, resolveDispatchPathScope(req), () => placement.host);
+		const admitted = rt.preview.admitRecipe(req, settings, placement);
+		const { recipe, spec, capabilityMismatch, appliedResultContract, pathScope, admission } = admitted;
 		publishDispatchPathScope(req, pathScope);
-		const admission = resolveDispatchAdmissionStage(req, recipe, safety, pathScope, { noMcp: options?.noMcp === true });
 		const effectiveReads = reads ?? rt.route.routeReads(checkoutRoot, settings);
 		const snapshot = effectiveReads.snapshot;
 		const activeLive = live ?? rt.route.liveContextFor(req, settings, placement.host.id, effectiveReads);
@@ -290,10 +249,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 		const replayLive: LiveRouteContext = {
 			order: ({ resolution }) => replayTargetPermutation(resolution, frozenTargetKeys, frozenReasons),
 		};
-		// Before the SDK install ask: a runtime that cannot carry the recipe's MCP
-		// capabilities is refused whether or not its SDK is present.
-		const mcpRuntimeRefusal = workerMcpRuntimeRefusal(req.agentId, admission.allowedTools, connection.runtime);
-		if (mcpRuntimeRefusal !== null) throw new Error(mcpRuntimeRefusal);
+		rt.preview.assertWorkerRuntime(admitted, connection.runtime);
 		if (connection.runtime.id === "claude-sdk") {
 			const operator = options?.operatorAsk;
 			await ensureClaudeAgentSdk({
@@ -323,7 +279,6 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 					: {}),
 			});
 		}
-		assertWorkerContextRequest(req, connection.runtime.kind === "http");
 		const identity = (resolved: ResolvedConnection): string =>
 			JSON.stringify([
 				resolved.connection.id,
@@ -337,23 +292,9 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 		if (identity(connection) !== selectedIdentity) {
 			throw new Error("dispatch: worker route changed during model metadata preparation; request a fresh admission");
 		}
-		enforceCapabilityGate(connection.connection.id, connection.modelCapabilities, req.requiredCapabilities);
 		const cwd = req.cwd ?? process.cwd();
-		assertDenyToolsEnforceable(connection.runtime, req.denyTools);
-		const stage = resolveDispatchEnvelopeStage({
-			req,
-			recipe,
-			spec,
-			admission,
-			connection,
-			settings,
-			liveSettings: withLiveAutonomy(settings),
-			pathScope,
-			judgeSeated: options?.workerAskJudge !== undefined,
-			placement,
-			...(checkoutRoot === undefined ? {} : { checkoutRoot }),
-		});
-		const { envelope, permit, readOnly, judgeWithheld } = stage;
+		const stage = rt.preview.admitEnvelope(admitted, connection, checkoutRoot);
+		const { envelope, permit, readOnly, judgeWithheld, workerPermissionMode } = stage;
 		if (envelope.write.mode === "worktree" && req.taskWorktree === undefined)
 			throw new Error("dispatch: the admitted write roots need a task worktree; dispatch again with worktree: true");
 		const effectiveTools = stage.tools;
@@ -367,9 +308,6 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 					"[dispatch scope] Narrow write roots have neither an OS sandbox nor a task worktree binding commands to them, so bash and verify are withheld and the worker cannot run checks. Enable safety.sandbox (auto or required) with a usable bubblewrap backend where the worker runs, or dispatch from a git checkout so the run gets its own worktree.",
 			});
 		}
-		assertPostRuntimeToolCompatibility(req.agentId, spec, envelope, connection);
-		assertTurnConstraintCompatibility(req, effectiveTools, connection.runtime.kind === "http", agents.listSpecs());
-		const appliedResultContract = dispatchResultContract(req, recipe) ?? null;
 		const workerSandbox = await workerSandboxForAsync({
 			resultContract: appliedResultContract,
 			runtimeKind: connection.runtime.kind,
@@ -389,7 +327,6 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 			admission.mcpNetworkWithheld ?? [],
 			stage.placedSandbox,
 		);
-		if (!judgeRoutedPermit(permit, settings)) assertMainGrantRoutable(req, connection.runtime, permit);
 		if (judgeWithheld !== null && req.requestOrigin !== "internal" && firstNotice("judge-withheld")) {
 			context.bus.emit("run.scope_notice_raised", {
 				code: "worker_judge_withheld",
@@ -397,8 +334,6 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 				message: `[dispatch scope] fleet.permissions.mode is judge, but ${judgeWithheld}, so workers dispatched here run with the deny permit and each ask they raise is denied. The safety judge answers worker asks in an interactive session at autonomy default with safety.judge.enabled on.`,
 			});
 		}
-		const workerPermissionMode = workerPermissionModeForPermit(permit.allowance);
-		assertRuntimeCanHonorWorkerPermissionMode(connection.runtime, workerPermissionMode);
 		const effectiveAdmission: DispatchAdmissionStage = {
 			...admission,
 			allowedTools: effectiveTools,
@@ -502,7 +437,6 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 			...workerSandboxPromptLine(workerSandbox, stage.placedSandbox),
 			onPermission: workerPermissionMode,
 			permit,
-			...(req.taskWorktree !== undefined ? { taskWorktree: true } : {}),
 			projectPrompt,
 			projectReadTools:
 				connection.runtime.kind === "subprocess"
@@ -518,13 +452,20 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 			...architectPlanPromptPath(readOnly, appliedResultContract, connection.runtime.kind, effectiveTools),
 			workspace: readWorkspaceRootFacts(cwd, req.taskWorktree?.root),
 		};
-		const composePrompt = (delivered: PeerInstructions | null): PeerPromptComposition => {
+		const composePrompt = (
+			delivered: PeerInstructions | null,
+		): PeerPromptComposition & Pick<DispatchLifecycleStage, "pipeline"> => {
 			// An overlay reaches the harness through its own file, so the message does not carry the rules twice.
 			const peerHandbook = delivered?.overlay !== undefined ? "" : delivered?.text;
-			const { messages, omittedHandbookUnits } = buildDynamicPromptWithHandbook(req, {
-				...dynamicContext,
-				...(peerHandbook !== undefined ? { peerHandbook } : {}),
-			});
+			const { omittedHandbookUnits, ...prompt } = composeWorkerPrompt(
+				req,
+				systemPrompt,
+				{
+					...dynamicContext,
+					...(peerHandbook !== undefined ? { peerHandbook } : {}),
+				},
+				delivered,
+			);
 			const scopedRules =
 				sister === null && native
 					? packWorkerScopedRules({
@@ -533,24 +474,15 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 							handbookUnits: omittedHandbookUnits,
 						})
 					: [];
-			const text = messages.map((message) => message.body).join("\n\n");
-			const hash = promptCompositionHash([
-				systemPrompt,
-				text,
-				...(req.contextSeed ? [req.contextSeed.provenance.contentHash] : []),
-			]);
 			return {
-				dynamicPromptMessages: messages,
+				...prompt,
 				...(scopedRules.length > 0 ? { scopedRules } : {}),
 				projectContext: {
-					...projectContextProvenanceFor(tier, messages, delivered),
+					...prompt.projectContext,
 					...(scopedRules.length > 0
 						? { scopedRules: { count: scopedRules.length, contentHash: sha256Hex(JSON.stringify(scopedRules)) } }
 						: {}),
 				},
-				compiledPromptHash: hash,
-				promptSignature: hash,
-				dynamicHash: messages.length > 0 ? sha256Hex(text) : sha256Hex(""),
 			};
 		};
 		const composed = composePrompt(peer);
@@ -615,7 +547,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 			capabilityClass: spec.capabilityClass,
 			requestOrigin: requestOriginFor(req),
 			runtimeLimitations: limitations,
-			pipeline: pipelineProvenanceFor(req),
+			pipeline: composed.pipeline,
 			briefing: briefingProvenanceFor(req),
 			personaOverride,
 			decisionRefs: req.decisionRefs ?? null,

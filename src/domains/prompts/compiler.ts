@@ -1009,7 +1009,7 @@ export function workerSafetyOneLiner(mode: WorkerPromptInputs["onPermission"], r
  * The worker's own authority line. A worker never runs at an autonomy level;
  * it runs under a permit, so the prompt names the permit (Phase B).
  */
-export function workerPermitLine(
+function workerPermitLine(
 	permit: WorkerPromptInputs["permit"],
 	onPermission: WorkerPromptInputs["onPermission"],
 	taskWorktree = false,

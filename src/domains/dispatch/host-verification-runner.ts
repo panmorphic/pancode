@@ -35,10 +35,10 @@ import {
 import {
 	checkedTree,
 	checkOnlyWroteOutputs,
-	memoEvidenceSealed,
 	memoKey,
-	readMemo,
+	readMemoCheck,
 	storeMemoEntry,
+	verificationStepId,
 } from "./host-verification-memo.js";
 import { nothingChanged, type ResolvedCheck, scopedToTask } from "./host-verification-scope.js";
 import type { RunHostVerificationCheck } from "./types.js";
@@ -290,28 +290,17 @@ async function checkInSlot(input: ResolvedCheckRun): Promise<ResolvedCheckResult
 		env: [],
 		description: `Host verification check ${resolvedCheck.check}.`,
 	};
-	const judgmentKey = checkDedupeKey(resolvedCheck);
 	const intended = checkedTree(resolvedCheck.cwd, input.taskWorktree);
 	// A judged verdict is never memoized: a memo hit is authenticated only as a sealed exit 0, and a stored pass would
 	// stand in for a judgement against a reference or baseline the fingerprint does not cover.
-	const memoable = resolvedCheck.kind !== "numeric-compare" && resolvedCheck.kind !== "perf-budget";
-	const lookup = () => {
-		if (!intended || !memoable) return { key: null };
-		const { tree } = intended;
-		const key = memoKey(command, judgmentKey, tree.fingerprint, input.env);
-		const hit = readMemo(input.stateDir).entries.find(
-			(entry) =>
-				entry.key === key &&
-				entry.check.exitCode === 0 &&
-				memoEvidenceSealed(input.stateDir, entry, resolvedCheck.check, tree.fingerprint),
-		);
-		// Stamp the current checkout, not the one that first produced the pass (F6).
-		const check = hit && { ...hit.check, argv: [...hit.check.argv], memo: true, evidenceRunId: hit.runId, tree };
-		return { key, check };
-	};
+	const memoable = resolvedCheck.kind === undefined || resolvedCheck.kind === "command";
+	const judgmentKey = memoable && intended ? checkDedupeKey(resolvedCheck, input.shellSandbox) : null;
+	const key = judgmentKey && intended ? memoKey(command, judgmentKey, intended.tree.fingerprint, input.env) : null;
+	const lookup = () => (key && intended ? readMemoCheck(input.stateDir, key, resolvedCheck, intended.tree) : undefined);
+	const spawn = () => spawnResolvedCheck(input, command, judgmentKey, key, intended);
 	const first = lookup();
-	if (first.check) return { check: first.check, outputExcerpt: "" };
-	if (scopedToTask.has(resolvedCheck)) return spawnResolvedCheck(input, command, judgmentKey, first.key, intended);
+	if (first) return { check: first, outputExcerpt: "" };
+	if (scopedToTask.has(resolvedCheck)) return spawn();
 	return withVerificationSlot(
 		note,
 		async () => {
@@ -331,8 +320,8 @@ async function checkInSlot(input: ResolvedCheckRun): Promise<ResolvedCheckResult
 					outputExcerpt: "",
 				};
 			}
-			const { key, check } = lookup();
-			return check ? { check, outputExcerpt: "" } : spawnResolvedCheck(input, command, judgmentKey, key, intended);
+			const check = lookup();
+			return check ? { check, outputExcerpt: "" } : spawn();
 		},
 		input.slot,
 		undefined,
@@ -343,7 +332,7 @@ async function checkInSlot(input: ResolvedCheckRun): Promise<ResolvedCheckResult
 async function spawnResolvedCheck(
 	input: ResolvedCheckRun,
 	command: PlaybookCommand,
-	judgmentKey: string,
+	judgmentKey: string | null,
 	key: string | null,
 	checkout: ReturnType<typeof checkedTree>,
 ): Promise<ResolvedCheckResult> {
@@ -354,7 +343,7 @@ async function spawnResolvedCheck(
 	const numeric = resolvedCheck.kind === "numeric-compare" ? resolvedCheck.numeric : undefined;
 	const inputs = (numeric?.inputs ?? []).map((absolute) => ({ path: absolute, absolute }));
 	// Hashed before the command runs and again after it, so the verdict names the bytes the command read.
-	const inputsBefore = await hashJudgedInputs(inputs);
+	const inputsBefore = inputs.length === 0 ? [] : await hashJudgedInputs(inputs);
 	if (inputsBefore instanceof Error) {
 		return {
 			check: {
@@ -384,7 +373,7 @@ async function spawnResolvedCheck(
 	const runCommand: PlaybookCommand = seed === undefined ? command : { ...command, env: [...command.env, seed.env] };
 	const runEnv: NodeJS.ProcessEnv = seed === undefined ? input.env : { ...input.env, [seed.env]: seed.value };
 	const runCount = numeric?.repeat ?? 1;
-	const stepId = `verification-${input.index + 1}-${resolvedCheck.check.replace(/[^a-z0-9._-]/giu, "_")}`;
+	const stepId = verificationStepId(input.index, resolvedCheck.check);
 	type Judgement = ReturnType<typeof judgeResolvedCheck>;
 	let chosen: { outcome: Awaited<ReturnType<typeof runCodeStep>>; judgement: Judgement } | undefined;
 	let durationMs = 0;
@@ -513,9 +502,14 @@ async function spawnResolvedCheck(
 			return { check, outputExcerpt: "" };
 		}
 	}
-	if (check.exitCode === 0 && !noTests && key !== null && checkDedupeKey(resolvedCheck) === judgmentKey) {
+	if (
+		check.exitCode === 0 &&
+		!noTests &&
+		key !== null &&
+		checkDedupeKey(resolvedCheck, input.shellSandbox) === judgmentKey
+	) {
 		try {
-			storeMemoEntry(input.stateDir, { key, runId: input.runId, check });
+			storeMemoEntry(input.stateDir, { key, runId: input.runId, index: input.index });
 		} catch (error) {
 			input.onDiagnostic?.(error);
 		}
@@ -531,49 +525,23 @@ async function spawnResolvedCheck(
 	};
 }
 
-/** Identity shared by memo reuse and batch deduplication, including the declared judgment and its input files. */
-export function checkDedupeKey(resolvedCheck: ResolvedCheck): string {
-	const numeric = resolvedCheck.numeric;
-	const perf = resolvedCheck.perf;
+/**
+ * Identity shared by memo reuse and batch deduplication. A judged check carries its sealed reference or baseline
+ * digest; only the judge reads the live file, after execution, and a judged verdict never enters the memo.
+ */
+export function checkDedupeKey(resolvedCheck: ResolvedCheck, shellSandbox?: MainSandboxPolicy): string {
 	return sha256Hex(
 		JSON.stringify({
 			check: resolvedCheck.check,
+			shellSandbox,
 			...(nothingChanged.has(resolvedCheck) ? { nothingChanged: true } : {}),
 			argv: [...resolvedCheck.argv],
 			cwd: resolve(resolvedCheck.cwd),
 			timeoutMs: resolvedCheck.timeoutMs,
 			kind: resolvedCheck.kind ?? "command",
 			reproduce: resolvedCheck.reproduce,
-			numeric:
-				numeric === undefined
-					? undefined
-					: {
-							reference: numeric.reference,
-							referenceDigest: sha256Hex(JSON.stringify(readJudgedFile(numeric.reference) ?? null)),
-							sealedReference: numeric.referenceSha256,
-							tolerance: numeric.tolerance,
-							inputs: numeric.inputs,
-							provenance: numeric.provenance,
-							seed: numeric.seed,
-							repeat: numeric.repeat,
-						},
-			perf:
-				perf === undefined
-					? undefined
-					: {
-							budget:
-								perf.budget === undefined
-									? undefined
-									: {
-											wallTimeMs: perf.budget.wallTimeMs,
-											tolerance: perf.budget.tolerance,
-										},
-							baseline: perf.baseline,
-							baselineDigest:
-								perf.baseline === undefined ? undefined : sha256Hex(JSON.stringify(readJudgedFile(perf.baseline) ?? null)),
-							sealedBaseline: perf.baselineSha256,
-							tolerance: perf.tolerance,
-						},
+			numeric: resolvedCheck.numeric,
+			perf: resolvedCheck.perf,
 		}),
 	);
 }

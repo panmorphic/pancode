@@ -200,21 +200,33 @@ interface QuotaDenial {
 
 /**
  * The provider denial a reading carries, or null when the provider did not deny. The binding window is the one the
- * provider itself denied, else a window it measured full, choosing the latest known reset; a denial with neither
- * still stands, with no window. Freshness is reported, not judged: an admission refuses only on a fresh denial.
+ * provider itself denied, else a window it measured full, choosing the latest known reset for this model. A
+ * pool-wide denial without a window binds every model. Freshness is reported, not judged: an admission refuses
+ * only on a fresh denial.
  */
-export function quotaDenial(reading: QuotaReading, nowMs = Date.now()): QuotaDenial | null {
+export function quotaDenial(
+	reading: QuotaReading,
+	nowMs = Date.now(),
+	appliesToModel?: (window: QuotaReading["windows"][number]) => boolean,
+): QuotaDenial | null {
 	if (reading.access !== "denied") return null;
 	const denied = reading.windows.filter((window) => window.access === "denied");
 	const candidates =
 		denied.length > 0
 			? denied
 			: reading.windows.filter((window) => window.usedPct.kind === "measured" && window.usedPct.value >= 100);
-	const binding = [...candidates].sort(
-		(left, right) =>
-			(right.resetsAt ? Date.parse(right.resetsAt) : Number.NEGATIVE_INFINITY) -
-			(left.resetsAt ? Date.parse(left.resetsAt) : Number.NEGATIVE_INFINITY),
-	)[0];
+	let binding: QuotaReading["windows"][number] | undefined;
+	let latestReset = Number.NEGATIVE_INFINITY;
+	for (const candidate of candidates) {
+		if (appliesToModel !== undefined && !appliesToModel(candidate)) continue;
+		const reset = candidate.resetsAt ? Date.parse(candidate.resetsAt) : Number.NEGATIVE_INFINITY;
+		if (binding === undefined || reset > latestReset) {
+			binding = candidate;
+			latestReset = reset;
+		}
+	}
+	// A denial scoped to another model is not an unscoped pool denial.
+	if (binding === undefined && candidates.length > 0) return null;
 	const validUntil = reading.validUntil ?? null;
 	return {
 		provider: reading.provider,

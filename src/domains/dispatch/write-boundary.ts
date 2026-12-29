@@ -34,7 +34,6 @@
 
 import {
 	type BigIntStats,
-	existsSync,
 	fstatSync,
 	lstatSync,
 	readlinkSync,
@@ -583,8 +582,8 @@ function rollbackPath(
  */
 function withinRecordedWrite(recorded: ReadonlySet<string>, path: string): boolean {
 	if (recorded.has(path)) return true;
-	for (const target of recorded) {
-		if (path.startsWith(`${target}/`)) return true;
+	for (let end = path.indexOf("/"); end !== -1; end = path.indexOf("/", end + 1)) {
+		if (recorded.has(path.slice(0, end))) return true;
 	}
 	return false;
 }
@@ -607,9 +606,6 @@ export function enforceWriteBoundary(input: EnforceWriteBoundaryInput): WriteBou
 	const allow = normalizePathBoundary(input.allow);
 	const changes = diffWorkspace(input.snapshot);
 	const ownOutputs = ownOutputFiles(input.ownOutputFds ?? [1, 2]);
-	const outside = changes.filter(
-		(change) => !pathBoundaryCovers(allow, change.path) && !isOwnOutput(input.snapshot.root, change.path, ownOutputs),
-	);
 	const attributionComplete = input.attribution?.complete === true;
 	const attributionDowngrades: ReadonlyArray<WriteBoundaryAttributionDowngrade> = attributionComplete
 		? []
@@ -633,8 +629,13 @@ export function enforceWriteBoundary(input: EnforceWriteBoundaryInput): WriteBou
 	// rollback only touches paths this window owns. When attribution is
 	// incomplete, unattributed outside changes still fail the window without
 	// being overwritten or deleted on disk.
-	const violations = outside.filter((change) => withinRecordedWrite(recorded, change.path));
-	const unattributed = outside.filter((change) => !withinRecordedWrite(recorded, change.path));
+	const violations: WorkspaceChange[] = [];
+	const unattributed: WorkspaceChange[] = [];
+	for (const change of changes) {
+		if (pathBoundaryCovers(allow, change.path) || isOwnOutput(input.snapshot.root, change.path, ownOutputs)) continue;
+		if (withinRecordedWrite(recorded, change.path)) violations.push(change);
+		else unattributed.push(change);
+	}
 	const rolledBack: WriteBoundaryRollback[] = [];
 	const createdDirectories: WriteBoundaryRollback[] = [];
 	const unrecoverable: WriteBoundaryUnrecoverable[] = [];
@@ -736,15 +737,24 @@ export function enforceWriteBoundary(input: EnforceWriteBoundaryInput): WriteBou
  * outside can never be *reported* as changed; declaring it would create a
  * boundary that silently permits nothing and hides real writes elsewhere.
  */
-export function assertWriteBoundaryInsideRoot(root: string, allow: PathBoundary): void {
+export function assertWriteBoundary(root: string, allow: PathBoundary): void {
+	// The 32-entry cap is per step, not over the union of a plan's declarations.
+	const entries = [...new Set(allow.map(normalizePathBoundaryEntry))].sort();
 	const realRoot = realpathSync(resolve(root));
-	for (const entry of allow) {
+	const directories: string[] = [];
+	for (const entry of entries) {
 		const relativeEntry = entry.endsWith("/") ? entry.slice(0, -1) : entry;
-		let probe = join(realRoot, relativeEntry);
+		const target = join(realRoot, relativeEntry);
+		let probe = target;
 		// Resolve the longest existing prefix: a boundary may legitimately name a
-		// path a step is about to create.
-		while (probe !== realRoot && !existsSync(probe)) probe = dirname(probe);
-		const resolved = realpathSync(probe);
+		// path a step is about to create. A dangling link exists and must fail resolution.
+		const stat = lstatSync(target, { throwIfNoEntry: false });
+		if (stat === undefined) {
+			do {
+				probe = dirname(probe);
+			} while (probe !== realRoot && lstatSync(probe, { throwIfNoEntry: false }) === undefined);
+		}
+		const resolved = probe === realRoot ? realRoot : realpathSync(probe);
 		// The root is inside itself. The prefix walk above stops at the root when
 		// a declared directory does not exist yet, and `pathBoundaryEntryCovers`
 		// answers a different question: it asks whether a changed path falls under
@@ -754,30 +764,16 @@ export function assertWriteBoundaryInsideRoot(root: string, allow: PathBoundary)
 		if (resolved !== realRoot && !pathBoundaryEntryCovers(asDirectoryPathBoundary(realRoot), resolved)) {
 			throw new Error(`write boundary: entry '${entry}' resolves to ${resolved}, outside the workspace at ${realRoot}`);
 		}
+		// Git reports files, never a changed directory. An exact entry for a directory
+		// would allow nothing and roll back every edit below it after the model calls.
+		if (!entry.endsWith("/") && stat?.isDirectory()) directories.push(entry);
 	}
-}
-
-/**
- * Refuse an exact entry that names a directory. Without the trailing `/` an
- * entry covers that one path, and git reports changed files, never a changed
- * directory, so `src/ledger` would allow nothing and roll back every edit under
- * it after the step already spent its model calls.
- */
-export function assertWriteBoundaryExactEntriesAreFiles(root: string, allow: PathBoundary): void {
-	const absolute = resolve(root);
-	const directories = allow.filter((entry) => {
-		if (entry.endsWith("/")) return false;
-		try {
-			return lstatSync(join(absolute, entry)).isDirectory();
-		} catch {
-			// Absent: an exact entry may name a file the step is about to create.
-			return false;
-		}
-	});
-	if (directories.length === 0) return;
-	throw new Error(
-		`write boundary: ${directories.map((entry) => `'${entry}'`).join(", ")} ${directories.length === 1 ? "names a directory" : "name directories"}, and an entry without a trailing '/' covers exactly one file. Declare ${directories.map((entry) => `'${entry}/'`).join(", ")} to allow the directory and everything under it.`,
-	);
+	if (directories.length > 0) {
+		throw new Error(
+			`write boundary: ${directories.map((entry) => `'${entry}'`).join(", ")} ${directories.length === 1 ? "names a directory" : "name directories"}, and an entry without a trailing '/' covers exactly one file. Declare ${directories.map((entry) => `'${entry}/'`).join(", ")} to allow the directory and everything under it.`,
+		);
+	}
+	assertWriteBoundaryVisibleToGit(root, entries);
 }
 
 /**
@@ -787,7 +783,7 @@ export function assertWriteBoundaryExactEntriesAreFiles(root: string, allow: Pat
  * repository ignores names a region enforcement is blind to: every window over
  * it is certified clean without a single observation, which is a stronger claim
  * than "nothing was checked" and reads as a passing one. That is the same
- * defect `assertWriteBoundaryInsideRoot` refuses for an entry that leaves the
+ * defect `assertWriteBoundary` refuses for an entry that leaves the
  * workspace through a symlink, so it is refused in the same place and at the
  * same time, before anything runs.
  *
@@ -795,11 +791,7 @@ export function assertWriteBoundaryExactEntriesAreFiles(root: string, allow: Pat
  * index-aware check is what decides that, so this never refuses a path the
  * repository is actually following.
  */
-export function assertWriteBoundaryVisibleToGit(root: string, allow: PathBoundary): void {
-	// Entry by entry rather than through `normalizePathBoundary`, whose 32-entry
-	// cap is a per-step declaration limit. A caller may legitimately ask this
-	// question about every entry a whole plan declared.
-	const entries = [...new Set(allow.map(normalizePathBoundaryEntry))].sort();
+function assertWriteBoundaryVisibleToGit(root: string, entries: PathBoundary): void {
 	if (entries.length === 0) return;
 	const absolute = resolve(root);
 	let raw: string;

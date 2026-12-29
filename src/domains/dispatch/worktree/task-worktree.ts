@@ -364,11 +364,6 @@ export async function refreshTaskWorktreeIndex(worktree: TaskWorktree): Promise<
 	}
 }
 
-function taskWorktreeDiffHash(worktree: Pick<TaskWorktree, "root" | "base">, commit: string): string {
-	const bytes = gitBytes(worktree.root, ["diff", `${worktree.base}..${commit}`]);
-	return sha256Hex(bytes);
-}
-
 /** Preserve failure evidence without committing a peer's incomplete edits; `leftOut` names files that are not the run's change. */
 export function snapshotTaskWorktree(
 	worktree: TaskWorktree,
@@ -442,15 +437,27 @@ export function taskWorktreeBaseDiff(worktree: TaskWorktree): string | null {
 
 function committedReceipt(worktree: TaskWorktree, commit: string, apply: TaskWorktreeApply): TaskWorktreeReceipt {
 	const range = `${worktree.base}..${commit}`;
-	const deletedPaths = nullDelimitedPaths(
-		gitBytes(worktree.root, ["diff", "--name-only", "-z", "--diff-filter=D", range]),
-	);
+	const changedPaths: string[] = [];
+	const deletedPaths: string[] = [];
+	const empty = worktree.base === commit;
+	if (!empty) {
+		const fields = gitBytes(worktree.root, ["diff", "--name-status", "-z", range]).toString("utf8").split("\0");
+		for (let i = 0; i < fields.length - 1; ) {
+			const status = fields[i++];
+			// Renames and copies carry both paths; --name-only reports the destination.
+			if (status?.startsWith("R") || status?.startsWith("C")) i++;
+			const path = fields[i++];
+			if (!status || !path) throw new Error("git diff returned an incomplete change record");
+			changedPaths.push(path);
+			if (status === "D") deletedPaths.push(path);
+		}
+	}
 	return {
 		path: worktree.path,
 		branch: worktree.branch,
-		diffHash: taskWorktreeDiffHash(worktree, commit),
-		changedPaths: nullDelimitedPaths(gitBytes(worktree.root, ["diff", "--name-only", "-z", range])),
-		...(deletedPaths.length > 0 ? { deletedPaths } : {}),
+		diffHash: sha256Hex(empty ? "" : gitBytes(worktree.root, ["diff", range])),
+		changedPaths: changedPaths.sort(),
+		...(deletedPaths.length > 0 ? { deletedPaths: deletedPaths.sort() } : {}),
 		commit,
 		apply,
 		applied: false,
@@ -601,6 +608,7 @@ export async function applyTaskWorktree(input: {
 		COMMIT_IDENTITY,
 		`Merge branch '${worktree.branch}'`,
 		input.agentId,
+		destinationBranch,
 	);
 	if (!merged.ok) {
 		return {
@@ -769,11 +777,8 @@ export function discardIdleTaskWorktree(worktree: TaskWorktree): boolean {
  * recovery does not read the claim as a crash.
  */
 export function settleTaskWorktree(worktree: TaskWorktree, accounted?: TaskWorktreePreview): void {
-	assertOwnership(worktree);
-	const ownerPath = claimPathFor(worktree.root, worktree.runId);
-	const marker = JSON.parse(readFileSync(ownerPath, "utf8")) as Record<string, unknown>;
-	replaceMarker(ownerPath, {
-		...marker,
+	replaceMarker(claimPathFor(worktree.root, worktree.runId), {
+		...assertOwnership(worktree),
 		state: "settled" satisfies TaskWorktreeState,
 		...(accounted !== undefined ? accountedField(accounted) : {}),
 	});
@@ -792,10 +797,7 @@ export interface TaskWorktreeRemote {
 
 /** Record a kept run's host side on its claim, so the branch's later land or discard can release it. */
 export function recordTaskWorktreeRemote(worktree: TaskWorktree, remote: TaskWorktreeRemote): void {
-	assertOwnership(worktree);
-	const ownerPath = claimPathFor(worktree.root, worktree.runId);
-	const marker = JSON.parse(readFileSync(ownerPath, "utf8")) as Record<string, unknown>;
-	replaceMarker(ownerPath, { ...marker, remote });
+	replaceMarker(claimPathFor(worktree.root, worktree.runId), { ...assertOwnership(worktree), remote });
 }
 
 /** The host side a kept run recorded, or null for a local run or a claim that is gone. */
@@ -820,10 +822,11 @@ export function taskWorktreeRemote(root: string, runId: string): TaskWorktreeRem
  * names this process, so `fleet land` reports it running and restart recovery reads a crash honestly.
  */
 export function reopenTaskWorktree(worktree: TaskWorktree): void {
-	assertOwnership(worktree);
-	const ownerPath = claimPathFor(worktree.root, worktree.runId);
-	const marker = JSON.parse(readFileSync(ownerPath, "utf8")) as Record<string, unknown>;
-	replaceMarker(ownerPath, { ...marker, state: "active" satisfies TaskWorktreeState, owner: sessionOwner() });
+	replaceMarker(claimPathFor(worktree.root, worktree.runId), {
+		...assertOwnership(worktree),
+		state: "active" satisfies TaskWorktreeState,
+		owner: sessionOwner(),
+	});
 }
 
 /**
@@ -832,10 +835,10 @@ export function reopenTaskWorktree(worktree: TaskWorktree): void {
  * would read the left-out files as never accounted for and land them.
  */
 export function recordTaskWorktreeAccounted(worktree: TaskWorktree, accounted: TaskWorktreePreview): void {
-	assertOwnership(worktree);
-	const ownerPath = claimPathFor(worktree.root, worktree.runId);
-	const marker = JSON.parse(readFileSync(ownerPath, "utf8")) as Record<string, unknown>;
-	replaceMarker(ownerPath, { ...marker, ...accountedField(accounted) });
+	replaceMarker(claimPathFor(worktree.root, worktree.runId), {
+		...assertOwnership(worktree),
+		...accountedField(accounted),
+	});
 }
 
 /**

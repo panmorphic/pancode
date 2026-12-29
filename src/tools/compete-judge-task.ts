@@ -21,21 +21,13 @@ interface CandidateRunEvidence {
 }
 
 /**
- * The judge's evidence packet (M10): one subject per candidate, numbered by the candidate's own ordinal so a cited id
- * and a winner number name the same candidate whatever order the judge reads them in.
+ * The judge's evidence packet (M10): one subject per presented candidate, numbered before the shuffle so a cited id
+ * and a winner number name the same candidate even when only the tied candidates go to the judge.
  */
-export function buildCompeteJudgePacket(
-	candidates: ReadonlyArray<CandidateWorktree>,
-	runs: ReadonlyArray<CandidateRunEvidence>,
-): EvidencePacket {
+export function buildCompeteJudgePacket(runs: ReadonlyArray<CandidateRunEvidence>): EvidencePacket {
 	return buildEvidencePacket(
-		candidates.map((candidate) => candidate.index),
-		candidates.map((_, position) => {
-			const run = runs[position];
-			return run === undefined
-				? undefined
-				: { ordinal: candidates[position]?.index ?? position + 1, ...run, diff: run.diff ?? null };
-		}),
+		runs.map((_, position) => position + 1),
+		runs.map((run, position) => ({ ordinal: position + 1, ...run, diff: run.diff ?? null })),
 	);
 }
 
@@ -77,7 +69,8 @@ export function renderCompeteJudgeTask(
 	candidates: ReadonlyArray<CandidateWorktree>,
 	stats: ReadonlyArray<string>,
 	runs: ReadonlyArray<CandidateRunEvidence>,
-	order: ReadonlyArray<number> = candidates.map((_, position) => position),
+	packet: EvidencePacket,
+	order: ReadonlyArray<number>,
 ): string {
 	if (
 		order.length !== candidates.length ||
@@ -86,7 +79,6 @@ export function renderCompeteJudgeTask(
 	) {
 		throw new Error("compete judge order must be a permutation of the candidate positions");
 	}
-	const packet = buildCompeteJudgePacket(candidates, runs);
 	return [
 		`Rank ${candidates.length} candidate responses to this task and pick the best one.`,
 		"Original task:",
@@ -102,7 +94,7 @@ export function renderCompeteJudgeTask(
 			const subject = packet.subjects[index];
 			const scope = summarizeDiffScope(runs[index]?.diff?.patch ?? null);
 			return JSON.stringify({
-				candidate: candidate.index,
+				candidate: subject?.ordinal,
 				...(candidate.member !== undefined ? { member: candidate.member } : {}),
 				branch: candidate.branch,
 				worktree: candidate.path,

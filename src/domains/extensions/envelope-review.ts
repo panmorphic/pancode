@@ -7,7 +7,7 @@
  * envelope differently.
  */
 
-import type { ExtensionCapabilityEnvelope } from "@pancode/sdk/pack";
+import type { ExtensionCapabilityEnvelope, PancodeExtensionManifest } from "@pancode/sdk/pack";
 import { capabilityEnvelope, envelopeDigest, envelopeGrowth, hookPowers } from "@pancode/sdk/pack";
 import { loadManifestFromRoot } from "../plugins/index.js";
 import { extensionInvocation } from "./operator-commands.js";
@@ -20,7 +20,11 @@ export const ENVELOPE_SEAT_BELT =
  * One line per capability class, written for an operator and never abbreviated into a code.
  * With the extension's id, commands read as the operator types them (`/ext:<id>:<name>`).
  */
-export function envelopeLines(envelope: ExtensionCapabilityEnvelope, extensionId?: string): string[] {
+export function envelopeLines(
+	envelope: ExtensionCapabilityEnvelope,
+	extensionId?: string,
+	separateGrants = false,
+): string[] {
 	const list = (items: readonly string[]): string => (items.length > 0 ? items.join(", ") : "none");
 	const commands =
 		extensionId === undefined
@@ -39,8 +43,10 @@ export function envelopeLines(envelope: ExtensionCapabilityEnvelope, extensionId
 					`Kept by the host: ${list([...(envelope.state.session ? ["session state"] : []), ...(envelope.state.store ? ["cross-session store"] : [])])}`,
 				]
 			: []),
-		...(envelope.services?.embedding ? ["Host services: embedding requests to the configured model"] : []),
-		...(envelope.services?.model
+		...(!separateGrants && envelope.services?.embedding
+			? ["Host services: embedding requests to the configured model"]
+			: []),
+		...(!separateGrants && envelope.services?.model
 			? [
 					`Model completions: from the one model you assign${extensionId === undefined ? "" : ` (pancode extensions services ${extensionId} --model <connection>/<model>)`}, up to ${envelope.services.model.sessionTokens} tokens a session and ${envelope.services.model.maxOutputTokens} a reply; never in fleet worker hooks`,
 				]
@@ -76,7 +82,7 @@ export function envelopeLines(envelope: ExtensionCapabilityEnvelope, extensionId
 	lines.push(
 		`Content it may read: ${list(envelope.access)}`,
 		`Files: read ${list(envelope.permissions.fs.read)}; write ${list(envelope.permissions.fs.write)}`,
-		`Programs: ${envelope.permissions.exec ? "may run programs" : "none"}; network: ${envelope.permissions.net ? "may use the network" : "none"}`,
+		`Programs: ${envelope.permissions.exec ? "may run programs" : "none"}${separateGrants ? "" : `; network: ${envelope.permissions.net ? "may use the network" : "none"}`}`,
 	);
 	return lines;
 }
@@ -106,11 +112,14 @@ interface ExtensionEnvelopeReview {
  * runtime, which has no envelope to approve. With `installedRoot`, `growth`
  * names what the candidate adds beyond the copy the operator already accepted.
  */
-export function reviewExtensionEnvelope(root: string, installedRoot?: string): ExtensionEnvelopeReview | null {
-	const candidate = loadManifestFromRoot(root).manifest;
+export function reviewExtensionEnvelope(
+	root: string | PancodeExtensionManifest,
+	installedRoot?: string | PancodeExtensionManifest,
+): ExtensionEnvelopeReview | null {
+	const candidate = typeof root === "string" ? loadManifestFromRoot(root).manifest : root;
 	if (!candidate?.runtimeV2) return null;
+	const installed = typeof installedRoot === "string" ? loadManifestFromRoot(installedRoot).manifest : installedRoot;
 	const envelope = capabilityEnvelope(candidate.runtimeV2, candidate.plugin);
-	const installed = installedRoot ? loadManifestFromRoot(installedRoot).manifest : undefined;
 	return {
 		id: candidate.id,
 		version: candidate.version,

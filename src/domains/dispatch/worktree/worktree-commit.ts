@@ -8,7 +8,7 @@ import { relativePathEscapes } from "../../../core/path-containment.js";
 import { DERIVED_CACHE } from "../../../core/workspace-files.js";
 import { BUILD_OUTPUT_PATHS } from "../../safety/index.js";
 import type { TaskWorktreePreview } from "./task-worktree-preview.js";
-import { configuredGitValue, git, gitAsync, gitBytes, gitBytesAsync, gitFailureReason } from "./worktree-git.js";
+import { git, gitAsync, gitBytes, gitBytesAsync, gitFailureReason } from "./worktree-git.js";
 
 /** Identity of commits the host makes on a task branch, and of worker commits when the repository names none. */
 export const COMMIT_IDENTITY = "pancode-task";
@@ -20,9 +20,21 @@ export const COMMIT_IDENTITY = "pancode-task";
  * merged task never lands under a synthetic author the operator did not pick.
  */
 export function hostCommitIdentity(cwd: string, identity: string): string[] {
+	const values = new Map<string, string>();
+	try {
+		// Like config --get, the last matching value wins, including a local empty override.
+		const entries = git(cwd, ["config", "--null", "--get-regexp", "^user\\.(name|email)$"]);
+		for (const entry of entries.split("\0")) {
+			if (!entry) continue;
+			const split = entry.indexOf("\n");
+			values.set(split < 0 ? entry : entry.slice(0, split), split < 0 ? "" : entry.slice(split + 1).trim());
+		}
+	} catch {
+		// No matching configuration: supply both fallbacks.
+	}
 	const config: string[] = [];
-	if (configuredGitValue(cwd, "user.name") === null) config.push("-c", `user.name=${identity}`);
-	if (configuredGitValue(cwd, "user.email") === null) config.push("-c", `user.email=${identity}@local`);
+	if (!values.get("user.name")) config.push("-c", `user.name=${identity}`);
+	if (!values.get("user.email")) config.push("-c", `user.email=${identity}@local`);
 	return config;
 }
 
@@ -40,9 +52,10 @@ export interface GitIdent {
  */
 export function hostCommitIdents(cwd: string, identity: string): { author: GitIdent; committer: GitIdent } {
 	const fallback = { name: identity, email: `${identity}@local` };
+	const config = hostCommitIdentity(cwd, identity);
 	const resolveIdent = (kind: "GIT_AUTHOR_IDENT" | "GIT_COMMITTER_IDENT"): GitIdent => {
 		try {
-			const raw = git(cwd, [...hostCommitIdentity(cwd, identity), "-c", "user.useConfigOnly=true", "var", kind]);
+			const raw = git(cwd, [...config, "-c", "user.useConfigOnly=true", "var", kind]);
 			const match = /^(.+?) <([^<>]*)> \d+ [-+]\d{4}$/u.exec(raw);
 			return match?.[1] !== undefined && match[2] !== undefined ? { name: match[1], email: match[2] } : fallback;
 		} catch {
@@ -80,9 +93,10 @@ export function commitRefusalText(path: string, refused: string, branch: string)
 export const LEFT_UNCOMMITTED_LIST_LIMIT = 20;
 
 const GIT_PATHSPEC_BATCH = 256;
+const UNTRACKED_ARGS = ["ls-files", "--others", "--exclude-standard", "-z"];
 
 export function untrackedPaths(path: string): string[] {
-	return nullDelimitedPaths(gitBytes(path, ["ls-files", "--others", "--exclude-standard", "-z"]));
+	return nullDelimitedPaths(gitBytes(path, UNTRACKED_ARGS));
 }
 
 /** The reports a coverage run writes anew each time. Only for ignored paths: a source folder can have the same name. */
@@ -204,11 +218,12 @@ export async function commitWorktreePath(
 	},
 ): Promise<WorktreeCommit> {
 	const excludedPaths = scope.excludedPaths ?? [];
+	const authoredPaths = scope.authoredPaths === null ? null : [...scope.authoredPaths];
 	const roots = mergeRootSpecs(path, scope.mergeRoots);
 	const inRoots = (entry: string): boolean =>
 		roots === null || roots.some((root) => entry === root || entry.startsWith(`${root}/`));
 	let committed = false;
-	let refused: string | null = null;
+	let refused: string | null = roots?.length === 0 ? "no declared write root is inside this worktree" : null;
 	const unlessRefused = async (step: () => Promise<void>): Promise<void> => {
 		if (refused !== null) return;
 		try {
@@ -225,14 +240,7 @@ export async function commitWorktreePath(
 		}
 		// A worker may have staged a path outside its roots; only the roots merge back, so it leaves the index.
 		if (roots !== null)
-			await gitAsync(path, [
-				"reset",
-				"-q",
-				"HEAD",
-				"--",
-				":(top).",
-				...roots.map((root) => `:(top,exclude,literal)${root}`),
-			]);
+			await gitAsync(path, ["reset", "-q", "HEAD", "--", ".", ...roots.map((root) => `:(top,exclude,literal)${root}`)]);
 		const addSpecs = roots === null ? ["."] : roots.map((root) => `:(top,literal)${root}`);
 		await gitAsync(path, [
 			"add",
@@ -244,7 +252,7 @@ export async function commitWorktreePath(
 	});
 	const excluded = new Set(excludedPaths);
 	const untracked = untrackedPaths(path).filter((entry) => !excluded.has(entry));
-	const authored = scope.authoredPaths === null ? new Set(untracked) : worktreeRelativePaths(path, scope.authoredPaths);
+	const authored = authoredPaths === null ? new Set(untracked) : worktreeRelativePaths(path, authoredPaths);
 	const take = untracked.filter((entry) => authored.has(entry) && inRoots(entry));
 	await unlessRefused(async () => {
 		for (let index = 0; index < take.length; index += GIT_PATHSPEC_BATCH) {
@@ -267,35 +275,36 @@ export async function commitWorktreePath(
 	});
 	// After a refusal a file the commit meant to take can still be untracked, or tracked and changed: it is not left out.
 	const taken = new Set(take);
-	const leftUncommitted = untrackedPaths(path).filter((entry) => !excluded.has(entry) && !taken.has(entry));
-	const ignoredAuthored = ignoredAuthoredPaths(path, scope.authoredPaths, excludedPaths);
+	const [commit, remaining, tracked] = await Promise.all([
+		gitAsync(path, ["rev-parse", "HEAD"]),
+		gitBytesAsync(path, UNTRACKED_ARGS),
+		roots === null ? null : gitBytesAsync(path, ["diff", "--name-only", "--no-renames", "-z", "HEAD"]),
+	]);
+	const leftUncommitted = nullDelimitedPaths(remaining).filter((entry) => !excluded.has(entry) && !taken.has(entry));
+	const ignoredAuthored = ignoredAuthoredPaths(path, authoredPaths, excludedPaths);
 	// What the run meant to change outside its roots: tracked edits, and files it authored there. A byproduct
 	// (a cache, a build output) stays the leftUncommitted it always was.
 	const outsideRoots =
-		roots === null
+		tracked === null
 			? []
 			: [
 					...new Set([
-						...nullDelimitedPaths(await gitBytesAsync(path, ["diff", "--name-only", "-z", "HEAD"])).filter(
-							(entry) => !inRoots(entry),
-						),
+						...nullDelimitedPaths(tracked).filter((entry) => !inRoots(entry)),
 						...leftUncommitted.filter((entry) => authored.has(entry) && !inRoots(entry)),
 					]),
 				].sort();
 	const outside = new Set(outsideRoots);
 	// An authored file outside the roots is left out of what cleanup accounted for, so the worktree holding it is
 	// kept rather than removed; tracked edits keep it as uncommitted changes already.
-	const { stamps } = untrackedState(
-		path,
-		leftUncommitted.filter((entry) => !outside.has(entry)),
-	);
+	const left = leftUncommitted.filter((entry) => !outside.has(entry));
+	const { stamps } = untrackedState(path, left);
 	return {
 		committed,
 		refused,
-		leftUncommitted: leftUncommitted.filter((entry) => !outside.has(entry)),
+		leftUncommitted: left,
 		ignoredAuthored,
 		accounted: {
-			commit: await gitAsync(path, ["rev-parse", "HEAD"]),
+			commit,
 			untracked: stamps,
 			...(ignoredAuthored.length > 0 ? { ignored: ignoredAuthored } : {}),
 		},
@@ -316,7 +325,7 @@ function mergeRootSpecs(path: string, mergeRoots: ReadonlyArray<string> | undefi
 		const rel = relative(resolve(path), resolve(root));
 		return rel.length === 0;
 	});
-	return whole || specs.length === 0 ? null : specs.map((spec) => spec.replace(/\/+$/u, "")).sort();
+	return whole ? null : specs.sort();
 }
 
 export function nullDelimitedPaths(bytes: Buffer): string[] {

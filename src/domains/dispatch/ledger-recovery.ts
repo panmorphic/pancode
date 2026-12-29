@@ -15,35 +15,42 @@ import {
 	hostLedger,
 	ledgerDir,
 	normalizeLedgerId,
-	readCollective,
 	readLedgerSource,
 	releaseHostLedger,
 } from "../agentives/index.js";
-import { readSettledRun, telemetryRunDirectory } from "../telemetry/index.js";
+import { readRunRecord, readSettledRun, telemetryJournalPath, telemetryRunDirectory } from "../telemetry/index.js";
 import { SETTLEMENT_DIGEST } from "./attempt-ledger.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import {
+	type FleetRootRecord,
 	fleetRootState,
 	listFleetRootRecords,
 	ownerGoneFleetDocument,
-	readFleetResult,
 	readFleetRootRecord,
 	writeFleetResult,
 } from "./fleet-root-record.js";
 import { sealTerminalRunJournal } from "./run-telemetry.js";
 import type { RunRegistry } from "./state.js";
 
+type RecoveryScope =
+	| { reservedRunIds: ReadonlySet<string>; repaired: ReadonlySet<string> }
+	| { runId: string; fleetRoot: string | null };
+
+interface LedgerRecovery {
+	sessions: Set<string>;
+	collectives: Set<string>;
+	roots: Map<string, FleetRootRecord>;
+}
+
 /**
  * End the agent-ledger attempts of the runs startup recovery settled, each with its run's settled outcome and the
  * digest of that record, and close every collective they sat on once none of its runs is still open: the host that
  * opened it died, so nothing else ever would. A session another live process holds is left to that process, and a
- * sessionless ledger to whoever opened it, since a second writer on a ledger fences the first.
+ * sessionless ledger to whoever opened it, since a second writer on a ledger fences the first. An orphaned fleet
+ * is the exception: its root identifies the ledger even without a session or a single joined run. Group both
+ * sources by ledger so the same collective never gets a verdictless close before its owner-gone verdict.
  */
-export async function endRecoveredAttempts(
-	runs: RunRegistry,
-	runIds: Iterable<string>,
-	stateDir: string,
-): Promise<void> {
+export async function recoverAgentLedgers(runs: RunRegistry, stateDir: string, scope: RecoveryScope): Promise<number> {
 	const ownerStates = new Map<string, OwnerState>();
 	const stateOf = (owner: OwnerIdentity): OwnerState => {
 		const key = `${owner.host}\0${owner.env ?? ""}\0${owner.pid}\0${owner.birthToken ?? ""}\0${owner.pidNs ?? ""}\0${owner.bootId ?? ""}`;
@@ -54,98 +61,131 @@ export async function endRecoveredAttempts(
 		}
 		return state;
 	};
-	const liveRegistryOwners = new Map<string, boolean>();
-	const sessionHasRegisteredOwner = (sessionId: string): boolean => {
-		let live = liveRegistryOwners.get(sessionId);
-		if (live === undefined) {
-			live = registeredLiveOwner(sessionId) !== null;
-			liveRegistryOwners.set(sessionId, live);
+	const ledgers = new Map<string, LedgerRecovery>();
+	const group = (id: string): LedgerRecovery => {
+		let target = ledgers.get(id);
+		if (target === undefined) {
+			target = { sessions: new Set(), collectives: new Set(), roots: new Map() };
+			ledgers.set(id, target);
 		}
-		return live;
+		return target;
 	};
 	// Refuse any session that still has a row owned by another live or indeterminate process (e.g. stale heartbeat after
 	// sleep/SIGSTOP). A row of this process says the session is its own: a resumed headless run opens one before this scan.
-	const liveOwnerSessions = new Set(
-		runs
-			.list({
-				where: (row) =>
-					row.sessionId !== null &&
-					row.owner !== undefined &&
-					!ownerIsThisProcess(row.owner) &&
-					stateOf(row.owner) !== "gone",
-			})
-			.map(({ sessionId }) => sessionId),
-	);
-	const seatsByLedger = new Map<string, { sessions: Set<string>; collectives: Set<string> }>();
-	for (const runId of runIds) {
-		const row = runs.get(runId) ?? undefined;
-		const locator = row?.ledgerLocator;
-		if (
-			row === undefined ||
-			!locator ||
-			!runRecordEnded(row) ||
-			row.sessionId === null ||
-			(row.owner !== undefined && stateOf(row.owner) !== "gone") ||
-			liveOwnerSessions.has(row.sessionId) ||
-			sessionHasRegisteredOwner(row.sessionId)
-		)
-			continue;
-		let seats = seatsByLedger.get(locator.ledger);
-		if (seats === undefined) {
-			seats = { sessions: new Set(), collectives: new Set() };
-			seatsByLedger.set(locator.ledger, seats);
+	const liveOwnerSessions = new Set<string>();
+	runs.forEach((row) => {
+		if (row.sessionId === null) return;
+		if (row.owner !== undefined && stateOf(row.owner) !== "gone") {
+			if (!ownerIsThisProcess(row.owner)) liveOwnerSessions.add(row.sessionId);
+			return;
 		}
+		const locator = row.ledgerLocator;
+		if (!locator || !runRecordEnded(row)) return;
+		if ("runId" in scope) {
+			if (scope.fleetRoot !== null || row.id !== scope.runId) return;
+		} else if (scope.reservedRunIds.has(row.id) || (row.owner === undefined && !scope.repaired.has(row.id))) return;
+		const seats = group(locator.ledger);
 		seats.sessions.add(row.sessionId);
 		seats.collectives.add(locator.collective);
+	});
+	const roots =
+		"fleetRoot" in scope
+			? scope.fleetRoot === null
+				? []
+				: [readFleetRootRecord(scope.fleetRoot)]
+			: listFleetRootRecords();
+	for (const record of roots) {
+		if (record === null || fleetRootState(record) !== "orphaned") continue;
+		const target = group(normalizeLedgerId(record.session ?? record.rootId));
+		if (record.session != null) target.sessions.add(record.session);
+		target.roots.set(record.rootId, record);
 	}
-	const needsWriter = (view: CollectiveView | undefined): boolean =>
-		view !== undefined && view.close === undefined && view.attempts.some((attempt) => attempt.end === undefined);
-	for (const [ledgerId, { sessions, collectives: collectiveIds }] of seatsByLedger) {
+	let sealed = 0;
+	for (const [ledgerId, target] of ledgers) {
+		const busy = () => [...target.sessions].some((id) => liveOwnerSessions.has(id) || registeredLiveOwner(id) !== null);
+		if (busy()) continue;
 		// Every settled session's ledger is read again at boot, up to 20 ms each: keys and frames go between them.
 		await yieldToEventLoop();
-		if (!existsSync(ledgerDir(ledgerId))) continue;
-		const openCollectives: string[] = [];
 		try {
-			// Fold read-only first (once per ledger) so closed collectives and collectives with no open attempt never acquire a writer.
-			if (collectiveIds.size === 1) {
-				const [only] = collectiveIds;
-				if (only !== undefined && needsWriter(readCollective(ledgerId, only))) openCollectives.push(only);
-			} else {
-				const folded = foldLedger(readLedgerSource(ledgerId).entries).collectives;
-				const byId = new Map(folded.map((entry) => [entry.id, entry]));
-				for (const collective of collectiveIds) {
-					if (needsWriter(byId.get(collective))) openCollectives.push(collective);
-				}
+			if (existsSync(ledgerDir(ledgerId))) {
+				// A session may have been resumed since the first check. A second writer would fence its owner.
+				if (busy()) continue;
+				await recoverCollectives(ledgerId, target, runs, stateDir);
 			}
 		} catch (error) {
-			reportDispatchDiagnostic(`read agent ledger ${ledgerId} during recovery`, error);
+			// Publishing a result would permanently hide the unfinished ledger from the next start.
+			reportDispatchDiagnostic(`recover agent ledger ${ledgerId}`, error);
 			continue;
 		}
-		for (const collective of openCollectives) {
+		for (const record of target.roots.values()) {
 			try {
-				// Another process may have resumed the session since the first answer, and a second writer would fence it.
-				if ([...sessions].some((sessionId) => registeredLiveOwner(sessionId) !== null)) break;
-				const ledger = await hostLedger(ledgerId);
-				const view = ledger.collective(collective);
-				const closable = view !== undefined && view.close === undefined && ledger.state === "open";
-				const live = closable && endSettledAttempts(ledger, view, runs, stateDir);
-				// Fleet-root collectives belong to their root's owner (when running) or sealOrphanedFleetRoots (when orphaned),
-				// which closes them failed with the owner-gone reason instead of a verdictless close here.
-				const ownedByFleet = closable && ownedByActiveOrOrphanedFleetRoot(view.policy.root);
-				await (closable && !live && !ownedByFleet ? closeCollective(ledgerId, collective) : releaseHostLedger(ledgerId));
+				// Before the result, which ends the root: no later start looks at it again.
+				await sealRootJournal(record.rootId, stateDir);
+				const current = readFleetRootRecord(record.rootId);
+				if (current === null || fleetRootState(current) !== "orphaned" || busy()) continue;
+				writeFleetResult(current.rootId, ownerGoneFleetDocument(current));
+				sealed += 1;
 			} catch (error) {
-				reportDispatchDiagnostic(`end the recovered attempts on agent ledger ${ledgerId}`, error);
+				reportDispatchDiagnostic(`seal the orphaned fleet root ${record.rootId}`, error);
 			}
 		}
 	}
+	return sealed;
 }
 
-function ownedByActiveOrOrphanedFleetRoot(rootId: string | undefined): boolean {
-	if (rootId === undefined) return false;
-	const record = readFleetRootRecord(rootId);
-	if (record === null) return false;
-	const state = fleetRootState(record, readFleetResult(rootId) !== null);
-	return state === "running" || state === "orphaned";
+async function recoverCollectives(
+	ledgerId: string,
+	target: LedgerRecovery,
+	runs: RunRegistry,
+	stateDir: string,
+): Promise<void> {
+	const hasPendingSeat = (view: CollectiveView) =>
+		view.close === undefined &&
+		target.collectives.has(view.id) &&
+		view.attempts.some((attempt) => attempt.end === undefined);
+	// Ordinary history rarely needs a writer. A dead root needs the writer's integrity and torn-tail
+	// checks even when it died before joining its first run.
+	if (target.roots.size === 0) {
+		const views = foldLedger(readLedgerSource(ledgerId).entries).collectives;
+		if (!views.some(hasPendingSeat)) return;
+	}
+	const ledger = await hostLedger(ledgerId);
+	try {
+		if (ledger.state !== "open") throw new Error(ledger.damage ?? `ledger is ${ledger.state}`);
+		const deferred = new Set<string>();
+		for (const view of ledger.collectiveViews()) {
+			if (view.close !== undefined) continue;
+			const rootId = view.policy.root;
+			const root = rootId === undefined ? undefined : target.roots.get(rootId);
+			if (!root) {
+				if (!hasPendingSeat(view)) continue;
+				const owner = rootId === undefined ? null : readFleetRootRecord(rootId);
+				if (owner !== null) {
+					const state = fleetRootState(owner);
+					if (state === "running" || state === "orphaned") continue;
+				}
+			}
+			if (endSettledAttempts(ledger, view, runs, stateDir)) {
+				if (root) deferred.add(root.rootId);
+				continue;
+			}
+			await closeCollective(
+				ledgerId,
+				view.id,
+				false,
+				root
+					? {
+							outcome: "failed",
+							reason: `owner pid ${root.pid} on ${root.host} exited before fleet root ${root.rootId} reached a verdict`,
+						}
+					: undefined,
+			);
+			if (ledger.collective(view.id)?.close === undefined) throw new Error(`collective ${view.id} did not close`);
+		}
+		for (const id of deferred) target.roots.delete(id);
+	} finally {
+		await releaseHostLedger(ledgerId);
+	}
 }
 
 /**
@@ -166,8 +206,8 @@ function endSettledAttempts(ledger: AgentLedger, view: CollectiveView, runs: Run
 			});
 			continue;
 		}
-		const row = runs.get(attempt.run) ?? undefined;
-		if (row !== undefined && !runRecordEnded(row)) {
+		const row = runs.peek(attempt.run);
+		if (row !== null && !runRecordEnded(row)) {
 			live = true;
 			continue;
 		}
@@ -190,64 +230,18 @@ function endSettledAttempts(ledger: AgentLedger, view: CollectiveView, runs: Run
  */
 export async function sealGoneFleetRootJournal(rootId: string, stateDir = pancodeStateDir()): Promise<void> {
 	const record = readFleetRootRecord(rootId);
-	if (record === null || fleetRootState(record, readFleetResult(rootId) !== null) !== "orphaned") return;
+	if (record === null || fleetRootState(record) !== "orphaned") return;
 	try {
-		await sealTerminalRunJournal(telemetryRunDirectory(stateDir, rootId), null);
+		await sealRootJournal(rootId, stateDir);
 	} catch (error) {
 		reportDispatchDiagnostic(`seal the journal of the orphaned fleet root ${rootId}`, error);
 	}
 }
 
-/**
- * Seal every fleet root whose owner died before its verdict: its collective closes failed, saying so, its journal gets
- * its seal, and its root record seals with the owner-gone result `fleet wait` prints. Nothing else would, since only
- * the owner seals a root. A root with a run still open, or on a session another live process holds, is left alone.
- */
-export async function sealOrphanedFleetRoots(runs: RunRegistry, stateDir: string): Promise<number> {
-	let sealed = 0;
-	for (const record of listFleetRootRecords()) {
-		if (fleetRootState(record, readFleetResult(record.rootId) !== null) !== "orphaned") continue;
-		const session = record.session ?? null;
-		const ledgerId = normalizeLedgerId(session ?? record.rootId);
-		let deferred = false;
-		if (session !== null && registeredLiveOwner(session) !== null) {
-			deferred = true;
-		} else if (existsSync(ledgerDir(ledgerId))) {
-			try {
-				const ledger = await hostLedger(ledgerId);
-				const views = ledger
-					.collectiveViews()
-					.filter((view) => view.policy.root === record.rootId && view.close === undefined);
-				let closed = false;
-				if (ledger.state !== "open" && views.length > 0) {
-					deferred = true;
-				} else {
-					for (const view of views) {
-						if (endSettledAttempts(ledger, view, runs, stateDir)) {
-							deferred = true;
-							continue;
-						}
-						await closeCollective(ledgerId, view.id, false, {
-							outcome: "failed",
-							reason: `owner pid ${record.pid} on ${record.host} exited before fleet root ${record.rootId} reached a verdict`,
-						});
-						closed = true;
-					}
-				}
-				if (!closed) await releaseHostLedger(ledgerId);
-			} catch (error) {
-				reportDispatchDiagnostic(`close the orphaned fleet root ${record.rootId} on agent ledger ${ledgerId}`, error);
-			}
-		}
-		if (deferred) continue;
-		// Before the result, which ends the root: no later start looks at it again.
-		await sealGoneFleetRootJournal(record.rootId, stateDir);
-		try {
-			writeFleetResult(record.rootId, ownerGoneFleetDocument(record));
-			sealed += 1;
-		} catch (error) {
-			reportDispatchDiagnostic(`seal the orphaned fleet root ${record.rootId}`, error);
-		}
-	}
-	return sealed;
+async function sealRootJournal(rootId: string, stateDir: string): Promise<void> {
+	const directory = telemetryRunDirectory(stateDir, rootId);
+	if (!existsSync(telemetryJournalPath(directory))) return;
+	await sealTerminalRunJournal(directory, null);
+	// A competing start can still own the journal lock. Leave the root recoverable until its seal actually lands.
+	if (readRunRecord(stateDir, rootId)?.seal?.status !== "verified") throw new Error("root journal seal did not verify");
 }

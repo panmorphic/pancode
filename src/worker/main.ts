@@ -52,7 +52,7 @@ import {
 import type { WorkerHookTransport } from "../engine/worker-extension-hooks.js";
 import type { WorkerRunHandle, WorkerRunInput } from "../engine/worker-run-types.js";
 import { startWorkerRun, workerProviderSupportsTools } from "../engine/worker-runtime.js";
-import { attestedToolNames, attestedToolSchemaSignature, bareWorkerToolRegistry } from "../engine/worker-tools.js";
+import { attestWorkerTools, bareWorkerToolRegistry, workerRequestHead } from "../engine/worker-tools.js";
 import { canonicalDeliveryJson, maskDeliveryDiagnostics } from "../lib/worker-wire/delivery-codec.js";
 import {
 	configureStdoutSpool,
@@ -77,10 +77,10 @@ import {
 import {
 	envelopeAllowance,
 	envelopePermissionMode,
+	envelopeToolNames,
 	validateRehydratedWorkerRuntime,
 	type WorkerSpec,
 	workerSpecCanWrite,
-	workerSpecToolNames,
 } from "../lib/worker-wire/spec-contract.js";
 import { routeWebFetchThroughHost } from "../tools/web-fetch-network.js";
 import {
@@ -128,26 +128,6 @@ function announcedProcessGroupId(): number | null {
 	return process.platform === "win32" ? null : process.pid;
 }
 
-/**
- * The envelope's static head names the request head this worker sends: its runtime, connection, model, thinking, system
- * prompt and tool declarations from this build. A spec whose head was sealed over anything else is refused before any
- * model call, so a cache key or a plan built on the head describes this run (DESIGN 4.4).
- */
-function assertStaticHead(spec: WorkerSpec): void {
-	const names = workerSpecToolNames(spec);
-	const head = workerStaticHead({
-		api: spec.runtimeId,
-		provider: spec.connection.id,
-		model: spec.wireModelId,
-		thinking: spec.thinkingLevel ?? null,
-		systemPrompt: spec.systemPrompt,
-		tools: { names, schemas: attestedToolSchemaSignature(names) },
-	});
-	if (head !== spec.envelope.staticHead) {
-		throw new Error("worker: the envelope's static head does not match this spec's request head on this build");
-	}
-}
-
 /** The admitted MCP attestation with network only for the servers the envelope grants it. */
 function envelopeMcp(
 	mcp: NonNullable<WorkerSpec["permit"]["ceiling"]["mcp"]>,
@@ -171,16 +151,15 @@ function envelopeMcp(
  * spec digest.
  */
 function announceWorker(spec: WorkerSpec, input: WorkerRunInput): string {
-	assertStaticHead(spec);
-	const specDigest = workerSpecDigest(spec);
-	const toolNames = attestedToolNames({
-		allowedTools: workerSpecToolNames(spec),
+	const { admitted, served } = attestWorkerTools(input.allowedTools, {
 		toolsSupported: workerProviderSupportsTools(input),
 		...(spec.helperResult === true ? { helperResult: true } : {}),
-		agentId: spec.agentId,
-		task: spec.task,
-		runtime: spec.runtime,
 	});
+	// Refuse a plan or cache key sealed over a different request head on this build (DESIGN 4.4).
+	if (workerStaticHead(workerRequestHead(spec, admitted)) !== spec.envelope.staticHead) {
+		throw new Error("worker: the envelope's static head does not match this spec's request head on this build");
+	}
+	const specDigest = workerSpecDigest(spec);
 	// Only SSH workers need machine-id attestation (avoids synchronous ioreg on local macOS workers).
 	const machine = process.env.SSH_CONNECTION || process.env.SSH_CLIENT ? observeMachineFingerprintSync() : null;
 	emitControlFrame({
@@ -198,8 +177,8 @@ function announceWorker(spec: WorkerSpec, input: WorkerRunInput): string {
 			connectionId: spec.connection.id,
 			endpointIdentityHash: endpointIdentityHash(spec.connection.url),
 			wireModelId: spec.wireModelId,
-			toolSignature: toolSignatureOf(toolNames),
-			toolSchemaSignature: attestedToolSchemaSignature(toolNames),
+			toolSignature: toolSignatureOf(served.names),
+			toolSchemaSignature: served.schemas,
 			permissionHold: WORKER_PERMISSION_HOLD_VERSION,
 			resources: observeWorkerResourceFacts(configuredHostLabels()),
 		},
@@ -277,7 +256,7 @@ async function buildWorkerRunInput(opts: {
 		connection: spec.connection,
 		runtime,
 		wireModelId: spec.wireModelId,
-		allowedTools: workerSpecToolNames(spec),
+		allowedTools: envelopeToolNames(spec.envelope),
 		budget: spec.budget,
 		// Skills, approval route, command reach and network grants come from the sealed envelope (fleet M7).
 		...(spec.envelope.skills.discovery === "off" ? { noSkills: true } : {}),
@@ -406,8 +385,11 @@ async function main(): Promise<number> {
 
 	// A worker started ahead of its run has the time now for what no run changes: the registry its announcement reads,
 	// and the provider module its parent expects the run to stream through.
-	bareWorkerToolRegistry();
-	void preloadApi(process.argv.find((arg) => arg.startsWith("--api="))?.slice("--api=".length) ?? "");
+	const api = process.argv.find((arg) => arg.startsWith("--api="))?.slice("--api=".length);
+	if (api !== undefined) {
+		void preloadApi(api);
+		bareWorkerToolRegistry();
+	}
 	const spec = await demux.readSpec();
 	const diagnosticSecrets = collectDiagnosticSecrets(spec);
 	activeSecrets = spec.detach !== undefined ? diagnosticSecrets : [];

@@ -17,13 +17,7 @@ import type { LocalCapacityWaitBound } from "./admission-error.js";
 import { AdmissionCanceledError, AdmissionTimedOutError } from "./admission-error.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { PendingCapacityAdmission } from "./bundle-types.js";
-import {
-	capacityLeaseUsage,
-	capacityLeaseUsageAsync,
-	createHostLeaseUsageReader,
-	endpointCapacityUsage,
-	readEndpointAdvisoryUsage,
-} from "./capacity-lease.js";
+import { createHostLeaseUsageReader, endpointCapacityUsage, readEndpointAdvisoryUsage } from "./capacity-lease.js";
 import type { DispatchContract, DispatchRequest } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
@@ -31,11 +25,9 @@ import { fleetPreflightVerdict } from "./fleet-preflight.js";
 import { acquireLaunch, type LaunchAcquisition } from "./launch-acquisition.js";
 import {
 	createDispatchReservation,
-	isReservationMemberHeld,
 	planQueueSlot,
 	type ReservationCapacitySnapshot,
 	rebindDispatchReservationMember,
-	reservedPlanPeakSlots,
 	rollbackDispatchReservation,
 	wouldStartNextWave,
 } from "./reservation-store.js";
@@ -75,21 +67,8 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 	const pendingCapacity = new Map<string, PendingCapacityAdmission>();
 	const ownedReservations = new Set<string>();
 	const capacityAdmission = createCapacityAdmissionController({
-		limits: () => {
-			const settings = getEffectiveSettings();
-			const local = configuredLocalCapacity(settings);
-			const hosts: Record<string, number> = { local: local.limit };
-			for (const host of settings?.fleet?.hosts ?? []) hosts[host.id] = host.maxWorkers;
-			return {
-				global: configuredGlobalCapacity(settings),
-				hosts,
-				endpoints: configuredEndpointLimits(),
-				...(local.localBound !== undefined ? { localBound: local.localBound } : {}),
-			};
-		},
+		limits: () => configuredLimits(getEffectiveSettings()),
 		now,
-		reservedPlanPeak: (planId) =>
-			reservedPlanPeakSlots(planId, (error) => reportDispatchDiagnostic("read reserved plan peak", error)),
 		onRenewalError: (error) => reportDispatchDiagnostic("renew capacity leases", error),
 		onReleaseError: (leaseId, error) =>
 			reportDispatchDiagnostic(`release capacity lease ${leaseId}; retrying at the next heartbeat`, error),
@@ -121,16 +100,31 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 	 * it has no limit for, so admission against a single-slot server used to fail
 	 * open for whoever asked first after boot.
 	 */
-	function configuredEndpointCapacities(): Readonly<Record<string, EndpointCapacity>> {
+	function configuredEndpointCapacities(
+		settings: EffectiveSettings,
+		statuses = providers.list(),
+	): Readonly<Record<string, EndpointCapacity>> {
 		return resolveEndpointCapacities({
-			statuses: providers.list(),
-			connections: getEffectiveSettings()?.connections ?? [],
+			statuses,
+			connections: settings?.connections ?? [],
 			runtimeFor: (runtimeId) => providers.getRuntime(runtimeId),
 		});
 	}
 
-	function configuredEndpointLimits(): Readonly<Record<string, number>> {
-		return Object.fromEntries(Object.entries(configuredEndpointCapacities()).map(([key, value]) => [key, value.limit]));
+	function configuredLimits(settings: EffectiveSettings) {
+		const global = configuredGlobalCapacity(settings);
+		const local = configuredLocalCapacity(settings, global);
+		const hosts: Record<string, number> = { local: local.limit };
+		for (const host of settings?.fleet?.hosts ?? []) hosts[host.id] = host.maxWorkers;
+		return {
+			global,
+			hosts,
+			endpoints: Object.fromEntries(
+				Object.entries(configuredEndpointCapacities(settings)).map(([key, value]) => [key, value.limit]),
+			),
+			...(local.localBound !== undefined ? { localBound: local.localBound } : {}),
+			localNote: local.note,
+		};
 	}
 
 	/**
@@ -146,8 +140,9 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 	 */
 	const probedDefaultBoundEndpoints = new Set<string>();
 	function probeEndpointsAtDefaultBound(): void {
-		const capacities = configuredEndpointCapacities();
-		for (const connection of getEffectiveSettings()?.connections ?? []) {
+		const settings = getEffectiveSettings();
+		const capacities = configuredEndpointCapacities(settings);
+		for (const connection of settings?.connections ?? []) {
 			const key = canonicalEndpointKey(connection);
 			if (key === null || capacities[key]?.source !== "local-native-default") continue;
 			if (probedDefaultBoundEndpoints.has(key)) continue;
@@ -161,11 +156,7 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 	): (connectionId: string) => EndpointCapacity | null {
 		const statuses = providers.list();
 		const byConnection = new Map(statuses.map((entry) => [entry.connection.id, entry]));
-		const capacities = resolveEndpointCapacities({
-			statuses,
-			connections: settings?.connections ?? [],
-			runtimeFor: (runtimeId) => providers.getRuntime(runtimeId),
-		});
+		const capacities = configuredEndpointCapacities(settings, statuses);
 		return (connectionId) => {
 			const status = byConnection.get(connectionId);
 			const connection = status?.connection ?? providers.getConnection(connectionId);
@@ -184,74 +175,26 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 	}
 
 	/**
-	 * Effective configured concurrency limits and foreground stream counts for wave-split prediction, matching
-	 * `reservationCapacitySnapshot` without holding a cross-process lock across preview calls.
+	 * Preview and preparation split on configured limits, not transient lease occupancy. Rebind and admission
+	 * read the live leases under their own lock; a pre-lock read can only double the work or leave a stale refusal.
 	 */
-	function waveSplitCapacity(
-		settings: EffectiveSettings = getEffectiveSettings(),
-	): Pick<ReservationCapacitySnapshot, "global" | "hosts" | "endpoints"> {
-		const localCapacity = scheduling.localCapacity?.();
-		const hosts: Record<string, { active: number; limit: number }> = {
-			local: { active: 0, limit: localCapacity?.limit ?? configuredGlobalCapacity(settings) },
-		};
-		for (const host of settings?.fleet?.hosts ?? []) hosts[host.id] = { active: 0, limit: host.maxWorkers };
+	function waveSplitCapacity(settings: EffectiveSettings = getEffectiveSettings()): ReservationCapacitySnapshot {
+		const limits = configuredLimits(settings);
 		const foreground = foregroundStreamUsage();
-		const capacities = resolveEndpointCapacities({
-			statuses: providers.list(),
-			connections: settings?.connections ?? [],
-			runtimeFor: (runtimeId) => providers.getRuntime(runtimeId),
-		});
-		const endpoints = Object.fromEntries(
-			Object.entries(capacities).map(([key, value]) => [
-				key,
-				{ active: 0, limit: value.limit, foregroundStreams: foreground[key] ?? 0 },
-			]),
-		);
 		return {
-			global: { active: 0, limit: configuredGlobalCapacity(settings) },
-			hosts,
-			endpoints,
-		};
-	}
-
-	/** Initial plan preparation has a synchronous host contract. */
-	function reservationCapacitySnapshotSync(settings: EffectiveSettings): ReservationCapacitySnapshot {
-		return reservationCapacitySnapshot(settings, capacityLeaseUsage());
-	}
-
-	function reservationCapacitySnapshot(
-		settings: EffectiveSettings,
-		usage: ReturnType<typeof capacityLeaseUsage>,
-	): ReservationCapacitySnapshot {
-		// Read budget after the capacity lock wait too; concurrent callbacks may spend.
-		const preflight = scheduling.preflight();
-		const localCapacity = scheduling.localCapacity?.();
-		const localNote = localCapacity === undefined ? null : describeLocalCapacityRefusal(localCapacity);
-		const hosts: Record<string, { active: number; limit: number; note?: string }> = {
-			local: {
-				active: usage.hosts.local ?? 0,
-				limit: localCapacity?.limit ?? configuredGlobalCapacity(settings),
-				...(localNote === null ? {} : { note: localNote }),
-			},
-		};
-		for (const host of settings?.fleet?.hosts ?? [])
-			hosts[host.id] = { active: usage.hosts[host.id] ?? 0, limit: host.maxWorkers };
-		const endpoints = Object.fromEntries(
-			Object.entries(configuredEndpointLimits()).map(([key, limit]) => [
-				key,
-				{
-					active: usage.endpoints[key] ?? 0,
-					limit,
-					leases: usage.endpointHolders[key]?.leases ?? 0,
-					foregroundStreams: usage.endpointHolders[key]?.foregroundStreams ?? 0,
-				},
-			]),
-		);
-		return {
-			global: { active: usage.global, limit: configuredGlobalCapacity(settings) },
-			hosts,
-			endpoints,
-			budget: { currentUsd: preflight.currentUsd, ceilingUsd: preflight.ceilingUsd },
+			global: { active: 0, limit: limits.global },
+			hosts: Object.fromEntries(
+				Object.entries(limits.hosts).map(([key, limit]) => [
+					key,
+					{ active: 0, limit, ...(key === "local" && limits.localNote !== null ? { note: limits.localNote } : {}) },
+				]),
+			),
+			endpoints: Object.fromEntries(
+				Object.entries(limits.endpoints).map(([key, limit]) => [
+					key,
+					{ active: foreground[key] ?? 0, limit, foregroundStreams: foreground[key] ?? 0 },
+				]),
+			),
 		};
 	}
 
@@ -265,7 +208,7 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 				...(task.resolution.endpoint !== undefined ? { endpointKey: task.resolution.endpoint.key } : {}),
 				costUpperBoundUsd: task.resolution.costUpperBoundUsd,
 			})),
-			capacity: reservationCapacitySnapshotSync(getEffectiveSettings()),
+			capacity: waveSplitCapacity(),
 			nowMs: now(),
 		});
 		ownedReservations.add(record.ownerId);
@@ -273,19 +216,28 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 	}
 
 	function configuredGlobalCapacity(settings: EffectiveSettings): number {
-		return scheduling.maxWorkers?.() ?? resolveGlobalConcurrency(settings?.fleet.concurrency);
+		return scheduling.maxWorkers?.() ?? resolveGlobalConcurrency(settings?.fleet.concurrency, settings?.fleet.hosts);
 	}
 
 	/** The local host alone follows host facts under `auto`; global and SSH limits do not. */
-	function configuredLocalCapacity(settings: EffectiveSettings): {
+	function configuredLocalCapacity(
+		settings: EffectiveSettings,
+		global = configuredGlobalCapacity(settings),
+	): {
 		limit: number;
 		localBound?: LocalCapacityWaitBound;
+		note: string | null;
 	} {
 		const local = scheduling.localCapacity?.();
-		if (local === undefined) return { limit: configuredGlobalCapacity(settings) };
+		if (local === undefined)
+			return { limit: Math.min(global, resolveGlobalConcurrency(settings?.fleet.concurrency)), note: null };
 		const localBound: LocalCapacityWaitBound | undefined =
 			local.bound === "cpu" ? "cpu" : local.bound === "memory" || local.bound === "cgroup" ? "memory" : undefined;
-		return { limit: local.limit, ...(localBound !== undefined ? { localBound } : {}) };
+		return {
+			limit: local.limit,
+			note: describeLocalCapacityRefusal(local),
+			...(localBound !== undefined ? { localBound } : {}),
+		};
 	}
 
 	function publishCapacityQueued(
@@ -337,22 +289,16 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 		// A retry whose earlier attempt this process never ran already consumed its member; a static loop repair
 		// starts at attempt >= 1 with the fleet root as parent while its plan member is still held.
 		const parentRunId = req.lineage?.parentRunId ?? null;
-		const consumesMember =
-			req.lineage === undefined ||
-			(assignmentId === req.runIdHint &&
-				(req.lineage.attempt === 0 ||
-					(parentRunId !== null && rt.control.controlAttempts.has(parentRunId)) ||
-					(req.reservation !== undefined &&
-						isReservationMemberHeld(req.reservation.ownerId, req.reservation.memberId, (error) =>
-							reportDispatchDiagnostic("read reservation member state", error),
-						))));
-		// A plan's queued members keep their wave order and their reserved peak.
-		const plan =
+		const { held, ...plan } =
 			req.reservation === undefined
-				? {}
+				? { held: false }
 				: planQueueSlot(req.reservation.ownerId, req.reservation.memberId, (error) =>
 						reportDispatchDiagnostic("read plan queue identity", error),
 					);
+		const consumesMember =
+			req.lineage === undefined ||
+			(assignmentId === req.runIdHint &&
+				(req.lineage.attempt === 0 || (parentRunId !== null && rt.control.controlAttempts.has(parentRunId)) || held));
 		signal?.throwIfAborted();
 		const admitted = await capacityAdmission.admit({
 			assignmentId,
@@ -477,7 +423,7 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 		settings: EffectiveSettings,
 	): Promise<void> {
 		if (req.reservation === undefined) return;
-		const capacity = reservationCapacitySnapshot(settings, await capacityLeaseUsageAsync());
+		const capacity = waveSplitCapacity(settings);
 		const rebind = {
 			...req.reservation,
 			hostId,

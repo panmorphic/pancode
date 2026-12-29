@@ -16,7 +16,6 @@ import { spawnAttemptWorker } from "./attempt-spawn.js";
 import type {
 	AdmittedAttempt,
 	AttemptDriver,
-	AttemptSettlementState,
 	DriverRunningAttempt,
 	DriverSpawned,
 	DriverSpawnedAttempt,
@@ -49,9 +48,9 @@ export function createNativeAttempt(rt: DispatchRuntime) {
 			return Object.assign(prepared, await spawnAttemptWorker(rt, prepared)).spawned;
 		},
 		stream: (attempt) => createNativeAttemptStream(rt, attempt as SpawnedAttempt),
-		steer(attempt, state, text) {
+		steer(attempt, _state, text) {
 			// A rejected write still consumed a directive number in the native ledger.
-			const sequence = ++state.steerSequence;
+			const sequence = attempt.nextSteerSequence();
 			attempt.directives?.record(sequence, text);
 			if (!attempt.sendToWorker?.({ type: "steer", text, sequence })) {
 				attempt.directives?.rejected(sequence, "the steer frame could not be written to the worker");
@@ -63,12 +62,11 @@ export function createNativeAttempt(rt: DispatchRuntime) {
 			const running = attempt as RunningAttempt;
 			const finalizing = Object.assign(running, createAttemptReceiptDraft(rt, running));
 			try {
-				const settling = {} as AttemptSettlementState;
-				const graded = Object.assign(settling, await gradeAttemptResult(rt, finalizing, settling, exited));
+				const graded = await gradeAttemptResult(rt, finalizing, exited);
 				const verified = Object.assign(graded, await verifyAttemptOnHost(rt, finalizing, graded));
 				verified.refreshCancellation();
 				const landed = Object.assign(verified, await landAttemptWorktree(rt, finalizing, verified));
-				landed.refreshCancellation();
+				landed.sealGrade();
 				return prepareNativeSettlement(rt, finalizing, landed);
 			} catch (error) {
 				finalizing.worker.delivery?.releaseClaim();
@@ -102,7 +100,6 @@ export function createNativeAttempt(rt: DispatchRuntime) {
 					toolTelemetryIngestionErrors: 0,
 					finishContractAssistantText: "",
 					finishContractAssistantTurnId: null,
-					outcomeCode: null,
 					runIdForPermissionAudit: null,
 				},
 				createAttemptMeters(spawned.outputCaptureOptions),

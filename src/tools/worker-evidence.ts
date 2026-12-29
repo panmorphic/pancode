@@ -37,7 +37,7 @@ import {
 } from "../domains/evidence/trust-status.js";
 import { toolBaseActionClass } from "../domains/safety/action-classifier.js";
 import { telemetryObjectRef } from "../domains/telemetry/objects.js";
-import { readRunRecord } from "../domains/telemetry/run-record.js";
+import type { SettledRunRecord } from "../domains/telemetry/run-record.js";
 
 /**
  * A finished run as worker evidence reads it: the facts its run.settled records, the result object it delivered and
@@ -208,7 +208,6 @@ export function compactHelperResultLines(run: FinishedRun, integrity: RunIntegri
 		// The run's own work counters: without them a helper result hides `mutations:no` on an edit task (FX-4).
 		...activityLabels(run, finishedRunTrustStatus(run, integrity)).map((label) => `  ${label}`),
 		...taskWorktreeLines(run),
-		`  Run record available on demand: monitor(action="record", target=${JSON.stringify(run.runId)}).`,
 		...skillLoadLabels(run).map((label) => `  ${label}`),
 	];
 }
@@ -234,7 +233,8 @@ function hasSourceCitation(text: string): boolean {
 function isMutationClassRun(run: FinishedRun, status: CanonicalTrustStatus): boolean {
 	// A read-only agent settles `not_applicable`; recon that changes nothing is
 	// the expected outcome there, not a missing effect.
-	if (status.validationGrounding.state === "not_applicable") return false;
+	if (status.validationGrounding.state === "not_applicable" || run.facts.verification.basis === "read-only-agent")
+		return false;
 	if (run.facts.executionRole === "builder" || run.facts.executionRole === "recovery") return true;
 	return run.facts.quality?.resultContract?.sourceId?.startsWith("agent-result-contract:mutation-report") === true;
 }
@@ -714,21 +714,23 @@ export function workerTextNonEvidenceNotices(
 }
 
 /** The producing process's view of a run it just settled: the same facts and result object its run.settled holds. */
-export function finishedRun(result: RunResultDraft | RunResult): FinishedRun {
+export function finishedRun(result: RunResultDraft | RunResult, record: SettledRunRecord | null): FinishedRun {
 	const settlement = settleFinishedRun(result, {
 		terminal: { terminalReason: result.terminalReason ?? "worker_failed" },
 		processExitCode: result.exitCode,
 		frameType: null,
 		usage: undefined,
 	});
-	const record = "digest" in result ? readRunRecord(pancodeStateDir(), result.runId) : null;
 	return {
 		runId: result.runId,
 		digest: "digest" in result ? result.digest : null,
 		facts: settlement.facts,
 		delivered: settlement.result,
 		assessment:
-			record?.seal?.status === "verified" && record.settled?.digest === ("digest" in result ? result.digest : null)
+			record?.seal?.status === "verified" &&
+			record.row.runId === result.runId &&
+			"digest" in result &&
+			record.settled.digest === result.digest
 				? record.assessment
 				: null,
 	};
@@ -747,6 +749,6 @@ export const PRODUCER_INTEGRITY: RunIntegrity = { state: "verified", by: "produc
 
 /** Where the run's result object lives in its run scope: a worker given the path reads the full captured answer. */
 export function runResultPath(result: RunResultDraft): string {
-	const ref = telemetryObjectRef("run-result", finishedRun(result).delivered);
+	const ref = telemetryObjectRef("run-result", finishedRun(result, null).delivered);
 	return join(telemetryObjectsDirectory(telemetryRunDirectory(pancodeStateDir(), result.runId)), `${ref.id}.json`);
 }

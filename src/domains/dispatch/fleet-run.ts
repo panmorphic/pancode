@@ -28,24 +28,14 @@ import { snapshotCheckout } from "./checkout-changes.js";
 import { codeStepDir, commitPointSnapshot, readCommitBaseline, writeCommitBaseline } from "./code-step.js";
 import type { DispatchRequest } from "./contract.js";
 import { type ExecutionPlanCodeStep, type ExecutionPlanStep, executionPlanIdentityHash } from "./execution-plan.js";
-import {
-	type ExecutionPlanResult,
-	type ExecutionSchedulerAdapter,
-	type ExecutionStepResult,
-	executePlan,
-} from "./execution-scheduler.js";
+import type { ExecutionPlanResult, ExecutionStepResult } from "./execution-scheduler.js";
 import { isMaterialAuthoringStep } from "./fleet-commit-attribution.js";
 import { createFleetEventJournal } from "./fleet-event-journal.js";
 import { takenOverSteps } from "./fleet-resume.js";
-import { reserveFleetMembers } from "./fleet-run/reserve.js";
-import { runFleetAgentStep } from "./fleet-run/run-agent.js";
+import { withFleetProposals } from "./fleet-run/reserve.js";
+import { completeFleetAgent, fleetAgentRequest, prepareFleetAgent, registerFleetAgent } from "./fleet-run/run-agent.js";
 import { runFleetCodeStep } from "./fleet-run/run-code.js";
-import {
-	assertApprovedStepRoute,
-	type FleetRunScope,
-	NO_WORKER_RESERVATION,
-	resultContractAuthorship,
-} from "./fleet-run/scope.js";
+import { assertApprovedStepRoute, type FleetRunScope, resultContractAuthorship } from "./fleet-run/scope.js";
 import { decideFleetLoop, journalStepVerdict, onFleetStepSettled, spliceFleetPlan } from "./fleet-run/settle.js";
 import type {
 	ExecuteFleetRunInput,
@@ -54,8 +44,9 @@ import type {
 	FleetRunStepEvent,
 	FleetRunStepOutcome,
 } from "./fleet-run-types.js";
-import { fleetPlanWaveIndex, fleetStepIntent, type StepRun } from "./fleet-step-run.js";
+import { fleetPlanWaveIndex, type StepRun } from "./fleet-step-run.js";
 import { fleetStepStarts, keepFleetTaskWorktree, openFleetTaskWorktree } from "./fleet-task-worktree.js";
+import { launchDispatchPlan } from "./launch-dispatch-plan.js";
 import { taskWorktreeCommitMessage } from "./merge-gate.js";
 import { dispatchOwnerOf } from "./ownership.js";
 import { type FleetRootTelemetry, openFleetRootTelemetry } from "./run-telemetry.js";
@@ -65,32 +56,6 @@ import { gitCheckoutRootAsync } from "./worktree/task-worktree.js";
 import type { WriteBoundaryAttribution } from "./write-boundary.js";
 import { createWriteBoundaryEnforcer } from "./write-boundary-enforcer.js";
 import { joinWriterSet } from "./writer-set.js";
-
-function preflightAgentStep(
-	input: ExecuteFleetRunInput,
-	workspaceRoot: string,
-	fleetRootId: string,
-	decisionRefs: ReadonlyArray<string>,
-	step: Extract<ExecutionPlanStep, { kind: "agent" }>,
-) {
-	const request: DispatchRequest = {
-		agentId: step.agentId,
-		executionRole: step.executionRole,
-		task: step.task,
-		cwd: workspaceRoot,
-		requestOrigin: "user",
-		...fleetStepIntent(step.writes, input.intent),
-		...(input.turnConstraints !== undefined ? { turnConstraints: input.turnConstraints } : {}),
-		...(decisionRefs.length > 0 ? { decisionRefs } : {}),
-		lineage: { parentRunId: input.resume?.record.id ?? fleetRootId, rootRunId: fleetRootId, attempt: 0, depth: 1 },
-		...(step.scope === "readonly" ? { readOnly: true as const } : {}),
-		...(step.route !== undefined ? { route: step.route } : {}),
-	};
-	const resolution = input.dispatch.preview?.(request);
-	if (!resolution) throw new Error(`fleet preflight cannot resolve step '${step.id}'`);
-	assertApprovedStepRoute(input.approvedRoutes, step.id, resolution);
-	return { step, costUpperBoundUsd: resolution.costUpperBoundUsd, hostId: resolution.host.id };
-}
 
 /** The first builder in plan order owns the whole change, even if a later repair wrote a better report. */
 function keptWorkCommitMessage(
@@ -631,16 +596,6 @@ async function runFleetHoldingWorkspace(
 	});
 	let result: ExecutionPlanResult;
 	let settledResults: ReadonlyMap<string, ExecutionStepResult> | undefined;
-	// The run is started once its first whole-plan reservation is held; a splice reserves again and announces nothing.
-	let announced = false;
-	const reserved = (ownerId: string): { ownerId: string } => {
-		if (!announced) {
-			announced = true;
-			input.onStarted?.();
-			for (const announce of replayAnnouncements.splice(0)) announce();
-		}
-		return { ownerId };
-	};
 	const fleet: FleetRunScope = {
 		agents,
 		announceSettled,
@@ -679,7 +634,6 @@ async function runFleetHoldingWorkspace(
 		recordMemberReceipts,
 		refuseCanceledAdmission,
 		replayed,
-		reserved,
 		rootJournalPath,
 		rootTelemetry,
 		stepDispatched,
@@ -699,44 +653,44 @@ async function runFleetHoldingWorkspace(
 			? fleetStepStarts({ root: place.source, path: place.root, runId: place.taskWorktree.runId }, notice)
 			: undefined;
 	try {
-		const adapter: ExecutionSchedulerAdapter = {
-			preflight(step) {
-				// The fleet write boundary is deliberately enforced after the step. The enforcer in
-				// write-boundary-enforcer.ts snapshots and verifies the step window. Pre-emptive
-				// confinement for declared commands would require a command sandbox, which does not exist.
-				return preflightAgentStep(input, workspaceRoot, fleetRootId, decisionRefs, step);
+		result = await launchDispatchPlan<Awaited<ReturnType<typeof registerFleetAgent>>>({
+			plan: livePlan,
+			dispatch,
+			prepareReservation: true,
+			signal: input.signal,
+			hooks: {
+				requestForStep: (step) => fleetAgentRequest(fleet, step),
+				validateRoute(step, resolution) {
+					if (!resolution) throw new Error(`fleet preflight cannot resolve step '${step.id}'`);
+					assertApprovedStepRoute(input.approvedRoutes, step.id, resolution);
+				},
+				reservationLayout: (plan, steps, members) => withFleetProposals(fleet, plan, steps, members),
+				onReserved() {
+					input.onStarted?.();
+					for (const announce of replayAnnouncements) announce();
+				},
+				ledgerId: normalizeLedgerId(dispatchOwnerOf(dispatch).sessionId ?? fleetRootId),
+				fleetRoot: { id: fleetRootId, resumedFrom: input.resume?.record.id ?? null },
+				beforeDispatch: ({ step, signal }, request) => prepareFleetAgent(fleet, step, request, signal),
+				register: (handle, _request, step) => registerFleetAgent(fleet, step, handle),
+				complete: ({ step }, completion, succeeded) => completeFleetAgent(fleet, step, completion, succeeded),
+				runCode: (step, handoffs, signal, priorResults, runId) =>
+					runFleetCodeStep(fleet, step, handoffs, signal, priorResults, runId),
+				decideLoop: (decision) => decideFleetLoop(fleet, decision),
+				beginWriteBoundary: (window, stepIds) => boundaryEnforcer.begin(window, stepIds),
+				verifyWriteBoundary: (window, stepIds) => boundaryEnforcer.verify(window, stepIds),
+				drainMember: (assignmentId) => dispatch.drainMember?.(assignmentId) ?? Promise.resolve(),
+				beforeWriters: (stepIds) => starts?.begin(stepIds),
+				async onStepSettled(step, stepResult) {
+					await onFleetStepSettled(fleet, step, stepResult);
+					// A loop goes on after a check that said no or broke: going back to before it would undo the repair that followed.
+					const loopCheck = step.loop?.role === "check" && input.signal?.aborted !== true;
+					starts?.settled(step.id, stepResult.succeeded || loopCheck);
+				},
+				spliceAfter: (currentPlan, step, stepResult) => spliceFleetPlan(fleet, currentPlan, step, stepResult),
+				replayed,
 			},
-			reserve: (reservedPlan, admissions) => reserveFleetMembers(fleet, reservedPlan, admissions),
-			ledgerId: normalizeLedgerId(dispatchOwnerOf(dispatch).sessionId ?? fleetRootId),
-			fleetRoot: { id: fleetRootId, resumedFrom: input.resume?.record.id ?? null },
-			run: (step, handoffs, reservation, place, signal) =>
-				runFleetAgentStep(fleet, step, handoffs, reservation, place, signal),
-			runCode: (step, handoffs, signal, priorResults, runId) =>
-				runFleetCodeStep(fleet, step, handoffs, signal, priorResults, runId),
-			decideLoop: (decision) => decideFleetLoop(fleet, decision),
-			beginWriteBoundary: (window, stepIds) => boundaryEnforcer.begin(window, stepIds),
-			verifyWriteBoundary: (window, stepIds) => boundaryEnforcer.verify(window, stepIds),
-			cancel: (assignmentId) => dispatch.abort(assignmentId),
-			drainMember: (assignmentId) => dispatch.drainMember?.(assignmentId) ?? Promise.resolve(),
-			release: (ownerId) => {
-				if (ownerId === NO_WORKER_RESERVATION) return;
-				dispatch.reservations?.release(ownerId);
-			},
-			releaseUnconsumed: (ownerId) => {
-				if (ownerId === NO_WORKER_RESERVATION) return;
-				dispatch.reservations?.rollbackUnconsumed(ownerId);
-			},
-			beforeWriters: (stepIds) => starts?.begin(stepIds),
-			async onStepSettled(step, stepResult) {
-				await onFleetStepSettled(fleet, step, stepResult);
-				// A loop goes on after a check that said no or broke: going back to before it would undo the repair that followed.
-				const loopCheck = step.loop?.role === "check" && input.signal?.aborted !== true;
-				starts?.settled(step.id, stepResult.succeeded || loopCheck);
-			},
-			spliceAfter: (currentPlan, step, stepResult) => spliceFleetPlan(fleet, currentPlan, step, stepResult),
-			replayed,
-		};
-		result = await executePlan(livePlan, adapter, input.signal);
+		});
 		settledResults = result.results;
 	} catch (error) {
 		try {

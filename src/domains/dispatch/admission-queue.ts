@@ -42,17 +42,18 @@ export interface AdmissionQueue<T> {
 	enqueue(request: AdmissionQueueRequest<T>): Promise<AdmissionQueueOutcome<T>>;
 	cancel(requestId: string): boolean;
 	fail(requestId: string, error: Error): boolean;
-	admitNext(nowMs?: number, canAdmit?: (request: AdmissionQueueRequest<T>) => boolean): AdmissionQueueRequest<T> | null;
-	/** Return an assignment's plan slot once its work has settled. */
-	complete(assignmentId: string): void;
+	admitAvailable(
+		canAdmit?: (request: AdmissionQueueRequest<T>) => boolean,
+		reservedPlanPeak?: (planId: string) => number | undefined,
+	): AdmissionQueueRequest<T>[];
+	/** Return a settled assignment's plan slot, or transfer it when a provisional id becomes final. */
+	releaseSlot(assignmentId: string, transferTo?: string): void;
 	size(): number;
 	/** Assignments admitted and not yet completed, by plan. */
 	activePlanCount(planId: string): number;
 }
 export function createAdmissionQueue<T>(options: {
 	maxSize: number;
-	/** Reserved concurrent peak for a plan, resolved when the plan is seen. */
-	reservedPlanPeak?: (planId: string) => number | undefined;
 	now?: () => number;
 	onRelease?: (request: AdmissionQueueRequest<T>, reason: "canceled" | "timed_out") => void;
 }): AdmissionQueue<T> {
@@ -126,11 +127,14 @@ export function createAdmissionQueue<T>(options: {
 			entry.reject(error);
 			return true;
 		},
-		admitNext(nowMs = now(), canAdmit = () => true) {
+		admitAvailable(canAdmit = () => true, reservedPlanPeak) {
+			const admitted: AdmissionQueueRequest<T>[] = [];
+			const peaks = new Map<string, number | undefined>();
 			const ordered = [...entries.values()].sort((a, b) =>
 				compareAdmissionRequests(a.request, b.request, a.sequence, b.sequence),
 			);
 			for (const { request } of ordered) {
+				const nowMs = now();
 				if (request.deadlineAt !== undefined && request.deadlineAt <= nowMs) {
 					remove(request.requestId, "timed_out");
 					continue;
@@ -139,7 +143,8 @@ export function createAdmissionQueue<T>(options: {
 				if (!entry) continue;
 				if (request.planId !== null) {
 					const active = activePlans.get(request.planId);
-					const peak = options.reservedPlanPeak?.(request.planId);
+					if (!peaks.has(request.planId)) peaks.set(request.planId, reservedPlanPeak?.(request.planId));
+					const peak = peaks.get(request.planId);
 					if (peak !== undefined && active !== undefined && !active.has(request.assignmentId) && active.size >= peak)
 						continue;
 				}
@@ -157,13 +162,14 @@ export function createAdmissionQueue<T>(options: {
 					admittedAt: nowMs,
 					queueWaitMs: performance.now() - entry.startedAt,
 				});
-				return request;
+				admitted.push(request);
 			}
-			return null;
+			return admitted;
 		},
-		complete(assignmentId) {
+		releaseSlot(assignmentId, transferTo) {
 			for (const [planId, active] of activePlans) {
 				if (!active.delete(assignmentId)) continue;
+				if (transferTo !== undefined) active.add(transferTo);
 				if (active.size === 0) activePlans.delete(planId);
 				return;
 			}

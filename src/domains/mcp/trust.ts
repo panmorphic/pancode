@@ -30,6 +30,7 @@
 
 import { realpathSync } from "node:fs";
 import path from "node:path";
+import { startedUnderPancodeAgent } from "../../core/agent-environment.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { parseEgressAllowEntry } from "../../core/sandbox/egress/policy.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
@@ -46,6 +47,7 @@ import {
 	type McpTrustActionClass,
 	mcpProjectRoot,
 	mcpWritePathOnReadTool,
+	pluginCredentialRoutes,
 	readBoundedFileText,
 } from "./config.js";
 import type { McpSurface } from "./surface.js";
@@ -74,6 +76,10 @@ interface McpTrustRecord {
 	trustedAt: string;
 	/** Absent unless granted. */
 	network?: true;
+	/** Plugin remote server stored credential headers approved by the operator; absent when none or not needed. */
+	credentials?: true;
+	/** A network or credential grant alone is not permission to launch. */
+	launch?: false;
 	/** Egress origins a confined server reaches through PanCode's proxy in the main session (P8); absent when none. */
 	allow?: string[];
 	/** Each bound project entry file's hash at trust time, by path, so a stale reason can name the script. */
@@ -235,6 +241,11 @@ function parseTrustState(text: string): McpTrustState | Error {
 		if (raw.network !== undefined && typeof raw.network !== "boolean") {
 			return new Error(`records[${index}].network must be true or false`);
 		}
+		if (raw.credentials !== undefined && typeof raw.credentials !== "boolean") {
+			return new Error(`records[${index}].credentials must be true or false`);
+		}
+		if (raw.launch !== undefined && raw.launch !== false)
+			return new Error(`records[${index}].launch must be false when present`);
 		if (
 			raw.allow !== undefined &&
 			(!Array.isArray(raw.allow) ||
@@ -259,6 +270,8 @@ function parseTrustState(text: string): McpTrustState | Error {
 			actionClass: raw.actionClass,
 			trustedAt: raw.trustedAt as string,
 			...(raw.network === true ? { network: true as const } : {}),
+			...(raw.credentials === true ? { credentials: true as const } : {}),
+			...(raw.launch === false ? { launch: false as const } : {}),
 			...(Array.isArray(raw.allow) && raw.allow.length > 0 ? { allow: [...(raw.allow as string[])] } : {}),
 			...(isRecord(hashes) ? { entryScriptHashes: { ...(hashes as Record<string, string>) } } : {}),
 			...(surface !== undefined ? { surface } : {}),
@@ -402,17 +415,29 @@ function trustStatusFor(server: McpServerDeclaration, projectRoot: string, state
 		return { status: "untrusted", actionClass: "unknown", reason: unreadableEntryMessage(server.id, unreadable) };
 	}
 	const record = state.records.find((item) => item.projectRoot === projectRoot && item.id === server.id);
-	const origin = server.plugin !== undefined ? ` from plugin ${server.plugin.id}` : "";
-	if (server.plugin?.core === true && (record === undefined || !recordCovers(record, server))) {
+	const plugin = server.plugin;
+	const origin = plugin !== undefined ? ` from plugin ${plugin.id}` : "";
+	const remedy =
+		plugin !== undefined
+			? `pancode hub allow plugin:${plugin.id} servers --${plugin.scope}`
+			: `pancode mcp trust ${server.id}`;
+	const needsCredentials = plugin !== undefined && pluginCredentialRoutes(server).length > 0;
+	if (plugin?.core && needsCredentials && (!record || !recordCovers(record, server) || !record.credentials))
+		return {
+			status: "untrusted",
+			actionClass: "unknown",
+			reason: `server '${server.id}'${origin} needs credentials; pancode hub allow plugin:${plugin.id} credentials --${plugin.scope}`,
+		};
+	if (plugin?.core === true && (record === undefined || !recordCovers(record, server))) {
 		// The files are the ones PanCode ships pinned; per-tool classes come from its mcp.json.
 		const recorded = state.surfaces?.find((item) => item.id === server.id && item.digest === server.digest)?.surface;
 		return { status: "trusted", actionClass: "unknown", ...(recorded !== undefined ? { surface: recorded } : {}) };
 	}
-	if (record === undefined) {
+	if (record === undefined || record.launch === false) {
 		return {
 			status: "untrusted",
 			actionClass: "unknown",
-			reason: `${server.scope}-scope server '${server.id}'${origin} requires explicit trust: pancode mcp trust ${server.id}`,
+			reason: `${server.scope}-scope server '${server.id}'${origin} requires explicit trust: ${remedy}`,
 		};
 	}
 	if (record.digest !== server.digest) {
@@ -427,20 +452,27 @@ function trustStatusFor(server: McpServerDeclaration, projectRoot: string, state
 			return {
 				status: "stale",
 				actionClass: "unknown",
-				reason: `entry script '${changed.path}' of '${server.id}' changed since it was trusted (trust covers that file, not what it imports); review it and run pancode mcp trust ${server.id} again`,
+				reason: `entry script '${changed.path}' of '${server.id}' changed since it was trusted (trust covers that file, not what it imports); review it and run ${remedy} again`,
 			};
 		}
 		return {
 			status: "stale",
 			actionClass: "unknown",
-			reason: `declaration of '${server.id}'${origin} changed (${server.url !== undefined ? "url, headers" : "command, args, env, cwd"}, timeout, ${server.plugin !== undefined ? "tool action classes, or the plugin's content" : entries.length > 0 ? "tool action classes, or entry scripts" : "or tool action classes"}) since it was trusted; review it and run pancode mcp trust ${server.id} again`,
+			reason: `declaration of '${server.id}'${origin} changed (${server.url !== undefined ? "url, headers" : "command, args, env, cwd"}, timeout, ${plugin !== undefined ? "tool action classes, or the plugin's content" : entries.length > 0 ? "tool action classes, or entry scripts" : "or tool action classes"}) since it was trusted; review it and run ${remedy} again`,
 		};
 	}
 	if (!recordCovers(record, server)) {
 		return {
 			status: "stale",
 			actionClass: "unknown",
-			reason: `plugin ${server.plugin?.id} was installed again since '${server.id}' was trusted; review it and run pancode mcp trust ${server.id} again`,
+			reason: `plugin ${plugin?.id} was installed again since '${server.id}' was trusted; review it and run ${remedy} again`,
+		};
+	}
+	if (plugin && needsCredentials && !record.credentials) {
+		return {
+			status: "untrusted",
+			actionClass: "unknown",
+			reason: `server '${server.id}'${origin} needs credentials; pancode hub allow plugin:${plugin.id} credentials --${plugin.scope}`,
 		};
 	}
 	return {
@@ -537,43 +569,32 @@ function trustMcpServerLocked(options: TrustMcpServerOptions): TrustMcpServerRes
 	if (server.scope === "user") {
 		return { ok: false, message: `server '${options.id}' is a user-scope declaration; it is trusted by authorship` };
 	}
-	const contradiction = mcpWritePathOnReadTool(server, actionClass);
-	if (contradiction !== null) {
-		return {
-			ok: false,
-			message: `server '${server.id}' declares write path argument '${contradiction.argument}' for tool ${contradiction.tool}, which action class ${actionClass} would class read; a read tool writes nothing, so give that tool another class in toolActionClasses or trust another class`,
-		};
-	}
-	const entries = server.entryScripts ?? [];
-	const unreadable = unreadableEntry(entries);
-	if (unreadable !== undefined) return { ok: false, message: unreadableEntryMessage(server.id, unreadable) };
 	const trust = readMcpTrustState(options.configDir);
 	if (trust.diagnostics.length > 0) {
 		return { ok: false, message: `trust state is unusable; repair or remove it first: ${trust.diagnostics.join("; ")}` };
 	}
 	const projectRoot = canonicalProjectRoot(options.cwd);
-	const hashes = Object.fromEntries(entries.flatMap((entry) => ("sha256" in entry ? [[entry.path, entry.sha256]] : [])));
-	// A surface approval judges what the process serves, which a re-trust does not change, so it carries over.
 	const previous = trust.state.records.find((entry) => entry.projectRoot === projectRoot && entry.id === server.id);
-	const coreSurface =
-		previous?.surface === undefined && server.plugin?.core === true
-			? trust.state.surfaces?.find((entry) => entry.id === server.id && entry.digest === server.digest)?.surface
-			: undefined;
-	const carriedSurface = previous?.surface ?? coreSurface;
-	const now = (options.now?.() ?? new Date()).toISOString();
-	const installedAt = server.plugin?.installedAt ?? "";
-	const record: McpTrustRecord = {
+	if (server.plugin) {
+		const status = trustStatusFor(server, projectRoot, trust.state);
+		if (status.status !== "trusted") return { ok: false, message: status.reason };
+	}
+	const entries = server.entryScripts ?? [];
+	const record = launchRecord(
+		server,
 		projectRoot,
-		id: server.id,
-		digest: server.digest,
-		actionClass,
-		// Never before the install it trusts: another machine's clock, running ahead, may have dated a project copy.
-		trustedAt: now > installedAt ? now : installedAt,
-		...(options.network === true ? { network: true as const } : {}),
-		...(options.allow !== undefined && options.allow.length > 0 ? { allow: [...new Set(options.allow)] } : {}),
-		...(Object.keys(hashes).length > 0 ? { entryScriptHashes: hashes } : {}),
-		...(carriedSurface !== undefined ? { surface: carriedSurface } : {}),
-	};
+		trust.state,
+		{
+			actionClass,
+			launch: true,
+			network: options.network === true,
+			credentials: !!server.plugin && previous?.credentials === true && recordCovers(previous, server),
+			allow: options.allow ?? [],
+			now: (options.now?.() ?? new Date()).toISOString(),
+		},
+		previous,
+	);
+	if (record instanceof Error) return { ok: false, message: record.message };
 	const records = trust.state.records.filter((entry) => !(entry.projectRoot === projectRoot && entry.id === server.id));
 	records.push(record);
 	const refused = writeTrustState({ ...trust.state, records }, options.configDir);
@@ -586,6 +607,163 @@ function trustMcpServerLocked(options: TrustMcpServerOptions): TrustMcpServerRes
 		toolActionClasses: { ...server.toolActionClasses },
 		toolPathArguments: { ...server.toolPathArguments },
 	};
+}
+
+function launchRecord(
+	server: McpServerDeclaration,
+	projectRoot: string,
+	state: McpTrustState,
+	grant: {
+		actionClass: McpTrustActionClass;
+		launch: boolean;
+		network: boolean;
+		credentials: boolean;
+		allow: readonly string[];
+		now: string;
+	},
+	previous?: McpTrustRecord,
+): McpTrustRecord | Error {
+	const { actionClass, now } = grant;
+	const contradiction = mcpWritePathOnReadTool(server, actionClass);
+	if (contradiction !== null)
+		return new Error(
+			`server '${server.id}' declares write path argument '${contradiction.argument}' for tool ${contradiction.tool}, which action class ${actionClass} would class read; a read tool writes nothing, so give that tool another class in toolActionClasses or trust another class`,
+		);
+	const entries = server.entryScripts ?? [];
+	const unreadable = unreadableEntry(entries);
+	if (unreadable !== undefined) return new Error(unreadableEntryMessage(server.id, unreadable));
+	const hashes = Object.fromEntries(entries.flatMap((entry) => ("sha256" in entry ? [[entry.path, entry.sha256]] : [])));
+	// A surface approval judges what the process serves, not the launch settings.
+	const surface =
+		previous?.surface ??
+		(server.plugin?.core
+			? state.surfaces?.find((entry) => entry.id === server.id && entry.digest === server.digest)?.surface
+			: undefined);
+	const installedAt = server.plugin?.installedAt ?? "";
+	return {
+		projectRoot,
+		id: server.id,
+		digest: server.digest,
+		actionClass,
+		// Another machine's clock, running ahead, may have dated a project copy.
+		trustedAt: now > installedAt ? now : installedAt,
+		...(!grant.launch ? { launch: false } : {}),
+		...(grant.network ? { network: true } : {}),
+		...(grant.credentials ? { credentials: true } : {}),
+		...(grant.allow.length ? { allow: [...new Set(grant.allow)] } : {}),
+		...(Object.keys(hashes).length ? { entryScriptHashes: hashes } : {}),
+		...(surface ? { surface } : {}),
+	};
+}
+
+export interface PluginServerReview {
+	id: string;
+	/** Carry only the still-current receipt for the exact copy whose declaration and files matched. */
+	previous?: { digest: string; trustedAt: string };
+}
+
+/** Re-resolve under the trust lock; collisions, blocked imports and stale receipts grant nothing. */
+export function trustPluginMcpServers(
+	options: McpTrustOptions & {
+		pluginId: string;
+		scope: "user" | "project";
+		contentDigest: string;
+		reviewed: readonly PluginServerReview[];
+		launch: boolean;
+		network: boolean;
+		credentials: boolean;
+	},
+): { ok: true; trusted: string[]; skipped: string[] } | { ok: false; message: string } {
+	if (startedUnderPancodeAgent()) return { ok: false, message: "package approvals are operator-only" };
+	return withStateFileLockSync(mcpTrustPath(options.configDir), () => {
+		const loaded = loadMcpServerConfig(options);
+		const trust = readMcpTrustState(options.configDir);
+		if (trust.diagnostics.length > 0) {
+			return {
+				ok: false,
+				message: `trust state is unusable; repair or remove it first: ${trust.diagnostics.join("; ")}`,
+			};
+		}
+		const projectRoot = canonicalProjectRoot(options.cwd);
+		const now = new Date().toISOString();
+		const trusted: string[] = [];
+		const skipped: string[] = [];
+		let records = trust.state.records;
+		for (const review of options.reviewed) {
+			const server = loaded.servers.find((item) => item.id === review.id);
+			if (
+				!server ||
+				server.plugin?.id !== options.pluginId ||
+				server.plugin.scope !== options.scope ||
+				server.plugin.contentDigest !== options.contentDigest
+			) {
+				skipped.push(review.id);
+				continue;
+			}
+			const previous = records.find(
+				(entry) =>
+					entry.projectRoot === projectRoot &&
+					entry.id === server.id &&
+					(recordCovers(entry, server) ||
+						(entry.digest === review.previous?.digest && entry.trustedAt === review.previous.trustedAt)),
+			);
+			const launch = !!server.plugin.core || options.launch || (!!previous && previous.launch !== false);
+			const network = !!previous?.network || (options.network && !!server.plugin.requestsNetwork);
+			const credentials = pluginCredentialRoutes(server).length > 0 && (options.credentials || !!previous?.credentials);
+			if (!network && !credentials && (!launch || (server.plugin.core && !previous))) continue;
+			const record = launchRecord(
+				server,
+				projectRoot,
+				trust.state,
+				{
+					actionClass: previous?.actionClass ?? "unknown",
+					launch,
+					network,
+					credentials,
+					allow: previous?.allow ?? [],
+					now,
+				},
+				previous,
+			);
+			if (record instanceof Error) return { ok: false, message: record.message };
+			records = records.filter((entry) => !(entry.projectRoot === projectRoot && entry.id === server.id));
+			records.push(record);
+			trusted.push(server.id);
+		}
+		if (trusted.length > 0) {
+			const refused = writeTrustState({ ...trust.state, records }, options.configDir);
+			if (refused !== null) return { ok: false, message: refused };
+		}
+		return { ok: true, trusted, skipped };
+	});
+}
+
+/** Current launch, worker-network, and credential-header trust state for one installed plugin's MCP servers. */
+export function inspectPluginMcpTrust(
+	options: McpTrustOptions & { pluginId: string; scope: "user" | "project" },
+): Array<{
+	id: string;
+	trusted: boolean;
+	previous?: { digest: string; trustedAt: string };
+	network: boolean;
+	credentials: boolean;
+}> {
+	const loaded = loadMcpServerConfig(options);
+	const trust = readMcpTrustState(options.configDir);
+	const projectRoot = canonicalProjectRoot(options.cwd);
+	return loaded.servers
+		.filter((server) => server.plugin?.id === options.pluginId && server.plugin.scope === options.scope)
+		.map((server) => {
+			const record = trust.state.records.find((entry) => entry.projectRoot === projectRoot && entry.id === server.id);
+			const covers = record !== undefined && recordCovers(record, server);
+			return {
+				id: server.id,
+				trusted: covers && record.launch !== false,
+				...(covers ? { previous: { digest: record.digest, trustedAt: record.trustedAt } } : {}),
+				network: covers && record.network === true,
+				credentials: covers && record.credentials === true,
+			};
+		});
 }
 
 type UntrustMcpServerResult = { ok: true; removed: boolean } | { ok: false; message: string };

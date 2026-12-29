@@ -3,12 +3,8 @@
 
 import { SESSION_COST_CEILING_REASON } from "../../core/session-cost-ceiling.js";
 import { renderUsdEstimate, renderUsdLimit, renderUsdSpend } from "../../core/telemetry/render.js";
-import { resolveAuthConnection, resolveRuntimeAuthConnection } from "../providers/auth/index.js";
 import type { EffectivePricing } from "../providers/catalog.js";
 import type { ConnectionDescriptor, RuntimeDescriptor } from "../providers/index.js";
-import { DEFAULT_QUOTA_CACHE_TTL_MS } from "../quota/cache.js";
-import { buildQuotaProviders, quotaProviderIdForRuntime } from "../quota/registry.js";
-import { quotaSharedStatePath, readSharedQuotaState } from "../quota/shared-state.js";
 import {
 	type BudgetSpendPricing,
 	combineBudgetPricing,
@@ -31,13 +27,12 @@ import type { ResolvedConnection } from "./connection-resolution.js";
 import type { BudgetEconomicsView, DispatchRequest } from "./contract.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
 import { agentRoleFactsResolver, withRunRole } from "./execution-role.js";
-import { freshQuotaDenial } from "./quota-denial.js";
 import { candidateForecastLines, type RouteCandidateForecast } from "./route-policy.js";
 import { meterKnownUsd } from "./worker-event-fold.js";
 
 export function createBudgetGate(rt: DispatchRuntime) {
 	const { context, options } = rt;
-	const { agents, getEffectiveSettings, now, safety, scheduling } = rt.core;
+	const { agents, getEffectiveSettings, safety, scheduling } = rt.core;
 
 	/**
 	 * Budget admission preflight denial. The dispatch dies before any worker or
@@ -64,29 +59,17 @@ export function createBudgetGate(rt: DispatchRuntime) {
 	async function assertNoFreshQuotaDenial(
 		connection: ConnectionDescriptor,
 		runtime: RuntimeDescriptor,
-		route: string,
+		wireModelId: string,
 	): Promise<void> {
-		const providerId = quotaProviderIdForRuntime(runtime.id);
-		if (providerId === null) return;
-		if (resolveAuthConnection(connection, runtime).providerId !== resolveRuntimeAuthConnection(runtime).providerId)
-			return;
-		const nowMs = now();
-		const shared = readSharedQuotaState(quotaSharedStatePath(), nowMs);
-		const entry = shared.entries.get(providerId);
-		if (entry === undefined) return;
-		const denial = freshQuotaDenial(entry.snapshot, nowMs, DEFAULT_QUOTA_CACHE_TTL_MS);
+		const denial = await rt.quota.admissionQuotaDenial(connection, runtime, wireModelId);
 		if (denial === null) return;
-		const provider = buildQuotaProviders().find((candidate) => candidate.id === providerId);
-		if (provider === undefined) return;
-		const scope = provider.credentialScope === undefined ? null : await provider.credentialScope().catch(() => null);
-		if (scope === null || entry.scope !== scope) return;
 		safety.decisions.recordToolCall?.({
 			tool: "dispatch",
 			classification: { actionClass: "dispatch" },
 			decision: "denied",
 			reasonCode: PROVIDER_QUOTA_DENIED_REASON,
 		});
-		throw new Error(describeProviderQuotaDenial(denial, route));
+		throw new Error(describeProviderQuotaDenial(denial, `${connection.id}/${wireModelId}`));
 	}
 
 	function budgetDenialMessage(

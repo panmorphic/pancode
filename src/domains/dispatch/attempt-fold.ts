@@ -267,7 +267,9 @@ export function emitPermissionAudit(
 export function createAttemptSteering(send: ((text: string) => number | null) | undefined) {
 	const entries: RunSteeringProvenance[] = [];
 	let closed = false;
+	let sequence = 0;
 	return {
+		nextSteerSequence: () => ++sequence,
 		steer: send
 			? (text: string): boolean => {
 					const canonicalText = text.trim();

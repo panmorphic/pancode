@@ -98,7 +98,10 @@ const EXACT_PATHS: ReadonlyArray<
 > = [
 	["stage0", ["src/interactive/terminal-lease.ts"]],
 	["headless", ["src/cli/index.ts", "src/cli/run-help.ts", "src/cli/run.ts", "src/entry/orchestrator.ts"]],
+	// Entry installs the stderr guard before loading main. Keep both closures exact: a merge must neither
+	// pull main ahead of the guard nor make every worker load host-only code through a shared chunk.
 	["worker", ["src/worker/entry.ts"]],
+	["workerMain", ["src/worker/main.ts"]],
 	// A headless run up to its last pre-boot refusal; run.ts imports pancode.ts, and so the orchestrator, only after it.
 	// version.ts rides along so the split this path makes never adds a file to `--version`.
 	["headlessPreboot", ["src/cli/index.ts", "src/cli/run-help.ts", "src/cli/run.ts", "src/cli/version.ts"]],

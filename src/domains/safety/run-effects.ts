@@ -13,7 +13,6 @@ import { effectiveToolCall, gatewayChainReceipts } from "../../core/tool-surface
 import { asRecord } from "../../core/type-guards.js";
 import { effectiveScratchRoots } from "../../lib/scratch-roots/scratch-roots.js";
 import { toolBaseActionClass } from "./action-classifier.js";
-import { createCallFactProducer } from "./call-fact-producer.js";
 import { type CheckOutputReader, classifyCall, validationCommandOf } from "./check-classifier.js";
 import { shellStatusMasked } from "./check-command-shape.js";
 import { captureProofSnapshot, readObservedProof } from "./checks/proof.js";
@@ -254,31 +253,6 @@ export function callChangesTree(
 		},
 	);
 	return classifyCall(toolName, args, { cwd, outputTarget, gitHelpers: options.gitHelpers === true }).changesTree;
-}
-
-/** Whether a settled call passed a check that speaks for it. */
-export function checkPassedForCall(
-	toolName: string,
-	args: Record<string, unknown> | undefined,
-	details: Readonly<Record<string, unknown>> | undefined,
-	cwd: string,
-): boolean {
-	if (details?.unresolved === true || details?.kind === "error") return false;
-	const collect =
-		toolName === ToolNames.Monitor &&
-		details?.mode === "collect-shell" &&
-		details.complete === true &&
-		details.shellCollected === true &&
-		typeof details.command === "string";
-	const tool = collect ? ToolNames.Bash : toolName;
-	if (tool === ToolNames.Bash && (details?.outcome !== "success" || details.exitCode !== 0)) return false;
-	const fact = createCallFactProducer({ cwd }).settle(undefined, {
-		tool,
-		args: collect ? { command: details.command, ...(typeof details.cwd === "string" ? { cwd: details.cwd } : {}) } : args,
-		verdictOutcome: "ok",
-		result: { kind: "ok", ...(details ? { details } : {}) },
-	});
-	return fact.delivery === "ran" && fact.outcome === "passed" && fact.check?.settled === true;
 }
 
 export const sessionChangesTree =

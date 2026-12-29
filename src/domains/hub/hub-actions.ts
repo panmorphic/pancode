@@ -10,22 +10,42 @@
 import { randomBytes } from "node:crypto";
 import { accessSync, existsSync, constants as fsConstants } from "node:fs";
 import path from "node:path";
+import { startedUnderPancodeAgent } from "../../core/agent-environment.js";
 import type { EgressPresetName } from "../../core/sandbox/types.js";
+import {
+	buildStepCardLines,
+	type HubApprovalLine,
+	type HubCardLine,
+	type HubCardNetworkInput,
+	type HubCardServerInput,
+	requestedHubLines,
+} from "../../core/views/hub-card.js";
 import {
 	approveOperatorProjectInstall,
 	captureProjectInstallBaseline,
 	type ProjectInstallBaseline,
 } from "../../core/workspace-trust.js";
 import {
+	ENVELOPE_SEAT_BELT,
 	type ExtensionBinaryFailure,
 	type ExtensionCapabilityEnvelope,
+	envelopeLines,
 	reviewExtensionEnvelope,
 	syncExtensionBinaries,
 } from "../extensions/index.js";
 import type { HubImportApplyResult, HubImportPlan } from "../interop/import.js";
 import {
-	disablePlugin,
-	enablePlugin,
+	inspectPluginMcpTrust,
+	isPinnedCorePlugin,
+	loadPluginMcpFile,
+	type McpServerDeclaration,
+	type PluginServerReview,
+	pluginCredentialRoutes,
+	trustPluginMcpServers,
+} from "../mcp/index.js";
+import {
+	changePluginState,
+	extensionProgramDigest,
 	type HubCatalogEntry,
 	type HubComponentKind,
 	type HubEntryKind,
@@ -38,6 +58,7 @@ import {
 	isHubKind,
 	listInstalledPackages,
 	listInstalledPlugins,
+	loadManifestFromRoot,
 	newlyBrokenDependents,
 	observePluginCopy as observeHubCopy,
 	type PluginDependentBreak,
@@ -48,7 +69,9 @@ import {
 	PluginWriterRefusal,
 	packageBaseDir,
 	pluginContentDigest,
+	pluginServerFilesDigest,
 	readPluginInstallRecord,
+	readPluginManifest,
 	removePlugin,
 	withPluginScopeLock,
 } from "../plugins/index.js";
@@ -64,23 +87,23 @@ import {
 	planHubUpdate,
 	releaseHubPlan,
 	resolveHubEntry,
-	resolveInstalledHubEntry,
 } from "./hub.js";
 import {
 	applyHubEgress,
 	capturePreRemovalEgressAdded,
-	type HubEgressApproval,
+	formatEgressPresetList,
 	type HubEgressOutcome,
 	type HubEgressPlan,
 	type HubEgressPresetEntry,
 	planHubEgress,
+	readUserMainEgressPresets,
 	reviewStepEgressPresets,
 } from "./hub-egress.js";
-import { type HubCopyState, hubCopyState, readHubInventory } from "./hub-inventory.js";
+import { type HubCopyState, hubCopyState, installedCopiesNamed, readHubInventory } from "./hub-inventory.js";
 import { type HubPair, readHubPairs } from "./hub-pairing.js";
 import { validateHubEntry } from "./hub-validation.js";
 
-export const HUB_OPERATIONS = ["install", "update", "enable", "disable", "remove"] as const;
+export const HUB_OPERATIONS = ["install", "update", "allow", "enable", "disable", "remove"] as const;
 export type HubOperation = (typeof HUB_OPERATIONS)[number];
 
 export interface HubItemIdentity {
@@ -158,6 +181,9 @@ export interface HubStepReview {
 	pairs: HubPair[];
 	/** Built-in egress presets this plugin declares, with the exact origins each grants. */
 	egressPresets?: HubEgressPresetEntry[];
+	/** Unified card lines for this step (text, program, servers, network, model, credentials). */
+	card: HubCardLine[];
+	servers?: { contentDigest: string; reviewed: PluginServerReview[] };
 }
 
 export interface HubActionPlan {
@@ -233,6 +259,12 @@ export function hubRefreshTouch(outcomes: ReadonlyArray<HubStepOutcome>): HubRef
 	};
 }
 
+export interface HubOffEntry {
+	ref: HubRequirementRef;
+	scope: PluginScope;
+	lines: HubApprovalLine[];
+}
+
 export interface HubApplyResult {
 	planId: string;
 	dryRun: boolean;
@@ -243,6 +275,10 @@ export interface HubApplyResult {
 	refresh: HubRefreshResult;
 	/** Result of the user-settings egress preset change, when the plan carried one. */
 	egress?: HubEgressOutcome;
+	/** Capability lines that stayed off on committed copies; turn on with `pancode hub allow`. */
+	off?: HubOffEntry[];
+	/** Diagnostic notes from applying MCP server trust or worker-network grants. */
+	notes?: string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -533,154 +569,495 @@ export function planHubAction(request: HubActionRequest): HubActionPlan {
 					),
 				);
 			}
-		} else if (request.operation === "update") {
-			const identity = resolveInstalledHubEntry(request.ref, {
-				cwd,
-				...(request.scope ? { scope: request.scope } : {}),
-			});
-			let stagedPlan: HubInstallPlan | undefined;
-			let refusal: string | undefined;
-			try {
-				stagedPlan = planHubUpdate(request.ref, {
-					cwd,
-					scope: identity.scope,
-					force: request.force ?? false,
-					...(request.catalog ? { catalog: request.catalog } : {}),
-				});
-			} catch (error) {
-				refusal = error instanceof Error ? error.message : String(error);
-			}
-			const requires = identity.requires ?? [];
-			const dependencies = {
-				requires,
-				missing: requires.filter(
-					(ref) => !entries.some((item) => item.loadable && `${item.kind ?? "plugin"}:${item.id}` === ref),
-				),
-				inactive: [],
-			};
-			if (stagedPlan)
-				steps.push(installStep(id, cwd, identity.scope, stagedPlan, "update", entries, [], dependencies, diagnostics));
-			else {
-				const target = identityOf(identity.kind, identity.name, identity.scope);
-				steps.push({
-					operation: "update",
-					identity: target,
-					destination: path.join(packageBaseDir(identity.kind, identity.scope, cwd), identity.name),
-					expected: [],
-					dependencies,
-					dependents: { newlyBroken: [], preexisting: [] },
-					fallbackNote: "no change",
-					recovery: "nothing changes",
-					refusal: refusal ?? "update source unavailable",
-				});
-			}
 		} else {
-			const resolved = resolveInstalledHubEntry(request.ref, {
-				cwd,
-				...(request.scope ? { scope: request.scope } : {}),
-			});
-			const identity = identityOf(resolved.kind, resolved.name, resolved.scope);
-			const copy = copyOf(entries, identity);
-			if (!copy) throw new Error(`not installed: ${identity.ref} (${identity.scope})`);
-			let refusal: string | undefined;
-			let dependents: HubPlanStep["dependents"] = { newlyBroken: [], preexisting: [] };
-			let effectiveAfter: HubPlanStep["effectiveAfter"];
-			let fallbackNote: string;
+			const scoped = request.scope ? entries.filter((item) => item.scope === request.scope) : entries;
+			const copy = installedCopiesNamed(scoped, request.ref)[0];
+			if (!copy) throw new Error(`not installed: ${request.ref}`);
+			const identity = identityOf(copy.kind ?? "plugin", copy.id, copy.scope);
 			const requires = copy.manifest?.pancode.requires ?? [];
 			const missing = requires.filter(
 				(ref) => !entries.some((item) => item.loadable && `${item.kind ?? "plugin"}:${item.id}` === ref),
 			);
-			if (request.operation === "enable") {
-				if (!copy.valid || !copy.compatible) {
-					refusal = `${identity.ref} cannot be enabled: ${copy.diagnostics.map((d) => d.message).join("; ")}`;
-					if (hubCopyState(copy) === "damaged")
-						refusal += `. Inspect local changes first; to replace from the recorded source and preserve changed files in a recovery backup, run pancode hub update ${identity.ref} --${copy.scope} --force`;
-				} else if (missing.length)
-					refusal = `hub_requirement_missing: ${missing.join(", ")}; install or enable those first`;
-				const winner = entries.find((item) => competes(item, identity) && item.effective);
-				effectiveAfter = winner
-					? {
-							scope: winner.scope,
-							loadable: winner === copy ? copy.valid && copy.compatible : winner.loadable,
-							state: winner === copy ? "loadable" : hubCopyState(winner),
-						}
-					: undefined;
-				fallbackNote =
-					winner && winner !== copy
-						? `the ${winner.scope} copy stays effective; this ${identity.scope} copy remains shadowed`
-						: "this copy becomes loadable";
+			const dependencies = { requires, missing, inactive: [] };
+			if (request.operation === "update") {
+				let stagedPlan: HubInstallPlan | undefined;
+				let refusal: string | undefined;
+				try {
+					stagedPlan = planHubUpdate(copy, {
+						cwd,
+						scope: identity.scope,
+						force: request.force ?? false,
+						...(request.catalog ? { catalog: request.catalog } : {}),
+					});
+				} catch (error) {
+					refusal = error instanceof Error ? error.message : String(error);
+				}
+				if (stagedPlan)
+					steps.push(installStep(id, cwd, identity.scope, stagedPlan, "update", entries, [], dependencies, diagnostics));
+				else {
+					steps.push({
+						operation: "update",
+						identity,
+						destination: copy.rootPath,
+						expected: [],
+						dependencies,
+						dependents: { newlyBroken: [], preexisting: [] },
+						fallbackNote: "no change",
+						recovery: "nothing changes",
+						refusal: refusal ?? "update source unavailable",
+					});
+				}
 			} else {
-				const projection = newlyBrokenDependents(entries, {
-					scope: identity.scope,
-					id: identity.name,
-					operation: request.operation,
-					kind: identity.kind,
-				});
-				dependents = { newlyBroken: projection.newlyBroken, preexisting: projection.preexisting };
-				if (projection.newlyBroken.length)
-					refusal = `${request.operation} would break ${projection.newlyBroken
-						.map((item) => `${item.scope}:${item.ref} (missing ${item.missing.join(", ")})`)
-						.join("; ")}; disable or remove those dependents first`;
-				const survivor = projection.effectiveAfter;
-				effectiveAfter = survivor
-					? { scope: survivor.scope, loadable: survivor.loadable, state: hubCopyState(survivor) }
-					: undefined;
-				if (request.operation === "disable")
+				let refusal: string | undefined;
+				let dependents: HubPlanStep["dependents"] = { newlyBroken: [], preexisting: [] };
+				let effectiveAfter: HubPlanStep["effectiveAfter"];
+				let fallbackNote: string;
+				if (request.operation === "allow") {
+					if (!copy.valid || !copy.compatible)
+						refusal = `${identity.ref} cannot be allowed: ${copy.diagnostics.map((d) => d.message).join("; ")}`;
+					else if (copy.trustBlocked) refusal = `${identity.ref} requires workspace trust; run /trust first`;
+					else if (!copy.enabled) refusal = `enable ${identity.ref} first`;
+					fallbackNote = "Only selected lines change; other permissions stay as they are";
+				} else if (request.operation === "enable") {
+					if (!copy.valid || !copy.compatible) {
+						refusal = `${identity.ref} cannot be enabled: ${copy.diagnostics.map((d) => d.message).join("; ")}`;
+						if (hubCopyState(copy) === "damaged")
+							refusal += `. Inspect local changes first; to replace from the recorded source and preserve changed files in a recovery backup, run pancode hub update ${identity.ref} --${copy.scope} --force`;
+					} else if (missing.length)
+						refusal = `hub_requirement_missing: ${missing.join(", ")}; install or enable those first`;
+					const winner = entries.find((item) => competes(item, identity) && item.effective);
+					effectiveAfter = winner
+						? {
+								scope: winner.scope,
+								loadable: winner === copy ? copy.valid && copy.compatible : winner.loadable,
+								state: winner === copy ? "loadable" : hubCopyState(winner),
+							}
+						: undefined;
 					fallbackNote =
-						survivor && survivor.scope === identity.scope
-							? survivor.overriddenBy || entries.some((item) => competes(item, identity) && item.scope !== identity.scope)
-								? `the disabled ${identity.scope} copy still shadows the ${peerOf(identity.scope)} copy; removal would reveal it`
-								: "no other copy exists; nothing falls back"
-							: "another copy is already effective";
-				else
-					fallbackNote = survivor
-						? `the ${survivor.scope} copy becomes effective (${survivor.loadable ? "loadable" : hubCopyState(survivor)})`
-						: "no other copy exists; it will be absent";
+						winner && winner !== copy
+							? `the ${winner.scope} copy stays effective; this ${identity.scope} copy remains shadowed`
+							: "this copy becomes loadable";
+				} else {
+					const projection = newlyBrokenDependents(entries, {
+						scope: identity.scope,
+						id: identity.name,
+						operation: request.operation,
+						kind: identity.kind,
+					});
+					dependents = { newlyBroken: projection.newlyBroken, preexisting: projection.preexisting };
+					if (projection.newlyBroken.length)
+						refusal = `${request.operation} would break ${projection.newlyBroken
+							.map((item) => `${item.scope}:${item.ref} (missing ${item.missing.join(", ")})`)
+							.join("; ")}; disable or remove those dependents first`;
+					const survivor = projection.effectiveAfter;
+					effectiveAfter = survivor
+						? { scope: survivor.scope, loadable: survivor.loadable, state: hubCopyState(survivor) }
+						: undefined;
+					if (request.operation === "disable")
+						fallbackNote =
+							survivor && survivor.scope === identity.scope
+								? survivor.overriddenBy || entries.some((item) => competes(item, identity) && item.scope !== identity.scope)
+									? `the disabled ${identity.scope} copy still shadows the ${peerOf(identity.scope)} copy; removal would reveal it`
+									: "no other copy exists; nothing falls back"
+								: "another copy is already effective";
+					else
+						fallbackNote = survivor
+							? `the ${survivor.scope} copy becomes effective (${survivor.loadable ? "loadable" : hubCopyState(survivor)})`
+							: "no other copy exists; it will be absent";
+				}
+				const consulted = entries
+					.filter((item) => item.loadable && (item.manifest?.pancode.requires?.length ?? 0) > 0)
+					.map((item) => ({ scope: item.scope, id: item.id }));
+				steps.push({
+					operation: request.operation,
+					identity,
+					destination: copy.rootPath,
+					...(!refusal && (request.operation === "enable" || request.operation === "allow")
+						? { content: contentOf(copy.rootPath) }
+						: {}),
+					expected: expectedFor(cwd, identity, consulted, [], diagnostics),
+					dependencies,
+					dependents,
+					...(effectiveAfter ? { effectiveAfter } : {}),
+					fallbackNote,
+					recovery:
+						request.operation === "remove"
+							? "files that differ from the recorded content are kept beside the destination as a removed backup"
+							: "no files move; disable the package to stop loading it",
+					...(refusal ? { refusal } : {}),
+				});
 			}
-			const consulted = entries
-				.filter((item) => item.loadable && (item.manifest?.pancode.requires?.length ?? 0) > 0)
-				.map((item) => ({ scope: item.scope, id: item.id }));
-			steps.push({
-				operation: request.operation,
-				identity,
-				destination: copy.rootPath,
-				...(request.operation === "enable" ? { content: contentOf(copy.rootPath) } : {}),
-				expected: expectedFor(cwd, identity, consulted, [], diagnostics),
-				dependencies: { requires, missing, inactive: [] },
-				dependents,
-				...(effectiveAfter ? { effectiveAfter } : {}),
-				fallbackNote,
-				recovery:
-					request.operation === "remove"
-						? "files that differ from the recorded content are kept beside the destination as a removed backup"
-						: "only the enabled flag in state.json changes; no files move",
-				...(refusal ? { refusal } : {}),
-			});
 		}
+		const reviews = reviewSteps(id, cwd, steps, entries, request.catalog, diagnostics);
+		const egress = planHubEgress({ cwd, steps, reviews, installed: entries, diagnostics });
+		if (egress?.action === "remove") {
+			const revokeStep = steps.find(
+				(step) => !step.refusal && (step.operation === "disable" || step.operation === "remove"),
+			);
+			if (revokeStep) {
+				const existing = reviews.find(
+					(item) => item.ref === revokeStep.identity.ref && item.scope === revokeStep.identity.scope,
+				);
+				const line: HubCardLine = {
+					kind: "network",
+					title: "Network",
+					summary: `remove egress presets: ${egress.presets.map((entry) => entry.preset).join(", ")}`,
+					details: [
+						`Remove from user safety.egress.main.presets: ${formatEgressPresetList(egress.presets)}`,
+						...egress.kept.map((entry) => `Keep ${entry.preset} (${entry.origins.join(", ")}): ${entry.reason}`),
+					],
+					decision: "ask",
+					note: "default keeps these presets; say yes to remove them",
+				};
+				if (existing) existing.card = [...existing.card, line];
+				else reviews.push({ ref: revokeStep.identity.ref, scope: revokeStep.identity.scope, pairs: [], card: [line] });
+			}
+		}
+		return {
+			version: 1,
+			id,
+			createdAt: new Date().toISOString(),
+			cwd,
+			request,
+			steps,
+			reviews,
+			...(egress ? { egress } : {}),
+			applicable: steps.every((step) => !step.refusal),
+			diagnostics,
+		};
 	} catch (error) {
 		releaseHubAction({ id });
 		throw error;
 	}
-	const reviews = reviewSteps(id, cwd, steps, entries, request.catalog, diagnostics);
-	const egress = planHubEgress({ cwd, steps, reviews, installed: entries, diagnostics });
+}
+
+function serverDisplayTarget(server: McpServerDeclaration, root: string): string {
+	if (server.url !== undefined) return server.url;
+	return [server.command, ...server.args].map((part) => part.replaceAll(root, `\${PLUGIN_ROOT}`)).join(" ");
+}
+
+type BuiltPackageCard = Omit<HubStepReview, "ref" | "scope" | "pairs">;
+
+/**
+ * Inspect one package root (staged or installed) and build its unified card
+ * lines, update growth, and unchanged carry-over sets without running any code.
+ */
+function buildPackageCard(input: {
+	root: string;
+	kind: HubEntryKind;
+	name: string;
+	scope: PluginScope;
+	cwd: string;
+	contentDigest: string;
+	isCoreCatalog: boolean;
+	resources?: ReadonlyArray<{ kind: string; name: string; valid?: boolean }>;
+	installed?: InstalledPlugin;
+	mode: "install" | "update" | "installed";
+	manifest?: InstalledPlugin["manifest"];
+}): BuiltPackageCard {
+	const { root, kind, name, scope, cwd, installed, mode } = input;
+	const saved = mode !== "install" && installed?.valid && !installed.trustBlocked ? installed.record : undefined;
+
+	if (kind === "extension") {
+		const manifest = loadManifestFromRoot(root).manifest;
+		if (!manifest) throw new Error(`${kind}:${name} capability envelope unreadable; review a fresh plan`);
+		const prevManifest =
+			mode === "update" && installed && saved ? loadManifestFromRoot(installed.rootPath).manifest : undefined;
+		const envReview = reviewExtensionEnvelope(manifest, prevManifest);
+		const program = manifest.runtimeV2 || manifest.capabilities || existsSync(path.join(root, "hooks.yaml"));
+		const sameProgram =
+			!!program &&
+			!!saved &&
+			(saved.contentDigest === input.contentDigest ||
+				(!!prevManifest &&
+					!!installed &&
+					extensionProgramDigest(root, manifest, input.contentDigest) ===
+						extensionProgramDigest(installed.rootPath, prevManifest, saved.contentDigest)));
+		const programApproved =
+			sameProgram &&
+			saved?.allow?.program === saved?.contentDigest &&
+			(!envReview || saved?.envelopeDigest === envReview.digest);
+		const programGrowth = [...(envReview?.growth ?? [])];
+		if (mode === "update" && program && !sameProgram && !programGrowth.length)
+			programGrowth.push("program files or declarations changed");
+
+		const wantsNet = manifest?.runtimeV2?.permissions.net === true;
+		const netGrowth: string[] = [];
+		if (mode === "update" && wantsNet && !prevManifest?.runtimeV2?.permissions.net)
+			netGrowth.push("program network added");
+		const netApproved = wantsNet && saved?.allow?.network === true && netGrowth.length === 0;
+
+		const services = manifest?.runtimeV2?.services;
+		const prevServices = prevManifest?.runtimeV2?.services;
+		const wantsModel = services?.model !== undefined || services?.embedding === true;
+		const modelGrowth: string[] = [];
+		if (mode === "update" && wantsModel) {
+			if (services?.embedding && !prevServices?.embedding) modelGrowth.push("embeddings added");
+			if (services?.model && !prevServices?.model) modelGrowth.push("model completions added");
+			else if (services?.model && prevServices?.model) {
+				if (services.model.sessionTokens > prevServices.model.sessionTokens)
+					modelGrowth.push(
+						`larger model budget (${services.model.sessionTokens} vs ${prevServices.model.sessionTokens} tokens/session)`,
+					);
+				if (services.model.maxOutputTokens > prevServices.model.maxOutputTokens)
+					modelGrowth.push(
+						`longer replies (${services.model.maxOutputTokens} vs ${prevServices.model.maxOutputTokens} tokens)`,
+					);
+			}
+		}
+		const sameModel =
+			mode !== "update" ||
+			(services?.embedding === prevServices?.embedding &&
+				services?.model?.sessionTokens === prevServices?.model?.sessionTokens &&
+				services?.model?.maxOutputTokens === prevServices?.model?.maxOutputTokens);
+		const modelApproved = wantsModel && saved?.allow?.model === true && sameModel;
+
+		const assigned = saved?.services?.model
+			? `${saved.services.model.connection}/${saved.services.model.model}`
+			: undefined;
+		const card = buildStepCardLines({
+			...(input.resources ? { resources: input.resources } : {}),
+			...(program
+				? {
+						program: {
+							lines: envReview ? envelopeLines(envReview.envelope, name, true) : ["Extension capabilities or hooks"],
+							seatBelt: ENVELOPE_SEAT_BELT,
+							...(envReview ? { digest: envReview.digest } : {}),
+							unchanged: programApproved,
+							...(programGrowth.length > 0 ? { growth: programGrowth } : {}),
+						},
+					}
+				: {}),
+			...(wantsNet
+				? {
+						network: {
+							programNet: true,
+							unchanged: netApproved,
+							...(netGrowth.length > 0 ? { growth: netGrowth } : {}),
+						},
+					}
+				: {}),
+			...(wantsModel
+				? {
+						model: {
+							...(services?.embedding ? { embedding: true } : {}),
+							...(services?.model
+								? {
+										completions: {
+											sessionTokens: services.model.sessionTokens,
+											maxOutputTokens: services.model.maxOutputTokens,
+											...(assigned ? { assigned } : {}),
+										},
+									}
+								: {}),
+							unchanged: modelApproved,
+							...(modelGrowth.length > 0 ? { growth: modelGrowth } : {}),
+						},
+					}
+				: {}),
+		});
+		if (mode === "update" && saved) {
+			for (const line of card) {
+				if (line.decision !== "ask") continue;
+				if (
+					(line.kind === "program" && sameProgram) ||
+					(line.kind === "network" && !netGrowth.length) ||
+					(line.kind === "model" && sameModel)
+				) {
+					line.decision = "off";
+					line.note = "unchanged, stays off";
+				}
+			}
+		}
+		return {
+			card,
+			...(envReview
+				? {
+						envelope: envReview.envelope,
+						envelopeDigest: envReview.digest,
+						...(envReview.growth ? { growth: envReview.growth } : {}),
+					}
+				: {}),
+		};
+	}
+
+	// Plugin or skill package.
+	const hasMcp = existsSync(path.join(root, "mcp.json"));
+	const loaded = hasMcp
+		? loadPluginMcpFile({
+				id: name,
+				scope,
+				rootPath: root,
+				contentDigest: "",
+				installedAt: "",
+				workspaceRoot: cwd,
+				core: input.isCoreCatalog,
+			})
+		: { servers: [], diagnostics: [] };
+
+	const trustMap =
+		mode !== "install" && loaded.servers.length > 0
+			? new Map(inspectPluginMcpTrust({ cwd, pluginId: name, scope }).map((item) => [item.id, item]))
+			: new Map<string, ReturnType<typeof inspectPluginMcpTrust>[number]>();
+
+	let prevServers = new Map<string, McpServerDeclaration>();
+	let filesSame = false;
+	if (
+		loaded.servers.length &&
+		mode === "update" &&
+		installed &&
+		saved &&
+		existsSync(path.join(installed.rootPath, "mcp.json"))
+	) {
+		const prevLoaded = loadPluginMcpFile({
+			id: name,
+			scope,
+			rootPath: installed.rootPath,
+			contentDigest: "",
+			installedAt: "",
+			workspaceRoot: cwd,
+			core: false,
+		});
+		prevServers = new Map(prevLoaded.servers.map((server) => [server.id, server]));
+		const manifest = input.manifest;
+		if (manifest && installed.manifest) {
+			const referenced = loaded.servers
+				.flatMap((server) =>
+					server.url === undefined ? [server.command, server.cwd, ...server.args, ...Object.values(server.env)] : [],
+				)
+				.join("\n");
+			try {
+				filesSame =
+					pluginServerFilesDigest(
+						installed.rootPath,
+						saved.contentDigest,
+						Object.values(installed.manifest.pancode.resources).filter(Boolean),
+						referenced,
+					) ===
+					pluginServerFilesDigest(
+						root,
+						input.contentDigest,
+						Object.values(manifest.pancode.resources).filter(Boolean),
+						referenced,
+					);
+			} catch {
+				filesSame = false;
+			}
+		}
+	}
+
+	const serverInputs: HubCardServerInput[] = [];
+	const workerServers: Array<{ id: string; detail: string; unchanged: boolean; changed: boolean }> = [];
+	const credRoutes: string[] = [];
+	const credGrowth: string[] = [];
+	let credUnchanged = true;
+	const reviewed: PluginServerReview[] = [];
+
+	for (const server of loaded.servers) {
+		const isBundledNode = server.plugin?.core === true;
+		const prev = prevServers.get(server.id);
+		const change =
+			mode !== "update"
+				? undefined
+				: !prev
+					? "new server"
+					: prev.digest !== server.digest
+						? "declaration changed"
+						: !filesSame
+							? "server files changed"
+							: undefined;
+		const trustInfo = change ? undefined : trustMap.get(server.id);
+		reviewed.push({ id: server.id, ...(trustInfo?.previous ? { previous: trustInfo.previous } : {}) });
+		serverInputs.push({
+			id: server.id,
+			target: serverDisplayTarget(server, root),
+			...(isBundledNode ? { bundledNode: true } : {}),
+			...(trustInfo?.trusted ? { unchanged: true } : {}),
+			...(change ? { change } : {}),
+		});
+		if (server.plugin?.requestsNetwork) {
+			workerServers.push({
+				id: server.id,
+				detail: server.url ?? `${server.command} (sandboxed worker network)`,
+				unchanged: trustInfo?.network === true,
+				changed: mode === "update" && (!!change || !prev?.plugin?.requestsNetwork),
+			});
+		}
+		for (const route of pluginCredentialRoutes(server)) {
+			credRoutes.push(`${server.id}: ${route}`);
+			if (!trustInfo?.credentials) credUnchanged = false;
+			if (change) credGrowth.push(`${server.id}: ${change}; ${route}`);
+		}
+	}
+
+	const egressPresets = reviewStepEgressPresets(input.manifest?.pancode.egressPresets);
+	const currentPresets = egressPresets?.length && scope === "user" ? readUserMainEgressPresets() : null;
+	const prevPresets = new Set(installed?.manifest?.pancode.egressPresets ?? []);
+	const netGrowth: string[] = [];
+	if (mode === "update") {
+		for (const entry of egressPresets ?? [])
+			if (!prevPresets.has(entry.preset)) netGrowth.push(`new egress preset: ${entry.preset}`);
+		for (const server of workerServers) if (server.changed) netGrowth.push(`worker server network: ${server.id}`);
+	}
+	const missingUserPresets =
+		scope === "user" && egressPresets?.length
+			? egressPresets.filter((entry) => !(currentPresets?.has(entry.preset) === true))
+			: [];
+	const allWorkerNetUnchanged = workerServers.every((server) => server.unchanged);
+	const networkUnchanged = missingUserPresets.length === 0 && allWorkerNetUnchanged && netGrowth.length === 0;
+
+	const networkInput: HubCardNetworkInput | undefined =
+		egressPresets?.length || workerServers.length
+			? {
+					...(egressPresets?.length
+						? {
+								egressPresets: egressPresets.map((entry) => ({
+									preset: entry.preset,
+									origins: entry.origins,
+									granted: currentPresets?.has(entry.preset) === true,
+								})),
+								egressProjectIgnored: scope === "project",
+							}
+						: {}),
+					...(workerServers.length > 0 ? { workerServers: workerServers.map(({ id, detail }) => ({ id, detail })) } : {}),
+					unchanged: networkUnchanged,
+					...(netGrowth.length > 0 ? { growth: netGrowth } : {}),
+				}
+			: undefined;
+
+	const card = buildStepCardLines({
+		...(input.resources ? { resources: input.resources } : {}),
+		...(serverInputs.length > 0 ? { servers: serverInputs } : {}),
+		...(networkInput ? { network: networkInput } : {}),
+		...(credRoutes.length > 0
+			? {
+					credentials: {
+						routes: credRoutes,
+						unchanged: credUnchanged,
+						...(credGrowth.length > 0 ? { growth: credGrowth } : {}),
+					},
+				}
+			: {}),
+	});
+	if (mode === "update" && saved) {
+		for (const line of card) {
+			if (line.decision === "ask" && !line.growth?.length) {
+				line.decision = "off";
+				line.note = "unchanged, stays off";
+			}
+		}
+	}
 	return {
-		version: 1,
-		id,
-		createdAt: new Date().toISOString(),
-		cwd,
-		request,
-		steps,
-		reviews,
-		...(egress ? { egress } : {}),
-		applicable: steps.every((step) => !step.refusal),
-		diagnostics,
+		card,
+		...(egressPresets ? { egressPresets } : {}),
+		...(reviewed.length ? { servers: { contentDigest: input.contentDigest, reviewed } } : {}),
 	};
 }
 
 /**
- * The envelope an extension step would install and the pair it belongs to,
- * read from the staged manifest and the catalog. Reading never runs the
- * package, and a failed read only drops the review, never the plan.
+ * The unified review card for each step (text, own program, MCP servers, network,
+ * model, credentials) plus its plugin/extension pairing, read from staged/installed
+ * manifests without executing package code.
  */
 function reviewSteps(
 	planId: string,
@@ -703,33 +1080,44 @@ function reviewSteps(
 	const reviews: HubStepReview[] = [];
 	for (const step of steps) {
 		const { identity } = step;
-		let envelope: ReturnType<typeof reviewExtensionEnvelope> = null;
+		const stagedPlan = staged.get(planId)?.get(stepKey(identity));
+		const sourceRoot = stagedPlan?.sourceRoot;
+		const existing = copyOf(installed, identity);
+		const own = pairs?.get(identity.ref) ?? [];
 		const writes = !step.refusal && (step.operation === "install" || step.operation === "update");
-		const sourceRoot = staged.get(planId)?.get(stepKey(identity))?.sourceRoot;
-		if (writes && identity.kind === "extension") {
-			const installedRoot = step.operation === "update" ? copyOf(installed, identity)?.rootPath : undefined;
-			try {
-				if (sourceRoot) envelope = reviewExtensionEnvelope(sourceRoot, installedRoot);
-			} catch (error) {
-				diagnostics.push(
-					`${identity.ref} capability envelope unreadable: ${error instanceof Error ? error.message : String(error)}`,
-				);
+		let built: BuiltPackageCard = { card: [] };
+		if (writes && sourceRoot && stagedPlan) {
+			const isCoreCatalog =
+				stagedPlan.entry.kind === "plugin" &&
+				stagedPlan.entry.tier === "core" &&
+				(stagedPlan.entry.origin === "catalog" || stagedPlan.entry.origin === "index") &&
+				isPinnedCorePlugin(identity.name, stagedPlan.sha256);
+			built = buildPackageCard({
+				root: sourceRoot,
+				kind: identity.kind,
+				name: identity.name,
+				scope: identity.scope,
+				cwd,
+				contentDigest: stagedPlan.sha256,
+				isCoreCatalog,
+				...(step.content?.resources ? { resources: step.content.resources } : {}),
+				...(existing ? { installed: existing } : {}),
+				mode: step.operation === "update" ? "update" : "install",
+				manifest: identity.kind === "extension" ? undefined : readPluginManifest(sourceRoot).manifest,
+			});
+		} else if (!step.refusal && existing) {
+			if (step.operation === "enable" || step.operation === "allow")
+				built = inspectInstalledHubCard(existing, cwd, step.content?.resources);
+			else {
+				const presets = reviewStepEgressPresets(existing.manifest?.pancode.egressPresets);
+				if (presets) built.egressPresets = presets;
 			}
 		}
-		const egressPresets = reviewStepEgressPresets(step, sourceRoot, installed);
-		const own = pairs?.get(identity.ref) ?? [];
-		if (!envelope && !egressPresets && own.length === 0) continue;
+		if (built.card.length === 0 && !built.envelope && !built.egressPresets && own.length === 0) continue;
 		reviews.push({
 			ref: identity.ref,
 			scope: identity.scope,
-			...(envelope
-				? {
-						envelope: envelope.envelope,
-						envelopeDigest: envelope.digest,
-						...(envelope.growth ? { growth: envelope.growth } : {}),
-					}
-				: {}),
-			...(egressPresets ? { egressPresets } : {}),
+			...built,
 			pairs: own,
 		});
 	}
@@ -837,23 +1225,40 @@ function writerError(diagnostics: PluginDiagnostic[]): PluginDiagnostic | undefi
 	return diagnostics.find((item) => item.type === "error");
 }
 
-function runWriter(plan: HubActionPlan, step: HubPlanStep): PluginMutationResult {
+function runWriter(
+	plan: HubActionPlan,
+	step: HubPlanStep,
+	allowed: ReadonlySet<HubApprovalLine>,
+): PluginMutationResult {
 	const { identity } = step;
 	const scoped = { cwd: plan.cwd, scope: identity.scope, kind: identity.kind, expect: { copies: step.expected } };
 	if (step.operation === "install" || step.operation === "update") {
 		const stagedPlan = staged.get(plan.id)?.get(stepKey(identity));
 		if (!stagedPlan) throw new Error(`plan ${plan.id} has no staged source for ${identity.ref}; it was released`);
+		const review = plan.reviews?.find((item) => item.ref === identity.ref && item.scope === identity.scope);
+		const effective = new Set([
+			...allowed,
+			...(review?.card.filter((line) => line.decision === "unchanged").map((line) => line.kind) ?? []),
+		]);
 		if (identity.kind === "extension") {
 			// Apply only the envelope the operator reviewed; a review that could not be read leaves none to match.
-			const review = plan.reviews?.find((item) => item.ref === identity.ref && item.scope === identity.scope);
 			stagedPlan.expectedEnvelopeDigest = review?.envelopeDigest ?? null;
 		}
+		stagedPlan.approvals = {
+			program: effective.has("program"),
+			network: effective.has("network"),
+			model: effective.has("model"),
+		};
 		stagedPlan.expect = scoped.expect;
 		return commitHubInstallPlan(stagedPlan);
 	}
-	if (step.operation === "enable") return enablePlugin(identity.name, scoped);
-	if (step.operation === "disable") return disablePlugin(identity.name, scoped);
-	return removePlugin(identity.name, scoped);
+	if (step.operation === "remove") return removePlugin(identity.name, scoped);
+	return changePluginState(identity.name, step.operation, {
+		...scoped,
+		...(allowed.size
+			? { approvals: { program: allowed.has("program"), network: allowed.has("network"), model: allowed.has("model") } }
+			: {}),
+	});
 }
 
 function isWritableDirectory(dir: string): boolean {
@@ -865,7 +1270,12 @@ function isWritableDirectory(dir: string): boolean {
 	}
 }
 
-function applyStep(plan: HubActionPlan, step: HubPlanStep, baseline: ProjectInstallBaseline | null): HubStepOutcome {
+function applyStep(
+	plan: HubActionPlan,
+	step: HubPlanStep,
+	baseline: ProjectInstallBaseline | null,
+	allowed: ReadonlySet<HubApprovalLine>,
+): HubStepOutcome {
 	const peer = peerOf(step.identity.scope);
 	// A peer scope lock prevents concurrent edits to the peer dir; skip it when the peer dir is absent or read-only
 	// (e.g. a sandboxed project-scope install where the user config dir is mounted read-only).
@@ -873,7 +1283,9 @@ function applyStep(plan: HubActionPlan, step: HubPlanStep, baseline: ProjectInst
 		step.expected.some((fact) => fact.scope === peer) && isWritableDirectory(packageBaseDir("plugin", peer, plan.cwd));
 	let result: PluginMutationResult;
 	try {
-		result = holdPeer ? withPluginScopeLock(peer, plan.cwd, () => runWriter(plan, step)) : runWriter(plan, step);
+		result = holdPeer
+			? withPluginScopeLock(peer, plan.cwd, () => runWriter(plan, step, allowed))
+			: runWriter(plan, step, allowed);
 	} catch (error: unknown) {
 		if (error instanceof PluginWriterRefusal) {
 			const outcome = failed(step, error.code === "dependents" ? "refused" : error.code, error.message);
@@ -894,12 +1306,16 @@ function applyStep(plan: HubActionPlan, step: HubPlanStep, baseline: ProjectInst
 	}
 	// The operator's own project install is approved before anything reads it
 	// back, so the outcome, `config trust` and `hub inventory` see one verdict.
-	const stepBaseline = step.operation === "install" && step.identity.scope === "project" ? baseline : null;
+	const stepBaseline = step.identity.scope === "project" && step.operation !== "update" ? baseline : null;
 	const approved =
 		stepBaseline !== null &&
 		result.contentDigest !== undefined &&
 		approveOperatorProjectInstall(plan.cwd, stepBaseline, [
-			{ id: installStateKey(step.identity.name, step.identity.kind), contentDigest: result.contentDigest },
+			{
+				id: installStateKey(step.identity.name, step.identity.kind),
+				contentDigest: result.contentDigest,
+				...(result.allow ? { allow: result.allow } : {}),
+			},
 		]);
 	// A plugin writer reports the copy's listing diagnostics, read before the
 	// approval; an approved copy reports them as they read now.
@@ -956,10 +1372,81 @@ function unattempted(step: HubPlanStep): HubStepOutcome {
 	return { status: "unattempted", operation: step.operation, identity: step.identity, diagnostics: [] };
 }
 
+function inspectInstalledHubCard(
+	copy: InstalledPlugin,
+	cwd: string,
+	resources?: NonNullable<HubPlanStep["content"]>["resources"],
+): BuiltPackageCard {
+	if (!copy.valid || !copy.compatible || !existsSync(copy.rootPath)) return { card: [] };
+	const kind = copy.kind ?? "plugin";
+	const isCoreCatalog =
+		kind === "plugin" &&
+		copy.trust === "trusted" &&
+		copy.record?.origin.kind === "catalog" &&
+		isPinnedCorePlugin(copy.id, copy.record.contentDigest);
+	return buildPackageCard({
+		root: copy.rootPath,
+		kind,
+		name: copy.id,
+		scope: copy.scope,
+		cwd,
+		contentDigest: copy.record?.contentDigest ?? "",
+		isCoreCatalog,
+		installed: copy,
+		mode: "installed",
+		manifest: copy.manifest,
+		...(resources ? { resources } : {}),
+	});
+}
+
+function applyServerGrants(
+	cwd: string,
+	identity: HubItemIdentity,
+	servers: HubStepReview["servers"],
+	allowed: ReadonlySet<HubApprovalLine>,
+	notes: string[],
+): void {
+	if (!servers || (!allowed.size && !servers.reviewed.some((server) => server.previous))) return;
+	const result = trustPluginMcpServers({
+		cwd,
+		pluginId: identity.name,
+		scope: identity.scope,
+		...servers,
+		launch: allowed.has("servers"),
+		network: allowed.has("network"),
+		credentials: allowed.has("credentials"),
+	});
+	if (!result.ok) notes.push(`${identity.ref}: MCP trust failed: ${result.message}`);
+	else if (result.skipped.length)
+		notes.push(
+			`${identity.ref}: ${result.skipped.join(", ")} unavailable or shadowed; check workspace trust, foreign imports and server id conflicts before allowing`,
+		);
+}
+
 export function applyHubAction(
 	plan: HubActionPlan,
-	options: { dryRun?: boolean; refresh?: HubRefreshHost; egress?: HubEgressApproval } = {},
+	options: {
+		dryRun?: boolean;
+		refresh?: HubRefreshHost;
+		allow?: readonly HubApprovalLine[];
+		selections?: readonly HubOffEntry[];
+	} = {},
 ): HubApplyResult {
+	if (startedUnderPancodeAgent() && (options.allow?.length || options.selections?.some((entry) => entry.lines.length))) {
+		releaseHubAction(plan);
+		throw new Error(
+			"package approvals are operator-only and cannot run from a PanCode agent shell, even in a relocated home",
+		);
+	}
+	const approvals = new Map<string, Set<HubApprovalLine>>();
+	for (const review of plan.reviews ?? []) {
+		const selected = options.selections?.find((entry) => entry.ref === review.ref && entry.scope === review.scope);
+		const lines = selected?.lines ?? options.allow ?? [];
+		approvals.set(
+			`${review.scope}:${review.ref}`,
+			new Set(requestedHubLines(review.card).filter((line) => lines.includes(line))),
+		);
+	}
 	const outcomes: HubStepOutcome[] = [];
 	let preRemovalAdded = new Map<HubRequirementRef, EgressPresetName[]>();
 	try {
@@ -975,7 +1462,11 @@ export function applyHubAction(
 		preRemovalAdded = capturePreRemovalEgressAdded(plan);
 		// Captured before any step runs: an operator install may approve only a
 		// surface that had no state or was trusted (workspace trust).
-		const baseline = plan.steps.some((step) => step.operation === "install" && step.identity.scope === "project")
+		const baseline = plan.steps.some(
+			(step) =>
+				(step.operation === "install" || step.operation === "allow" || step.operation === "enable") &&
+				step.identity.scope === "project",
+		)
 			? captureProjectInstallBaseline(plan.cwd)
 			: null;
 		let aborted = false;
@@ -984,7 +1475,7 @@ export function applyHubAction(
 				outcomes.push(unattempted(step));
 				continue;
 			}
-			const outcome = applyStep(plan, step, baseline);
+			const outcome = applyStep(plan, step, baseline, approvals.get(stepKey(step.identity)) ?? new Set());
 			outcomes.push(outcome);
 			// A durable commit with a verification problem still stops the batch;
 			// later steps must not build on a copy whose state cannot be proven.
@@ -993,15 +1484,35 @@ export function applyHubAction(
 	} finally {
 		releaseHubAction(plan);
 	}
-	const egress = applyHubEgress(plan, outcomes, preRemovalAdded, options.egress ?? "unattended");
 	const committed = outcomes.filter((item) => item.status === "committed");
+	const egress = applyHubEgress(
+		plan,
+		outcomes,
+		preRemovalAdded,
+		(identity) => approvals.get(stepKey(identity))?.has("network") === true,
+	);
+	const notes: string[] = [];
+	for (const { identity, error } of committed) {
+		if (error) continue;
+		const review = plan.reviews?.find((item) => item.ref === identity.ref && item.scope === identity.scope);
+		applyServerGrants(plan.cwd, identity, review?.servers, approvals.get(stepKey(identity)) ?? new Set(), notes);
+	}
 	const refresh = committed.length
 		? retryHubRefresh(plan.cwd, options.refresh, hubRefreshTouch(outcomes))
 		: ({ status: "not-applicable", reason: "nothing committed" } as const);
 	if (refresh.status === "refreshed")
 		for (const outcome of committed)
 			annotateVerification(outcome, plan.cwd, "post-refresh", outcome.operation === "remove");
-	return summarize(plan, false, outcomes, refresh, egress);
+	const off: HubOffEntry[] = [];
+	const postEntries = committed.length > 0 ? listInstalledPackages(plan.cwd, { all: true }) : [];
+	for (const outcome of committed) {
+		if (outcome.operation === "remove" || outcome.operation === "disable") continue;
+		const copy = copyOf(postEntries, outcome.identity);
+		if (!copy) continue;
+		const lines = requestedHubLines(inspectInstalledHubCard(copy, plan.cwd).card);
+		if (lines.length > 0) off.push({ ref: outcome.identity.ref, scope: outcome.identity.scope, lines });
+	}
+	return summarize(plan, false, outcomes, refresh, egress, off, notes);
 }
 
 /**
@@ -1030,6 +1541,8 @@ function summarize(
 	outcomes: HubStepOutcome[],
 	refresh: HubRefreshResult,
 	egress?: HubEgressOutcome,
+	off?: HubOffEntry[],
+	notes?: string[],
 ): HubApplyResult {
 	return {
 		planId: plan.id,
@@ -1040,6 +1553,8 @@ function summarize(
 		unattempted: outcomes.filter((item) => item.status === "unattempted").length,
 		refresh,
 		...(egress ? { egress } : {}),
+		...(off?.length ? { off } : {}),
+		...(notes?.length ? { notes } : {}),
 	};
 }
 

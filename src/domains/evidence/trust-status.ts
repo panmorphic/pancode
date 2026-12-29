@@ -472,7 +472,9 @@ function runIntegrityOfSeal(seal: SealVerdict | null): RunIntegrity {
 	return { state: "failed", reason: `run seal failed: ${describeSealMismatch(seal.mismatch)}` };
 }
 
-function runRecordReference(facts: RunTrustFacts): TrustArtifactReference {
+type RunIdentity = Pick<RunTrustFacts, "runId" | "digest">;
+
+function runRecordReference(facts: RunIdentity): TrustArtifactReference {
 	return sha256Reference("run_record", facts.runId, facts.digest ?? undefined);
 }
 
@@ -480,7 +482,7 @@ function runRecordSource(facts: RunTrustFacts): TrustStatusSource {
 	return { kind: "run_record", id: facts.runId };
 }
 
-function runIntegrityStatus(facts: RunTrustFacts, integrity: RunIntegrity): ArtifactIntegrityStatus {
+function runIntegrityStatus(facts: RunIdentity, integrity: RunIntegrity): ArtifactIntegrityStatus {
 	const artifacts = [runRecordReference(facts)];
 	const source: TrustStatusSource = { kind: "run_seal", id: facts.runId };
 	if (integrity.state === "unsealed")
@@ -526,11 +528,11 @@ function runValidationStatus(facts: RunTrustFacts): ValidationGroundingStatus {
 			return attributed("unknown", source, { kind: "validator", id: "host-verification-baseline-failed" }, artifacts);
 		return attributed("failed", source, hostAuthority, artifacts);
 	}
+	const qualityFailed = settledQualityFails(facts.quality);
 	if (host?.status === "verified") {
 		// A participant's own report can lower assurance and never raise it (DESIGN 4.8): a check the worker saw fail
 		// on the final tree is not made to pass by the declared checks the host ran.
-		if (settledQualityFails(facts.quality))
-			return attributed("failed", source, { kind: "validator", id: "result-quality" }, artifacts);
+		if (qualityFailed) return attributed("failed", source, { kind: "validator", id: "result-quality" }, artifacts);
 		// Only checks executed for this run validate it. A pass reused from another run's memo is not authenticated
 		// evidence, and a record that predates the counts cannot say which it was. A lint or format check skipped
 		// because the task changed nothing under it is moot, so it neither validates nor blocks; a run whose every
@@ -547,14 +549,14 @@ function runValidationStatus(facts: RunTrustFacts): ValidationGroundingStatus {
 		return attributed("validated", source, hostAuthority, artifacts);
 	}
 	// A check no toolchain could run validates nothing and fails nothing; the run's own failing evidence still counts.
-	if (host?.status === "unavailable" && !settledQualityFails(facts.quality))
+	if (host?.status === "unavailable" && !qualityFailed)
 		return attributed("unknown", source, { kind: "validator", id: "host-verification-unavailable" }, artifacts);
 	// A batch member the failure was charged away from has no validator verdict of its own.
 	if (host?.status === "not_implicated") return attributed("unknown", source, hostAuthority, artifacts);
 	const commands =
 		facts.quality?.typedValidations.filter((fact) => fact.sourceId.startsWith(OBSERVED_COMMAND_PREFIX)) ?? [];
-	if (commands.length > 0 && (commands.some((fact) => !fact.passed) || !settledQualityFails(facts.quality))) {
-		const failed = commands.some((fact) => !fact.passed);
+	const failed = commands.some((fact) => !fact.passed);
+	if (commands.length > 0 && (failed || !qualityFailed)) {
 		return attributed(
 			failed ? "failed" : "validated",
 			source,
@@ -567,8 +569,7 @@ function runValidationStatus(facts: RunTrustFacts): ValidationGroundingStatus {
 			]),
 		);
 	}
-	if (settledQualityFails(facts.quality))
-		return attributed("failed", source, { kind: "validator", id: "result-quality" }, artifacts);
+	if (qualityFailed) return attributed("failed", source, { kind: "validator", id: "result-quality" }, artifacts);
 	const grounding = facts.validationGrounding;
 	// An unobserved tool lane's claims are unknown, never ungrounded (DESIGN 4.8 V1); a failing one already lowered it.
 	if (grounding?.basis === "unobserved-lane" && grounding.ungrounded.length > 0)
@@ -713,12 +714,7 @@ export function inspectRunTrustStatus(
 			return {
 				integrity,
 				status: composeTrustStatus({
-					artifactIntegrity: attributed(
-						"failed",
-						{ kind: "run_seal", id: record.row.runId },
-						{ kind: "pancode", id: "run-seal" },
-						[{ kind: "run_record", id: record.row.runId }],
-					),
+					artifactIntegrity: runIntegrityStatus({ runId: record.row.runId, digest: null }, integrity),
 					validationGrounding: unread,
 					contextProvenance: unread,
 					independentReview: absentTrustStatus("not_recorded"),
@@ -737,15 +733,20 @@ export function inspectRunTrustStatus(
 		return { integrity, status: adaptRunTrustStatus(null, integrity) };
 	}
 	const integrity = runIntegrityOfSeal(record.seal);
-	const settled = adaptRunTrustStatus(
-		{ ...record.settled, runId: record.row.runId, digest: record.settled.digest },
-		integrity,
-	);
+	const identity = { runId: record.row.runId, digest: record.settled.digest };
 	const assessment = integrity.state === "verified" ? (record.assessment ?? null) : null;
-	// The seal now vouches for the record the producer assessed, so its verdict replaces the producer's.
-	const status =
-		assessment === null
-			? settled
-			: composeTrustStatus(normalizeTrustStatus(assessment.trust), { artifactIntegrity: settled.artifactIntegrity });
-	return { integrity, status };
+	if (assessment === null)
+		return { integrity, status: adaptRunTrustStatus({ ...record.settled, ...identity }, integrity) };
+	// The seal replaces only producer integrity. Do not judge the other four axes again from settlement data.
+	const status = normalizeTrustStatus(assessment.trust);
+	return {
+		integrity,
+		status: {
+			...status,
+			artifactIntegrity: normalizeAxis(
+				"artifactIntegrity",
+				runIntegrityStatus(identity, integrity),
+			) as ArtifactIntegrityStatus,
+		},
+	};
 }
