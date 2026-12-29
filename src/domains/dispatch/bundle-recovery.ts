@@ -193,14 +193,13 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 			}
 			// Recover pending gate decisions once at startup (best-effort): one bad record must not
 			// fail boot or block non-gate modes. Compete, review, and apply-winner still fail closed lazily.
-			if (existsSync(gateDecisionsDirectory())) {
+			if (options?.recoverPendingGateEvidence && existsSync(gateDecisionsDirectory())) {
 				try {
 					await Promise.all(sealing);
-					const { recoverPendingGateEvidence } = await import("../../tools/dispatch-gate-runs.js");
-					const sessionId = options?.getSessionId?.() ?? null;
-					const parentSessionId = options?.getSessionParentId?.() ?? null;
-					const worktreeRoot = options?.getSettings?.()?.fleet?.worktrees?.root;
-					await recoverPendingGateEvidence({
+					const sessionId = options.getSessionId?.() ?? null;
+					const parentSessionId = options.getSessionParentId?.() ?? null;
+					const worktreeRoot = options.getSettings?.()?.fleet?.worktrees?.root;
+					await options.recoverPendingGateEvidence({
 						dispatch: {
 							getRun: (runId) => runLedger.get(runId),
 							owner: () => ({
@@ -209,7 +208,7 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 								...(worktreeRoot !== undefined && isAbsolute(worktreeRoot) ? { worktreeRoot } : {}),
 								...(parentSessionId !== null ? { ancestorSessionIds: [parentSessionId] } : {}),
 							}),
-							protectedArtifactState: () => options?.getProtectedArtifactState?.() ?? { artifacts: [] },
+							protectedArtifactState: () => options.getProtectedArtifactState?.() ?? { artifacts: [] },
 						},
 					});
 				} catch (error) {

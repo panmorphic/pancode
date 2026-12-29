@@ -5,6 +5,7 @@ import { recordOmittedImages } from "../../core/call-fact.js";
 import { resolveSafeCwd } from "../../core/safe-exec.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { DISPLAY_IMAGES_MAX_CHARS, MAX_DISPLAY_IMAGES, type ToolResultImage } from "../../core/tool-result-images.js";
+import { byteLength } from "../../core/truncate-utf8.js";
 import { UNTRUSTED_CONTENT_BANNER } from "../../core/untrusted-content.js";
 import { installBrowserComponent, resolveBrowserComponent } from "../../domains/install/browser-component.js";
 import { acceptsImageInput } from "../../domains/providers/image-input.js";
@@ -21,7 +22,6 @@ import { readMaxBytes } from "../read.js";
 import type { ToolInvokeOptions } from "../registry/contract.js";
 import { imageOmissionNotice } from "../result-shaping.js";
 import type { ToolResult } from "../tool-spec.js";
-import { byteLength } from "../truncate-utf8.js";
 import type { BrowserEventDelta, BrowserReply, BrowserServerState, BrowserViewport } from "./protocol.js";
 import { BrowserSessions } from "./session.js";
 import {

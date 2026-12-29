@@ -2042,6 +2042,9 @@ function checkLayerEdges(edges: { core: LayerEdges; barrel: LayerEdges; order: L
  *      only when that one comes earlier in DOMAIN_START_ORDER. The edges each part had
  *      when the rule landed are counted in LAYER_EXEMPTIONS, and a count only
  *      falls.
+ *  26. src/domains/** never imports src/tools/**, type-only included, with no
+ *      exemption list. Domains own policy and data; the tool layer sits above
+ *      them, and runtime tool callbacks are handed in by callers.
  */
 export function runBoundaryCheck(projectRoot: string): BoundaryCheckResult {
 	const srcRoot = path.join(projectRoot, "src");
@@ -2215,6 +2218,13 @@ export function runBoundaryCheck(projectRoot: string): BoundaryCheckResult {
 			}
 
 			if (fromDomain) {
+				if (isWithin(resolved, toolsRoot)) {
+					const qualifier = typeOnly ? " (type-only)" : "";
+					violations.push(
+						`rule26: ${path.relative(projectRoot, filePath)} ${kind}${qualifier} ${specifier} which resolves inside src/tools; domains never depend on the tool layer`,
+					);
+					return;
+				}
 				const toDomain = domainOf(resolved, domainsRoot);
 				if (toDomain && toDomain !== fromDomain && resolved.endsWith(`${path.sep}extension.ts`)) {
 					const qualifier = typeOnly ? " (type-only)" : "";

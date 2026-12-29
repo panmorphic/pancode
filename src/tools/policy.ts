@@ -44,18 +44,6 @@ const OBSERVE_ENVELOPE_SELF_CAPS: ReadonlyArray<[BuiltinToolName, () => number]>
 ];
 
 /**
- * Builtin tools a native worker registry never registers on any host. The
- * harness validator reads this so a recipe naming one is told before dispatch
- * admission refuses the run. Bash and the network plane are host conditions
- * rather than recipe errors and stay out.
- */
-export function isWorkerSurfaceExcludedTool(name: ToolName): boolean {
-	if (!isBuiltinToolName(name)) return false;
-	const { host } = BUILTIN_TOOLS[name];
-	return host !== "every" && host !== "network" && host !== "shell" && host !== "ledger";
-}
-
-/**
  * Builtin tools a headless `pancode run` host never registers: the interactive
  * plane exists only when an `--answers` file stands in for the operator, and
  * `page_operator` exists only with a live TUI attach host.

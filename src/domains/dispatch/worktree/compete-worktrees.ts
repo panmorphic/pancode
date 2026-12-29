@@ -50,7 +50,6 @@ import {
 import { safeResourceWrite } from "../../../core/safe-resource-write.js";
 import type { LandingReceipt } from "../../../core/telemetry/run-schemas.js";
 import { errorText } from "../../../core/type-guards.js";
-import { COMPETE_MAX_CANDIDATES, COMPETE_MAX_TEAM } from "../../../tools/dispatch-admission/settings.js";
 import type { DispatchRequest, ResolvedVerificationCheck } from "../contract.js";
 import { extractStructuredCommitAuthorship, taskWorktreeCommitMessage } from "../merge-gate.js";
 import { listFleetRuns } from "../state.js";
@@ -62,6 +61,10 @@ import type { WorktreeCommit } from "./worktree-commit.js";
 import { commitWorktreePath } from "./worktree-commit.js";
 import { git, isCanonicalWorktreePathInside } from "./worktree-git.js";
 import { landingReceipt, mergeWorktreeBranch } from "./worktree-merge.js";
+
+// Fixed multiplicative work bounds for compete fan-out (2 to 4 candidates, 1 to 4 per team), not fleet slot capacity (#66).
+export const COMPETE_MAX_CANDIDATES = 4;
+export const COMPETE_MAX_TEAM = 4;
 
 export interface CandidateWorktree {
 	index: number;

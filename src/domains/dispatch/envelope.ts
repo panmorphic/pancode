@@ -22,6 +22,8 @@
  * leave without an entry. Pure: no I/O, no clock; the caller passes every host fact in.
  */
 
+import { isWorkerSurfaceExcludedTool } from "../../core/builtin-tools.js";
+import { applyToolProfile, type ToolProfileName } from "../../core/profiles.js";
 import type { EgressMode } from "../../core/sandbox/types.js";
 import {
 	isBuiltinToolName,
@@ -32,8 +34,6 @@ import {
 } from "../../core/tool-names.js";
 import { directSurfaceNames, withGatewayForCapabilities } from "../../core/tool-surface.js";
 import { type WorkerStaticHeadInput, workerEnvelopeDigest, workerStaticHead } from "../../lib/worker-wire/protocol.js";
-import { isWorkerSurfaceExcludedTool } from "../../tools/policy.js";
-import { applyToolProfile, type ToolProfileName } from "../../tools/profiles.js";
 import type { AgentCapabilityClass } from "../agents/spec.js";
 import { roleExcludes, roleHeldTools, roleRemedy, toolActionClass } from "../safety/index.js";
 import { toolEscapesWriteRoots } from "../safety/policy-write-landing.js";

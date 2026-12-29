@@ -18,9 +18,9 @@ import {
 	hasBinaryNul,
 	MAX_DIFF_INPUT_BYTES,
 	redactMultilinePemBlocks,
-} from "./diff-engine/budget.js";
+} from "../lib/diff-engine/budget.js";
+import { hideKeyedSecrets } from "../lib/diff-engine/keyed-secrets.js";
 import { diffCode } from "./diff-engine/code.js";
-import { hideKeyedSecrets } from "./diff-engine/keyed-secrets.js";
 import { diffProse } from "./diff-engine/prose.js";
 import { diffStructured, type StructuredFormat } from "./diff-engine/structured.js";
 import { diffTable } from "./diff-engine/table.js";

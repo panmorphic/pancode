@@ -19,7 +19,6 @@ import type { TelemetryContext } from "../core/telemetry/context.js";
 import { pricingBasisFields } from "../core/telemetry/pricing.js";
 import type { CallMessageObserver, TelemetryCall } from "../core/telemetry/producer.js";
 import { beginCall, processTelemetryContext } from "../core/telemetry/producer.js";
-import { assignExtensionModel, readExtensionInstallRecord } from "../domains/extensions/state.js";
 import type {
 	ExtensionListOptions,
 	ExtensionModelAssignment,
@@ -27,6 +26,7 @@ import type {
 	ExtensionServiceBinding,
 	ExtensionServiceHost,
 } from "../domains/extensions/types.js";
+import { assignExtensionModel, readPluginInstallRecord } from "../domains/plugins/index.js";
 import { resolveEffectivePricing } from "../domains/providers/catalog.js";
 import {
 	modelEndpointKey,
@@ -298,8 +298,11 @@ export function createExtensionHostServices(deps: ExtensionHostServicesDeps): Ex
 			? deps.assignment(binding)
 			: binding.scope === "dev"
 				? undefined
-				: readExtensionInstallRecord(binding.extensionId, { cwd: binding.workspace, scope: binding.scope })?.services
-						?.model);
+				: readPluginInstallRecord(binding.extensionId, {
+						cwd: binding.workspace,
+						scope: binding.scope,
+						kind: "extension",
+					})?.services?.model);
 
 	/** Asks the attended operator which model to assign, once at a time per extension. */
 	function askForModel(binding: ExtensionServiceBinding, why: string): Promise<ExtensionModelAssignment | undefined> {

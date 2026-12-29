@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { homedir } from "node:os";
-import { listInstalledExtensions } from "../../../../../src/domains/extensions/state.js";
 import { readHubInventory } from "../../../../../src/domains/hub/hub-inventory.js";
-import { offeredStarters, readServedPlugins } from "../../../../../src/domains/plugins/index.js";
+import {
+	listInstalledExtensions,
+	offeredStarters,
+	readServedPlugins,
+} from "../../../../../src/domains/plugins/index.js";
 
 /**
  * The home to pin for compatibility roots, or none so the loaders resolve it as they do for the CLI and TUI.

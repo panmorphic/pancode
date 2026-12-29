@@ -8,7 +8,7 @@ import { projectSettingsRows } from "./settings-inspection-model.js";
 
 /** The harness's own notice for a project file it ignored until trusted; it names the command that reviews it. */
 const TRUST_NOTICE =
-	/; project \S+ ignored\. Review with pancode config trust (safety|hooks|settings|extensions|plugins|handbook)\.$/u;
+	/; project \S+ ignored\. Review with pancode config trust (safety|hooks|settings|plugins|handbook)\.$/u;
 const GENERIC = "This settings source reported an issue. Inspect the named source locally for details.";
 
 function issueRow(issue: ReturnType<typeof readLayeredSettings>["issues"][number]): SettingsReport["issues"][number] {

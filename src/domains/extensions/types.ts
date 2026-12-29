@@ -14,28 +14,16 @@ import type {
 } from "@pancode/sdk/pack";
 import type { EmbeddingResponse } from "../providers/embedding/types.js";
 
-export type ExtensionScope = "user" | "project";
-
+export type ExtensionScope = import("../plugins/types.js").PluginScope;
 /**
- * Where a loaded package came from. `dev` is a folder the operator develops
- * in: loaded by the terminal for one session after the operator approves its
- * capability envelope, from a private copy taken at each reload, and never
- * written to install state.
+ * `dev` is a folder the operator develops in: loaded by the terminal for one
+ * session after the operator approves its capability envelope, from a private
+ * copy taken at each reload, and never written to install state.
  */
 export type ExtensionLoadScope = ExtensionScope | "dev";
-
-export interface ExtensionProvenance {
-	id: string;
+export type ExtensionProvenance = Omit<import("../plugins/types.js").PluginProvenance, "scope" | "installedAt"> & {
 	scope: ExtensionLoadScope;
-	/** Path recorded in install state, when known. */
-	sourcePath?: string;
-	/** Canonical filesystem identity of the installed package root. */
-	canonicalRoot: string;
-	/** SHA-256 of the manifest bytes covered by the installed-tree digest. */
-	manifestDigest: string;
-	/** Installed-tree digest recorded at install and reverified on this load. */
-	contentDigest: string;
-}
+};
 
 /** What an extension's `plugin:` link resolves to while the served plugin is installed and in effect. */
 interface ServedPlugin {
@@ -187,71 +175,17 @@ export interface ExtensionReloadCommitted {
 	diagnostics: ExtensionSnapshotDiagnostics;
 }
 
-export interface ExtensionListOptions {
-	lifecycle?: import("../../core/hub-receipts.js").LifecycleContext;
-	scope?: ExtensionScope;
-	cwd?: string;
-	all?: boolean;
-}
-
-/** Where an installed extension came from, kept so a later update resolves the durable source and not a staging path. */
-export type ExtensionOrigin = (
-	| { kind: "local" | "github" }
-	| { kind: "catalog"; index: "bundled" | "remote" | "operator" }
-) & { source: string; commit?: string };
-
-export interface ExtensionInstallOptions extends ExtensionListOptions {
-	force?: boolean;
-	/** Optional hub pin, rechecked against the staged tree by the canonical writer. */
-	expectedDigest?: string;
-	expectedId?: string;
-	expectedVersion?: string;
-	/**
-	 * The capability envelope the operator reviewed. A digest binds the install to
-	 * exactly that envelope; `null` says the reviewed package declared none. Absent
-	 * means the caller reviewed nothing to bind.
-	 */
-	expectedEnvelopeDigest?: string | null;
-	/** Durable source recorded in install state when the staged `sourcePath` is only a working copy. */
-	source?: string;
-	origin?: ExtensionOrigin;
-	/** Who answers for the package; defaults to the GitHub owner of the origin, else local. */
-	publisher?: string;
-}
-
-export interface ExtensionInstallResult {
+export type ExtensionListOptions = Pick<
+	import("../plugins/types.js").PluginMutationOptions,
+	"lifecycle" | "scope" | "cwd" | "all"
+>;
+export type ExtensionInstallOptions = import("../plugins/types.js").PluginInstallOptions;
+export type ExtensionInstallResult = Omit<import("../plugins/types.js").PluginMutationResult, "plugin" | "removed"> & {
 	extension?: InstalledExtension;
-	/** The content digest this install wrote into its record, for approving exactly that record. */
-	contentDigest?: string;
-	recovery?: { stateBackup?: string; packageBackup?: string };
-	diagnostics: ExtensionDiagnostic[];
-}
-
-export interface ExtensionMutationResult {
-	extension?: InstalledExtension;
+};
+export type ExtensionMutationResult = ExtensionInstallResult & {
 	removed?: { id: string; scope: ExtensionScope; path: string };
-	recovery?: { stateBackup?: string; packageBackup?: string };
-	diagnostics: ExtensionDiagnostic[];
-}
-
-export interface ExtensionState {
-	version: 1;
-	disabled: string[];
-	installed: Record<
-		string,
-		{
-			installedAt: string;
-			source: string;
-			origin: ExtensionOrigin;
-			contentDigest: string;
-			/** Digest of the capability envelope the operator reviewed at install; absent for a package with no api 2 runtime. */
-			envelopeDigest?: string;
-			/** The operator's choices for the host services the envelope declares. */
-			services?: { model?: ExtensionModelAssignment };
-			publisher: string;
-		}
-	>;
-}
+};
 
 /**
  * The model the operator assigned to an extension's `runtime.services.model`, with the endpoint it

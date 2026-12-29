@@ -3,10 +3,10 @@
 
 import { DATA_FORMATS } from "@pancode/scidata";
 import { Type } from "typebox";
+import { resolveToCwd } from "../../core/path-utils.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { StringEnum } from "../../engine/ai.js";
 import type { ToolSurface } from "../lazy-tool.js";
-import { resolveToCwd } from "../path-utils.js";
 
 /**
  * The `data` capability's immutable surface, kept apart from its streaming

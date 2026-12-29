@@ -8,6 +8,7 @@ import { formatElapsed } from "../core/format-time.js";
 import { sha256Hex } from "../core/hash.js";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { asDirectoryPathBoundary } from "../core/path-boundary.js";
+import { toPosixPath } from "../core/path-utils.js";
 import { routeOf, targetWithDefaultModel } from "../core/route-layers.js";
 import { agentRole, type RoleSpec } from "../core/routes.js";
 import { cloneRunToolBudgetEnvelope, formatEffectiveBudget } from "../core/run-budget-envelope.js";
@@ -66,7 +67,6 @@ import { runsCost, runsTotal } from "../domains/telemetry/read-model-cost.js";
 import { wrapTextWithAnsi } from "../engine/text-wrap.js";
 import { bootDispatchHost } from "../entry/boot/dispatch-host.js";
 import { redactSecretString } from "../lib/secrets/redaction.js";
-import { toPosixPath } from "../tools/path-utils.js";
 import { armInternalDispatchDeadline, eventPayloadString } from "./internal-dispatch.js";
 
 /**

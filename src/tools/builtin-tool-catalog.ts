@@ -175,7 +175,7 @@ const TOOL_METADATA: Readonly<Record<string, ToolMetadata>> = {
 		resultSizePolicy: observePolicy(OBSERVE_SELF_CAPS.contextDocs, "Use a narrower query or a lower limit."),
 	},
 	[ToolNames.PancodeHub]: {
-		objective: "Search installed skills, agents, prompts, playbooks, and installable packs.",
+		objective: "Search installed skills, agents, prompts, playbooks, and installable plugins and extensions.",
 		discoveryHint: "Copy returned readiness/invocation; try one shorter query before giving up.",
 		examples: [
 			{ goal: "Find review workflows and specialists with their readiness and invocation", args: { query: "review" } },

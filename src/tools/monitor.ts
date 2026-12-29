@@ -10,6 +10,7 @@ import {
 	formatEffectiveBudget,
 } from "../core/run-budget-envelope.js";
 import { renderFactField, renderPricing } from "../core/telemetry/render.js";
+import { truncateUtf8 } from "../core/truncate-utf8.js";
 import {
 	isPartialWorkOutcomeCode,
 	PARTIAL_WORK_LABEL,
@@ -27,6 +28,7 @@ import {
 	pendingGraphProposals,
 } from "../domains/agentives/index.js";
 import type { AbortReason, DispatchContract } from "../domains/dispatch/contract.js";
+import type { DispatchRunEventRegistry } from "../domains/dispatch/dispatch-run-events.js";
 import { isFleetRootId } from "../domains/dispatch/fleet-root-record.js";
 import type { FleetRunLauncher } from "../domains/dispatch/fleet-run-launcher.js";
 import { shownAnswerBytes } from "../domains/dispatch/handback.js";
@@ -46,7 +48,6 @@ import { TASK_TERMINAL_STATES } from "../lib/mailbox/envelope.js";
 import type { BackgroundWork } from "./background-work.js";
 import { backgroundShellDeadlineNote, backgroundShellLabel } from "./background-work.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
-import type { DispatchRunEventRegistry } from "./dispatch-run-events.js";
 import {
 	collectiveRequestsAwaitingMain,
 	grantRequestLines,
@@ -70,7 +71,6 @@ import { listJobMonitor, runJobMonitor } from "./monitor-jobs.js";
 import { monitorToolSurface } from "./monitor-surface.js";
 import type { OperatorMailChannel, ToolInvokeOptions } from "./registry/contract.js";
 import type { ToolResult } from "./tool-spec.js";
-import { truncateUtf8 } from "./truncate-utf8.js";
 import type { FinishedRun } from "./worker-evidence.js";
 
 const LIST_LIMIT = 20;

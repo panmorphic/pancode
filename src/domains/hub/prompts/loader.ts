@@ -6,7 +6,7 @@ import { INTEROP_AGENT_KINDS, interopUserRoot } from "../../../core/interop-agen
 import { isModelTier, type ModelTier } from "../../../core/model-tier.js";
 import { isStrictDescendant, relativePathEscapes } from "../../../core/path-containment.js";
 import { parseCommandArgs, substituteArgs } from "../../../engine/prompt-templates.js";
-import { resolvePackReferences } from "../../agents/index.js";
+import { resolvePluginReferences } from "../../agents/index.js";
 import {
 	type ResourceCandidate,
 	type ResourceDiagnostic,
@@ -76,7 +76,7 @@ export interface PromptTemplate {
 }
 
 export interface PromptTemplateRoot {
-	owner?: import("../../../core/pack-identity.js").PackIdentity;
+	owner?: import("../../../core/hub-identity.js").HubIdentity;
 	plugin?: boolean;
 	path: string;
 	/** Present only for an installed plugin resource root. */
@@ -239,7 +239,7 @@ type BodyResolution = { body: string } | { reason: string };
 function resolvePackageRootReferences(body: string, root: PromptTemplateRoot): BodyResolution {
 	if (!root.plugin) return { body };
 	try {
-		return { body: resolvePackReferences(body, root) };
+		return { body: resolvePluginReferences(body, root) };
 	} catch (error) {
 		return { reason: `prompt template: ${error instanceof Error ? error.message : String(error)}` };
 	}

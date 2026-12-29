@@ -27,7 +27,7 @@ import {
 	programsRoot,
 	resolvePinnedEntryBinary,
 } from "../../../lib/programs/index.js";
-import { listExtensionEntries } from "../listing.js";
+import { listExtensionEntries } from "../../plugins/index.js";
 
 /** A call's arguments, environment and output stay small: this is a control channel, not a shell. */
 export const BINARY_RUN_LIMITS = Object.freeze({
@@ -40,12 +40,12 @@ export const BINARY_RUN_LIMITS = Object.freeze({
 });
 
 /** Where an extension's vendored binaries live: `<data>/tools/ext/<id>/`. */
-export function packBinaryRoot(extensionId: string, root: string = programsRoot()): string {
+export function extensionBinaryRoot(extensionId: string, root: string = programsRoot()): string {
 	return path.join(root, "ext", extensionId);
 }
 
 /** The toolchain row a declaration stands for, so install and the resolution ladder are the ones `pancode programs` uses. */
-function packBinaryTool(extensionId: string, binary: ExtensionBinaryDeclaration): PinnedProgram {
+function extensionBinaryTool(extensionId: string, binary: ExtensionBinaryDeclaration): PinnedProgram {
 	const downloads: Partial<Record<ProgramPlatform, PinnedProgramDownload>> = {};
 	for (const [platform, asset] of Object.entries(binary.downloads)) {
 		if (!asset) continue;
@@ -65,7 +65,7 @@ function packBinaryTool(extensionId: string, binary: ExtensionBinaryDeclaration)
 		license: binary.license,
 		binaries: [binary.name],
 		primaryBinary: binary.name,
-		// Nothing probes a pack binary's version: only the pin runs.
+		// Nothing probes an extension binary's version: only the pin runs.
 		minimumVersion: binary.version,
 		versionArgs: [],
 		downloads,
@@ -73,7 +73,7 @@ function packBinaryTool(extensionId: string, binary: ExtensionBinaryDeclaration)
 	};
 }
 
-export type PackBinaryFailure =
+export type ExtensionBinaryFailure =
 	| {
 			extension: string;
 			state: "installed_program_pending";
@@ -83,7 +83,7 @@ export type PackBinaryFailure =
 	  }
 	| { extension: string; state: "sync_failed"; message: string };
 
-export interface PackBinaryInstallOptions {
+export interface ExtensionBinaryInstallOptions {
 	root?: string;
 	fetch?: ProgramFetcher;
 	mirror?: string | null;
@@ -95,15 +95,15 @@ export interface PackBinaryInstallOptions {
  * version directory and a pin bump prunes the old one. Runs after the envelope
  * was approved, never before.
  */
-async function installPackBinaries(
+async function installExtensionBinaries(
 	extensionId: string,
 	binaries: ReadonlyArray<ExtensionBinaryDeclaration>,
-	options: PackBinaryInstallOptions = {},
+	options: ExtensionBinaryInstallOptions = {},
 ): Promise<ProgramInstallResult[]> {
 	const results: ProgramInstallResult[] = [];
 	for (const binary of binaries)
 		results.push(
-			await installPinnedProgram(packBinaryTool(extensionId, binary), {
+			await installPinnedProgram(extensionBinaryTool(extensionId, binary), {
 				...(options.root !== undefined ? { root: options.root } : {}),
 				...(options.fetch ? { fetch: options.fetch } : {}),
 				...(options.mirror !== undefined ? { mirror: options.mirror } : {}),
@@ -117,13 +117,13 @@ async function installPackBinaries(
  * Brings one extension's vendored binaries in line with its installed copies
  * once an install, update or removal has committed: the enabled copy's pins
  * are downloaded and verified, a superseded pin is pruned, and everything goes
- * once no copy declares a binary. A failed download does not undo the committed pack.
+ * once no copy declares a binary. A failed download does not undo the committed extension.
  */
-export async function syncPackBinaries(
+export async function syncExtensionBinaries(
 	extensionId: string,
 	cwd: string,
-	options: PackBinaryInstallOptions = {},
-): Promise<PackBinaryFailure[]> {
+	options: ExtensionBinaryInstallOptions = {},
+): Promise<ExtensionBinaryFailure[]> {
 	const copies = listExtensionEntries(cwd, { all: true }).filter(
 		(entry) =>
 			entry.id === extensionId &&
@@ -137,22 +137,22 @@ export async function syncPackBinaries(
 	const binaries = copy?.runtimeV2?.binaries ?? [];
 	try {
 		if (binaries.length === 0) {
-			removePackBinaries(extensionId, options.root);
+			removeExtensionBinaries(extensionId, options.root);
 			return [];
 		}
 		const keep = new Set(binaries.map((binary) => binary.name));
-		const dir = packBinaryRoot(extensionId, options.root);
+		const dir = extensionBinaryRoot(extensionId, options.root);
 		if (existsSync(dir)) {
 			for (const entry of readdirSync(dir, { withFileTypes: true })) {
 				if (!keep.has(entry.name)) rmSync(path.join(dir, entry.name), { recursive: true, force: true });
 			}
 		}
-		const results = await installPackBinaries(extensionId, binaries, options);
+		const results = await installExtensionBinaries(extensionId, binaries, options);
 		return results
 			.filter((result) => !result.ok)
 			.map((result) => {
 				const program = path.posix.basename(result.id);
-				// Enabling the existing copy resyncs its pins without reinstalling or overwriting the pack.
+				// Enabling the existing copy resyncs its pins without reinstalling or overwriting the extension.
 				const retryCommand =
 					copy && copy.scope !== "dev" ? `pancode hub enable extension:${extensionId} --${copy.scope}` : null;
 				return {
@@ -175,8 +175,8 @@ export async function syncPackBinaries(
 }
 
 /** Delete every vendored binary of an extension. Nothing installed is success. */
-function removePackBinaries(extensionId: string, root: string = programsRoot()): void {
-	const dir = packBinaryRoot(extensionId, root);
+function removeExtensionBinaries(extensionId: string, root: string = programsRoot()): void {
+	const dir = extensionBinaryRoot(extensionId, root);
 	if (!existsSync(dir)) return;
 	rmSync(dir, { recursive: true, force: true });
 	try {
@@ -187,22 +187,22 @@ function removePackBinaries(extensionId: string, root: string = programsRoot()):
 }
 
 /** Where a declared binary resolves: the vendored copy at its pin, never a program on PATH. */
-function resolvePackBinary(extensionId: string, binary: ExtensionBinaryDeclaration): ProgramResolution {
-	return resolvePinnedEntryBinary(packBinaryTool(extensionId, binary), binary.name);
+function resolveExtensionBinary(extensionId: string, binary: ExtensionBinaryDeclaration): ProgramResolution {
+	return resolvePinnedEntryBinary(extensionBinaryTool(extensionId, binary), binary.name);
 }
 
 /** The pinned copy's expected sha256 for the current platform, or undefined if this platform has no pin. */
-export function packBinarySha256(binary: ExtensionBinaryDeclaration): string | undefined {
+export function extensionBinarySha256(binary: ExtensionBinaryDeclaration): string | undefined {
 	const platform = currentProgramPlatform();
 	return platform === null ? undefined : binary.downloads[platform]?.sha256;
 }
 
 /** The binary's path, or one sentence on why it has none, naming what fixes it. */
-export function packBinaryPath(
+export function extensionBinaryPath(
 	extensionId: string,
 	binary: ExtensionBinaryDeclaration,
 ): { path: string } | { reason: string } {
-	const resolution = resolvePackBinary(extensionId, binary);
+	const resolution = resolveExtensionBinary(extensionId, binary);
 	if (resolution.binaryPath !== null) return { path: resolution.binaryPath };
 	const platform = currentProgramPlatform();
 	if (platform === null || binary.downloads[platform] === undefined)
@@ -214,7 +214,7 @@ export function packBinaryPath(
 	};
 }
 
-export interface PackBinaryRunRequest {
+export interface ExtensionBinaryRunRequest {
 	name: string;
 	args: string[];
 	env: Record<string, string>;
@@ -222,10 +222,10 @@ export interface PackBinaryRunRequest {
 }
 
 /** Checks one `ctx.binaries.run` request against the declaration; throws the operator-readable reason. */
-export function parsePackBinaryRun(
+export function parseExtensionBinaryRun(
 	value: unknown,
 	binaries: ReadonlyArray<ExtensionBinaryDeclaration>,
-): PackBinaryRunRequest {
+): ExtensionBinaryRunRequest {
 	if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("invalid binary request");
 	const raw = value as Record<string, unknown>;
 	const binary = binaries.find((entry) => entry.name === raw.name);

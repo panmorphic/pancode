@@ -14,10 +14,11 @@
  * width budget after calling). It is defensive against the supported message
  * payload shapes.
  */
+
+import { displayToolCall, gatewayChainPlan } from "../../../core/gateway-display.js";
 import { GLYPH } from "../../../core/glyphs.js";
 import type { PancodeTurnRecord } from "../../../engine/session.js";
 import { stripTokenizerSentinels } from "../../../engine/strip-tokenizer-sentinels.js";
-import { displayToolCall, gatewayChainPlan } from "../../../tools/gateway-display.js";
 import type { MessageEntry, SessionEntry } from "../entries.js";
 import { operatorTextOfUserPayload } from "../listing-scan.js";
 

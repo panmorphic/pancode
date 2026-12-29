@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { hostname } from "node:os";
+import { fitsUtf8Bytes, truncateUtf8 } from "../core/truncate-utf8.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { writeRootCancelRequest } from "../domains/dispatch/cancel-requests.js";
 import { fleetEndLines, fleetEndStepRuns } from "../domains/dispatch/fleet-end-document.js";
@@ -20,7 +21,6 @@ import { readRunRecord } from "../domains/telemetry/index.js";
 import { monitorErr as err, waitUntil, waitYieldResult } from "./monitor-collect.js";
 import type { OperatorMailChannel } from "./registry/contract.js";
 import type { ToolResult } from "./tool-spec.js";
-import { fitsUtf8Bytes, truncateUtf8 } from "./truncate-utf8.js";
 
 /**
  * monitor on a fleet root (`fleet-…`): a playbook run, from any surface or process, answered from its durable root

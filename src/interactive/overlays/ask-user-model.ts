@@ -5,9 +5,9 @@
  * the question and option rows the card draws. The overlay in `ask-user.ts` owns the keyboard and the layout.
  */
 
+import type { AskUserQuestion } from "../../core/ask-user.js";
 import { escapeTerminalControls } from "../../core/terminal-controls.js";
 import { type SelectItem, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
-import type { AskUserQuestion } from "../../tools/ask-user.js";
 import { fitRow } from "../overlay-frame.js";
 import { GLYPH, pancodeTheme, positionRow } from "../theme/index.js";
 

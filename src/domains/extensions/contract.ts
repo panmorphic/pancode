@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { DomainContract } from "../../core/domain-loader.js";
-import type { ExtensionSessionOverlay } from "./listing.js";
+import type { ExtensionSessionOverlay } from "../plugins/index.js";
 import type {
 	ExtensionListOptions,
 	ExtensionReloadPrepareResult,

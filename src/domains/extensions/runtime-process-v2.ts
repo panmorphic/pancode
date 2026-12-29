@@ -43,9 +43,11 @@ import type { SandboxMode, UnixSocketMode } from "../../core/sandbox/types.js";
 import { isTimeoutError, timeoutAbortReason } from "../../core/timeout-reason.js";
 import type { ToolName } from "../../core/tool-names.js";
 import { isBuiltinToolName } from "../../core/tool-names.js";
+import {
+	pluginContentDigestWithCapture as extensionContentDigestWithCapture,
+	parseExtensionManifest,
+} from "../plugins/index.js";
 import type { EmbeddingResponse } from "../providers/embedding/types.js";
-import { parseExtensionManifest } from "./discovery.js";
-import { extensionContentDigestWithCapture } from "./integrity.js";
 import {
 	type ExtensionSandboxReport,
 	planExtensionLaunch,
@@ -54,8 +56,8 @@ import {
 	releaseCreatedRoots,
 	validateDeclaredWriteRoots,
 } from "./runtime-sandbox.js";
-import { type PackBinaryRunRequest, parsePackBinaryRun } from "./services/binaries.js";
-import type { PackBinaryRunResult } from "./services/binary-runs.js";
+import { type ExtensionBinaryRunRequest, parseExtensionBinaryRun } from "./services/binaries.js";
+import type { ExtensionBinaryRunResult } from "./services/binary-runs.js";
 import type { LoadableExtension } from "./types.js";
 
 /** A snapshot as a session host builds it; the runtime process adds the host's version. */
@@ -81,7 +83,11 @@ interface RuntimeProcessV2Options {
 	 * Runs a declared binary; the request is already checked against the declaration. `parent` is the kind of request
 	 * the call belongs to, which the host checks on every call.
 	 */
-	binaries?: (request: PackBinaryRunRequest, signal: AbortSignal, parent: string) => Promise<PackBinaryRunResult>;
+	binaries?: (
+		request: ExtensionBinaryRunRequest,
+		signal: AbortSignal,
+		parent: string,
+	) => Promise<ExtensionBinaryRunResult>;
 	onState?: () => void;
 	/** A rejection the runtime's code left unhandled once it was active, once per distinct reason; the runtime keeps serving. */
 	onUnhandled?: (error: string) => void;
@@ -541,7 +547,7 @@ export class ExtensionRuntimeProcessV2 {
 			const binaries = this.options.binaries;
 			const declared = this.declaration.binaries ?? [];
 			if (declared.length === 0 || !binaries) throw new Error("binaries are not declared or this host does not run them");
-			const request = parsePackBinaryRun(m.request, declared);
+			const request = parseExtensionBinaryRun(m.request, declared);
 			const parent = this.pending.get(m.parentRequestId)?.kind ?? "";
 			timeoutMs = request.timeoutMs + 1000;
 			run = (signal) => binaries(request, signal, parent);

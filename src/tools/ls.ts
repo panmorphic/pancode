@@ -4,6 +4,7 @@ import { lstat, opendir, readlink, stat } from "node:fs/promises";
 import path from "node:path";
 import { setImmediate as yieldToLoop } from "node:timers/promises";
 import { Type } from "typebox";
+import { resolveReadPath } from "../core/path-utils.js";
 import { packedSourceDirectory, packedSourcePathsUnder } from "../core/source-pack.js";
 import { ToolNames } from "../core/tool-names.js";
 import { leaveListedLinkUnread, unreadLinkError } from "../core/unread-links.js";
@@ -17,7 +18,6 @@ import {
 	releaseObservation,
 	reserveObservation,
 } from "./observation.js";
-import { resolveReadPath } from "./path-utils.js";
 import { newSearchCompleteness, skipSearchPath } from "./spawn-hygiene.js";
 import { hookLandingRefusal } from "./tool-landing.js";
 import type { ToolResult } from "./tool-spec.js";

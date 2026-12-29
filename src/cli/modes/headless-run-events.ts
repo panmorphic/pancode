@@ -10,6 +10,7 @@ import {
 import { BUILTIN_TOOLS } from "../../core/builtin-tools.js";
 import { type CallFact, callFactRowState, isCallFact } from "../../core/call-fact.js";
 import { stampLocal } from "../../core/format-time.js";
+import { gatewayChainPlan } from "../../core/gateway-display.js";
 import {
 	openRouterUpstreamSummary,
 	type ProviderQuotaKind,
@@ -48,7 +49,6 @@ import {
 } from "../../session-control/chat-loop/messages.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
 import { closingCompletion, completionOfToolResult } from "../../tools/finish.js";
-import { gatewayChainPlan } from "../../tools/gateway-display.js";
 import type { HeadlessMainAgentResult, HeadlessMainAgentRunStats } from "./headless-run-types.js";
 import {
 	currentPlacementChangedPaths,

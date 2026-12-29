@@ -9,6 +9,7 @@ import { coordinatorToolPlacement } from "../core/tool-surface.js";
 import type { AgentSpec } from "../domains/agents/spec.js";
 import type { WorkerContextSnapshot } from "../domains/context/worker/contract.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
+import { createDispatchRunEventRegistry } from "../domains/dispatch/dispatch-run-events.js";
 import type { AgentRoleFactsResolver } from "../domains/dispatch/execution-role.js";
 import { FLEET_PLACEMENT_HEADER, rememberSessionFleetHost } from "../domains/dispatch/fleet-placement-preference.js";
 import type { FleetRunLauncher } from "../domains/dispatch/fleet-run-launcher.js";
@@ -29,7 +30,6 @@ import {
 } from "./core-bootstrap.js";
 import { createDispatchTool } from "./dispatch.js";
 import type { DispatchPlaybookPort } from "./dispatch-playbook.js";
-import { createDispatchRunEventRegistry } from "./dispatch-run-events.js";
 import type { DispatchSchemaComposition } from "./dispatch-schema.js";
 import { COORDINATOR_DISPATCH_ARGUMENTS, coordinatorDispatchParameters } from "./dispatch-schema.js";
 import { finishTool } from "./finish.js";

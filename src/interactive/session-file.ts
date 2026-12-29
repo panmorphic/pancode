@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { dirname } from "node:path";
+import type { AskUserQuestion } from "../core/ask-user.js";
 import { readBuildProvenance, runningBuildId } from "../core/build-info.js";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
@@ -17,7 +18,6 @@ import type {
 import { redactSecretString } from "../lib/secrets/redaction.js";
 import type { ApprovalRequestView } from "../session-control/approval-request-view.js";
 import type { ChatLoopEvent } from "../session-control/chat-loop.js";
-import type { AskUserQuestion } from "../tools/ask-user.js";
 import type { ExitSummarySnapshot } from "./exit-summary-collector.js";
 
 /** How the session ended: `/quit`, ctrl+c or a terminating signal, or anything else that ended the process. */

@@ -29,6 +29,7 @@ export { isStreamStallMessage } from "../../engine/stream-idle.js";
  */
 
 import { randomUUID } from "node:crypto";
+import type { AskUserToolPolicy } from "../../core/ask-user.js";
 import { assistantOutputChars } from "../../core/assistant-output.js";
 import { settingsPath } from "../../core/config.js";
 import { classifyReasoningOutcome, messageHasReasoning } from "../../core/reasoning-outcome.js";
@@ -54,7 +55,7 @@ import { describeMissing } from "../../domains/install/setup-status.js";
 import { toContextOverflowError } from "../../domains/providers/errors.js";
 import { ceilChars } from "../../domains/session/context-accounting.js";
 import type { AgentMessage } from "../../engine/types.js";
-import type { AskUserToolPolicy, ToolRegistry } from "../../tools/registry/contract.js";
+import type { ToolRegistry } from "../../tools/registry/contract.js";
 import { attachedToolSchemaBytes, attachedToolSchemasFromState } from "../prompt-cache-identity.js";
 
 /** Minimal structural view of the engine agent used by state-inspection helpers. */

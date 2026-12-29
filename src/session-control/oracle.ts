@@ -14,12 +14,12 @@
  * Pure: no I/O, no bus, no session, no dispatch. The caller owns the run.
  */
 
+import { byteLength } from "../core/truncate-utf8.js";
 import type { OracleResult } from "../domains/agents/index.js";
 import { decisionRationale, foldDecisionBoard } from "../domains/session/decision-board.js";
 import type { DecisionLedgerEntry, SessionEntry } from "../domains/session/entries.js";
 import { foldTaskBoard, type TaskBoardTask } from "../domains/session/task-board.js";
 import { filterEntriesToActivePath } from "../domains/session/tree/active-path.js";
-import { byteLength } from "../tools/truncate-utf8.js";
 
 /** The recipe `/oracle` dispatches. Shadow, so `/run` can never reach it. */
 export const ORACLE_AGENT_ID = "oracle";

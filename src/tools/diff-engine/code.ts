@@ -19,7 +19,7 @@ import {
 	redactLinePreserving,
 	redactMultilinePemBlocks,
 	type SpanBudget,
-} from "./budget.js";
+} from "../../lib/diff-engine/budget.js";
 
 const CODE_CONTEXT_LINES = 3;
 const MAX_MOVE_RUNS = 200;

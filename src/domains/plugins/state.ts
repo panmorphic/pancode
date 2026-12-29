@@ -1,57 +1,56 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import {
-	cpSync,
-	existsSync,
-	lstatSync,
-	readdirSync,
-	realpathSync,
-	renameSync,
-	rmdirSync,
-	rmSync,
-	unlinkSync,
-} from "node:fs";
+import { cpSync, existsSync, lstatSync, readdirSync, renameSync, rmdirSync, rmSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { recordLifecycleReceipt } from "../../core/hub-receipts.js";
-import { packRevokedMessage, revokedHubDigests } from "../../core/hub-revocations.js";
-import { derivedPublisher, publisherCollision, readPublisher } from "../../core/package-publisher.js";
+import { hubRevokedMessage, revokedHubDigests } from "../../core/hub-revocations.js";
+import { makeDirectorySync } from "../../core/make-directory.js";
+import { derivedPublisher, publisherCollision } from "../../core/package-publisher.js";
 import { canonicalizeExistingPath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { isPluginId } from "../../core/plugin-id.js";
 import { projectRootFromPackageBase, pruneGeneratedProjectDir } from "../../core/project-ignore-prune.js";
 import type { EgressPresetName } from "../../core/sandbox/types.js";
-import { EGRESS_PRESET_NAMES } from "../../core/sandbox/types.js";
-import { tryWithStateFileLockSync } from "../../core/state-file-lock.js";
 import { isRecord } from "../../core/type-guards.js";
-import { verifiedCandidate } from "../../core/verified-tree.js";
-import { projectPackageTrust } from "../../core/workspace-trust.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
-import { evaluatePancodeCompatibility } from "../extensions/compatibility.js";
+import type { ExtensionInstallOptions, ExtensionInstallResult, ExtensionModelAssignment } from "../extensions/types.js";
+import { evaluatePancodeCompatibility } from "./compatibility.js";
+import { readPluginManifest } from "./discovery.js";
+import { outsidePluginDiscoveryPass } from "./discovery-pass.js";
+import { isExtensionId, loadManifestFromRoot } from "./extension-discovery.js";
+import type { HubEntryKind } from "./hub-types.js";
 import {
-	assertManagedBase,
+	assertPackageBase,
 	assertUnchangedInstallState,
-	auditInstallRecords,
+	beginPublication,
 	type DroppedInstallRecord,
 	type InstallRecordReport,
-	type InstallStateLayout,
-	installStatePath,
-	readInstallState,
+	installStateKey,
+	isInstallStateKey,
+	isPackageId,
+	lexists,
+	parseInstallStateKey,
+	pluginStatePath,
+	readPluginInstallState,
+	readState,
 	restoreInstallState,
 	retainRecovery,
+	tryPluginScopeLock,
 	uniqueSibling,
 	writeInstallState,
-} from "../extensions/install-store.js";
-import { readPluginManifest } from "./discovery.js";
-import { passPluginCandidate } from "./discovery-pass.js";
-import type { HubEntryKind, HubRequirementRef } from "./hub-types.js";
-import { isHubKind, isPackRequirementRef } from "./hub-types.js";
+} from "./install-store.js";
 import { pluginContentDigest } from "./integrity.js";
-import { pluginBaseDir, pluginDataDir } from "./paths.js";
+import {
+	listInstalledPackages,
+	listInstalledPlugins,
+	newlyBrokenDependents,
+	packageNamespace,
+	readPackageManifest,
+} from "./listing.js";
+import { extensionBaseDir, packageBaseDir, pluginBaseDir, pluginDataDir } from "./paths.js";
 import type {
-	HubPackInstallInput,
-	InstalledPlugin,
 	PluginDiagnostic,
 	PluginDiagnosticCode,
 	PluginExpectedCopy,
@@ -63,103 +62,7 @@ import type {
 	PluginMutationResult,
 	PluginScope,
 } from "./types.js";
-import { FOREIGN_PACKAGE_FORMATS, isForeignPluginOrigin } from "./types.js";
-
-/** sourcePath is a prepared package root containing plugin.json for the declared kind. */
-export function installHubPack(input: HubPackInstallInput): PluginMutationResult {
-	const { kind, sourcePath, ...options } = input;
-	return installPlugin(sourcePath, { ...options, expectedKind: kind });
-}
-
-const PLUGIN_STATE: InstallStateLayout<PluginInstallRecord> = {
-	noun: "plugin",
-	dir: "plugins",
-	baseDir: pluginBaseDir,
-	readRecord: readInstallRecord,
-	packRef: (id, raw) => `${isRecord(raw) && isHubKind(raw.kind) ? raw.kind : "plugin"}:${id}`,
-	isId: isPluginId,
-};
-
-function pluginStatePath(scope: PluginScope, cwd = process.cwd()): string {
-	return installStatePath(PLUGIN_STATE, scope, cwd);
-}
-
-/** Throws the reason one stored record is refused. */
-function readInstallRecord(id: string, entry: unknown): PluginInstallRecord {
-	if (!isPluginId(id)) throw new Error("the id is not a valid package id");
-	if (!isRecord(entry)) throw new Error("the record must be an object");
-	if (typeof entry.installedAt !== "string") throw new Error("installedAt must be a string");
-	if (typeof entry.source !== "string") throw new Error("source must be a string");
-	if (typeof entry.contentDigest !== "string" || !/^[a-f0-9]{64}$/u.test(entry.contentDigest))
-		throw new Error("contentDigest must be a SHA-256 digest");
-	if (!validOrigin(entry.origin)) throw new Error("origin is not a valid origin");
-	if (!isHubKind(entry.kind)) throw new Error("kind is not a pack kind");
-	if (entry.trust !== "trusted" && entry.trust !== "foreign") throw new Error("trust must be trusted or foreign");
-	if (
-		entry.requiredBy !== undefined &&
-		(!Array.isArray(entry.requiredBy) || !entry.requiredBy.every(isPackRequirementRef))
-	)
-		throw new Error("requiredBy must list plugin:<name> or skill:<name> references");
-	if (
-		entry.egressPresetsAdded !== undefined &&
-		(!Array.isArray(entry.egressPresetsAdded) ||
-			!entry.egressPresetsAdded.every(
-				(preset): preset is EgressPresetName =>
-					typeof preset === "string" && (EGRESS_PRESET_NAMES as readonly string[]).includes(preset),
-			) ||
-			new Set(entry.egressPresetsAdded).size !== entry.egressPresetsAdded.length)
-	)
-		throw new Error("egressPresetsAdded must list distinct known egress preset names");
-	readPublisher(entry.publisher);
-	return entry as unknown as PluginInstallRecord;
-}
-
-/** Read one scope's plugin install ledger with corrupt/invalid status preserved for drift and diagnostics. */
-export function readPluginInstallState(scope: PluginScope, cwd = process.cwd()) {
-	return readInstallState(PLUGIN_STATE, scope, cwd);
-}
-
-/** Throws only when the file itself cannot be read; an invalid record is left out and named in `invalid`. */
-function readState(scope: PluginScope, cwd: string) {
-	const read = readInstallState(PLUGIN_STATE, scope, cwd);
-	if (read.status === "corrupt") throw new Error(read.message);
-	return read;
-}
-
-const FOREIGN_FORMATS: ReadonlySet<string> = new Set(FOREIGN_PACKAGE_FORMATS);
-/** Persisted provenance is validated on every read so a hand-edited record cannot invent an origin. */
-function validOrigin(origin: unknown): boolean {
-	if (!isRecord(origin) || typeof origin.source !== "string") return false;
-	if (origin.commit !== undefined && (typeof origin.commit !== "string" || !/^[a-f0-9]{40}$/u.test(origin.commit)))
-		return false;
-	if (origin.kind === "catalog")
-		return origin.index === "bundled" || origin.index === "remote" || origin.index === "operator";
-	if (origin.index !== undefined) return false;
-	const optional =
-		(origin.marketplace === undefined || typeof origin.marketplace === "string") &&
-		(origin.host === undefined || typeof origin.host === "string");
-	switch (origin.kind) {
-		case "local":
-		case "github":
-			return true;
-		case "interop":
-			return (
-				typeof origin.host === "string" &&
-				path.isAbsolute(origin.source) &&
-				optional &&
-				(origin.format === undefined || FOREIGN_FORMATS.has(String(origin.format)))
-			);
-		case "import":
-			return (
-				FOREIGN_FORMATS.has(String(origin.format)) &&
-				optional &&
-				((origin.transport === "local" && path.isAbsolute(origin.source)) ||
-					(origin.transport === "github" && /^https:\/\/github\.com\//u.test(origin.source)))
-			);
-		default:
-			return false;
-	}
-}
+import { isForeignPluginOrigin } from "./types.js";
 
 /** A writer refusal with a machine-readable reason; the message is what operators see. */
 export class PluginWriterRefusal extends Error {
@@ -180,30 +83,31 @@ export class PluginWriterRefusal extends Error {
 }
 
 /**
- * Hold one scope's cooperative `.mutation.lock` around `fn`. Non-blocking: a
- * held lock throws a `locked` refusal immediately, so two holders can never
+ * Hold one scope's cooperative `plugins/.mutation.lock` around `fn`. Non-blocking:
+ * a held lock throws a `locked` refusal immediately, so two holders can never
  * deadlock. A composer that reviewed peer-scope facts holds the peer lock here
  * and lets the writer take its own; the same scope must never be nested.
  */
 export function withPluginScopeLock<T>(scope: PluginScope, cwd: string, fn: () => T): T {
-	assertManagedBase(PLUGIN_STATE, scope, cwd);
+	assertPackageBase("plugin", scope, cwd);
+	// Create the user config root as PanCode owns it (mode 0700) before its first write beneath it.
 	if (scope === "user") pancodeConfigDir();
-	const attempt = tryWithStateFileLockSync(path.join(pluginBaseDir(scope, cwd), ".mutation"), fn);
+	const attempt = tryPluginScopeLock(scope, cwd, fn);
 	if (!attempt.held) throw new PluginWriterRefusal("locked", "another plugin operation holds the installation lock");
 	return attempt.value;
 }
 
 function withMutation(scope: PluginScope, cwd: string, work: () => PluginMutationResult): PluginMutationResult {
 	try {
-		return withPluginScopeLock(scope, cwd, work);
+		return withPluginScopeLock(scope, cwd, () => outsidePluginDiscoveryPass(work));
 	} catch (error) {
+		const refusal = error instanceof PluginWriterRefusal ? error : undefined;
 		return {
 			diagnostics: [
 				{
 					type: "error",
 					message: error instanceof Error ? error.message : String(error),
-					...(error instanceof PluginWriterRefusal ? { code: error.code } : {}),
-					...(error instanceof PluginWriterRefusal && error.changed ? { changed: error.changed } : {}),
+					...(refusal ? { code: refusal.code, ...(refusal.changed ? { changed: refusal.changed } : {}) } : {}),
 				},
 			],
 		};
@@ -211,12 +115,19 @@ function withMutation(scope: PluginScope, cwd: string, work: () => PluginMutatio
 }
 
 /** Observe the facts a plan reviews for one copy. Throws when that scope's state cannot be read. */
-export function observePluginCopy(scope: PluginScope, id: string, cwd: string): PluginExpectedCopy {
+export function observePluginCopy(
+	scope: PluginScope,
+	id: string,
+	cwd: string,
+	kind?: HubEntryKind,
+): PluginExpectedCopy {
 	const { state } = readState(scope, cwd);
-	const saved = state.installed[id];
-	const target = path.join(pluginBaseDir(scope, cwd), id);
-	let tree: string = "absent";
-	if (existsSync(target)) {
+	if (kind === "extension") assertPackageBase(kind, scope, cwd);
+	const key = installStateKey(id, kind);
+	const saved = state.installed[key];
+	const target = path.join(packageBaseDir(kind, scope, cwd), id);
+	let tree = "absent";
+	if (lexists(target)) {
 		try {
 			tree = pluginContentDigest(target);
 		} catch {
@@ -226,22 +137,23 @@ export function observePluginCopy(scope: PluginScope, id: string, cwd: string): 
 	return {
 		scope,
 		id,
+		...(kind === "extension" ? { namespace: "extension" as const } : {}),
 		recorded: saved !== undefined,
 		tree,
-		enabled: !state.disabled.includes(id),
+		enabled: !state.disabled.includes(key),
 		...(saved ? { recordedDigest: saved.contentDigest, kind: saved.kind, trust: saved.trust, origin: saved.origin } : {}),
 	};
 }
 
 /**
- * Recheck reviewed facts. Called inside the mutated scope's lock; peer-scope
- * facts are only as protected as the lock the composer holds for that scope.
+ * Recheck reviewed facts inside the mutated scope's lock. Peer-scope facts
+ * are only as protected as the lock the composer holds for that scope.
  */
 function assertExpectedState(expect: PluginExpectedState | undefined, cwd: string): void {
 	for (const expected of expect?.copies ?? []) {
 		let observed: PluginExpectedCopy;
 		try {
-			observed = observePluginCopy(expected.scope, expected.id, cwd);
+			observed = observePluginCopy(expected.scope, expected.id, cwd, expected.namespace ?? expected.kind);
 		} catch (error) {
 			throw new PluginWriterRefusal(
 				"stale_plan",
@@ -255,7 +167,7 @@ function assertExpectedState(expect: PluginExpectedState | undefined, cwd: strin
 			expected.partial ? Object.keys(expected) : [...Object.keys(expected), ...Object.keys(observed)],
 		) as Set<keyof PluginExpectedCopy>;
 		for (const fact of facts) {
-			if (fact === "scope" || fact === "id" || fact === "partial") continue;
+			if (fact === "scope" || fact === "id" || fact === "partial" || fact === "namespace") continue;
 			const want = JSON.stringify(expected[fact] ?? null);
 			const have = JSON.stringify(observed[fact] ?? null);
 			if (want !== have)
@@ -268,95 +180,6 @@ function assertExpectedState(expect: PluginExpectedState | undefined, cwd: strin
 	}
 }
 
-/**
- * Plugin-format packages share one directory per scope, so their ids compete.
- * A standalone extension lives in its own directory and never competes with a
- * plugin of the same name.
- */
-function packageNamespace(kind: HubEntryKind | undefined): "extension" | "plugin" {
-	return kind === "extension" ? "extension" : "plugin";
-}
-
-/**
- * The one precedence rule: valid, compatible copies compete and project wins.
- * A project copy the operator has not approved sits out, so it neither loads
- * nor shadows a user copy. Copies compete only inside their own namespace.
- */
-function resolvePluginPrecedence(entries: InstalledPlugin[]): void {
-	for (const entry of entries) {
-		const winner = entries
-			.filter(
-				(peer) =>
-					peer.id === entry.id &&
-					packageNamespace(peer.kind) === packageNamespace(entry.kind) &&
-					peer.valid &&
-					peer.compatible &&
-					!peer.trustBlocked,
-			)
-			.sort((a, b) => Number(a.scope === "project") - Number(b.scope === "project"))
-			.at(-1);
-		entry.effective = entry === winner;
-		entry.loadable = entry.valid && entry.compatible && entry.enabled && entry.effective;
-		delete entry.overriddenBy;
-		if (winner && winner !== entry && !entry.trustBlocked) entry.overriddenBy = winner.scope;
-	}
-}
-
-export interface PluginDependentBreak {
-	ref: HubRequirementRef;
-	scope: PluginScope;
-	missing: HubRequirementRef[];
-}
-
-function unmetRequirementsOf(entry: InstalledPlugin, entries: ReadonlyArray<InstalledPlugin>): HubRequirementRef[] {
-	return (entry.manifest?.pancode.requires ?? []).filter(
-		(requirement) => !entries.some((peer) => peer.loadable && `${peer.kind ?? "plugin"}:${peer.id}` === requirement),
-	);
-}
-
-/**
- * Project the effective set after exactly one disable or removal and report
- * enabled effective dependents that are satisfied now and would not be.
- * Pre-existing breakage is listed separately and never refuses.
- */
-export function newlyBrokenDependents(
-	entries: ReadonlyArray<InstalledPlugin>,
-	mutation: { scope: PluginScope; id: string; operation: "disable" | "remove"; kind?: HubEntryKind },
-): { newlyBroken: PluginDependentBreak[]; preexisting: PluginDependentBreak[]; effectiveAfter?: InstalledPlugin } {
-	const namespace = packageNamespace(mutation.kind);
-	const sameSlot = (entry: InstalledPlugin): boolean =>
-		entry.id === mutation.id && entry.scope === mutation.scope && packageNamespace(entry.kind) === namespace;
-	const before = entries.map((entry) => ({ ...entry }));
-	resolvePluginPrecedence(before);
-	const after = before
-		.filter((entry) => !(mutation.operation === "remove" && sameSlot(entry)))
-		.map((entry) => ({
-			...entry,
-			enabled: mutation.operation === "disable" && sameSlot(entry) ? false : entry.enabled,
-		}));
-	resolvePluginPrecedence(after);
-	const newlyBroken: PluginDependentBreak[] = [];
-	const preexisting: PluginDependentBreak[] = [];
-	for (const entry of before) {
-		if (sameSlot(entry)) continue;
-		const later = after.find(
-			(peer) =>
-				peer.id === entry.id && peer.scope === entry.scope && packageNamespace(peer.kind) === packageNamespace(entry.kind),
-		);
-		if (!later?.loadable) continue;
-		const missingBefore = entry.loadable ? unmetRequirementsOf(entry, before) : [];
-		const missingAfter = unmetRequirementsOf(later, after);
-		const ref: HubRequirementRef = `${entry.kind ?? "plugin"}:${entry.id}`;
-		const fresh = missingAfter.filter((requirement) => !missingBefore.includes(requirement));
-		if (fresh.length) newlyBroken.push({ ref, scope: entry.scope, missing: fresh });
-		else if (missingAfter.length) preexisting.push({ ref, scope: entry.scope, missing: missingAfter });
-	}
-	const effectiveAfter = after.find(
-		(entry) => entry.id === mutation.id && packageNamespace(entry.kind) === namespace && entry.effective,
-	);
-	return { newlyBroken, preexisting, ...(effectiveAfter ? { effectiveAfter } : {}) };
-}
-
 function refuseBrokenDependents(
 	cwd: string,
 	mutation: { scope: PluginScope; id: string; operation: "disable" | "remove" },
@@ -365,215 +188,34 @@ function refuseBrokenDependents(
 	if (newlyBroken.length)
 		throw new PluginWriterRefusal(
 			"dependents",
-			`${mutation.operation} of ${mutation.scope}:${mutation.id} would break ${newlyBroken
-				.map((item) => `${item.scope}:${item.ref} (missing ${item.missing.join(", ")})`)
-				.join("; ")}; disable or remove those dependents first`,
+			`${mutation.operation} of ${mutation.scope}:${mutation.id} would break ${newlyBroken.map((i) => `${i.scope}:${i.ref} (missing ${i.missing.join(", ")})`).join("; ")}; disable or remove those dependents first`,
 		);
 }
 
-function scopeEntries(scope: PluginScope, cwd: string, onlyId?: string): InstalledPlugin[] {
-	const base = pluginBaseDir(scope, cwd);
-	if (!existsSync(base)) return [];
-	let names: string[];
-	try {
-		assertManagedBase(PLUGIN_STATE, scope, cwd);
-		names = readdirSync(base)
-			.sort()
-			.filter((name) => isPluginId(name) && (onlyId === undefined || name === onlyId));
-	} catch (error) {
-		return [
-			{
-				id: `invalid-${scope}-plugin-root`,
-				name: "Plugin installation directory",
-				version: "0.0.0",
-				description: "",
-				scope,
-				rootPath: base,
-				manifestPath: pluginStatePath(scope, cwd),
-				enabled: false,
-				valid: false,
-				compatible: true,
-				effective: false,
-				loadable: false,
-				resources: {},
-				diagnostics: [
-					{
-						type: "error",
-						message: `plugin directory cannot be read: ${error instanceof Error ? error.message : String(error)}`,
-						path: base,
-					},
-				],
-			},
-		];
-	}
-	const read = readInstallState(PLUGIN_STATE, scope, cwd);
-	const { state } = read;
-	const invalid = read.status === "corrupt" ? [] : read.invalid;
-	const stateError = read.status === "corrupt" ? read.message : undefined;
-	const entries: InstalledPlugin[] = [];
-	const revoked = revokedHubDigests();
-	for (const id of names) {
-		const rootPath = path.join(base, id);
-		const candidate = passPluginCandidate(rootPath, (root) => verifiedCandidate("plugin", root, readPluginManifest));
-		const manifest = candidate.manifest;
-		const diagnostics = [...candidate.diagnostics];
-		const saved = state.installed[id];
-		if (manifest && manifest.name !== id)
-			diagnostics.push({
-				type: "error",
-				message: `installed directory ${id} does not match plugin identity ${manifest.name}`,
-				path: rootPath,
-			});
-		if (stateError)
-			diagnostics.push({
-				type: "error",
-				message: `plugin install state cannot be read: ${stateError}`,
-				path: pluginStatePath(scope, cwd),
-			});
-		else if (!saved) {
-			const refused = invalid.find((entry) => entry.id === id);
-			diagnostics.push(
-				refused
-					? {
-							type: "error",
-							message: `install record installed.${id} is invalid (${refused.reason}), so the package is not loaded; run \`pancode doctor --fix\` to drop it, then \`pancode hub install ${refused.pack}\``,
-							path: pluginStatePath(scope, cwd),
-						}
-					: {
-							type: "error",
-							message: "plugin is not recorded in install state; install it through pancode hub install",
-							path: rootPath,
-						},
-			);
-		} else if (candidate.contentDigest !== saved.contentDigest)
-			diagnostics.push({
-				type: "error",
-				message: `installed plugin content drift detected (expected ${saved.contentDigest}, observed ${candidate.contentDigest ?? "unreadable"})`,
-				path: rootPath,
-			});
-		const range = manifest?.pancode.compatibility?.pancode;
-		const compatible = range === undefined || evaluatePancodeCompatibility(range).satisfied;
-		if (!compatible)
-			diagnostics.push({
-				type: "error",
-				message: `plugin requires PanCode ${range}`,
-				path: candidate.manifestPath ?? rootPath,
-			});
-		const revokedDigest = saved?.contentDigest ?? candidate.contentDigest;
-		const revocation = revokedDigest ? revoked.get(revokedDigest) : undefined;
-		if (revocation) diagnostics.push({ type: "error", message: packRevokedMessage(id, revocation), path: rootPath });
-		const valid =
-			candidate.valid &&
-			!stateError &&
-			!!saved &&
-			candidate.contentDigest === saved.contentDigest &&
-			manifest?.name === id &&
-			!revocation;
-		entries.push({
-			id,
-			kind: saved?.kind ?? manifest?.pancode.kind ?? "plugin",
-			trust: saved?.trust ?? "trusted",
-			...(saved ? { origin: saved.origin } : {}),
-			name: manifest?.name ?? id,
-			version: manifest?.version ?? "0.0.0",
-			description: manifest?.description ?? "",
-			scope,
-			rootPath,
-			manifestPath: candidate.manifestPath ?? path.join(rootPath, "plugin.json"),
-			enabled: !state.disabled.includes(id),
-			valid,
-			compatible,
-			effective: false,
-			loadable: false,
-			resources: manifest?.pancode.resources ?? {},
-			...(manifest ? { manifest } : {}),
-			diagnostics,
-			...(candidate.contentDigest ? { observedContentDigest: candidate.contentDigest } : {}),
-			...(valid && candidate.manifestDigest && saved
-				? {
-						provenance: {
-							id,
-							scope,
-							sourcePath: saved.source,
-							canonicalRoot: realpathSync(rootPath),
-							manifestDigest: candidate.manifestDigest,
-							contentDigest: saved.contentDigest,
-							installedAt: saved.installedAt,
-						},
-					}
-				: {}),
-		});
-	}
-	return entries;
-}
-
-/**
- * A project copy installs from the repository's own state, so its digest check
- * proves integrity and not consent. Workspace trust supplies the consent per
- * record: a copy the operator has not approved, enabled or disabled, neither
- * loads nor shadows a user copy, and user-scoped plugins are unaffected.
- */
-function blockUntrustedProjectPlugins(entries: ReadonlyArray<InstalledPlugin>, cwd: string): void {
-	const project = entries.filter((entry) => entry.scope === "project");
-	if (project.length === 0) return;
-	const trust = projectPackageTrust(cwd, "plugins");
-	for (const entry of project) {
-		if (trust.approvedIds.has(entry.id)) continue;
-		entry.trustBlocked = true;
-		// Under a trusted surface only a record nobody approved lands here, and a
-		// disabled one is named too because it would otherwise shadow a user copy.
-		if (entry.valid && entry.compatible && (entry.enabled || trust.verdict === "trusted")) {
-			entry.diagnostics.push({
-				type: "warning",
-				message:
-					trust.verdict === "trusted"
-						? `project plugin ${entry.id} is not approved for this workspace, so it neither loads nor shadows a user copy; review it with /trust in a session, or pancode config trust plugins in a shell and then /reload hub`
-						: "project plugins are not trusted for this workspace and are not loaded; review them with /trust in a session, or pancode config trust plugins in a shell and then /reload hub",
-				path: pluginStatePath("project", cwd),
-			});
-		}
-	}
-}
-
-/**
- * `id` reads only that plugin's copies. Precedence and workspace trust depend
- * on nothing but same-id peers and the scope, so its entries come out as in a
- * full listing while no other plugin tree is hashed.
- */
-export function listInstalledPlugins(
-	cwd = process.cwd(),
-	options: PluginListOptions & { id?: string } = {},
-): InstalledPlugin[] {
-	const scopes: PluginScope[] = options.scope ? [options.scope] : ["user", "project"];
-	const entries = scopes.flatMap((scope) => scopeEntries(scope, cwd, options.id));
-	blockUntrustedProjectPlugins(entries, cwd);
-	resolvePluginPrecedence(entries);
-	return entries
-		.filter((entry) => options.all || entry.effective || entry.trustBlocked || !entry.valid || !entry.compatible)
-		.sort((a, b) => a.id.localeCompare(b.id) || a.scope.localeCompare(b.scope));
+export function installExtension(sourcePath: string, options: ExtensionInstallOptions = {}): ExtensionInstallResult {
+	const { plugin, ...rest } = installPlugin(sourcePath, { ...options, expectedKind: "extension" });
+	return { ...rest, ...(plugin?.extension ? { extension: plugin.extension } : {}) };
 }
 
 export function readPluginInstallRecord(id: string, options: PluginListOptions = {}): PluginInstallRecord | undefined {
-	if (!isPluginId(id)) return undefined;
+	if (!isPackageId(id, options.kind)) return undefined;
 	const cwd = options.cwd ?? process.cwd();
-	if (options.scope) return readState(options.scope, cwd).state.installed[id];
-	return readState("project", cwd).state.installed[id] ?? readState("user", cwd).state.installed[id];
+	const key = installStateKey(id, options.kind);
+	if (options.scope) return readState(options.scope, cwd).state.installed[key];
+	return readState("project", cwd).state.installed[key] ?? readState("user", cwd).state.installed[key];
 }
 
 function selectedScope(id: string, options: PluginListOptions): PluginScope {
-	if (options.scope) return options.scope;
-	return existsSync(path.join(pluginBaseDir("project", options.cwd), id)) ? "project" : "user";
+	return (
+		options.scope ?? (lexists(path.join(packageBaseDir(options.kind, "project", options.cwd), id)) ? "project" : "user")
+	);
 }
 
-/** How many preserved copies of one package a scope keeps. */
-const RECOVERY_COPIES_KEPT = 3;
-
 /**
- * Keep only the newest preserved copies of one package. A recovery copy exists
- * because it held changes no pin could vouch for, so it is kept across runs, but
- * nothing else ever removes one and a package repaired over and over would pile
- * up full trees. Renaming a directory into place sets its ctime, which is why
- * that orders them: mtime still reads when the files last changed.
+ * A recovery copy held changes no pin could vouch for, so it is kept across
+ * runs, but a package repaired over and over would pile up full trees.
+ * Keep the newest three by ctime: renaming a directory sets its ctime,
+ * while mtime still reads when the files last changed.
  */
 function sweepRecoveryCopies(target: string): void {
 	const base = path.dirname(target);
@@ -583,185 +225,245 @@ function sweepRecoveryCopies(target: string): void {
 			.filter((name) => prefixes.some((prefix) => name.startsWith(prefix)))
 			.map((name) => ({ file: path.join(base, name), changed: lstatSync(path.join(base, name)).ctimeMs }))
 			.sort((a, b) => b.changed - a.changed);
-		for (const copy of copies.slice(RECOVERY_COPIES_KEPT)) rmSync(copy.file, { recursive: true, force: true });
+		for (const copy of copies.slice(3)) rmSync(copy.file, { recursive: true, force: true });
 	} catch {
-		// The operation this follows has already committed; a copy left behind only costs disk.
+		// Committed already; leftover recovery copies only cost disk.
 	}
 }
 
-/** The other scope's record for `id`; an unreadable state contributes nothing here and fails its own reads. */
-function readOtherScopeRecord(scope: PluginScope, cwd: string, id: string): PluginInstallRecord | undefined {
+function readOtherScopeRecord(scope: PluginScope, cwd: string, key: string): PluginInstallRecord | undefined {
 	try {
-		return readState(scope, cwd).state.installed[id];
+		return readState(scope, cwd).state.installed[key];
 	} catch {
+		// An unreadable peer contributes no publisher here and fails its own reads.
 		return undefined;
 	}
+}
+
+function isDrifted(target: string, expectedDigest: string | undefined): boolean {
+	try {
+		return pluginContentDigest(target) !== expectedDigest;
+	} catch {
+		return true; // Unreadable bytes cannot be proven to match their record.
+	}
+}
+const errResult = (message: string, at?: string): PluginMutationResult => ({
+	diagnostics: [{ type: "error", message, ...(at ? { path: at } : {}) }],
+});
+function settleRecovery(
+	target: string,
+	backup: string,
+	previousDigest: string | undefined,
+	preserve: boolean,
+): boolean {
+	const kept = preserve || retainRecovery(backup, previousDigest);
+	if (kept) sweepRecoveryCopies(target);
+	return kept;
+}
+function tryRmdir(dir: string): void {
+	try {
+		rmdirSync(dir);
+	} catch {
+		// Directory still holds another entry (e.g. a recovery backup).
+	}
+}
+
+function emitReceipt(
+	operation: "install" | "update" | "enable" | "disable" | "remove",
+	kind: HubEntryKind,
+	id: string,
+	version: string | null,
+	contentDigest: string | null,
+	envelopeDigest: string | null,
+	scope: PluginScope,
+	source: string,
+	lifecycle: PluginMutationOptions["lifecycle"],
+	required = false,
+): void {
+	recordLifecycleReceipt(
+		{ operation, kind, id, version, contentDigest, envelopeDigest, scope, source },
+		lifecycle,
+		required ? { required: true } : undefined,
+	);
 }
 
 export function installPlugin(sourcePath: string, options: PluginInstallOptions = {}): PluginMutationResult {
 	const cwd = options.cwd ?? process.cwd();
 	const scope = options.scope ?? "user";
 	const source = path.resolve(cwd, sourcePath);
-	const candidate = readPluginManifest(source);
-	if (!candidate.valid || !candidate.manifest || !candidate.contentDigest) return { diagnostics: candidate.diagnostics };
-	const manifest = candidate.manifest;
-	const kind = manifest.pancode.kind ?? "plugin";
-	const digest = candidate.contentDigest;
-	const range = manifest.pancode.compatibility?.pancode;
-	if (range && !evaluatePancodeCompatibility(range).satisfied)
-		return { diagnostics: [{ type: "error", message: `plugin requires PanCode ${range}` }] };
+	const { candidate, envelope } = readPackageManifest(source);
+	const { manifest, contentDigest: digest } = candidate;
+	if (!candidate.valid || !manifest || !digest) return { diagnostics: candidate.diagnostics };
+	const { name: id, version, pancode } = manifest;
+	const kind = pancode.kind ?? "plugin";
+	const compatRange = pancode.compatibility?.pancode;
+	const isExtension = kind === "extension";
+	const noun = isExtension ? "extension" : "plugin";
+	if (compatRange && !evaluatePancodeCompatibility(compatRange).satisfied)
+		return errResult(`${noun} requires PanCode ${compatRange}`);
 	if (
 		(options.expectedKind !== undefined && options.expectedKind !== kind) ||
 		(options.expectedDigest !== undefined && options.expectedDigest !== digest) ||
-		(options.expectedId !== undefined && options.expectedId !== manifest.name) ||
-		(options.expectedVersion !== undefined && options.expectedVersion !== manifest.version)
+		(options.expectedId !== undefined && options.expectedId !== id) ||
+		(options.expectedVersion !== undefined && options.expectedVersion !== version)
 	)
-		return {
-			diagnostics: [{ type: "error", message: "plugin source does not match the pinned digest, identity, or version" }],
-		};
+		return errResult(`${noun} source does not match the pinned digest, identity, or version`);
+	if (
+		isExtension &&
+		options.expectedEnvelopeDigest !== undefined &&
+		(options.expectedEnvelopeDigest ?? undefined) !== envelope
+	)
+		return errResult("extension capability envelope differs from the one reviewed; review a fresh plan");
 	const preRevocation = revokedHubDigests().get(digest);
-	if (preRevocation)
-		return { diagnostics: [{ type: "error", message: packRevokedMessage(manifest.name, preRevocation) }] };
-	const target = path.join(pluginBaseDir(scope, cwd), manifest.name);
-	const resolvedBase = pluginBaseDir(scope, cwd);
+	if (preRevocation) return errResult(hubRevokedMessage(id, preRevocation));
+	const resolvedBase = packageBaseDir(kind, scope, cwd);
+	const target = path.join(resolvedBase, id);
 	// Copying a source into its own descendant grows recursively; replacing an
 	// ancestor would erase the source. Neither is a meaningful install.
+	const sourceRoot = canonicalizeExistingPath(source);
 	if (
-		isSameOrDescendant(canonicalizeExistingPath(resolvedBase), canonicalizeExistingPath(source)) ||
-		isSameOrDescendant(canonicalizeExistingPath(source), canonicalizeExistingPath(target))
+		isSameOrDescendant(canonicalizeExistingPath(resolvedBase), sourceRoot) ||
+		isSameOrDescendant(sourceRoot, canonicalizeExistingPath(target))
 	)
-		return { diagnostics: [{ type: "error", message: "plugin source overlaps its managed installation destination" }] };
+		return errResult(`${noun} source overlaps its managed installation destination`);
+	const stateKey = installStateKey(id, kind);
 	return withMutation(scope, cwd, () => {
+		assertPackageBase(kind, scope, cwd);
 		const { state, bytes, invalid } = readState(scope, cwd);
 		assertExpectedState(options.expect, cwd);
-		const previouslyInstalled = Object.hasOwn(state.installed, manifest.name);
-		const previousDigest = state.installed[manifest.name]?.contentDigest;
-		const previousOrigin = state.installed[manifest.name]?.origin;
-		if (isForeignPluginOrigin(previousOrigin)) {
-			const reviewed = options.expect?.copies.find((copy) => copy.scope === scope && copy.id === manifest.name);
+		const previous = state.installed[stateKey];
+		if (!isExtension && isForeignPluginOrigin(previous?.origin)) {
+			const reviewed = options.expect?.copies.find((copy) => copy.scope === scope && copy.id === id);
 			if (
 				!options.force ||
 				!reviewed ||
 				reviewed.partial ||
-				reviewed.tree !== previousDigest ||
-				previousOrigin?.kind !== "interop" ||
-				!isDeepStrictEqual(options.origin, previousOrigin) ||
+				reviewed.tree !== previous?.contentDigest ||
+				previous?.origin.kind !== "interop" ||
+				!isDeepStrictEqual(options.origin, previous.origin) ||
 				options.trust !== reviewed.trust ||
 				!options.expectedDigest
 			)
-				throw new Error("Imported packs require a fresh review of the original source and the installed copy.");
+				throw new Error("Imported plugins require a fresh review of the original source and the installed copy.");
 		}
-		const previousKind = state.installed[manifest.name]?.kind ?? readPluginManifest(target).manifest?.pancode.kind;
-		if (previousKind && previousKind !== kind)
-			throw new Error("pack kind cannot change during replacement; remove it explicitly first");
-		const origin = options.origin ?? { kind: "local" as const, source };
+		if (!isExtension) {
+			const previousKind = previous?.kind ?? readPluginManifest(target).manifest?.pancode.kind;
+			if (previousKind && previousKind !== kind)
+				throw new Error("kind cannot change during replacement; remove it explicitly first");
+		}
+		const origin = options.origin ?? { kind: "local" as const, source: options.source ?? source };
 		const publisher = options.publisher ?? derivedPublisher(origin.source);
 		const collision = publisherCollision(
-			manifest.name,
+			id,
 			publisher,
 			(["user", "project"] as const).flatMap((other) => {
-				const copy = other === scope ? state.installed[manifest.name] : readOtherScopeRecord(other, cwd, manifest.name);
+				const copy = other === scope ? state.installed[stateKey] : readOtherScopeRecord(other, cwd, stateKey);
 				return copy && packageNamespace(copy.kind) === packageNamespace(kind)
 					? [{ scope: other, publisher: copy.publisher }]
 					: [];
 			}),
 		);
 		if (collision) throw new Error(collision);
-		if (existsSync(target) && previouslyInstalled && !options.force)
-			throw new Error(`plugin ${manifest.name} is already installed; use --force to replace it`);
+		if (lexists(target) && previous && !options.force)
+			throw new Error(`${noun} ${id} is already installed; use --force to replace it`);
 		if (lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink())
-			throw new Error("installed plugin root must not be a symbolic link");
+			throw new Error(`installed ${noun} root must not be a symbolic link`);
 		const staging = uniqueSibling(target, "install");
 		const backup = uniqueSibling(target, "backup");
 		let moved = false;
 		let published = false;
 		let writtenStateBytes: string | undefined;
-		let preserveBackup = false;
-		if (existsSync(target)) {
-			try {
-				preserveBackup = pluginContentDigest(target) !== state.installed[manifest.name]?.contentDigest;
-			} catch {
-				preserveBackup = true;
-			}
-		}
+		let finishPublication: (() => void) | undefined;
+		// Files that differ from the record are the operator's evidence, not ours to discard.
+		let preserveBackup = lexists(target) && isDrifted(target, previous?.contentDigest);
 		try {
+			makeDirectorySync(resolvedBase);
 			cpSync(source, staging, { recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false });
-			const staged = readPluginManifest(staging);
-			if (!staged.valid) {
-				const reasons = staged.diagnostics.map((diagnostic) => diagnostic.message).join("; ");
-				throw new Error(`staged plugin is invalid${reasons ? `: ${reasons}` : ""}`);
-			}
-			if (staged.manifest?.name !== manifest.name || staged.contentDigest !== digest)
-				throw new Error("staged plugin differs from the verified source tree");
-			if (pluginContentDigest(source) !== digest) throw new Error("plugin source changed while staging");
-			// Recheck revocations under the mutation lock immediately before replacing target or writing install state.
+			// Verify staged symlink containment and digest before parsing the staged manifest (item 228).
+			const staged = readPackageManifest(staging);
+			if (!staged.candidate.valid)
+				throw new Error(
+					`staged ${noun} is invalid: ${staged.candidate.diagnostics.map((item) => item.message).join("; ")}`,
+				);
+			if (
+				staged.candidate.manifest?.name !== id ||
+				staged.candidate.manifest.version !== version ||
+				staged.candidate.contentDigest !== digest ||
+				staged.envelope !== envelope
+			)
+				throw new Error(`staged ${noun} differs from the verified source tree`);
+			if (pluginContentDigest(source) !== digest) throw new Error(`${noun} source changed while staging`);
+			assertExpectedState(options.expect, cwd);
+			assertPackageBase(kind, scope, cwd);
+			assertUnchangedInstallState(scope, cwd, bytes);
+			// Recheck revocations under the mutation lock immediately before replacing the target.
 			const commitRevocation = revokedHubDigests().get(digest);
-			if (commitRevocation) throw new Error(packRevokedMessage(manifest.name, commitRevocation));
-			assertUnchangedInstallState(PLUGIN_STATE, scope, cwd, bytes);
-			if (existsSync(target)) {
+			if (commitRevocation) throw new Error(hubRevokedMessage(id, commitRevocation));
+			const replacing = lexists(target);
+			finishPublication = beginPublication(pluginBaseDir(scope, cwd), stateKey, bytes, replacing ? backup : null, digest);
+			if (replacing) {
 				renameSync(target, backup);
 				moved = true;
 			}
 			renameSync(staging, target);
 			published = true;
-			if (pluginContentDigest(target) !== digest) throw new Error("plugin changed during publication");
+			if (pluginContentDigest(target) !== digest) throw new Error(`${noun} changed during publication`);
 			// An import is always foreign. Interop adoption decides per source: the operator's own home installs
 			// trusted on their reviewed approval, a project directory stays foreign (interop adoptedPackageTrust).
-			const trust =
-				origin.kind === "interop"
+			const trust = isExtension
+				? "trusted"
+				: origin.kind === "interop"
 					? (options.trust ?? "foreign")
 					: isForeignPluginOrigin(origin)
 						? "foreign"
-						: (options.trust ?? state.installed[manifest.name]?.trust ?? "trusted");
-			const previous = state.installed[manifest.name];
-			const requiredBy = options.requiredBy ?? previous?.requiredBy;
-			const egressPresetsAdded = previous?.egressPresetsAdded;
-			state.installed[manifest.name] = {
+						: (options.trust ?? previous?.trust ?? "trusted");
+			const recordedSource = options.source ?? origin.source;
+			const requiredBy = isExtension ? undefined : (options.requiredBy ?? previous?.requiredBy);
+			// The staged manifest is the one whose bytes were just digested, so the envelope recorded is the one installed.
+			// An assigned model stays while the package still asks for one: each call checks its route again.
+			const assignedServices = staged.extension?.runtimeV2?.services?.model ? previous?.services : undefined;
+			state.installed[stateKey] = {
 				kind,
-				// Unchanged content keeps its date, so an update that changes nothing keeps the trust of the plugin's servers.
+				// Unchanged content keeps its date, so a no-op update keeps the trust of the plugin's servers.
 				installedAt: previous?.contentDigest === digest ? previous.installedAt : new Date().toISOString(),
-				source: origin.source,
+				source: recordedSource,
 				origin,
 				contentDigest: digest,
 				trust,
 				publisher,
+				...(envelope ? { envelopeDigest: envelope } : {}),
+				...(assignedServices ? { services: assignedServices } : {}),
 				...(requiredBy?.length ? { requiredBy } : {}),
-				...(egressPresetsAdded?.length ? { egressPresetsAdded } : {}),
+				...(!isExtension && previous?.egressPresetsAdded?.length
+					? { egressPresetsAdded: previous.egressPresetsAdded }
+					: {}),
 			};
-			if (!previouslyInstalled) state.disabled = state.disabled.filter((id) => id !== manifest.name);
-			writtenStateBytes = writeInstallState(PLUGIN_STATE, scope, cwd, state, bytes, invalid);
-			recordLifecycleReceipt(
-				{
-					operation: previouslyInstalled ? "update" : "install",
-					kind,
-					id: manifest.name,
-					version: manifest.version ?? null,
-					contentDigest: digest,
-					envelopeDigest: null,
-					scope,
-					source: origin.source,
-				},
+			if (!previous) state.disabled = state.disabled.filter((entry) => entry !== stateKey);
+			writtenStateBytes = writeInstallState(scope, cwd, state, bytes, invalid);
+			emitReceipt(
+				previous ? "update" : "install",
+				kind,
+				id,
+				version ?? null,
+				digest,
+				envelope ?? null,
+				scope,
+				recordedSource,
 				options.lifecycle,
-				{ required: true },
+				true,
 			);
 		} catch (error) {
 			rmSync(staging, { recursive: true, force: true });
-			if (writtenStateBytes !== undefined) restoreInstallState(PLUGIN_STATE, scope, cwd, bytes, writtenStateBytes);
-			if (published && existsSync(target)) {
+			if (writtenStateBytes !== undefined) restoreInstallState(scope, cwd, bytes, writtenStateBytes);
+			if (published && lexists(target)) {
 				// Preserve concurrent changes instead of deleting someone else's work.
-				let unchanged = false;
-				try {
-					unchanged = pluginContentDigest(target) === digest;
-				} catch {
-					/* Preserve unreadable replacement. */
-				}
-				if (!unchanged)
+				if (isDrifted(target, digest))
 					return {
-						recovery: { ...(moved ? { packageBackup: backup } : {}) },
+						...(moved ? { recovery: { packageBackup: backup } } : {}),
 						diagnostics: [
 							{
 								type: "error",
-								message: `plugin installation failed and changed content was preserved: ${String(error)}`,
+								message: `${noun} installation failed and changed content was preserved: ${String(error)}`,
 								path: target,
 							},
 						],
@@ -770,63 +472,136 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 			}
 			if (moved) renameSync(backup, target);
 			throw error;
+		} finally {
+			finishPublication?.();
 		}
-		if (moved && !preserveBackup) preserveBackup = retainRecovery(backup, previousDigest);
-		if (moved && preserveBackup) sweepRecoveryCopies(target);
-		const plugin = listInstalledPlugins(cwd, { scope, all: true }).find((entry) => entry.id === manifest.name);
+		if (moved) preserveBackup = settleRecovery(target, backup, previous?.contentDigest, preserveBackup);
+		const plugin = listInstalledPackages(cwd, { scope, all: true, kind: isExtension ? "extension" : "plugin", id }).find(
+			(e) => e.id === id,
+		);
+		const diagnostics: PluginDiagnostic[] = isExtension
+			? [
+					...candidate.diagnostics,
+					...(moved && preserveBackup
+						? [
+								{
+									type: "warning" as const,
+									message: "previous extension files that differed from the install record were preserved",
+									path: backup,
+								},
+							]
+						: []),
+				]
+			: (plugin?.diagnostics ?? []);
 		return {
 			...(plugin ? { plugin } : {}),
 			contentDigest: digest,
 			...(moved && preserveBackup ? { recovery: { packageBackup: backup } } : {}),
-			diagnostics: plugin?.diagnostics ?? [],
+			diagnostics,
 		};
 	});
 }
 
 function setEnabled(id: string, enabled: boolean, options: PluginMutationOptions): PluginMutationResult {
-	if (!isPluginId(id)) return { diagnostics: [{ type: "error", message: "invalid plugin id" }] };
+	const isExtension = options.kind === "extension";
+	const noun = isExtension ? "extension" : "plugin";
+	if (!isPackageId(id, options.kind)) return errResult(`invalid ${noun} id`);
 	const cwd = options.cwd ?? process.cwd();
 	const scope = selectedScope(id, options);
+	const stateKey = installStateKey(id, options.kind);
+	const listOpts = { scope, all: true, kind: (isExtension ? "extension" : "plugin") as HubEntryKind, id };
 	return withMutation(scope, cwd, () => {
+		assertPackageBase(options.kind, scope, cwd);
 		const { state, bytes, invalid } = readState(scope, cwd);
 		assertExpectedState(options.expect, cwd);
-		const plugin = listInstalledPlugins(cwd, { scope, all: true }).find((entry) => entry.id === id);
-		if (!plugin) throw new Error(`plugin ${id} is not installed`);
-		if (enabled && (!plugin.valid || !plugin.compatible))
-			throw new Error(`plugin ${id} cannot be enabled: ${plugin.diagnostics.map((entry) => entry.message).join("; ")}`);
-		if (!enabled && plugin.enabled) refuseBrokenDependents(cwd, { scope, id, operation: "disable" });
-		state.disabled = state.disabled.filter((value) => value !== id);
-		if (!enabled) state.disabled.push(id);
-		writeInstallState(PLUGIN_STATE, scope, cwd, state, bytes, invalid);
-		const updated = listInstalledPlugins(cwd, { scope, all: true }).find((entry) => entry.id === id);
-		recordLifecycleReceipt(
-			{
-				operation: enabled ? "enable" : "disable",
-				kind: plugin.kind ?? "plugin",
-				id,
-				version: plugin.version,
-				contentDigest: state.installed[id]?.contentDigest ?? null,
-				envelopeDigest: null,
-				scope,
-				source: state.installed[id]?.source ?? plugin.rootPath,
-			},
+		const entry = listInstalledPackages(cwd, listOpts).find((item) => item.id === id);
+		if (!entry) throw new Error(`${noun} ${id} is not installed`);
+		if (isExtension && bytes === undefined) throw new Error("extension install state is absent");
+		if (enabled && (!entry.valid || !entry.compatible))
+			throw new Error(`${noun} ${id} cannot be enabled: ${entry.diagnostics.map((item) => item.message).join("; ")}`);
+		if (!isExtension && !enabled && entry.enabled) refuseBrokenDependents(cwd, { scope, id, operation: "disable" });
+		state.disabled = state.disabled.filter((value) => value !== stateKey);
+		if (!enabled) state.disabled.push(stateKey);
+		writeInstallState(scope, cwd, state, bytes, invalid);
+		const updated = listInstalledPackages(cwd, listOpts).find((item) => item.id === id);
+		const saved = state.installed[stateKey];
+		emitReceipt(
+			enabled ? "enable" : "disable",
+			entry.kind ?? options.kind ?? "plugin",
+			id,
+			entry.version,
+			saved?.contentDigest ?? null,
+			saved?.envelopeDigest ?? null,
+			scope,
+			saved?.source ?? entry.rootPath,
 			options.lifecycle,
 		);
 		return { ...(updated ? { plugin: updated } : {}), diagnostics: [] };
 	});
 }
 
-export function enablePlugin(id: string, options: PluginMutationOptions = {}): PluginMutationResult {
-	return setEnabled(id, true, options);
-}
-export function disablePlugin(id: string, options: PluginMutationOptions = {}): PluginMutationResult {
-	return setEnabled(id, false, options);
+export const enablePlugin = (id: string, options: PluginMutationOptions = {}): PluginMutationResult =>
+	setEnabled(id, true, options);
+export const disablePlugin = (id: string, options: PluginMutationOptions = {}): PluginMutationResult =>
+	setEnabled(id, false, options);
+
+function mutateRecord(
+	scope: PluginScope,
+	cwd: string,
+	key: string,
+	kind: HubEntryKind,
+	update: (record: PluginInstallRecord) => PluginInstallRecord,
+	required: boolean,
+): void {
+	assertPackageBase(kind, scope, cwd);
+	const { state, bytes, invalid } = readState(scope, cwd);
+	const record = state.installed[key];
+	if (!record) {
+		if (required) throw new Error(`${kind} ${key} has no install record`);
+		return;
+	}
+	state.installed[key] = update(record);
+	writeInstallState(scope, cwd, state, bytes, invalid);
 }
 
 /**
- * Record which egress presets PanCode added to user settings for an installed
- * pack so disable and remove know which presets belong to the pack rather than
- * the operator. An empty list removes the field from the install record.
+ * Record, or with null clear, the model the operator assigned to an installed extension's model service.
+ * The caller resolved `endpoint` from the route the assignment names at this moment.
+ */
+export function assignExtensionModel(
+	id: string,
+	assignment: Omit<ExtensionModelAssignment, "assignedAt"> | null,
+	options: PluginMutationOptions = {},
+): PluginMutationResult {
+	if (!isExtensionId(id)) return errResult("invalid extension id");
+	const cwd = options.cwd ?? process.cwd();
+	const scope = selectedScope(id, { ...options, kind: "extension" });
+	return withMutation(scope, cwd, () => {
+		mutateRecord(
+			scope,
+			cwd,
+			installStateKey(id, "extension"),
+			"extension",
+			({ services: _s, ...rest }) => {
+				if (
+					assignment !== null &&
+					!loadManifestFromRoot(path.join(extensionBaseDir(scope, cwd), id)).manifest?.runtimeV2?.services?.model
+				)
+					throw new Error(`extension ${id} declares no runtime.services.model`);
+				return assignment === null
+					? rest
+					: { ...rest, services: { model: { ...assignment, assignedAt: new Date().toISOString() } } };
+			},
+			true,
+		);
+		return { diagnostics: [] };
+	});
+}
+
+/**
+ * Record which egress presets PanCode added to user settings so disable and
+ * remove know which presets belong to the plugin rather than the operator.
+ * An empty list removes the field from the install record.
  */
 export function recordPluginEgressPresetsAdded(
 	id: string,
@@ -836,73 +611,70 @@ export function recordPluginEgressPresetsAdded(
 ): void {
 	if (!isPluginId(id)) return;
 	const unique = [...new Set(presets)];
-	withPluginScopeLock(scope, cwd, () => {
-		const { state, bytes, invalid } = readState(scope, cwd);
-		const record = state.installed[id];
-		if (!record) return;
-		const next = { ...record };
-		if (unique.length > 0) next.egressPresetsAdded = unique;
-		else delete next.egressPresetsAdded;
-		state.installed[id] = next;
-		writeInstallState(PLUGIN_STATE, scope, cwd, state, bytes, invalid);
-	});
+	withPluginScopeLock(scope, cwd, () =>
+		mutateRecord(
+			scope,
+			cwd,
+			id,
+			"plugin",
+			({ egressPresetsAdded: _e, ...rest }) => (unique.length > 0 ? { ...rest, egressPresetsAdded: unique } : rest),
+			false,
+		),
+	);
 }
 
 export function removePlugin(id: string, options: PluginMutationOptions = {}): PluginMutationResult {
-	if (!isPluginId(id)) return { diagnostics: [{ type: "error", message: "invalid plugin id" }] };
+	const isExtension = options.kind === "extension";
+	const noun = isExtension ? "extension" : "plugin";
+	if (!isPackageId(id, options.kind)) return errResult(`invalid ${noun} id`);
 	const cwd = options.cwd ?? process.cwd();
 	const scope = selectedScope(id, options);
-	const projectBase = scope === "project" ? pluginBaseDir(scope, cwd) : undefined;
+	const stateKey = installStateKey(id, options.kind);
+	const stateBase = pluginBaseDir(scope, cwd);
+	const directory = packageBaseDir(options.kind, scope, cwd);
 	let pruneEmptyProjectDir = false;
 	const result = withMutation(scope, cwd, () => {
+		assertPackageBase(options.kind, scope, cwd);
 		const { state, bytes, invalid } = readState(scope, cwd);
 		assertExpectedState(options.expect, cwd);
-		const target = path.join(pluginBaseDir(scope, cwd), id);
-		const kept = invalid.filter((entry) => entry.id !== id);
-		const previousDigest = state.installed[id]?.contentDigest;
-		const receiptIdentity = {
-			operation: "remove" as const,
-			kind: state.installed[id]?.kind ?? "plugin",
-			id,
-			version: readPluginManifest(target).manifest?.version ?? null,
-			contentDigest: previousDigest ?? null,
-			envelopeDigest: null,
-			scope,
-			source: state.installed[id]?.source ?? target,
-		};
-		if (!existsSync(target) && !state.installed[id] && kept.length === invalid.length)
-			throw new Error(`plugin ${id} is not installed`);
-		refuseBrokenDependents(cwd, { scope, id, operation: "remove" });
+		const target = path.join(directory, id);
+		if (lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink())
+			throw new Error(`installed ${noun} root must not be a symbolic link`);
+		const kept = invalid.filter((entry) => entry.id !== stateKey);
+		const saved = state.installed[stateKey];
+		const version =
+			(isExtension ? loadManifestFromRoot(target).manifest : readPluginManifest(target).manifest)?.version ?? null;
+		if (!lexists(target) && !saved && kept.length === invalid.length) throw new Error(`${noun} ${id} is not installed`);
+		if (!isExtension) refuseBrokenDependents(cwd, { scope, id, operation: "remove" });
 		const backup = uniqueSibling(target, "removed");
-		const moved = existsSync(target);
-		let preserve = false;
-		if (moved) {
-			try {
-				preserve = pluginContentDigest(target) !== state.installed[id]?.contentDigest;
-			} catch {
-				preserve = true;
-			}
-			renameSync(target, backup);
-		}
+		const moved = lexists(target);
+		// Files that differ from the record leave the load path but stay on disk beside it.
+		let preserve = moved && isDrifted(target, saved?.contentDigest);
+		assertUnchangedInstallState(scope, cwd, bytes);
+		const finishPublication = moved ? beginPublication(stateBase, stateKey, bytes, backup, null) : undefined;
+		let written: string;
 		try {
-			delete state.installed[id];
-			state.disabled = state.disabled.filter((value) => value !== id);
-			writeInstallState(PLUGIN_STATE, scope, cwd, state, bytes, kept);
+			if (moved) renameSync(target, backup);
+			delete state.installed[stateKey];
+			state.disabled = state.disabled.filter((value) => value !== stateKey);
+			written = writeInstallState(scope, cwd, state, bytes, kept);
 		} catch (error) {
-			if (moved) renameSync(backup, target);
+			if (moved && lexists(backup) && !lexists(target)) renameSync(backup, target);
 			throw error;
+		} finally {
+			finishPublication?.();
 		}
-		if (moved && !preserve) preserve = retainRecovery(backup, previousDigest);
-		if (moved && preserve) sweepRecoveryCopies(target);
+		if (moved) preserve = settleRecovery(target, backup, saved?.contentDigest, preserve);
 		if (
 			scope === "project" &&
 			!preserve &&
-			Object.keys(state.installed).length === 0 &&
-			state.disabled.length === 0 &&
-			kept.length === 0
+			!Object.keys(state.installed).length &&
+			!state.disabled.length &&
+			!kept.length
 		) {
 			try {
-				unlinkSync(pluginStatePath(scope, cwd));
+				assertUnchangedInstallState(scope, cwd, written);
+				unlinkSync(path.join(stateBase, "state.json"));
 				pruneEmptyProjectDir = true;
 			} catch {
 				// Best-effort cleanup of empty project install state.
@@ -912,42 +684,46 @@ export function removePlugin(id: string, options: PluginMutationOptions = {}): P
 			? [
 					{
 						type: "warning",
-						message: "removed plugin contained changed or unverified files; preserved recovery copy",
+						message: `removed ${noun} contained changed or unverified files; preserved recovery copy`,
 						path: backup,
 					},
 				]
 			: [];
-		const dataDir = pluginDataDir(scope, target);
-		try {
-			rmSync(dataDir, { recursive: true, force: true });
-		} catch (error) {
-			diagnostics.push({
-				type: "warning",
-				message: `the plugin's data directory was not removed: ${error instanceof Error ? error.message : String(error)}`,
-				path: dataDir,
-			});
+		if (!isExtension) {
+			const dataDir = pluginDataDir(scope, target);
+			try {
+				rmSync(dataDir, { recursive: true, force: true });
+			} catch (error) {
+				diagnostics.push({
+					type: "warning",
+					message: `the plugin's data directory was not removed: ${error instanceof Error ? error.message : String(error)}`,
+					path: dataDir,
+				});
+			}
 		}
-		recordLifecycleReceipt(receiptIdentity, options.lifecycle);
+		emitReceipt(
+			"remove",
+			saved?.kind ?? options.kind ?? "plugin",
+			id,
+			version,
+			saved?.contentDigest ?? null,
+			saved?.envelopeDigest ?? null,
+			scope,
+			saved?.source ?? target,
+			options.lifecycle,
+		);
 		return {
 			removed: { id, scope, path: target },
 			...(preserve ? { recovery: { packageBackup: backup } } : {}),
 			diagnostics,
 		};
 	});
-	if (pruneEmptyProjectDir && projectBase !== undefined) {
-		try {
-			rmdirSync(projectBase);
-		} catch {
-			// Directory still holds another entry (e.g. a recovery backup).
-		}
-		pruneGeneratedProjectDir(projectRootFromPackageBase(projectBase));
+	if (scope === "project" && isExtension && result.removed) tryRmdir(directory);
+	if (pruneEmptyProjectDir) {
+		tryRmdir(stateBase);
+		pruneGeneratedProjectDir(projectRootFromPackageBase(stateBase));
 	}
 	return result;
-}
-
-/** Doctor's read of one scope's install records, or null when that scope has no state file. Throws when the file is unreadable. */
-export function auditPluginInstallRecords(scope: PluginScope, cwd = process.cwd()): InstallRecordReport | null {
-	return auditInstallRecords(PLUGIN_STATE, scope, cwd);
 }
 
 /**
@@ -957,7 +733,7 @@ export function auditPluginInstallRecords(scope: PluginScope, cwd = process.cwd(
  * does, so the reinstall path is free and no unmatched byte is deleted.
  */
 export function repairPluginInstallRecords(scope: PluginScope, cwd = process.cwd()): InstallRecordReport | null {
-	const precheck = readInstallState(PLUGIN_STATE, scope, cwd);
+	const precheck = readPluginInstallState(scope, cwd);
 	if (precheck.status === "absent") return null;
 	if (precheck.status === "corrupt") throw new Error(precheck.message);
 	const file = pluginStatePath(scope, cwd);
@@ -966,27 +742,25 @@ export function repairPluginInstallRecords(scope: PluginScope, cwd = process.cwd
 		if (read.status === "absent") return null;
 		const { state, bytes, invalid } = read;
 		const moves: Array<{ from: string; to: string }> = [];
-		const dropped = invalid.map(({ id, pack, reason, raw }): DroppedInstallRecord => {
-			const root = path.join(pluginBaseDir(scope, cwd), id);
-			if (!isPluginId(id) || !existsSync(root)) return { id, pack, reason };
-			if (lstatSync(root).isSymbolicLink()) return { id, pack, reason, kept: root };
-			let owned = false;
-			try {
-				owned = isRecord(raw) && pluginContentDigest(root) === raw.contentDigest;
-			} catch {
-				// Bytes that cannot be hashed cannot be matched to the record, so they are preserved.
-			}
-			if (owned) return { id, pack, reason, removed: root };
+		const dropped = invalid.map(({ id: key, ref, reason, raw }): DroppedInstallRecord => {
+			const parsed = parseInstallStateKey(key);
+			if (!isInstallStateKey(key)) return { id: key, ref, reason };
+			assertPackageBase(parsed.kind, scope, cwd);
+			const root = path.join(packageBaseDir(parsed.kind, scope, cwd), parsed.id);
+			if (!lexists(root)) return { id: key, ref, reason };
+			if (lstatSync(root).isSymbolicLink()) return { id: key, ref, reason, kept: root };
+			if (isRecord(raw) && !isDrifted(root, typeof raw.contentDigest === "string" ? raw.contentDigest : undefined))
+				return { id: key, ref, reason, removed: root };
 			const preserved = uniqueSibling(root, "removed");
 			moves.push({ from: root, to: preserved });
-			return { id, pack, reason, preserved };
+			return { id: key, ref, reason, preserved };
 		});
 		if (invalid.length > 0) {
 			try {
 				for (const move of moves) renameSync(move.from, move.to);
 				const gone = new Set(dropped.flatMap((entry) => (entry.kept ? [] : [entry.id])));
 				state.disabled = state.disabled.filter((id) => !gone.has(id));
-				writeInstallState(PLUGIN_STATE, scope, cwd, state, bytes, []);
+				writeInstallState(scope, cwd, state, bytes, []);
 			} catch (error) {
 				for (const move of moves) if (existsSync(move.to)) renameSync(move.to, move.from);
 				throw error;

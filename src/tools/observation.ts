@@ -6,16 +6,16 @@ import {
 	resolveTemplateCeiling,
 	templateBudgetLimit,
 } from "../core/guardrails.js";
+import { toolResultContextText } from "../core/result-disposition.js";
+import { byteLength } from "../core/truncate-utf8.js";
 import { OBSERVATION_WIDTH_SCALE_CEILING } from "../core/turn-budget-width.js";
 import { INSTRUCTION_SHAPED_NOTE } from "../core/untrusted-content.js";
 import { createSafetyPolicyEngine } from "../domains/safety/policy-engine.js";
 import type { ImageContent } from "../engine/types.js";
 import type { ObservationPoolEvent, ToolInvokeOptions } from "./registry/contract.js";
-import { toolResultContextText } from "./result-disposition.js";
 import { chainWarningRelocated, offloadPointer, writeToolOffload } from "./result-shaping.js";
 import type { ToolResult } from "./tool-spec.js";
 import { formatSize } from "./truncate.js";
-import { byteLength } from "./truncate-utf8.js";
 
 /**
  * Shared observation envelope for the OBSERVE plane (read, grep, find, ls,

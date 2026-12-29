@@ -20,18 +20,14 @@
 import { readFileSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { GLYPH, UNICODE_GLYPH } from "../core/glyphs.js";
+import { resolveToCwd } from "../core/path-utils.js";
 import { ownDiff } from "../core/views/diff-model.js";
 import { projectDiff } from "../core/views/diff-presentation.js";
 import { sanitizeCallTargetText, sanitizeMultilineDisplayText } from "../lib/call-target/call-target.js";
+import { applyEditsToNormalizedContent, type Edit, normalizeToLF, stripBom } from "../lib/diff-engine/edit-apply.js";
 import { mutationFacts, readEdits } from "../session-control/approval-request-facts.js";
 import type { MutationFacts } from "../session-control/approval-request-view.js";
-import {
-	applyEditsToNormalizedContent,
-	type Edit,
-	generateDiffString,
-	normalizeToLF,
-	stripBom,
-} from "../tools/edit-diff.js";
+import { generateDiffString } from "../tools/edit-diff.js";
 import {
 	type CellOperation,
 	editNotebook,
@@ -39,7 +35,6 @@ import {
 	NOTEBOOK_MAX_BYTES,
 	readCellOperations,
 } from "../tools/notebook-edit.js";
-import { resolveToCwd } from "../tools/path-utils.js";
 import { renderDiffViewModel } from "./renderers/diff.js";
 
 /** Rows of mutation shown at once. Anything longer scrolls, as `/handoff` review does. */

@@ -1,15 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import type { AskUserAnswer, AskUserHandler, AskUserQuestion, AskUserResult, HarnessHold } from "../core/ask-user.js";
 import { type ApplicationInputTui, matchesKey } from "../engine/tui.js";
-import {
-	type AskUserAnswer,
-	type AskUserHandler,
-	type AskUserQuestion,
-	type AskUserResult,
-	cancelledAskUserResult,
-	unavailableAskUserResult,
-} from "../tools/ask-user.js";
-import type { HarnessHold } from "../tools/registry/contract.js";
+import { cancelledAskUserResult, unavailableAskUserResult } from "../tools/ask-user.js";
 import { localActionKeyLabel } from "./keybinding-manager.js";
 import type { OverlayState } from "./overlay-key-routing.js";
 import type { AskUserOverlaySession, openAskUserOverlay } from "./overlays/ask-user.js";

@@ -2,10 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { neutralizeFraming } from "../core/reminder-framing.js";
 import { timeoutAbortReason } from "../core/timeout-reason.js";
+import { truncateUtf8 } from "../core/truncate-utf8.js";
 import { UNTRUSTED_CONTENT_BANNER } from "../core/untrusted-content.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import type { ToolResult } from "./tool-spec.js";
-import { truncateUtf8 } from "./truncate-utf8.js";
 import type { WebFetchNetworkDependencies } from "./web-fetch-network.js";
 import { fetchWebUrl } from "./web-fetch-network.js";
 import { webFetchToolSurface, webReadToolSurface } from "./web-fetch-surface.js";

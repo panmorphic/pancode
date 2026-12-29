@@ -7,7 +7,7 @@ import {
 } from "../../../core/workspace-trust.js";
 import type { HubAuditState, HubRequirementRef } from "../../plugins/hub-types.js";
 import { pluginResourcePath, readPluginManifest } from "../../plugins/index.js";
-import { discoverHub, installHubPlan, planHubInstall, resolveHubPack } from "../hub.js";
+import { discoverHub, installHubPlan, planHubInstall, resolveHubEntry } from "../hub.js";
 import { PROJECT_SKILL_TRUST_REMEDY } from "./availability.js";
 import { loadSkills } from "./loader.js";
 
@@ -88,7 +88,7 @@ export function installSkill(input: InstallSkillInput): InstallSkillResult {
 	const source = input.source.trim();
 	const cwd = input.cwd ?? process.cwd();
 	const scope = input.scope ?? "user";
-	const entry = resolveHubPack(source, input.cwd ? { cwd: input.cwd } : {});
+	const entry = resolveHubEntry(source, input.cwd ? { cwd: input.cwd } : {});
 	if (entry.kind !== "skill") throw new Error(`expected a skill package, found ${entry.kind}:${entry.name}`);
 	if (input.name && input.name !== entry.name) throw new Error("package identities cannot be renamed at install");
 	const plan = planHubInstall(entry, {
@@ -96,7 +96,7 @@ export function installSkill(input: InstallSkillInput): InstallSkillResult {
 		scope,
 		force: input.force ?? false,
 	});
-	const baseline = scope === "project" ? captureProjectInstallBaseline(cwd, "plugins") : null;
+	const baseline = scope === "project" ? captureProjectInstallBaseline(cwd) : null;
 	const installed = installHubPlan(plan);
 	const candidate = readPluginManifest(plan.path);
 	const component = candidate.manifest?.pancode.components.find((item) => item.kind === "skill");
@@ -109,6 +109,6 @@ export function installSkill(input: InstallSkillInput): InstallSkillResult {
 		path: pluginResourcePath(plan.path, component.path),
 		sourceUrl: entry.sourceUrl,
 		installedHash: plan.sha256,
-		warnings: scope === "project" && !projectPackagesTrusted(cwd, "plugins") ? [PROJECT_SKILL_TRUST_REMEDY] : [],
+		warnings: scope === "project" && !projectPackagesTrusted(cwd) ? [PROJECT_SKILL_TRUST_REMEDY] : [],
 	};
 }

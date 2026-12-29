@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { type CallFactRowState, callFactRowState } from "../../core/call-fact.js";
+import { isGatewayChain } from "../../core/gateway-display.js";
 import { type RunCountBuckets, type RunFacts, type RunOutcome, runCountBuckets } from "../../core/run-row.js";
 import { isSkillLoadRefusal, type SkillLoadRefusal } from "../../core/skill-activation.js";
 import { ToolNames } from "../../core/tool-names.js";
@@ -11,7 +12,6 @@ import { isPartialWorkOutcomeCode, PARTIAL_WORK_SHORT_LABEL } from "../../core/v
 import { formatSize } from "../../core/views/tool-words.js";
 import { isCheckerValidationExempt } from "../../domains/dispatch/failure-headline.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
-import { isGatewayChain } from "../../tools/gateway-display.js";
 import type { ResolvedToolRow } from "../../tools/presentation.js";
 /** The fact ledger a settled tool row carries: class facts, sizes, offload, skill loads, and the output meta and footer. */
 import { cardRows } from "../card.js";

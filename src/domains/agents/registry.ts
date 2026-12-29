@@ -18,7 +18,7 @@ import { mcpSkillReferenceServer } from "../mcp/skills.js";
 import { enabledPluginResourceRoots, withPluginDiscoveryPass } from "../plugins/index.js";
 import { parseFrontmatter } from "./frontmatter.js";
 import { cachedFrontmatterParser, withFrontmatterCache } from "./frontmatter-cache.js";
-import { resolvePackReferences } from "./pack-references.js";
+import { resolvePluginReferences } from "./plugin-references.js";
 import { type AgentRecipe, type RecipeSource, recipeIdFromPath } from "./recipe.js";
 import { parseAgentRecipeSchema } from "./recipe-schema.js";
 import { assertAgentSpecPolicy, isShadowAgent, normalizeAgentSpec } from "./spec.js";
@@ -182,7 +182,7 @@ export function loadRecipesFromDir(
 				filepath,
 				cachedFrontmatterParser(filepath, { mtimeMs, size }),
 			);
-			const body = resolvePackReferences(rawBody, {
+			const body = resolvePluginReferences(rawBody, {
 				...(source.rootPath ? { rootPath: source.rootPath } : {}),
 				plugin: source.source === "plugin",
 			});

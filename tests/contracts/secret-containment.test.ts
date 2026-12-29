@@ -32,6 +32,7 @@ import { runHeadlessMainAgent } from "../../src/cli/modes/print.js";
 import { withRunResultV2, writeRunDiagnostic } from "../../src/cli/run-failure.js";
 import { formatDispatchHumanOutput } from "../../src/cli/run-output.js";
 import { combineLiveBashOutput, runBashCommand } from "../../src/core/bash-exec.js";
+import { deterministicDiagnosticSummary } from "../../src/core/result-disposition.js";
 import { pdeathsigHelperPath, sandboxAvailability } from "../../src/core/sandbox/availability.js";
 import { buildBwrapInvocation } from "../../src/core/sandbox/bwrap.js";
 import {
@@ -126,7 +127,6 @@ import {
 } from "../../src/tools/bash.js";
 import { builtin } from "../../src/tools/builtin-tool-catalog.js";
 import { createRegistry } from "../../src/tools/registry.js";
-import { deterministicDiagnosticSummary } from "../../src/tools/result-disposition.js";
 import { shapeToolResult } from "../../src/tools/result-shaping.js";
 import { verifyTool } from "../../src/tools/verify/index.js";
 import { writeTool } from "../../src/tools/write.js";

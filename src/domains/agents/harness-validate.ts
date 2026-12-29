@@ -3,6 +3,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
+import { isWorkerSurfaceExcludedTool } from "../../core/builtin-tools.js";
 import { isStrictDescendant, relativePathEscapes } from "../../core/path-containment.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
 import { parseRouteTable, RESERVED_ROUTE_NAMES } from "../../core/routes.js";
@@ -18,11 +19,10 @@ import {
 import { isRecord } from "../../core/type-guards.js";
 import { captureProjectSurface } from "../../core/workspace-trust.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
-import { isWorkerSurfaceExcludedTool } from "../../tools/policy.js";
 import type { Skill, SkillList } from "../hub/skills/loader.js";
 import { mcpSkillReferenceServer } from "../mcp/skills.js";
 import { parseFrontmatter } from "./frontmatter.js";
-import { resolvePackReferences } from "./pack-references.js";
+import { resolvePluginReferences } from "./plugin-references.js";
 import type { AgentRecipe } from "./recipe.js";
 import { parseAgentRecipeSchemaIssues } from "./recipe-schema.js";
 import { type AgentRecipeDiagnostic, discoverAgentRecipes, type SkillCatalogLoader } from "./registry.js";
@@ -275,7 +275,7 @@ function recipeIssues(file: HarnessRecipeFile, input: HarnessInput): HarnessIssu
 		return issues;
 	}
 	try {
-		body = resolvePackReferences(body, { plugin: false });
+		body = resolvePluginReferences(body, { plugin: false });
 	} catch (error) {
 		push("body", error instanceof Error ? error.message : String(error));
 	}

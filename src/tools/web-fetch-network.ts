@@ -7,8 +7,8 @@ import type { Transform } from "node:stream";
 import { Readable } from "node:stream";
 import { connect as connectTls } from "node:tls";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
+import { WEB_FETCH_ALLOW_PRIVATE_NETWORK_ENV } from "../core/network-policy.js";
 import { request as httpRequest } from "../core/node-http.js";
-import { WEB_FETCH_ALLOW_PRIVATE_NETWORK_ENV } from "./network-policy.js";
 
 const blocked = new BlockList();
 for (const [address, prefix] of [

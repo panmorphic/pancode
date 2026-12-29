@@ -8,10 +8,10 @@ import { describe, it } from "node:test";
 import { contestText } from "../../src/cli/contest.js";
 import { withTelemetryContext } from "../../src/core/telemetry/context.js";
 import type { DispatchRequest } from "../../src/domains/dispatch/contract.js";
+import { createDispatchRunEventRegistry } from "../../src/domains/dispatch/dispatch-run-events.js";
 import { validateJobSpec } from "../../src/domains/dispatch/validation.js";
 import type { RegisteredDispatchToolDeps } from "../../src/tools/dispatch-call.js";
 import { type ContestInput, resumeContest, runContest, voteContest } from "../../src/tools/dispatch-contest.js";
-import { createDispatchRunEventRegistry } from "../../src/tools/dispatch-run-events.js";
 import { fixtureEnvelope, fixtureReceiptDraft, measuredRunSpend } from "../harness/receipt.js";
 import { makeScratchHome, withPancodeEnv } from "../harness/scratch-env.js";
 

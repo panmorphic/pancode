@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import type { AskUserHandler } from "../core/ask-user.js";
 import { GLYPH } from "../core/glyphs.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
 import { resolvePancodeDirs } from "../core/xdg.js";
@@ -12,7 +13,6 @@ import {
 	runApprovedSelfUpgrade,
 	type SelfUpgradePlan,
 } from "../domains/install/self-upgrade.js";
-import type { AskUserHandler } from "../tools/ask-user.js";
 
 export interface InteractiveUpgradeFlowDeps {
 	runningVersion: string;

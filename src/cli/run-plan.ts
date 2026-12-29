@@ -5,13 +5,14 @@
  * and printed without a session, a model call or a `--verify` command. Loaded only when the flag is given.
  */
 
+import { isWorkerSurfaceExcludedTool } from "../core/builtin-tools.js";
 import type { PancodeSettings } from "../core/config.js";
 import { applyCallRoutes, type CallRouteFlags, mainRoute } from "../core/route-layers.js";
 import { sandboxAvailability } from "../core/sandbox/availability.js";
 import { ALL_TOOL_NAMES } from "../core/tool-names.js";
 import { type TurnConstraints, turnAllowsTool, turnDelegatesTool } from "../core/turn-constraints.js";
 import { headlessAutonomy } from "../lib/autonomy/autonomy.js";
-import { isHeadlessHostExcludedTool, isWorkerSurfaceExcludedTool } from "../tools/policy.js";
+import { isHeadlessHostExcludedTool } from "../tools/policy.js";
 import { type RunCliArgs, requestedRunLimits } from "./args.js";
 import type { RunLimitsV2 } from "./modes/run-json-schema-v2.js";
 import { noteRunPlan, type RunRefusal, runLimitsV2, unpricedRoutesRefusalMessage } from "./run-failure.js";

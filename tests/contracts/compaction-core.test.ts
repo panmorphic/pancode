@@ -25,7 +25,6 @@ import {
 	createExtensionRuntimeHookBridge,
 	type ExtensionRuntimeHookExecutor,
 } from "../../src/domains/extensions/runtime-hook-bridge.js";
-import { installExtension, listInstalledExtensions } from "../../src/domains/extensions/state.js";
 import { compactionFailureOf } from "../../src/domains/memory/compaction/checkpoint-validation.js";
 import { compact } from "../../src/domains/memory/compaction/compact.js";
 import { runCompactionFlow } from "../../src/domains/memory/compaction/flow.js";
@@ -39,7 +38,7 @@ import {
 	COMPACTION_TURN_PREFIX_PROMPT_TEMPLATE,
 } from "../../src/domains/memory/compaction-prompts.js";
 import type { MiddlewareContract, MiddlewareHookInput } from "../../src/domains/middleware/index.js";
-import { readServedPlugins } from "../../src/domains/plugins/index.js";
+import { installExtension, listInstalledExtensions, readServedPlugins } from "../../src/domains/plugins/index.js";
 import {
 	EMPTY_CAPABILITIES,
 	type ProvidersContract,

@@ -6,12 +6,11 @@ import { isMcpToolName, ToolNames } from "../../core/tool-names.js";
 import type { TurnConstraints } from "../../core/turn-constraints.js";
 import { turnDelegatesTool, workerTurnConstraints } from "../../core/turn-constraints.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
-import { resolveVerifyCall } from "../../tools/verify/resolve.js";
-import { prepareVerifyArguments } from "../../tools/verify/surface.js";
 import type { ActionClass, Classification } from "../safety/action-classifier.js";
 import { evaluateAdmission } from "../safety/admission.js";
 import type { SafetyContract, SafetyDecision } from "../safety/contract.js";
 import { commandInvokesGit, type GitHookDriftGuard, type GitHookDriftReport } from "../safety/hook-drift.js";
+import { prepareVerifyArguments, resolveVerifyCall } from "../safety/index.js";
 import type { SafetyJudgeOutcome, SafetyJudgeSeat } from "../safety/safety-judge.js";
 import type { GrantRecord } from "./grant-broker.js";
 

@@ -17,15 +17,15 @@ import {
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { publishFileAtomically, withFileMutationQueue } from "../../src/core/file-mutation-queue.js";
 import { canonicalizeExistingPath, canonicalizePath } from "../../src/core/path-canonical.js";
+import { resolveReadPath, resolveToCwd } from "../../src/core/path-utils.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { classify } from "../../src/domains/safety/action-classifier.js";
 import { compilePathPolicy, evaluatePathPolicy } from "../../src/domains/safety/path-policy.js";
 import { createSafetyPolicyEngine } from "../../src/domains/safety/policy-engine.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { builtin } from "../../src/tools/builtin-tool-catalog.js";
-import { publishFileAtomically, withFileMutationQueue } from "../../src/tools/file-mutation-queue.js";
-import { resolveReadPath, resolveToCwd } from "../../src/tools/path-utils.js";
 import { readTool } from "../../src/tools/read.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { pathToolLanding } from "../../src/tools/tool-landing.js";

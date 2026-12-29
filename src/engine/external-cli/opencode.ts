@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { assertToolProfileEnforceable } from "../../core/profiles.js";
 import { opencodeCliMode, referencedOpenCodeCredentials } from "../../core/runtimes/external-cli-policy.js";
 import { asRecord } from "../../core/type-guards.js";
-import { assertToolProfileEnforceable } from "../../tools/profiles.js";
 import { zeroUsage } from "../types.js";
 import type { WorkerRunInput } from "../worker-run-types.js";
 import { cliWorkOrderPrompt, finiteUsage, type JsonlCliConnector } from "./jsonl-runner.js";

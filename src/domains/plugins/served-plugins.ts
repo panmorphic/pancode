@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ServedPluginReader } from "../extensions/index.js";
+import { listInstalledPlugins } from "./listing.js";
 import { pluginPromptNames } from "./prompt-names.js";
-import { listInstalledPlugins } from "./state.js";
 
 /** Resolves extensions' `plugin:` links against the plugins in effect, read once per listing. */
 export const readServedPlugins: ServedPluginReader = (cwd) => {

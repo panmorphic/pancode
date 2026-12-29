@@ -10,9 +10,12 @@ import { GUARDRAIL_DEFAULTS, resolveGuardrail } from "../core/guardrails.js";
 import { sha256Hex } from "../core/hash.js";
 import { resolvePackageRoot } from "../core/package-root.js";
 import { relativePathEscapes } from "../core/path-containment.js";
+import { resolveReadPath } from "../core/path-utils.js";
+import { toolResultContextText } from "../core/result-disposition.js";
 import { packedSourceDirectory, readPackedSource } from "../core/source-pack.js";
 import { isTestFilePath } from "../core/test-paths.js";
 import { ToolNames } from "../core/tool-names.js";
+import { truncateUtf8 } from "../core/truncate-utf8.js";
 import { WORKSPACE_EXCLUDED_DIRS } from "../core/workspace-files.js";
 import { isIndexablePath } from "../domains/context/codewiki/paths.js";
 import type { ReadRecallPort } from "../domains/context/working-set/reread.js";
@@ -30,11 +33,9 @@ import {
 	reserveObservation,
 	widenObservationReservation,
 } from "./observation.js";
-import { resolveReadPath } from "./path-utils.js";
 import type { DocumentKind } from "./read-documents/index.js";
 import { MALFORMED_READ_PATHS, READ_PATHS_MAX, readPathsShapeError, readWindowArgError } from "./read-fan-out.js";
 import type { ToolInvokeOptions } from "./registry/contract.js";
-import { toolResultContextText } from "./result-disposition.js";
 import { isSessionOffloadPath } from "./result-shaping.js";
 import { hookLandingRefusal } from "./tool-landing.js";
 import type { ToolResult } from "./tool-spec.js";
@@ -46,7 +47,6 @@ import {
 	truncateHead,
 	truncateTail,
 } from "./truncate.js";
-import { truncateUtf8 } from "./truncate-utf8.js";
 
 // Per-call read cap. Raised from the 16KB per-observation source cap toward
 // pi's 50KB so large source/generated files finish in fewer calls (a 144KB file

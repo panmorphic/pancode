@@ -29,6 +29,7 @@ import { createPromptsDomainModule } from "../domains/prompts/module.js";
 import { type PromptUnit, promptUnits } from "../domains/prompts/prompt-units.js";
 import { resolveRuntimeConnection, synthesizeConnectionModel } from "../domains/providers/index.js";
 import { createProvidersDomainModule } from "../domains/providers/module.js";
+import { declaredCheckIds } from "../domains/safety/checks/resolve.js";
 import type { SafetyContract } from "../domains/safety/contract.js";
 import { createSystemOne, withDecideRoute } from "../domains/system-one/index.js";
 import { effectiveYoloConfinement, headlessAutonomy } from "../lib/autonomy/autonomy.js";
@@ -37,7 +38,6 @@ import { registerAllTools } from "../tools/bootstrap.js";
 import { createJobTool } from "../tools/job.js";
 import { createRegistry } from "../tools/registry.js";
 import { sessionPromptInputs } from "../tools/session-prompt-inputs.js";
-import { declaredCheckIds } from "../tools/verify/resolve.js";
 import { createVisionSidecar } from "../tools/vision-sidecar.js";
 import type { RunCliArgs } from "./args.js";
 
@@ -104,8 +104,8 @@ async function composePlan(
 	const skills = { disableDiscovery: noSkills, ...(skillPaths.length > 0 ? { explicitSkillPaths: skillPaths } : {}) };
 	const loaded = await loadDomains([
 		createConfigDomainModule(settings),
-		createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
 		PluginsDomainModule,
+		createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
 		createAgentsDomainModule({ loadSkills }),
 		createHubDomainModule({ skills: () => skills }),
 		createProvidersDomainModule({ assumeKeys: true }),

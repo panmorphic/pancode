@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { sha256Hex } from "../../core/hash.js";
-import { runnableChecksAtRoot } from "../../tools/verify/resolve.js";
+import { runnableChecksAtRoot } from "../safety/index.js";
 import { detectValidationCommand } from "../safety/protected-artifacts.js";
 import { identityArgv, shellCommandText } from "./command-evidence.js";
 import type { MemoryPromptSelection } from "./contract.js";

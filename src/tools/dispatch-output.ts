@@ -4,11 +4,13 @@ import { REFUSED_PACKAGE_CHECK_PREFIX } from "../core/host-verification.js";
 import { workerMcpNoNetworkNotice } from "../core/sandbox/worker-policy.js";
 import { sumRunSpend } from "../core/telemetry/pricing.js";
 import { renderFactField, renderPricingSum } from "../core/telemetry/render.js";
+import { truncateUtf8 } from "../core/truncate-utf8.js";
 import { isPartialWorkOutcomeCode, PARTIAL_WORK_LABEL, runRecordWord } from "../core/views/run-lifecycle.js";
 import { FLEET_EVIDENCE_GUIDANCE } from "../domains/agents/catalog.js";
 import { agentLedgerFlows } from "../domains/dispatch/agent-ledger.js";
 import { assignmentNotRetried } from "../domains/dispatch/assignment.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
+import type { DispatchEventSummary } from "../domains/dispatch/dispatch-run-events.js";
 import type { WithheldCapability } from "../domains/dispatch/envelope.js";
 import type { PendingGateDecisionHandle } from "../domains/dispatch/gate-decisions.js";
 import { isSucceededCheckerVerdict } from "../domains/dispatch/run-result-facts.js";
@@ -20,12 +22,10 @@ import { type FlowRestrictionSet, mergeFlowRestrictions } from "../domains/safet
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { APPROVAL_NOTE_PREFIX, isOperatorApprovalSource, OPERATOR_APPROVAL_NOTE_PREFIX } from "./approval-note.js";
 import { mentionedMcpTools } from "./dispatch-normalize.js";
-import type { DispatchEventSummary } from "./dispatch-run-events.js";
 import { scoutTransitionDetail } from "./dispatch-scout.js";
 import type { DispatchEnvelopeSummary, DispatchResultForm, DispatchToolDeps } from "./dispatch-types.js";
 import { FLOW_RESTRICTIONS_DETAIL } from "./registry/verdicts.js";
 import type { ToolResultDetails } from "./tool-spec.js";
-import { truncateUtf8 } from "./truncate-utf8.js";
 import {
 	checksAreReviewJudgments,
 	compactAnswer,

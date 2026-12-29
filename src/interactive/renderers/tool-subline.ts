@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { callFactRowState } from "../../core/call-fact.js";
+import { gatewayChainPending, gatewayChainPlan, gatewayChainSteps } from "../../core/gateway-display.js";
 import { UNICODE_GLYPH } from "../../core/glyphs.js";
 import type { TierPolicy } from "../../core/presentation-tier.js";
 import type { SkillLoadRefusal } from "../../core/skill-activation.js";
@@ -12,7 +13,6 @@ import { isPartialWorkOutcomeCode, PARTIAL_WORK_LABEL } from "../../core/views/r
 import { stripTerminalSequences, truncateToWidth, visibleWidth } from "../../engine/tui.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { redactToolArgsOnce } from "../../lib/secrets/redaction.js";
-import { gatewayChainPending, gatewayChainPlan, gatewayChainSteps } from "../../tools/gateway-display.js";
 import {
 	classActs,
 	classifyResourceRead,

@@ -11,11 +11,11 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import { basename, isAbsolute, join, resolve } from "node:path";
+import type { AskUserHandler, AskUserQuestion } from "../core/ask-user.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../core/state-file-lock.js";
 import { isRecord } from "../core/type-guards.js";
 import { resolvePancodeDirs } from "../core/xdg.js";
-import type { AskUserHandler, AskUserQuestion } from "../tools/ask-user.js";
 
 const MODEL_SELECTION_VERSION = 1;
 const MAX_SELECTION_BYTES = 16 * 1024;

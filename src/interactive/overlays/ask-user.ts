@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import type { AskUserAnswer, AskUserQuestion, AskUserResult } from "../../core/ask-user.js";
 import { tierRevision } from "../../core/presentation-tier.js";
 import type { DecisionPresentation } from "../../domains/safety/decision-presentation.js";
 import {
@@ -16,7 +17,6 @@ import {
 	type TUI,
 } from "../../engine/tui.js";
 import { knownCommand } from "../../session-control/slash-commands.js";
-import type { AskUserAnswer, AskUserQuestion, AskUserResult } from "../../tools/ask-user.js";
 import { cancelledAskUserResult, unavailableAskUserResult } from "../../tools/ask-user.js";
 import type { ToolInvokeOptions } from "../../tools/registry/contract.js";
 import { type IslandClock, islandVerdict } from "../decision-island.js";

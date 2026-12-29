@@ -2,13 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { sha256Hex } from "../../../core/hash.js";
-import { isRecord } from "../../../core/type-guards.js";
-import { redactForMemoryRoute } from "../../../lib/secrets/memory-route.js";
 import {
 	sanitizeToolResultDigest,
 	type ToolResultDigest,
 	textToolResultDigest,
-} from "../../../tools/result-disposition.js";
+} from "../../../core/result-disposition.js";
+import { isRecord } from "../../../core/type-guards.js";
+import { redactForMemoryRoute } from "../../../lib/secrets/memory-route.js";
 import type { MiddlewareHookInput } from "../../middleware/types.js";
 import { hashToolCall } from "../../safety/loop-detector.js";
 import { shortText } from "../util.js";

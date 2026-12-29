@@ -4,6 +4,7 @@ import { extensionToolName, RUNTIME_V2_LIMITS } from "@pancode/sdk/pack";
 import type { TSchema } from "typebox";
 import { Value } from "typebox/value";
 import { type DynamicToolName, ToolNames } from "../core/tool-names.js";
+import { byteLength, fitsUtf8Bytes, truncateUtf8 } from "../core/truncate-utf8.js";
 import { extensionIdentity } from "../domains/extensions/activity.js";
 import type { ExtensionRuntimeHookBridge } from "../domains/extensions/runtime-hook-bridge.js";
 import { type InstalledExtension, isLoadableExtension } from "../domains/extensions/types.js";
@@ -12,7 +13,6 @@ import { builtin } from "./builtin-tool-catalog.js";
 import { createDetailTool } from "./detail.js";
 import type { ToolRegistry } from "./registry/contract.js";
 import type { ToolResult, ToolSpec } from "./tool-spec.js";
-import { byteLength, fitsUtf8Bytes, truncateUtf8 } from "./truncate-utf8.js";
 
 /** What a tool returns to the model is bounded like a command tool's output. */
 const RUNTIME_TOOL_OUTPUT_BYTES = 256 * 1024;

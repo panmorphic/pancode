@@ -4,7 +4,7 @@
 import { resolve } from "node:path";
 import { readDispatchScopeNotice } from "../../core/dispatch-scope-notice.js";
 import type { DomainBundle, DomainContext, DomainExtension } from "../../core/domain-loader.js";
-import { flushPackActivities, PLUGIN_RESOURCE_USE, recordPackActivity } from "../../core/pack-activity.js";
+import { flushHubActivities, PLUGIN_RESOURCE_USE, recordHubActivity } from "../../core/hub-activity.js";
 import { type RouteEntryValue, registerRouteWriters } from "../../core/route-layers.js";
 import { setThreadSettingsSource, type ThreadSettingsLayer } from "../../core/settings-layers.js";
 import type { SkillActivation } from "../../core/skill-activation.js";
@@ -607,7 +607,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		binding = null;
 		currentTurnId = null;
 		lookback.syncOnCreate(next);
-		flushPackActivities();
+		flushHubActivities();
 		applyPendingName();
 		emitCreated(next.meta);
 		if (needsProbe) scheduleWorkspaceProbe(next, cwd);
@@ -669,7 +669,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		state.meta.skillActivations = [...existing, activation];
 		metaPersister.schedule();
 		if (activation.owner)
-			recordPackActivity({
+			recordHubActivity({
 				type: PLUGIN_RESOURCE_USE,
 				kind: "skill",
 				owner: activation.owner,

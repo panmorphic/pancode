@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { tierPolicy } from "../../core/presentation-tier.js";
-import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
-import { redactSecretString, redactStreamingSecretString, redactToolArgsOnce } from "../../lib/secrets/redaction.js";
 import {
 	chainStepToolCallId,
 	gatewayChainPending,
 	gatewayChainPlan,
 	gatewayChainSteps,
 	type PlannedChainStep,
-} from "../../tools/gateway-display.js";
+} from "../../core/gateway-display.js";
+import { tierPolicy } from "../../core/presentation-tier.js";
+import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
+import { redactSecretString, redactStreamingSecretString, redactToolArgsOnce } from "../../lib/secrets/redaction.js";
 import { resolveToolRow, rowActs } from "../../tools/presentation.js";
 /** Gateway chain rendering: the planned and settled step rows, the chain output, preview and settled card. */
 import { cardHead, cardRows } from "../card.js";

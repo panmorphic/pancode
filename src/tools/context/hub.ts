@@ -2,19 +2,19 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { discoveryScore } from "../../core/harness-discovery.js";
 import { ToolNames } from "../../core/tool-names.js";
+import { byteLength } from "../../core/truncate-utf8.js";
 import type { HubComponentKind } from "../../core/views/hub-words.js";
 import type {
+	HubCatalogRecord,
 	HubComponent,
 	HubInventory,
 	HubInventoryOptions,
 	HubOrigin,
-	HubPackRecord,
 } from "../../domains/hub/hub-inventory.js";
 import { guidanceForHubKind } from "../../domains/prompts/runtime-guidance.js";
 import { finalizeObservation, type ObservationReservation } from "../observation.js";
 import type { ToolInvokeOptions } from "../registry/contract.js";
 import type { ToolResult } from "../tool-spec.js";
-import { byteLength } from "../truncate-utf8.js";
 
 /**
  * pancode_hub: one bounded, body-free READ over the shared component inventory.
@@ -188,7 +188,7 @@ function projectHint(
 	kind: string,
 	name: string,
 	description: string | undefined,
-	owner: HubPackRecord,
+	owner: HubCatalogRecord,
 	copiesCapped: boolean,
 ): Record<string, unknown> {
 	const installed = owner.copies.map(projectInstalledCopy);
@@ -205,7 +205,7 @@ function projectHint(
 	};
 }
 
-function projectInstalledCopy(copy: HubPackRecord["copies"][number]): Record<string, unknown> {
+function projectInstalledCopy(copy: HubCatalogRecord["copies"][number]): Record<string, unknown> {
 	return {
 		scope: copy.scope,
 		state: copy.state,
@@ -225,7 +225,7 @@ function projectInstalledCopy(copy: HubPackRecord["copies"][number]): Record<str
  * proves the package is usable, and never triggers a fetch. A row with no hints
  * says so honestly instead of claiming empty contents.
  */
-function projectPackage(record: HubPackRecord, copiesCapped: boolean): Record<string, unknown> {
+function projectPackage(record: HubCatalogRecord, copiesCapped: boolean): Record<string, unknown> {
 	const provides = record.provides ?? [];
 	const shownProvides = provides.slice(0, MAX_PROVIDES);
 	const installed = record.copies.map(projectInstalledCopy);

@@ -6,6 +6,7 @@
  * `/report send` or `pancode report send` in a terminal.
  */
 
+import type { AskUserHandler, AskUserQuestion } from "../core/ask-user.js";
 import {
 	composeReportDraft,
 	type IdentitySettings,
@@ -38,7 +39,6 @@ import {
 	validateReportTitle,
 } from "../domains/report/index.js";
 import { isOneOf, REPORT_AREAS, REPORT_KINDS } from "../domains/report/vocabulary.js";
-import type { AskUserHandler, AskUserQuestion } from "./ask-user.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import { reportToolSurface } from "./report-surface.js";
 import type { ToolResult } from "./tool-spec.js";

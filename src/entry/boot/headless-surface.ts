@@ -4,7 +4,7 @@ import { segmentUsageFromView } from "../../cli/modes/json-stream.js";
 import { runHeadlessMainAgent } from "../../cli/modes/print.js";
 import { startRunOutput, writeLocalAnswer, writeRunDiagnostic } from "../../cli/run-failure.js";
 import { HEADLESS_PERMISSION_DENIED_REASON } from "../../core/headless-permission.js";
-import { recordPackActivity } from "../../core/pack-activity.js";
+import { recordHubActivity } from "../../core/hub-activity.js";
 import type { ToolName } from "../../core/tool-names.js";
 import { narrowTurnConstraints, templateTurnConstraints } from "../../core/turn-constraints.js";
 import { pancodeStateDir } from "../../core/xdg.js";
@@ -25,6 +25,7 @@ import {
 } from "../../session-control/collectives-view.js";
 import type { ReloadTarget } from "../../session-control/reload-report.js";
 import { resumeInterruptedPlans } from "../../tools/dispatch-detach.js";
+import { expandInlineFileReferencesAsync } from "../../tools/file-references.js";
 import type { BootOptions } from "../boot-options.js";
 import type { BootResult } from "../orchestrator.js";
 import { createSessionExtensionHosting } from "../session-extension-hosting.js";
@@ -156,7 +157,7 @@ export async function runHeadlessSurface(
 		};
 		const promptExpansion = resources?.expandPromptTemplate(parsedSkillRequest.text, process.cwd());
 		if (promptExpansion?.expanded && promptExpansion.template.sourceInfo.owner)
-			recordPackActivity({
+			recordHubActivity({
 				type: "pancode_plugin_resource_use",
 				kind: "prompt",
 				owner: promptExpansion.template.sourceInfo.owner,
@@ -212,6 +213,7 @@ export async function runHeadlessSurface(
 			: expandSubmitReferences(promptExpansion?.expanded ? promptExpansion.text : parsedSkillRequest.text, process.cwd(), {
 					signal: attachmentRead.signal,
 					...(mcpSubmit ? { mcp: mcpSubmit } : {}),
+					expandFiles: expandInlineFileReferencesAsync,
 				})
 		)
 			.catch((err: unknown) => {

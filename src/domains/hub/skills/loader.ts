@@ -24,7 +24,7 @@ import type { PendingSkillRequest } from "../../../core/skill-activation.js";
 import { isToolLimitEntry } from "../../../core/tool-limit-flags.js";
 import { isHarnessExtensionToolName, isMcpToolName, type ToolName, ToolNames } from "../../../core/tool-names.js";
 import { pancodeConfigDir } from "../../../core/xdg.js";
-import { cachedFrontmatterParser, resolvePackReferences, withFrontmatterCache } from "../../agents/index.js";
+import { cachedFrontmatterParser, resolvePluginReferences, withFrontmatterCache } from "../../agents/index.js";
 import type { HubAuditState } from "../../plugins/hub-types.js";
 import {
 	committedPluginResourceRoots,
@@ -169,7 +169,7 @@ export interface Skill {
 }
 
 export interface SkillRoot {
-	owner?: import("../../../core/pack-identity.js").PackIdentity;
+	owner?: import("../../../core/hub-identity.js").HubIdentity;
 	rootPath?: string;
 	plugin?: boolean;
 	path: string;
@@ -899,7 +899,7 @@ function loadSkillFile(
 	const disallowedTools = declaredToolSurface(metadata, "pancode-disallowed-tools", filePath, diagnostics);
 	let content: string;
 	try {
-		content = resolvePackReferences(parsed.body.trim(), root);
+		content = resolvePluginReferences(parsed.body.trim(), root);
 	} catch (error) {
 		diagnostics.push({ type: "warning", message: String(error), path: filePath });
 		return { candidate: null, diagnostics };

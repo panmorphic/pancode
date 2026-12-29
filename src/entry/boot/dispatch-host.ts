@@ -37,6 +37,7 @@ import {
 	protectedArtifactEntriesForCurrentSession,
 } from "../../domains/session/protected-artifact-recording.js";
 import { createTelemetryDomainModule } from "../../domains/telemetry/module.js";
+import { toolPromptHintsForNames } from "../../tools/builtin-tool-catalog.js";
 import { retentionPruners } from "../retention-pruners.js";
 
 export interface BootDispatchHostOptions {
@@ -109,6 +110,11 @@ export async function bootDispatchHost(options: BootDispatchHostOptions): Promis
 		getFlowRestrictions: () => options.getFlowRestrictions?.() ?? null,
 		getFlowPolicy: () =>
 			workerFlowPolicyInput(loaded?.getContract("safety")?.policy?.informationFlow?.() ?? EMPTY_INFORMATION_FLOW_POLICY),
+		toolPromptHints: toolPromptHintsForNames,
+		recoverPendingGateEvidence: async (deps) => {
+			const { recoverPendingGateEvidence } = await import("../../tools/dispatch-gate-runs.js");
+			await recoverPendingGateEvidence(deps);
+		},
 	};
 
 	const contextOptions: ContextBundleOptions = {
@@ -119,8 +125,8 @@ export async function bootDispatchHost(options: BootDispatchHostOptions): Promis
 	loaded = await loadDomains([
 		createConfigDomainModule(undefined, options.callRoutes !== undefined ? { callRoutes: options.callRoutes } : {}),
 		SafetyDomainModule,
-		createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
 		PluginsDomainModule,
+		createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
 		createAgentsDomainModule({ loadSkills }),
 		HubDomainModule,
 		ProvidersDomainModule,

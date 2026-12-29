@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ExtensionObservationV2 } from "@pancode/sdk/extension";
+import type { AskUserHandler } from "../core/ask-user.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import { OperatorExtensions, type OperatorExtensionsOptions } from "../domains/extensions/operator-extensions.js";
 import type { OperatorReloadResult } from "../domains/extensions/operator-runtime-v2.js";
 import { OBSERVATION_BACKLOG } from "../domains/extensions/operator-runtime-v2.js";
 import type { ExtensionRuntimeHookBridge } from "../domains/extensions/runtime-hook-bridge.js";
-import { bundledPackBehindNotice } from "../domains/hub/index.js";
+import { bundledPluginBehindNotice } from "../domains/hub/index.js";
 import type { ChatLoop } from "../session-control/chat-loop.js";
-import type { AskUserHandler } from "../tools/ask-user.js";
 import { createExtensionHostServices, type ExtensionHostServicesDeps } from "../tools/extension-host-services.js";
 import { cancelUnansweredInterview, runParkedInterview } from "../tools/extension-interview.js";
 import {
@@ -84,7 +84,7 @@ export function startExtensionHost(options: ExtensionHostOptions): ExtensionHost
 		...(options.pruneOrphanedSessionState === false ? { pruneOrphanedSessionState: false } : {}),
 		onChange: () => schedule(),
 		onDiagnostic: (message) => options.notify(message),
-		behindBundledNotice: bundledPackBehindNotice,
+		behindBundledNotice: bundledPluginBehindNotice,
 		onReload: (result) => {
 			if (result.status === "rejected" || result.degraded === undefined || result.degraded > 0)
 				options.notify(result.message);

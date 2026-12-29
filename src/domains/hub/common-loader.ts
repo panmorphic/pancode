@@ -10,7 +10,7 @@ import { committedPluginResourceRoots, enabledPluginResourceRoots, type PluginRe
 import type { ResourceDiagnostic, ResourceScope, ResourceSourceInfo } from "./collision.js";
 
 interface ResourceRoot {
-	owner?: import("../../core/pack-identity.js").PackIdentity;
+	owner?: import("../../core/hub-identity.js").HubIdentity;
 	path: string;
 	/** Package root for safely resolving package-relative prompt references. */
 	rootPath?: string;

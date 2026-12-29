@@ -9,10 +9,10 @@ import type {
 	View,
 } from "@pancode/sdk/extension";
 import { validateInterview, validateInterviewStep } from "@pancode/sdk/pack";
+import type { AskUserHandler, AskUserQuestion, AskUserResult } from "../core/ask-user.js";
+import { createHarnessHold } from "../core/ask-user.js";
 import type { ParkedInterviewResult } from "../domains/extensions/runtime-hook-bridge.js";
-import type { AskUserHandler, AskUserQuestion, AskUserResult } from "./ask-user.js";
 import type { ToolInvokeOptions } from "./registry/contract.js";
-import { createHarnessHold } from "./registry/contract.js";
 
 function stepToQuestions(step: InterviewStep): AskUserQuestion[] {
 	return step.questions.map((question) => {

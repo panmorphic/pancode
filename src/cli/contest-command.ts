@@ -25,7 +25,7 @@ async function playInShell(request: PlayRequest): Promise<number> {
 	const say = (text: string): void => void process.stderr.write(`pancode ${form}: ${text}\n`);
 	const [{ bootDispatchHost }, { createDispatchRunEventRegistry }] = await Promise.all([
 		import("../entry/boot/dispatch-host.js"),
-		import("../tools/dispatch-run-events.js"),
+		import("../domains/dispatch/dispatch-run-events.js"),
 	]);
 	let settings: PancodeSettings | undefined;
 	const host = await bootDispatchHost({

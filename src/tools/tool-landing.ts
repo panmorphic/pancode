@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { artifactDefaultPath } from "../core/artifact-paths.js";
 import { canonicalizeRawPath } from "../core/path-canonical.js";
+import { resolveMutationTarget, resolveReadTarget } from "../core/path-utils.js";
 import { ToolNames } from "../core/tool-names.js";
 import type { ToolCallLanding } from "../domains/middleware/index.js";
-import { resolveMutationTarget, resolveReadTarget } from "./path-utils.js";
 
 /** Tools that open their `path` for reading, through `resolveReadPath`; an absent path is the working directory. */
 const READ_PATH_TOOLS: ReadonlySet<string> = new Set([ToolNames.Ls, ToolNames.Grep, ToolNames.Find]);

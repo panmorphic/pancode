@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "../core/config.js";
 import { readDispatchScopeNotice } from "../core/dispatch-scope-notice.js";
+import { chainStepToolCallId, displayToolCall, gatewayChainSteps } from "../core/gateway-display.js";
 import { GLYPH } from "../core/glyphs.js";
 import { createRoutingNoticeGate } from "../core/session-routing.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
@@ -19,7 +20,6 @@ import { COMPACTION_LINE_LEAD } from "../session-control/compaction-lines.js";
 import { subscribeLoopGuardStop } from "../session-control/loop-guard-interrupt.js";
 import type { NoticeSource } from "../session-control/notice-source.js";
 import { subscribeSessionNotices } from "../session-control/session-notices.js";
-import { chainStepToolCallId, displayToolCall, gatewayChainSteps } from "../tools/gateway-display.js";
 import { budgetAlertNotice, safetyBlockedNotice } from "./bus-notices.js";
 import { classifyNoticeLevel } from "./footer/notifications.js";
 import { type AgentStatus, finishedTurn, type TurnSummary } from "./status/index.js";

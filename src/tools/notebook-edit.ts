@@ -2,14 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import {
-	applyEditsToNormalizedContent,
-	type Edit,
-	type EditDiffDocumentResult,
-	formatDiffFilePath,
-	generateEditDiffDocument,
-	normalizeToLF,
-} from "./edit-diff.js";
+import { applyEditsToNormalizedContent, type Edit, normalizeToLF } from "../lib/diff-engine/edit-apply.js";
+import { type EditDiffDocumentResult, formatDiffFilePath, generateEditDiffDocument } from "./edit-diff.js";
 import { joinSource } from "./read-documents/notebook.js";
 
 /**

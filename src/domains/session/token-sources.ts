@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import { displayToolCall } from "../../core/gateway-display.js";
 import { recordedToolResultNotes } from "../../core/reminder-framing.js";
 import type { SurfaceId } from "../../core/side-surfaces.js";
 import type { AgentRole } from "../../core/telemetry/enums.js";
@@ -7,7 +9,6 @@ import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
 import type { Fact } from "../../core/telemetry/fact.js";
 import { ceilChars } from "../../core/token-split.js";
 import { isSessionJsonlHeader, readSessionFileEntries, sessionCurrentPath } from "../../engine/session.js";
-import { displayToolCall } from "../../tools/gateway-display.js";
 import { loadSessionTelemetrySource } from "../telemetry/index.js";
 import { collectSessionEntries } from "./compaction/session-entries.js";
 import { estimateTokens } from "./compaction/tokens.js";

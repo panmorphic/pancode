@@ -11,6 +11,7 @@
 import { randomUUID } from "node:crypto";
 import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
+import type { AskUserQuestion } from "../core/ask-user.js";
 import { readBoundedFile } from "../core/bounded-file.js";
 import { markColdRouteFailure, markRouteRefusal } from "../core/call-failure.js";
 import type { PancodeSettings } from "../core/config.js";
@@ -62,7 +63,7 @@ import type { EngineDestination, SystemOne } from "../domains/system-one/index.j
 import type { JudgeScreenResult } from "../domains/system-one/points/index.js";
 import { JUDGE_SCREEN_POINT, judgeScreenResults } from "../domains/system-one/points/index.js";
 import { redactSecretString } from "../lib/secrets/redaction.js";
-import { type AskUserQuestion, normalizeAskUserQuestions } from "../tools/ask-user.js";
+import { normalizeAskUserQuestions } from "../tools/ask-user.js";
 import { capturedJudgeCallId, withJudgeCallCapture, withSidePurpose } from "./side-request-admission.js";
 
 /** Ledger entry type of a judge block or escalation; recorded, never shown or sent to a model. */

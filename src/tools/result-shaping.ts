@@ -9,12 +9,6 @@ import { DEFAULT_SETTINGS } from "../core/defaults.js";
 import { sha256Hex } from "../core/hash.js";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { relativePathEscapes } from "../core/path-containment.js";
-import { isMcpToolName, ToolNames } from "../core/tool-names.js";
-import { INSTRUCTION_SHAPED_NOTE } from "../core/untrusted-content.js";
-import { pancodeStateDir } from "../core/xdg.js";
-import { acceptsImageInput } from "../domains/providers/image-input.js";
-import { backgroundShellOutcome, type CollectedShellRecord } from "./background-work.js";
-import type { ToolInvokeOptions } from "./registry/contract.js";
 import {
 	boundedToolResultExcerpt,
 	deterministicToolResultDigest,
@@ -27,10 +21,16 @@ import {
 	type ToolResultDispositionFallback,
 	type ToolResultDispositionMetadata,
 	textToolResultDigest,
-} from "./result-disposition.js";
+} from "../core/result-disposition.js";
+import { isMcpToolName, ToolNames } from "../core/tool-names.js";
+import { byteLength, truncateUtf8, utf8Prefix } from "../core/truncate-utf8.js";
+import { INSTRUCTION_SHAPED_NOTE } from "../core/untrusted-content.js";
+import { pancodeStateDir } from "../core/xdg.js";
+import { acceptsImageInput } from "../domains/providers/image-input.js";
+import { backgroundShellOutcome, type CollectedShellRecord } from "./background-work.js";
+import type { ToolInvokeOptions } from "./registry/contract.js";
 import type { ToolResult, ToolResultDetails, ToolSpec } from "./tool-spec.js";
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, formatSize, truncateTail, truncateTailAtToken } from "./truncate.js";
-import { byteLength, truncateUtf8, utf8Prefix } from "./truncate-utf8.js";
 
 // Backstop for tools without an explicit resultSizePolicy. Session settings may
 // lower or raise this fallback, while explicit per-tool policies remain tighter.

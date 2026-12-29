@@ -8,11 +8,11 @@ import type { Readable, Writable } from "node:stream";
 import { claudeAuthEnvironment, withClaudeCredential } from "../../core/claude-environment.js";
 import { watchCredentialExpiry } from "../../core/credential-expiry.js";
 import { boundedExternalDiagnostic } from "../../core/external-diagnostic.js";
+import { assertToolProfileEnforceable } from "../../core/profiles.js";
 import { buildSafeToolEnv, resolveSafeCwd } from "../../core/safe-exec.js";
 import { isBatchCommand } from "../../core/self-update.js";
 import { asRecord } from "../../core/type-guards.js";
 import { spawnConfiguredCommand } from "../../core/win32-console.js";
-import { assertToolProfileEnforceable } from "../../tools/profiles.js";
 import { bindExternalUsage } from "../external-call-telemetry.js";
 import {
 	createProcessTreeTerminator,

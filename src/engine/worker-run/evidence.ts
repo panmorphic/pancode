@@ -14,7 +14,7 @@ import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall, gatewayChainReceipts } from "../../core/tool-surface.js";
 import { isRecord } from "../../core/type-guards.js";
 import { createRunEffectsRecorder, recordToolExecutionEffects } from "../../domains/safety/run-effects.js";
-import { createToolCallFacts } from "../../tools/agent-tools.js";
+import { createToolCallFacts } from "../../domains/safety/tool-call-facts.js";
 import type { AgentEvent } from "../types.js";
 import {
 	chainStepVisibleText,

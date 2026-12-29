@@ -16,18 +16,27 @@ import {
 } from "../core/bash-exec.js";
 import { markPreExecutionSettlement } from "../core/call-fact.js";
 import { withoutLeadingCdTo } from "../core/leading-cd.js";
+import { expandPath } from "../core/path-utils.js";
 import { neutralizeFraming, TOOL_RESULT_NOTES_SEPARATOR, toolResultNote } from "../core/reminder-framing.js";
+import {
+	deterministicDiagnosticSummary,
+	type NormalizedToolResultDisposition,
+	type ToolResultContextDisposition,
+	type ToolResultDisposition,
+} from "../core/result-disposition.js";
 import { combineSafeOutput, resolveSafeCwd } from "../core/safe-exec.js";
 import { egressResultNote } from "../core/sandbox/egress/bridge.js";
 import { mainSandboxWriteHint } from "../core/sandbox/main-session.js";
 import { SUDO_PASSWORD_FAILURE } from "../core/sudo-password.js";
 import { runDeadlineAt } from "../core/termination-phase.js";
 import { ToolNames } from "../core/tool-names.js";
+import { byteLength, truncateUtf8 } from "../core/truncate-utf8.js";
 import { callVerdict } from "../domains/safety/check-classifier.js";
 import { echoedCheckStatus } from "../domains/safety/check-command-shape.js";
 import { readCommand } from "../domains/safety/command-reading.js";
 import { callChangesTree } from "../domains/safety/run-effects.js";
 import { isCheckStep } from "../domains/safety/shell-command-verdict.js";
+import { shellExitSpeaksForCommand } from "../domains/safety/shell-exit-scope.js";
 import { UNSANDBOXED_REASON_DESCRIPTION } from "../domains/safety/unsandboxed-reason.js";
 import { CumulativeOutputMask } from "../lib/output-mask/output-mask.js";
 import {
@@ -43,20 +52,11 @@ import {
 } from "./background-work.js";
 import { bashObservedLines } from "./bash-observed-lines.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
-import { expandPath } from "./path-utils.js";
 import { toolPresentationPolicy } from "./presentation.js";
 import { cacheWaitSliceMs, type ToolInvokeOptions } from "./registry/contract.js";
-import {
-	deterministicDiagnosticSummary,
-	type NormalizedToolResultDisposition,
-	type ToolResultContextDisposition,
-	type ToolResultDisposition,
-} from "./result-disposition.js";
 import { invocationToolResultMaxBytes, shapeToolResult, writeToolOffloadWithError } from "./result-shaping.js";
-import { shellExitSpeaksForCommand } from "./shell-exit-scope.js";
 import type { ToolResult, ToolResultDetails } from "./tool-spec.js";
 import { DEFAULT_MAX_LINES, truncateTailAtToken } from "./truncate.js";
-import { byteLength, truncateUtf8 } from "./truncate-utf8.js";
 
 // Operator presentation cap, tail-biased because diagnostics usually land last. Display only: what reaches the
 // model is bounded by `context.toolResultMaxBytes` (#66).

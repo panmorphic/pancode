@@ -8,12 +8,12 @@
  * across connections and singleflight-coalesced per connection cohort.
  */
 
+import type { AskUserHandler, AskUserQuestion, AskUserResult } from "../../core/ask-user.js";
 import type { PancodeSettings } from "../../core/config.js";
 import type { MeteredCallPolicy } from "../../core/defaults.js";
 import { resolveFundingBinding } from "../../core/funding-config.js";
 import { sha256Hex } from "../../core/hash.js";
 import { renderRatesPerMillion, renderUsdLimit, renderUsdSpend } from "../../core/telemetry/render.js";
-import type { AskUserHandler, AskUserQuestion, AskUserResult } from "../../tools/ask-user.js";
 import {
 	type ConnectionDescriptor,
 	connectionFundingEvidence,

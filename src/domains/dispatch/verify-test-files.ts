@@ -4,12 +4,15 @@ import { existsSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { resolveSafeCwd } from "../../core/safe-exec.js";
-import { shellLikeChain } from "../../core/shell-argv.js";
-import type { DeclaredCheck } from "../../tools/verify/catalog.js";
-import { discoverDeclaredChecksAtRoot } from "../../tools/verify/discovery.js";
-import { resolveVerifyCall, verifyResolutionArgv } from "../../tools/verify/resolve.js";
-import { parsePackageJson, shellLikeArgv } from "../../tools/verify/toolchain.js";
-import { discoverToolchainChecks } from "../../tools/verify/toolchain-checks.js";
+import { shellLikeArgv, shellLikeChain } from "../../core/shell-argv.js";
+import type { DeclaredCheck } from "../safety/index.js";
+import {
+	discoverDeclaredChecksAtRoot,
+	discoverToolchainChecks,
+	parsePackageJson,
+	resolveVerifyCall,
+	verifyResolutionArgv,
+} from "../safety/index.js";
 
 interface TestFileCheck {
 	check: DeclaredCheck;

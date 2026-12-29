@@ -5,7 +5,7 @@ import { readdirSync, readFileSync, readlinkSync } from "node:fs";
 import net from "node:net";
 import { recordedEgressHost } from "../launch-record.js";
 import type { EgressReason } from "../types.js";
-import type { EgressGrants, EgressPresetPacks } from "./policy.js";
+import type { EgressGrants, EgressPresetPlugins } from "./policy.js";
 import { egressRefusalHint } from "./policy.js";
 import type { EgressAsk, EgressProxy, EgressReceipt } from "./proxy.js";
 import { EGRESS_PROXY_PORT, EGRESS_SETUP_FAILED_EXIT, EGRESS_UNGRANTED as UNGRANTED } from "./setup.js";
@@ -22,8 +22,8 @@ export interface EgressBridgePlan {
 	ask?: EgressAsk;
 	/** The setting a denied origin would need, named in the denial. */
 	denyHint: string;
-	/** Installed packs that declare each preset, named in ungranted package index refusals. */
-	presetPacks?: EgressPresetPacks;
+	/** Installed plugins that declare each preset, named in ungranted package index refusals. */
+	presetPlugins?: EgressPresetPlugins;
 	/** `safety.egress.upstreamProxy`, credentials included; never shown. */
 	upstreamProxy?: string;
 	/**
@@ -47,8 +47,8 @@ export interface EgressReport {
 	setupFailed: boolean;
 	/** What would grant a refused origin. */
 	denyHint: string;
-	/** Installed packs that declare each preset, named in ungranted package index refusals. */
-	presetPacks?: EgressPresetPacks;
+	/** Installed plugins that declare each preset, named in ungranted package index refusals. */
+	presetPlugins?: EgressPresetPlugins;
 	/** Connection attempts no receipt lists, past the proxy's receipt bound. */
 	dropped?: number;
 	/** Connections the proxy closed unread at its connection limit. */
@@ -81,7 +81,7 @@ export function bridgeEgress(child: ChildProcess, plan: EgressBridgePlan): Egres
 		proxy = createEgressProxy({
 			grants: plan.grants,
 			denyHint: plan.denyHint,
-			...(plan.presetPacks !== undefined ? { presetPacks: plan.presetPacks } : {}),
+			...(plan.presetPlugins !== undefined ? { presetPlugins: plan.presetPlugins } : {}),
 			...(plan.ask !== undefined ? { ask: plan.ask } : {}),
 			...(plan.upstreamProxy !== undefined ? { upstreamProxy: plan.upstreamProxy } : {}),
 			...(loopback !== undefined ? { credential: loopback.token } : {}),
@@ -189,7 +189,7 @@ export function bridgeEgress(child: ChildProcess, plan: EgressBridgePlan): Egres
 			listeningPorts: [...sampled],
 			setupFailed: !received && exitCode === EGRESS_SETUP_FAILED_EXIT,
 			denyHint: plan.denyHint,
-			...(plan.presetPacks !== undefined ? { presetPacks: plan.presetPacks } : {}),
+			...(plan.presetPlugins !== undefined ? { presetPlugins: plan.presetPlugins } : {}),
 			...(proxy?.overflow() ?? { dropped: 0, shed: 0 }),
 		}),
 		close,
@@ -245,7 +245,7 @@ export function egressResultNote(report: EgressReport | undefined): string | nul
 				? egressRefusalHint(
 						matching.map((receipt) => ({ host: receipt.host, port: receipt.port })),
 						report.denyHint,
-						report.presetPacks,
+						report.presetPlugins,
 					)
 				: "";
 		const hint = hintText !== "" ? `; ${hintText}` : "";

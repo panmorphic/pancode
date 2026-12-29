@@ -1090,7 +1090,7 @@ export class Supervisor {
 			open.map(
 				async (entry): Promise<{ ok: true; generation: number; changed: boolean } | { ok: false; error: string }> => {
 					if (!entry.client.capabilities.hub)
-						return { ok: false, error: "an open conversation cannot reload its packs; close and reopen it" };
+						return { ok: false, error: "an open conversation cannot reload its plugins and extensions; close and reopen it" };
 					try {
 						requireFree(this, entry, "an open conversation is running a turn; reload it when the turn ends");
 						const result = await this.projected(

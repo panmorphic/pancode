@@ -20,7 +20,7 @@
  */
 
 import { pancodeProjectRoot } from "../../core/project-root.js";
-import { loadQualityPolicy, QUALITY_POLICY_PATH } from "../../tools/verify/quality-policy.js";
+import { loadQualityPolicy, QUALITY_POLICY_PATH } from "./checks/quality-policy.js";
 import { describeValidationContract, loadValidationContract } from "./validation-contract.js";
 
 export type Rigor = "normal" | "high";

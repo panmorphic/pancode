@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0 AND MIT
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Split from slash-commands.ts, which adapts pi-coding-agent's BUILTIN_SLASH_COMMANDS registry.
+
+import { isToolProfileName, TOOL_PROFILE_NAMES } from "../../core/profiles.js";
 import { parseRouteTable } from "../../core/routes.js";
 import { forcedAcpAgentId } from "../../domains/interop/peer-modes.js";
-import { isToolProfileName, TOOL_PROFILE_NAMES } from "../../tools/profiles.js";
 import {
 	COUNCIL_MAX_ROUNDS,
 	COUNCIL_SYNTHESIS_MODES,

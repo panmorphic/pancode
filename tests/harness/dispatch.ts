@@ -33,6 +33,7 @@ import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispa
 import type { PromptsContract } from "../../src/domains/prompts/contract.js";
 import { createPromptsBundle } from "../../src/domains/prompts/extension.js";
 import type { SafetyPolicyMetadata } from "../../src/domains/safety/policy-engine.js";
+import { toolPromptHintsForNames } from "../../src/tools/builtin-tool-catalog.js";
 import { dispatchStubContext } from "./dispatch-stub-context.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "./scratch-env.js";
 
@@ -59,7 +60,11 @@ export function makeDispatchBundle(
 	ctx: Parameters<typeof createDispatchBundle>[0],
 	options: Parameters<typeof createDispatchBundle>[1] = {},
 ): ReturnType<typeof createDispatchBundle> {
-	return createDispatchBundle(dispatchTestContext(ctx), { collectReproducibility: fastReproducibility, ...options });
+	return createDispatchBundle(dispatchTestContext(ctx), {
+		collectReproducibility: fastReproducibility,
+		toolPromptHints: toolPromptHintsForNames,
+		...options,
+	});
 }
 
 let workerPrompts: PromptsContract | null = null;

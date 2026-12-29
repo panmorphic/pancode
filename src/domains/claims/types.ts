@@ -5,8 +5,10 @@ import type {
 	NumericNonFinitePolicy,
 	NumericTolerance,
 	NumericToleranceCombine,
-} from "../../tools/verify/numeric.js";
-import type { ReproduceConditions, ReproduceMetricFailure, ReproduceReport } from "../../tools/verify/reproduce.js";
+	ReproduceConditions,
+	ReproduceMetricFailure,
+	ReproduceReport,
+} from "../safety/index.js";
 
 /**
  * A claim is what one judged check concluded, bound to the conditions it ran under (#406). It states agreement or

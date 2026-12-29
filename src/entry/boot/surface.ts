@@ -14,6 +14,7 @@ import type * as AcpServerModule from "../../acp/server.js";
 import type { AcpElicitationChannel, AcpHandoffControl, AcpInterviewChannel } from "../../acp/server-options.js";
 import type { createStdioServerTransport } from "../../acp/transport.js";
 import type { RunJsonMainSessionFrame } from "../../cli/modes/run-json-schema.js";
+import type { AskUserHandler } from "../../core/ask-user.js";
 import type { PancodeSettings } from "../../core/config.js";
 import type { DomainContractMap } from "../../core/domain-contracts.js";
 import type { LoadResult } from "../../core/domain-loader.js";
@@ -64,7 +65,6 @@ import type { ReloadClassesController } from "../../session-control/reload-repor
 import type { RunIo } from "../../session-control/slash-command-types.js";
 import type { parseSlashCommand } from "../../session-control/slash-commands.js";
 import type { TerminalHost } from "../../session-control/terminal-host.js";
-import type { AskUserHandler } from "../../tools/ask-user.js";
 import type { BackgroundWork } from "../../tools/background-work.js";
 import type { ToolBootstrapHandle } from "../../tools/bootstrap.js";
 import type { ToolRegistry } from "../../tools/registry/contract.js";

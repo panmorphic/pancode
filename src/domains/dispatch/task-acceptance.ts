@@ -2,8 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { parseDuration } from "../../core/duration.js";
 import { resolveJsPackageManager } from "../../core/js-toolchain.js";
-import { packageDeclaredCheck } from "../../tools/verify/catalog.js";
-import { discoverDeclaredChecksAtRoot, discoverDeclaredProjectEntriesAtRoot } from "../../tools/verify/scripts.js";
+import {
+	discoverDeclaredChecksAtRoot,
+	discoverDeclaredProjectEntriesAtRoot,
+	packageDeclaredCheck,
+} from "../safety/index.js";
 import type { UserTaskAcceptance } from "../user-tasks/acceptance.js";
 import { normalizeIntentExpectedOutputs, normalizeIntentVerification } from "./intent.js";
 

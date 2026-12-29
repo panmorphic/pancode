@@ -5,6 +5,7 @@ import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { AgentAutomationAuthority, AgentSpec } from "../domains/agents/spec.js";
 import type { WorkerContextSnapshot } from "../domains/context/worker/contract.js";
 import type { DispatchContract, DispatchRequest, DispatchSelectRule } from "../domains/dispatch/contract.js";
+import type { DispatchRunEventRegistry } from "../domains/dispatch/dispatch-run-events.js";
 import type { AgentRoleFactsResolver } from "../domains/dispatch/execution-role.js";
 import type { DecisionLedgerEntry } from "../domains/session/entries.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
@@ -13,7 +14,6 @@ import type { BackgroundWork } from "./background-work.js";
 import type { DispatchRejectedTask } from "./dispatch-arguments.js";
 import type { DispatchPlanView, ResolvedDispatchPlanArtifact } from "./dispatch-plan.js";
 import type { DispatchPlaybookPort, PlaybookExecutionSnapshot } from "./dispatch-playbook.js";
-import type { DispatchRunEventRegistry } from "./dispatch-run-events.js";
 import type { DispatchSchemaComposition } from "./dispatch-schema.js";
 import type { ToolRegistry } from "./registry/contract.js";
 

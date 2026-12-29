@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 export { bundledPluginCatalog } from "./catalog.js";
+export { evaluatePancodeCompatibility, isSemanticVersion, satisfiesSemVerRange } from "./compatibility.js";
 export {
 	PLUGIN_EXTENSION_KEY,
 	PLUGIN_SCHEMA,
@@ -10,6 +11,13 @@ export {
 } from "./discovery.js";
 export { passDerived, withPluginDiscoveryPass } from "./discovery-pass.js";
 export {
+	discoverExtensionPackages,
+	findExtensionManifestPath,
+	isExtensionId,
+	loadManifestFromRoot,
+	parseExtensionManifest,
+} from "./extension-discovery.js";
+export {
 	clipAtWord,
 	HUB_DOMAIN_LABELS,
 	HUB_DOMAINS,
@@ -18,13 +26,13 @@ export {
 	HUB_LINEAGE_KINDS,
 	HUB_LINEAGE_LABELS,
 	type HubAuditState,
+	type HubCatalogEntry,
 	type HubCategory,
 	type HubComponentKind,
 	type HubDomain,
 	type HubEntryKind,
 	type HubLineage,
 	type HubLineageKind,
-	type HubPackEntry,
 	type HubProvidedResource,
 	type HubRequirementRef,
 	type HubTier,
@@ -33,8 +41,34 @@ export {
 	isHubDomain,
 	isHubKind,
 } from "./hub-types.js";
-export { pluginContentDigest } from "./integrity.js";
-export { pluginBaseDir, pluginDataDir } from "./paths.js";
+export {
+	assertPackageBase,
+	auditPluginInstallRecords,
+	type DroppedInstallRecord,
+	type InstallRecordReport,
+	installStateKey,
+	parseInstallStateKey,
+	readPluginInstallState,
+	reportInvalidInstallRecordsAsRows,
+} from "./install-store.js";
+export { pluginContentDigest, pluginContentDigestWithCapture } from "./integrity.js";
+export {
+	type ExtensionSessionOverlay,
+	type InstalledExtensionRecord,
+	listExtensionEntries,
+	listExtensionRecords,
+	listInstalledExtensions,
+	listInstalledPackages,
+	listInstalledPlugins,
+	newlyBrokenDependents,
+	type PackageHoldKind,
+	type PluginDependentBreak,
+	packageNamespace,
+	projectPackageHolds,
+	projectPackageRoot,
+	readPackageManifest,
+} from "./listing.js";
+export { extensionBaseDir, packageBaseDir, pluginBaseDir, pluginDataDir } from "./paths.js";
 export {
 	committedPluginResourceRoots,
 	committedPluginSnapshot,
@@ -44,20 +78,17 @@ export {
 	reloadPluginResources,
 } from "./resources.js";
 export { readServedPlugins } from "./served-plugins.js";
+export { validateSkin } from "./skin-schema.js";
 export { type OfferedStarter, offeredStarters } from "./starters.js";
 export {
-	auditPluginInstallRecords,
+	assignExtensionModel,
 	disablePlugin,
 	enablePlugin,
-	installHubPack,
+	installExtension,
 	installPlugin,
-	listInstalledPlugins,
-	newlyBrokenDependents,
 	observePluginCopy,
-	type PluginDependentBreak,
 	PluginWriterRefusal,
 	readPluginInstallRecord,
-	readPluginInstallState,
 	recordPluginEgressPresetsAdded,
 	removePlugin,
 	repairPluginInstallRecords,

@@ -3,6 +3,7 @@
 
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import type { AskUserHandler } from "../../core/ask-user.js";
 import type { PancodeSettings } from "../../core/config.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import type { getTerminationCoordinator } from "../../core/termination.js";
@@ -57,7 +58,6 @@ import type { ChatLoop, createTurnControlRunner } from "../../session-control/ch
 import type { HostNoticeSink } from "../../session-control/notice-source.js";
 import type { createTurnOutcomeCollector } from "../../session-control/turn-outcome-collector.js";
 import type { runWatchdogReview } from "../../session-control/watchdog-run.js";
-import type { AskUserHandler } from "../../tools/ask-user.js";
 import type { BackgroundWork } from "../../tools/background-work.js";
 import type { BootOptions } from "../boot-options.js";
 import type { createSessionSettingsView } from "../session-settings-view.js";

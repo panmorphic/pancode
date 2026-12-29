@@ -115,8 +115,8 @@ async function withRouteEnv(
 	const loaded = await loadDomains([
 		ConfigDomainModule,
 		SafetyDomainModule,
-		createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
 		PluginsDomainModule,
+		createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
 		createAgentsDomainModule({ loadSkills }),
 		ProvidersDomainModule,
 	]);

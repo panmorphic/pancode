@@ -8,7 +8,7 @@
  * Each row's commit is fetched as untrusted data (hooks off, nothing in the
  * tree runs), validated, and its digests recomputed. Schema, path, digest,
  * licence and launcher-pin failures fail the review. Envelope growth, the
- * commands a pack's MCP servers launch and body scan hits are findings a
+ * commands a hub entry's MCP servers launch and body scan hits are findings a
  * reviewer reads; they do not fail it. With
  * `--submission`, a change to more than one row file or to anything outside
  * `hub/community/` fails. Output goes to stdout and, when set, to
@@ -22,7 +22,7 @@ import { parse } from "yaml";
 import type { HubRevocation } from "../../src/core/hub-revocations.js";
 import { keepFrontmatterCacheInMemory } from "../../src/domains/agents/index.js";
 import { reviewExtensionEnvelope } from "../../src/domains/extensions/envelope-review.js";
-import { type HubPackValidationResult, validateHubPack } from "../../src/domains/hub/hub-validation.js";
+import { type HubValidationResult, validateHubEntry } from "../../src/domains/hub/hub-validation.js";
 import {
 	type FetchPluginCommitOptions,
 	fetchPluginCommit,
@@ -33,9 +33,9 @@ import type { HubDomain, HubLineage, HubRowSource, HubTier } from "../../src/dom
 import {
 	authorizePublisherSource,
 	buildRegistryRow,
+	hubEntryLicense,
 	PUBLISHERS_FILE,
 	type PublisherRegistry,
-	packLicense,
 	parsePublisherRegistry,
 	type RegistryRow,
 	requiredDigestProblems,
@@ -75,12 +75,12 @@ export interface ChangedFile {
 
 export interface HubReviewDeps {
 	fetchPluginCommit: (source: HubRowSource, options?: FetchPluginCommitOptions) => PluginSource;
-	validateHubPack: (root: string) => HubPackValidationResult;
+	validateHubEntry: (root: string) => HubValidationResult;
 }
 
-const defaultDeps: HubReviewDeps = { fetchPluginCommit, validateHubPack };
+const defaultDeps: HubReviewDeps = { fetchPluginCommit, validateHubEntry };
 
-/** The commands or endpoints declared by a pack's `mcp.json`, one entry per server. */
+/** The commands or endpoints declared by a hub entry's `mcp.json`, one entry per server. */
 function serverLaunches(root: string): string[] {
 	const file = path.join(root, "mcp.json");
 	if (!existsSync(file)) return [];
@@ -318,7 +318,7 @@ export function reviewHubChanges(changed: ReadonlyArray<ChangedFile>, options: H
 					expectedSha256: row.sha256 as string,
 					verifySigner: auth.signer,
 				});
-				const result = deps.validateHubPack(fetched.root);
+				const result = deps.validateHubEntry(fetched.root);
 				if (!result.valid || !result.manifest) {
 					const messages = [
 						...result.diagnostics.map((d) => d.message),
@@ -341,12 +341,12 @@ export function reviewHubChanges(changed: ReadonlyArray<ChangedFile>, options: H
 							row: ref,
 							message: `${field} is ${JSON.stringify(regenerated[field] ?? null)} at ${source.commit}, the row states ${JSON.stringify(row[field])}`,
 						});
-				const manifestLicense = packLicense(fetched.root, result);
+				const manifestLicense = hubEntryLicense(fetched.root, result);
 				if (manifestLicense !== undefined && manifestLicense !== row.license)
 					failures.push({
 						file: item.file,
 						row: ref,
-						message: `the pack declares license ${manifestLicense}, the row states ${String(row.license)}`,
+						message: `the hub entry declares license ${manifestLicense}, the row states ${String(row.license)}`,
 					});
 				for (const message of unpinnedLaunches(fetched.root)) failures.push({ file: item.file, row: ref, message });
 				for (const message of requiredDigestProblems(fetched.root, regenerated))

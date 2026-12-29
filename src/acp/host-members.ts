@@ -23,6 +23,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import type { AskUserHandler, AskUserQuestion, AskUserResult } from "../core/ask-user.js";
 import { DEFAULT_DELEGATION_PERMISSION_TIMEOUT_MS } from "../core/settings-schema.js";
 import { ToolNames } from "../core/tool-names.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
@@ -36,12 +37,7 @@ import type { AttachQuestionScreenPort } from "../session-control/attach-host.js
 import { formatDecisionCorrectionTurn } from "../session-control/decision-correction.js";
 import { councilShortfall, councilSkippedSeats, voteTally } from "../session-control/poll.js";
 import type { CouncilDispatchOutcome } from "../session-control/slash-command-types.js";
-import {
-	type AskUserHandler,
-	type AskUserQuestion,
-	type AskUserResult,
-	recommendedOptionIndex,
-} from "../tools/ask-user.js";
+import { recommendedOptionIndex } from "../tools/ask-user.js";
 import type { ToolRegistry } from "../tools/registry/contract.js";
 import { AcpTimeoutError } from "./errors.js";
 import type {

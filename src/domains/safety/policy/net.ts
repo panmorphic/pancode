@@ -8,12 +8,12 @@ import {
 	resolveOperand,
 	wayToAnother,
 } from "../../../core/path-canonical.js";
+import { expandPath } from "../../../core/path-utils.js";
 import { projectLookupDirs } from "../../../core/project-root.js";
 import { ToolNames } from "../../../core/tool-names.js";
 import { OTHER_COMPUTER_RULE_ID, otherComputerText } from "../../../core/views/approval-words.js";
 import { autonomyAskRejection } from "../../../lib/autonomy/autonomy.js";
 import { renderAllowedTargetValue } from "../../../lib/call-target/call-target.js";
-import { expandPath } from "../../../tools/path-utils.js";
 import type { ClassifierCall } from "../action-classifier.js";
 import { bashDeleteReasons, classify, normalizeCallPaths, resolveScratchDeleteOperands } from "../action-classifier.js";
 import { placesNamed } from "../call-consequence.js";

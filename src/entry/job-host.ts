@@ -237,7 +237,7 @@ export function createJobHost(deps: JobHostDeps): JobHost {
 			: {}),
 		hostRefusal,
 		trustRefusal: (): string | null => {
-			for (const surface of ["safety", "settings", "hooks", "extensions", "plugins"] as const) {
+			for (const surface of ["safety", "settings", "hooks", "plugins"] as const) {
 				const snapshot = captureProjectSurface(cwd, surface);
 				if (snapshot.verdict !== "trusted" && snapshot.files.some((file) => file.text !== null || file.error !== undefined))
 					return `Project ${surface} trust is ${snapshot.verdict}; review and trust its current bytes before creating or resuming jobs.`;

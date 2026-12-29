@@ -7,9 +7,13 @@ import type { MainSandboxPolicy } from "../../core/sandbox/main-session.js";
 import { workerSandboxConfigured } from "../../core/sandbox/worker-process.js";
 import { UNTRUSTED_CONTENT_BANNER } from "../../core/untrusted-content.js";
 import { BROWSER_INSTALL_COMMAND, resolveBrowserComponent } from "../../domains/install/browser-component.js";
+import {
+	BROWSER_CHECK_DEFAULT_ASSERTIONS,
+	type BrowserCheckAssertion,
+	type DeclaredCheck,
+} from "../../domains/safety/checks/catalog.js";
 import type { BrowserConsoleRecord, BrowserEventDelta, BrowserReply, BrowserServerState } from "../browser/protocol.js";
 import { BrowserSessions } from "../browser/session.js";
-import { BROWSER_CHECK_DEFAULT_ASSERTIONS, type BrowserCheckAssertion, type DeclaredCheck } from "./catalog.js";
 
 /**
  * The `browser` check kind: the check's command starts as a dev server inside a hermetic browser session, the page

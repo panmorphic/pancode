@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { DEFAULT_SETTINGS } from "../core/defaults.js";
+import { byteLength, truncateUtf8 } from "../core/truncate-utf8.js";
 import type { DetachedBatchNudgeView } from "../domains/dispatch/nudges/dispatch-nudge.js";
 import type { ToolResult } from "./tool-spec.js";
-import { byteLength, truncateUtf8 } from "./truncate-utf8.js";
 
 /**
  * Work the operator or the agent can move out of the turn, at two levels (#58): the main agent's own `bash` call

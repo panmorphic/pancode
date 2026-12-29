@@ -22,7 +22,7 @@ import type { HubRevocation } from "../../src/core/hub-revocations.js";
 import { safeResourceWrite } from "../../src/core/safe-resource-write.js";
 import { HUB_ENTRY_KINDS } from "../../src/core/views/hub-words.js";
 import { keepFrontmatterCacheInMemory } from "../../src/domains/agents/index.js";
-import { validateHubPack } from "../../src/domains/hub/hub-validation.js";
+import { validateHubEntry } from "../../src/domains/hub/hub-validation.js";
 import { type HubCatalogBaseline, validateHubCatalog } from "../../src/domains/plugins/catalog.js";
 import type { HubDomain, HubLineage, HubRequirementRef } from "../../src/domains/plugins/hub-types.js";
 import { buildPluginServers } from "./build-plugin-servers.js";
@@ -330,7 +330,7 @@ for (const target of packages) {
 		);
 }
 
-// Collect skill names in a lightweight pass so validateHubPack runs once per pack.
+// Collect skill names in a lightweight pass so validateHubEntry runs once per hub entry.
 const knownSkills = new Set<string>();
 for (const { directory } of packages) {
 	for (const entry of readdirSync(directory, { recursive: true, withFileTypes: true })) {
@@ -353,10 +353,10 @@ for (const { directory } of packages) {
 const validatedPackages: {
 	directory: string;
 	expectedKind: string;
-	result: ReturnType<typeof validateHubPack>;
+	result: ReturnType<typeof validateHubEntry>;
 }[] = [];
 // Warnings speak to whoever is pinning; the check runs inside every lint and stays quiet.
-function reportAuthoringWarnings(result: ReturnType<typeof validateHubPack>): void {
+function reportAuthoringWarnings(result: ReturnType<typeof validateHubEntry>): void {
 	if (checkMode) return;
 	for (const resource of result.validation.resources)
 		for (const diag of resource.diagnostics)
@@ -365,7 +365,7 @@ function reportAuthoringWarnings(result: ReturnType<typeof validateHubPack>): vo
 }
 for (const target of packages) {
 	const effectiveDir = stagedDirs.get(target.directory) ?? target.directory;
-	const result = validateHubPack(effectiveDir, { authoring: { knownSkills } });
+	const result = validateHubEntry(effectiveDir, { authoring: { knownSkills } });
 	reportAuthoringWarnings(result);
 	const launcherErrors = unpinnedLaunches(effectiveDir);
 	if (!result.valid || launcherErrors.length > 0) {
@@ -382,7 +382,7 @@ for (const target of packages) {
 
 // Validate authoring templates
 for (const templatePath of templateTargets) {
-	const result = validateHubPack(templatePath, { authoring: { knownSkills } });
+	const result = validateHubEntry(templatePath, { authoring: { knownSkills } });
 	reportAuthoringWarnings(result);
 	if (!result.valid) {
 		const msgs = [
@@ -396,7 +396,7 @@ for (const templatePath of templateTargets) {
 if (validationErrors.length > 0) {
 	for (const err of validationErrors) process.stderr.write(`hub validation error: ${err}\n`);
 	process.stderr.write(
-		`hub:${checkMode ? "check" : "pin"}: ${validationErrors.length} pack/template validation violation(s)\n`,
+		`hub:${checkMode ? "check" : "pin"}: ${validationErrors.length} hub entry/template validation violation(s)\n`,
 	);
 	process.exit(1);
 }
@@ -610,7 +610,7 @@ const localEntries: RegistryRow[] = validatedPackages.flatMap(({ directory, expe
 	// Plugin-backed kinds share one install directory per scope and extensions
 	// have their own, so a plugin and the extension serving it may share a name.
 	const identity = `${expectedKind === "extension" ? "extension" : "plugin"}:${result.manifest.name}`;
-	if (names.has(identity)) throw new Error(`duplicate hub pack identity: ${identity}`);
+	if (names.has(identity)) throw new Error(`duplicate hub entry identity: ${identity}`);
 	names.add(identity);
 	const ref = `${actualKind}:${result.manifest.name}` as HubRequirementRef;
 	const assignment = BUNDLED_CATALOG_ASSIGNMENTS[ref];
@@ -636,7 +636,7 @@ if (assignmentErrors.length > 0) {
 }
 
 // ---------------------------------------------------------------------------
-// hub/defaults.yaml names the first-party packs a PanCode install gives once;
+// hub/defaults.yaml names the first-party hub entries a PanCode install gives once;
 // their rows carry `default: true` for `upgrade --post-install` to read.
 // ---------------------------------------------------------------------------
 const defaultsFile = path.join(root, "hub", "defaults.yaml");
@@ -656,7 +656,7 @@ if (!Array.isArray(defaultRefs) || defaultRefs.some((ref) => typeof ref !== "str
 for (const ref of defaultRefs as string[]) {
 	const row = localEntries.find((item) => `${item.kind}:${item.name}` === ref);
 	if (row?.tier !== "core" || row.publisher !== "pancode") {
-		process.stderr.write(`hub/defaults.yaml: ${ref} is not a core pancode pack under hub/packs\n`);
+		process.stderr.write(`hub/defaults.yaml: ${ref} is not a core pancode hub entry under hub/packs\n`);
 		process.exit(1);
 	}
 	row.default = true;
@@ -774,7 +774,7 @@ for (const skip of marketplace.excluded) {
 if (!marketplace.ok) {
 	for (const error of marketplace.errors) process.stderr.write(`hub marketplace error: ${error}\n`);
 	if (checkMode && marketplace.drift) {
-		process.stderr.write(".claude-plugin/marketplace.json does not match the pinned packs\n");
+		process.stderr.write(".claude-plugin/marketplace.json does not match the pinned hub entries\n");
 		for (const line of marketplace.driftLines) process.stderr.write(`  ${line}\n`);
 		process.stderr.write("Run `pnpm hub:pin` and commit the result.\n");
 	}
@@ -839,7 +839,7 @@ if (checkMode) {
 		process.exit(1);
 	}
 	process.stdout.write(
-		`Verified ${templateTargets.length} authoring templates, ${skillResult.entries.length} normalized skills, ${localEntries.length} full-tree hub pack pins, ${communityEntries.length} community rows against their row files, ${revokedList.revoked.length} revocations, and ${marketplace.entries.length} of ${entries.length} packages published as Claude Code marketplace entries.\n`,
+		`Verified ${templateTargets.length} authoring templates, ${skillResult.entries.length} normalized skills, ${localEntries.length} full-tree hub entry pins, ${communityEntries.length} community rows against their row files, ${revokedList.revoked.length} revocations, and ${marketplace.entries.length} of ${entries.length} packages published as Claude Code marketplace entries.\n`,
 	);
 } else {
 	try {
@@ -854,6 +854,6 @@ if (checkMode) {
 		process.exit(1);
 	}
 	process.stdout.write(
-		`Validated ${templateTargets.length} templates, refreshed ${skillResult.entries.length} skills, pinned ${entries.length} packs (${fetchedRows} community rows fetched by commit), and published ${marketplace.entries.length} of ${entries.length} as Claude Code marketplace entries.\n`,
+		`Validated ${templateTargets.length} templates, refreshed ${skillResult.entries.length} skills, pinned ${entries.length} hub entries (${fetchedRows} community rows fetched by commit), and published ${marketplace.entries.length} of ${entries.length} as Claude Code marketplace entries.\n`,
 	);
 }

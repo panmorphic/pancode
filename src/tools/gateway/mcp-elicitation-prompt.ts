@@ -11,6 +11,8 @@
  * operator's consent (URL Mode User Interaction).
  */
 
+import type { AskUserAnswer, AskUserHandler, AskUserQuestion, AskUserResult } from "../../core/ask-user.js";
+import { createHarnessHold, type HarnessHold } from "../../core/ask-user.js";
 import { openBrowser } from "../../core/open-browser.js";
 import { sleep } from "../../core/timers.js";
 import { elicitationValueError, type McpFormField } from "../../core/views/elicitation-values.js";
@@ -24,8 +26,7 @@ import {
 	type McpUrlElicitation,
 	readTypedValue,
 } from "../../domains/mcp/index.js";
-import type { AskUserAnswer, AskUserHandler, AskUserQuestion, AskUserResult } from "../ask-user.js";
-import { createHarnessHold, type HarnessHold, type ToolInvokeOptions } from "../registry/contract.js";
+import type { ToolInvokeOptions } from "../registry/contract.js";
 
 const FIELDS_PER_STEP = 4;
 const LEAVE_UNSET = "Leave unset";
