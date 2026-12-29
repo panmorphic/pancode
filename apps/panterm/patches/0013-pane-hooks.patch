@@ -1035,7 +1035,7 @@ index e1a1d3afd78c857f406fe2f1606ead700d3d4281..8801b66c0feba4aef6fa9d7d72dce8d1
          (window_update, any_panel_dirty)
      }
 diff --git a/frontends/rioterm/src/screen/mod.rs b/frontends/rioterm/src/screen/mod.rs
-index 8f72f14c33723c17724fd00ca330df2da34b5587..d3289cb2700b7da9533d0276a5baaa3501a5581f 100644
+index 8f72f14c33723c17724fd00ca330df2da34b5587..ca4a1934526e98cb8900d410529cc88a205b05fc 100644
 --- a/frontends/rioterm/src/screen/mod.rs
 +++ b/frontends/rioterm/src/screen/mod.rs
 @@ -7,6 +7,7 @@
@@ -1922,7 +1922,7 @@ index 8f72f14c33723c17724fd00ca330df2da34b5587..d3289cb2700b7da9533d0276a5baaa35
              let rc = &mut self.context_manager.current_mut().renderable_content;
              if !rc.is_blinking_cursor_visible {
                  rc.is_blinking_cursor_visible = true;
-@@ -3614,12 +3745,19 @@ impl Screen<'_> {
+@@ -3614,11 +3745,18 @@ impl Screen<'_> {
              rc.pending_update
                  .set_terminal_damage(rio_backend::event::TerminalDamage::CursorOnly);
 
@@ -1932,17 +1932,16 @@ index 8f72f14c33723c17724fd00ca330df2da34b5587..d3289cb2700b7da9533d0276a5baaa35
                      island.cancel_drag();
 -                    self.mark_dirty();
 +                    island_dirty = true;
-+                }
+                 }
 +                if island.clear_header_hover() {
 +                    island_dirty = true;
-                 }
-             }
++                }
++            }
 +            if island_dirty {
 +                self.mark_dirty();
-+            }
+             }
              self.mouse.left_button_state = ElementState::Released;
          }
-
 @@ -3628,20 +3766,34 @@ impl Screen<'_> {
          self.context_manager.set_window_focus(is_focused);
      }
@@ -2003,11 +2002,11 @@ index 8f72f14c33723c17724fd00ca330df2da34b5587..d3289cb2700b7da9533d0276a5baaa35
              for _ in 0..columns {
 -                self.mouse_report(code, ElementState::Pressed);
 +                self.mouse_report_for(target, code, ElementState::Pressed);
-             }
++            }
 +
 +            if lines > 0 || columns > 0 {
 +                self.last_hint_probe = None;
-+            }
+             }
 +            self.mouse.accumulated_scroll.x %= width;
 +            self.mouse.accumulated_scroll.y %= height;
 +            false
@@ -2151,15 +2150,29 @@ index 8f72f14c33723c17724fd00ca330df2da34b5587..d3289cb2700b7da9533d0276a5baaa35
                  );
              }
          }
-@@ -4065,6 +4283,7 @@ impl Screen<'_> {
+@@ -4045,8 +4263,8 @@ impl Screen<'_> {
+         // movement can start animating in this same frame, and reading
+         // it earlier would fail to schedule the continuation frame,
+         // freezing the trail mid-flight until unrelated damage arrives.
+-        let has_animation = self.renderer.needs_redraw();
+-        let should_present = any_panel_dirty || has_animation;
++        let mut has_animation = self.renderer.needs_redraw();
++        let now = std::time::Instant::now();
+
+         // Phase 2.2/2.3: per-panel CellBg + CellText emission with
+         // per-row dirty gating. Iterates every panel in the active
+@@ -4064,7 +4282,10 @@ impl Screen<'_> {
+         {
              struct PanelFrame {
                  route_id: usize,
++                smooth_scroll: bool,
++                glide: rio_backend::sugarloaf::grid::ScrollGlide,
                  layout_rect: [f32; 4],
 +                backdrop: Option<rio_backend::sugarloaf::grid::GridBackdrop>,
                  cols: u32,
                  rows: u32,
                  cell_w: f32,
-@@ -4143,9 +4362,9 @@ impl Screen<'_> {
+@@ -4143,9 +4364,9 @@ impl Screen<'_> {
                  preedit_line: Option<rio_grid::preedit::PreeditLine>,
              }
 
@@ -2171,7 +2184,7 @@ index 8f72f14c33723c17724fd00ca330df2da34b5587..d3289cb2700b7da9533d0276a5baaa35
              };
              // Snapshot the window's focused search match before the
              // per-context borrow below. `search_state` lives on
-@@ -4159,6 +4378,15 @@ impl Screen<'_> {
+@@ -4159,6 +4380,15 @@ impl Screen<'_> {
                  .contexts_mut()
                  .iter_mut()
              {
@@ -2187,28 +2200,37 @@ index 8f72f14c33723c17724fd00ca330df2da34b5587..d3289cb2700b7da9533d0276a5baaa35
                  let ctx = &mut item.val;
                  let dim = ctx.dimension;
                  // Canonical integer cell stride — single source of
-@@ -4285,7 +4513,8 @@ impl Screen<'_> {
+@@ -4285,7 +4515,10 @@ impl Screen<'_> {
                      .cursor_color(&term_colors, ctx.renderable_content.is_vi_mode);
                  panels.push(PanelFrame {
                      route_id: ctx.route_id,
 -                    layout_rect: item.layout_rect,
++                    smooth_scroll: ctx.renderable_content.smooth_scroll,
++                    glide: std::mem::take(&mut ctx.renderable_content.glide),
 +                    layout_rect,
 +                    backdrop,
                      cols: ctx.renderable_content.columns.max(1) as u32,
                      rows: ctx.renderable_content.screen_lines.max(1) as u32,
                      cell_w,
-@@ -4320,6 +4549,10 @@ impl Screen<'_> {
-                 self.ensure_grid(p.route_id, p.cols, p.rows);
-             }
+@@ -4317,7 +4550,16 @@ impl Screen<'_> {
 
-+            if self.grids_pruned_gen != self.context_manager.surface_drop_gen() {
-+                self.release_obsolete_grids();
+             // --- ensure every panel has a matching GridRenderer ---
+             for p in &panels {
+-                self.ensure_grid(p.route_id, p.cols, p.rows);
++                let extra = if p.smooth_scroll {
++                    rio_backend::sugarloaf::grid::ScrollGlide::EXTRA
++                } else {
++                    0
++                };
++                self.ensure_grid(p.route_id, p.cols, p.rows + extra);
 +            }
 +
++            if self.grids_pruned_gen != self.context_manager.surface_drop_gen() {
++                self.release_obsolete_grids();
+             }
+
              // --- emit cells + build uniforms per panel ---
-             let window_size = self.sugarloaf.window_size();
-             let font_library = self.sugarloaf.font_library().clone();
-@@ -4331,12 +4564,12 @@ impl Screen<'_> {
+@@ -4331,12 +4573,12 @@ impl Screen<'_> {
              // colors. single `load_color` path.
              let input_colorspace = self.sugarloaf.input_colorspace();
 
@@ -2225,7 +2247,7 @@ index 8f72f14c33723c17724fd00ca330df2da34b5587..d3289cb2700b7da9533d0276a5baaa35
              let renderer_ref = &self.renderer;
              for (route_id, grid) in self.grids.iter_mut() {
                  let Some(p) = panels.iter_mut().find(|p| p.route_id == *route_id) else {
-@@ -4389,31 +4622,32 @@ impl Screen<'_> {
+@@ -4389,31 +4631,32 @@ impl Screen<'_> {
                      }
                  };
 
@@ -2279,7 +2301,7 @@ index 8f72f14c33723c17724fd00ca330df2da34b5587..d3289cb2700b7da9533d0276a5baaa35
 
                  // Small helper: rebuild one row into the grid's
                  // buffers. Closure-style to avoid duplicating the
-@@ -4425,14 +4659,16 @@ impl Screen<'_> {
+@@ -4425,14 +4668,16 @@ impl Screen<'_> {
                  // never needs shaping so it runs on all platforms;
                  // the fg path is macOS-specific pending the
                  // wgpu+swash port.
@@ -2298,7 +2320,7 @@ index 8f72f14c33723c17724fd00ca330df2da34b5587..d3289cb2700b7da9533d0276a5baaa35
                          let row_styles =
                              p.row_styles.get(y).map(Vec::as_slice).unwrap_or(&[]);
                          let row_sel = rio_grid::row_selection_for(
-@@ -4448,20 +4684,20 @@ impl Screen<'_> {
+@@ -4448,20 +4693,20 @@ impl Screen<'_> {
                              y,
                              cols,
                              p.display_offset,
@@ -2325,7 +2347,7 @@ index 8f72f14c33723c17724fd00ca330df2da34b5587..d3289cb2700b7da9533d0276a5baaa35
                                  ) {
                                      Some((r, styles)) => {
                                          label_row = r;
-@@ -4471,7 +4707,7 @@ impl Screen<'_> {
+@@ -4471,7 +4716,7 @@ impl Screen<'_> {
                                      None => (row, row_styles),
                                  }
                              }
@@ -2334,7 +2356,7 @@ index 8f72f14c33723c17724fd00ca330df2da34b5587..d3289cb2700b7da9533d0276a5baaa35
                          };
                          // Thread the composition only into its own
                          // row: everything else renders untouched.
-@@ -4489,9 +4725,9 @@ impl Screen<'_> {
+@@ -4489,9 +4734,9 @@ impl Screen<'_> {
                              renderer_ref,
                              &p.term_colors,
                              row_sel,
@@ -2346,7 +2368,7 @@ index 8f72f14c33723c17724fd00ca330df2da34b5587..d3289cb2700b7da9533d0276a5baaa35
                          );
                          let cursor_col_for_row = if renderer_ref.cursor_shaping_break
                              && p.cursor_visible
-@@ -4516,14 +4752,14 @@ impl Screen<'_> {
+@@ -4516,16 +4761,29 @@ impl Screen<'_> {
                              p.cell_w,
                              p.cell_h,
                              row_sel,
@@ -2363,8 +2385,23 @@ index 8f72f14c33723c17724fd00ca330df2da34b5587..d3289cb2700b7da9533d0276a5baaa35
 +                        grid.write_row(y as u32, &scratch.bg, &scratch.fg);
                      };
 
++                if !p.smooth_scroll || grid.needs_full_rebuild() {
++                    p.glide = Default::default();
++                } else if let RowsToRebuild::Scroll(scroll) = &rows_to_rebuild {
++                    p.glide.shift(
++                        grid,
++                        [p.cols, p.rows],
++                        scroll.start as u32..scroll.end as u32,
++                        scroll.delta,
++                        now,
++                    );
++                } else if matches!(rows_to_rebuild, RowsToRebuild::All) {
++                    p.glide.clear(grid, p.rows);
++                }
                  match rows_to_rebuild {
-@@ -4543,7 +4779,7 @@ impl Screen<'_> {
+                     RowsToRebuild::None => {
+                         // Nothing to rebuild — previous frame's
+@@ -4543,7 +4801,7 @@ impl Screen<'_> {
                          // the whole screen again.
                          #[allow(clippy::needless_range_loop)]
                          for y in 0..p.visible_rows.len() {
@@ -2373,7 +2410,7 @@ index 8f72f14c33723c17724fd00ca330df2da34b5587..d3289cb2700b7da9533d0276a5baaa35
                              p.visible_rows[y].set_dirty(false);
                          }
                      }
-@@ -4565,7 +4801,7 @@ impl Screen<'_> {
+@@ -4565,7 +4823,7 @@ impl Screen<'_> {
                              if !p.visible_rows[y].dirty() && rotated {
                                  continue;
                              }
@@ -2382,7 +2419,7 @@ index 8f72f14c33723c17724fd00ca330df2da34b5587..d3289cb2700b7da9533d0276a5baaa35
                              p.visible_rows[y].set_dirty(false);
                          }
                      }
-@@ -4586,7 +4822,7 @@ impl Screen<'_> {
+@@ -4586,7 +4844,7 @@ impl Screen<'_> {
                      .flatten()
                      {
                          if row < p.visible_rows.len() {
@@ -2391,8 +2428,11 @@ index 8f72f14c33723c17724fd00ca330df2da34b5587..d3289cb2700b7da9533d0276a5baaa35
                              p.visible_rows[row].set_dirty(false);
                          }
                      }
-@@ -4599,7 +4835,7 @@ impl Screen<'_> {
+@@ -4597,9 +4855,10 @@ impl Screen<'_> {
+                 // during the rebuild above, so rows written before the
+                 // clear reference stale slots. Re-emit everything.
                  if grid.needs_full_rebuild() {
++                    p.glide.clear(grid, p.rows);
                      grid.mark_full_rebuild_done();
                      for y in 0..p.visible_rows.len() {
 -                        rebuild_row(p, y, grid, rasterizer);
@@ -2400,11 +2440,21 @@ index 8f72f14c33723c17724fd00ca330df2da34b5587..d3289cb2700b7da9533d0276a5baaa35
                      }
                  }
 
-@@ -4724,15 +4960,31 @@ impl Screen<'_> {
+@@ -4696,7 +4955,7 @@ impl Screen<'_> {
+                         ([u32::MAX; 2], [0.0; 4], [0.0; 4])
+                     };
+
+-                let uniforms = rio_backend::sugarloaf::grid::GridUniforms {
++                let mut uniforms = rio_backend::sugarloaf::grid::GridUniforms {
+                     projection:
+                         rio_backend::sugarloaf::components::core::orthographic_projection(
+                             window_size.width,
+@@ -4724,15 +4983,32 @@ impl Screen<'_> {
                      input_colorspace,
                  };
 
 -                frame_grids.push((grid, uniforms));
++                has_animation |= p.glide.paint(grid, &mut uniforms, now);
 +                frame_grids.push(rio_backend::sugarloaf::grid::GridFrame {
 +                    grid,
 +                    uniforms,
@@ -2413,7 +2463,8 @@ index 8f72f14c33723c17724fd00ca330df2da34b5587..d3289cb2700b7da9533d0276a5baaa35
 +                });
              }
 
-             if should_present {
+-            if should_present {
++            if any_panel_dirty || has_animation {
                  if frame_grids.is_empty() {
                      self.sugarloaf.render();
                  } else {
@@ -2434,7 +2485,15 @@ index 8f72f14c33723c17724fd00ca330df2da34b5587..d3289cb2700b7da9533d0276a5baaa35
                  // A dropped frame (no drawable, e.g. right after wake)
                  // already consumed this frame's damage; without a retry
                  // the content is lost until unrelated PTY traffic.
-@@ -4878,7 +5130,7 @@ impl Screen<'_> {
+@@ -4764,6 +5040,7 @@ impl Screen<'_> {
+                 let route_id = item.val.route_id;
+                 if let Some(idx) = panels.iter().position(|p| p.route_id == route_id) {
+                     let p = panels.swap_remove(idx);
++                    item.val.renderable_content.glide = p.glide;
+                     item.val.renderable_content.visible_rows = p.visible_rows;
+                     item.val.renderable_content.row_styles = p.row_styles;
+                     item.val.renderable_content.extras = p.extras;
+@@ -4878,7 +5155,7 @@ impl Screen<'_> {
 
          // Panel origin: layout_rect is relative to root container,
          // add scaled_margin to get absolute screen position
@@ -2443,7 +2502,7 @@ index 8f72f14c33723c17724fd00ca330df2da34b5587..d3289cb2700b7da9533d0276a5baaa35
          let origin_x = panel_rect[0] + scaled_margin.left;
          let origin_y = panel_rect[1] + scaled_margin.top;
 
-@@ -5230,6 +5482,64 @@ mod tests {
+@@ -5230,6 +5507,64 @@ mod tests {
          };
          assert!(!stale.validates_double_click(origin));
      }

@@ -6,7 +6,7 @@
  * the root layout, mounted with the editor.
  */
 
-import { type Component, TuiAltScreen } from "../../engine/tui.js";
+import { type Component, InstrumentedTuiAltScreen, TuiAltScreen } from "../../engine/tui.js";
 import { formatChatLinkFlash, openChatLink } from "../chat-link.js";
 import { createCoalescingChatRenderer } from "../chat-renderer.js";
 import { createCommandOutputRunIo } from "../command-output.js";
@@ -80,6 +80,13 @@ export function createPresentationLayout(
 			requestContentRender: requestRender,
 			onTranscript: (view) => {
 				scope.transcriptView = view;
+				if (deps.tui instanceof InstrumentedTuiAltScreen) {
+					deps.tui.transcriptCovered = () =>
+						view.isCovered ||
+						editor.isShowingAutocomplete() ||
+						(deps.getOverlayState?.() ?? "closed") !== "closed" ||
+						deps.transcriptSide?.shown() === true;
+				}
 			},
 			onOpenLink: (url) => {
 				const result = openChatLink(url);

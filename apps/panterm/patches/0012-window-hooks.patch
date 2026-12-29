@@ -2277,6 +2277,36 @@ index 5d9c394f58bf0fb855299c99c5402ff5bd4cabbe..c4135b9be162e78f433cc823365ec072
      #[test]
      fn update_titles_only_current_leaves_other_tabs_dirty() {
          let mut cm =
+diff --git a/frontends/rioterm/src/context/renderable.rs b/frontends/rioterm/src/context/renderable.rs
+index e8dd943e0e3353ac0296ef005ae137c07340d3d8..c75497e624137cd19c6d473f96f04beb3f0653e3 100644
+--- a/frontends/rioterm/src/context/renderable.rs
++++ b/frontends/rioterm/src/context/renderable.rs
+@@ -57,6 +57,8 @@ pub struct RenderableContent {
+     /// after consumption so next frame only re-emits if damage
+     /// actually arrived.
+     pub frame_damage: TerminalDamage,
++    pub smooth_scroll: bool,
++    pub glide: rio_backend::sugarloaf::grid::ScrollGlide,
+
+     /// Per-context viewport row buffer. Populated once per frame by
+     /// `Renderer::run` via `Crosswords::snapshot_visible` (which
+@@ -126,6 +128,8 @@ impl RenderableContent {
+             is_blinking_cursor_visible: false,
+             background: None,
+             frame_damage: TerminalDamage::Full,
++            smooth_scroll: false,
++            glide: Default::default(),
+             visible_rows: Vec::new(),
+             row_styles: Vec::new(),
+             shaped_cursor: None,
+@@ -237,6 +241,7 @@ impl RenderableContent {
+         self.blinking_cursor = terminal.blinking_cursor;
+         self.cursor = terminal.cursor();
+         self.is_vi_mode = terminal.mode().contains(Mode::VI);
++        self.smooth_scroll = terminal.mode().contains(Mode::SMOOTH_SCROLL);
+         if terminal.graphics.kitty_graphics_dirty {
+             self.kitty_virtual_placements =
+                 terminal.graphics.kitty_virtual_placements.clone();
 diff --git a/frontends/rioterm/src/main.rs b/frontends/rioterm/src/main.rs
 index 0a592ffff153859eb2e8166744a0078053d23590..580e8a87a2834f25842952d51caf1979ab678f7e 100644
 --- a/frontends/rioterm/src/main.rs

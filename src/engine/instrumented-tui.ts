@@ -278,11 +278,19 @@ const PANTERM_SCROLL_MODE = 7702;
 
 export class InstrumentedTuiAltScreen extends ApplicationInputTuiAltScreen {
 	private smoothScroll = false;
+	private scrollHint = false;
+	transcriptCovered?: () => boolean;
 
 	setSmoothScroll(enabled: boolean): void {
 		if (this.smoothScroll === enabled) return;
 		this.smoothScroll = enabled;
-		if (!this.stopped) this.terminal.write(`\x1b[?${PANTERM_SCROLL_MODE}${enabled ? "h" : "l"}`);
+		this.requestRender();
+	}
+
+	private hintScroll(enabled: boolean): void {
+		if (this.scrollHint === enabled) return;
+		this.scrollHint = enabled;
+		this.terminal.write(`\x1b[?${PANTERM_SCROLL_MODE}${enabled ? "h" : "l"}`);
 	}
 
 	private terminalSelectionUsers = 0;
@@ -354,13 +362,12 @@ export class InstrumentedTuiAltScreen extends ApplicationInputTuiAltScreen {
 
 	protected override afterTerminalStart(): void {
 		super.afterTerminalStart();
-		if (this.smoothScroll) this.terminal.write(`\x1b[?${PANTERM_SCROLL_MODE}h`);
 		// The conhost of Windows keeps a mouse request from the terminal until stdin is raw, and pi-tui asks before that.
 		if (process.platform === "win32" && this.capturesMouse) this.trackMouse();
 	}
 
 	protected override afterTerminalStop(options: TuiStopOptions): void {
-		if (this.smoothScroll) this.terminal.write(`\x1b[?${PANTERM_SCROLL_MODE}l`);
+		this.hintScroll(false);
 		// The conhost of Windows dies, and the user's shell with it, when PanCode leaves the alternate screen after raw
 		// mode has ended, which is pi-tui's order. Left in raw mode it lives.
 		const { stdin } = process;
@@ -401,6 +408,8 @@ export class InstrumentedTuiAltScreen extends ApplicationInputTuiAltScreen {
 	}
 
 	protected override compositeOverlays(lines: string[], termWidth: number, termHeight: number): string[] {
+		// Layout has resolved the draft's footprint, but Pi has not written this frame's scroll region yet.
+		this.hintScroll(this.smoothScroll && !this.hasOverlay() && !this.transcriptCovered?.());
 		return this.measure("overlay", () => super.compositeOverlays(lines, termWidth, termHeight));
 	}
 

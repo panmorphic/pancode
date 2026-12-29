@@ -227,11 +227,69 @@ index 753c74ea1bf39b91c5fd8c38a45b84a025764125..0dc80e1357a5433ba292b898ebaff43e
          }
      }
 
+diff --git a/sugarloaf/src/grid/cell.rs b/sugarloaf/src/grid/cell.rs
+index e16e0279cafd419cf11d912923624a79ddc751c2..9a2c4ecad438d00053428a8ad6ecad78810d5073 100644
+--- a/sugarloaf/src/grid/cell.rs
++++ b/sugarloaf/src/grid/cell.rs
+@@ -139,7 +139,8 @@ pub struct GridUniforms {
+     /// cell-text fragment shader. When no cursor is active, set to
+     /// `[u32::MAX, u32::MAX]`.
+     pub cursor_pos: [u32; 2],
+-    /// Keep the cursor_pos pair 16-aligned with the scalar block below.
++    /// Scroll band (start | end << 16) and signed pixel displacement.
++    /// Zero in the unanimated ABI; occupies the old alignment padding.
+     pub _pad_cursor: [u32; 2],
+     // --- 16-byte block of scalars at offset 144 ---
+     /// Minimum WCAG contrast ratio to enforce against bg. `0.0` disables.
 diff --git a/sugarloaf/src/grid/cpu.rs b/sugarloaf/src/grid/cpu.rs
-index 2055770769d5b2eb53078118194d32693a655f4f..5a8412bb9ef04f8eea4f8717846d11f6d0ee9935 100644
+index 2055770769d5b2eb53078118194d32693a655f4f..78770f8ed994eead8860da9aabda0f92068c2ebd 100644
 --- a/sugarloaf/src/grid/cpu.rs
 +++ b/sugarloaf/src/grid/cpu.rs
-@@ -384,6 +384,7 @@ impl CpuGridRenderer {
+@@ -177,15 +177,41 @@ impl CpuGridAtlas {
+     }
+ }
+
++// Return the displaced origin and clip of a live or retained row.
++fn row_band(uniforms: &GridUniforms, row: u32, top: i32, bottom: i32) -> (f32, i32, i32) {
++    let [band, pixels] = uniforms._pad_cursor;
++    let h = uniforms.cell_size[1];
++    let origin = uniforms.grid_padding[0];
++    let rows = uniforms.grid_size[1];
++    let start = (band & 65535) as i32;
++    let end = (band >> 16) as i32;
++    if row < rows && !(start..end).contains(&(row as i32)) {
++        return (origin + row as f32 * h, top, bottom);
++    }
++    let px = pixels as i32;
++    let y = if row < rows {
++        row as i32
++    } else if px > 0 {
++        start - 1 - (row - rows) as i32
++    } else {
++        end + (row - rows) as i32
++    };
++    (
++        origin + y as f32 * h + px as f32,
++        top.max((origin + start as f32 * h) as i32),
++        bottom.min((origin + end as f32 * h) as i32),
++    )
++}
++
+ pub struct CpuGridRenderer {
+     cols: u32,
+     rows: u32,
+     /// `cols * rows` flat. Indexed `row * cols + col`.
+-    bg_cells: Vec<CellBg>,
++    pub(super) bg_cells: Vec<CellBg>,
+     /// Per-row fg storage with the same indexing scheme as the GPU
+     /// backends — slot 0 holds the block cursor, 1..=rows hold content
+     /// rows, slot `rows + 1` holds the non-block cursor decoration.
+-    fg_rows: Vec<Vec<CellText>>,
++    pub(super) fg_rows: Vec<Vec<CellText>>,
+     atlas_grayscale: CpuGridAtlas,
+     atlas_color: CpuGridAtlas,
+     needs_full_rebuild: bool,
+@@ -384,6 +410,7 @@ impl CpuGridRenderer {
          buf_w: u32,
          buf_h: u32,
          uniforms: &GridUniforms,
@@ -239,10 +297,46 @@ index 2055770769d5b2eb53078118194d32693a655f4f..5a8412bb9ef04f8eea4f8717846d11f6
      ) {
          let cell_w = uniforms.cell_size[0];
          let cell_h = uniforms.cell_size[1];
-@@ -423,7 +424,16 @@ impl CpuGridRenderer {
-                 let y0 = (pad_top + (row as f32) * cell_h).round() as i32;
+@@ -395,7 +422,6 @@ impl CpuGridRenderer {
+         if cols == 0 || rows == 0 {
+             return;
+         }
+-        let pad_top = uniforms.grid_padding[0];
+         let pad_left = uniforms.grid_padding[3];
+
+         let buf_w_i = buf_w as i32;
+@@ -406,9 +432,14 @@ impl CpuGridRenderer {
+         let cursor_bg = normalize_color(uniforms.cursor_bg_color);
+
+         let buf_cols = self.cols as usize;
+-        let row_count = (rows as usize).min(self.rows as usize);
++        let row_count = if uniforms._pad_cursor[1] == 0 {
++            rows.min(self.rows)
++        } else {
++            self.rows
++        };
+         let col_count = (cols as usize).min(self.cols as usize);
+-        for row in 0..row_count {
++        for row in 0..row_count as usize {
++            let band = row_band(uniforms, row as u32, top, bottom);
+             let row_off = row * buf_cols;
+             for col in 0..col_count {
+                 let mut rgba = self.bg_cells[row_off + col].rgba;
+@@ -419,11 +450,25 @@ impl CpuGridRenderer {
+                     continue;
+                 }
+
++                let (y, top, bottom) = if col + 1 == col_count {
++                    (uniforms.grid_padding[0] + row as f32 * cell_h, top, bottom)
++                } else {
++                    band
++                };
++                let y0 = y.round() as i32;
++                let y1 = (y + cell_h).round() as i32;
+                 let x0 = (pad_left + (col as f32) * cell_w).round() as i32;
+-                let y0 = (pad_top + (row as f32) * cell_h).round() as i32;
                  let x1 = (pad_left + ((col + 1) as f32) * cell_w).round() as i32;
-                 let y1 = (pad_top + ((row + 1) as f32) * cell_h).round() as i32;
+-                let y1 = (pad_top + ((row + 1) as f32) * cell_h).round() as i32;
 -                fill_rect(buf, buf_w_i, buf_h_i, x0, y0, x1, y1, rgba);
 +                fill_rect(
 +                    buf,
@@ -257,7 +351,7 @@ index 2055770769d5b2eb53078118194d32693a655f4f..5a8412bb9ef04f8eea4f8717846d11f6
              }
          }
      }
-@@ -437,6 +447,7 @@ impl CpuGridRenderer {
+@@ -437,6 +482,7 @@ impl CpuGridRenderer {
          buf_w: u32,
          buf_h: u32,
          uniforms: &GridUniforms,
@@ -265,7 +359,30 @@ index 2055770769d5b2eb53078118194d32693a655f4f..5a8412bb9ef04f8eea4f8717846d11f6
      ) {
          let cell_w = uniforms.cell_size[0];
          let cell_h = uniforms.cell_size[1];
-@@ -485,8 +496,17 @@ impl CpuGridRenderer {
+@@ -448,7 +494,6 @@ impl CpuGridRenderer {
+         if cols == 0 || rows == 0 {
+             return;
+         }
+-        let pad_top = uniforms.grid_padding[0];
+         let pad_left = uniforms.grid_padding[3];
+
+         let buf_w_i = buf_w as i32;
+@@ -472,7 +517,13 @@ impl CpuGridRenderer {
+                 }
+
+                 let cell_pos_x = (glyph.grid_pos[0] as f32) * cell_w + pad_left;
+-                let cell_pos_y = (glyph.grid_pos[1] as f32) * cell_h + pad_top;
++                let row = u32::from(glyph.grid_pos[1]);
++                let (cell_pos_y, top, bottom) =
++                    if u32::from(glyph.grid_pos[0]) + 1 == cols {
++                        (uniforms.grid_padding[0] + row as f32 * cell_h, top, bottom)
++                    } else {
++                        row_band(uniforms, row, top, bottom)
++                    };
+                 let glyph_x = (cell_pos_x + glyph.bearings[0] as f32) as i32;
+                 let glyph_y = (cell_pos_y + cell_h - glyph.bearings[1] as f32) as i32;
+
+@@ -485,8 +536,17 @@ impl CpuGridRenderer {
                      color = cursor_fg;
                  }
 
@@ -285,20 +402,310 @@ index 2055770769d5b2eb53078118194d32693a655f4f..5a8412bb9ef04f8eea4f8717846d11f6
 
                  if glyph.atlas == CellText::ATLAS_COLOR {
                      blit_color(
+diff --git a/sugarloaf/src/grid/glide.rs b/sugarloaf/src/grid/glide.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..a9eeb6927be67aaf6fff1635fc64fa0f84021c92
+--- /dev/null
++++ b/sugarloaf/src/grid/glide.rs
+@@ -0,0 +1,260 @@
++use super::{GridRenderer, GridUniforms};
++use std::time::Instant;
++
++const DURATION: f32 = 0.125;
++
++/// A displacement from the already committed grid. Extra rows, nearest
++/// first, hold the cells just outside the band in the same glyph atlas.
++#[derive(Default)]
++pub struct ScrollGlide {
++    start: u32,
++    end: u32,
++    since: Option<Instant>,
++    distance: f32,
++    velocity: f32,
++    retained: u32,
++}
++
++impl ScrollGlide {
++    pub const EXTRA: u32 = 16;
++
++    // Cubic Hermite curve to zero position and zero speed. Retargeting
++    // samples both, rather than starting another ease from rest.
++    fn sample(&self, now: Instant) -> (f32, f32) {
++        let Some(since) = self.since else {
++            return (0.0, 0.0);
++        };
++        let t = (now.saturating_duration_since(since).as_secs_f32() / DURATION).min(1.0);
++        let u = 1.0 - t;
++        let d = self.distance;
++        let v = self.velocity;
++        (
++            u * u * (d * (1.0 + 2.0 * t) + v * DURATION * t),
++            u * (v * (1.0 - 3.0 * t) - 6.0 * d * t / DURATION),
++        )
++    }
++
++    pub fn clear(&mut self, grid: &mut GridRenderer, rows: u32) {
++        for i in 0..self.retained {
++            grid.clear_row(rows + i);
++        }
++        *self = Self::default();
++    }
++
++    /// Save the departing edge before the normal damage rotation overwrites it.
++    pub fn shift(
++        &mut self,
++        grid: &mut GridRenderer,
++        size: [u32; 2],
++        band: std::ops::Range<u32>,
++        delta: i32,
++        now: Instant,
++    ) {
++        let [cols, rows] = size;
++        let n = delta.unsigned_abs();
++        if n == 0 {
++            return;
++        }
++        if band.end > rows
++            || n >= band.len() as u32
++            || n > Self::EXTRA
++            || rows > u16::MAX as u32 - Self::EXTRA
++        {
++            self.clear(grid, rows);
++            return;
++        }
++        if self.start != band.start || self.end != band.end {
++            self.clear(grid, rows);
++        }
++        let (old, speed) = self.sample(now);
++        // A fast spin can outrun the saved edge. Drop only the excess
++        // distance, not the whole glide or its current velocity.
++        let limit = Self::EXTRA as f32;
++        let distance = (old + delta as f32).clamp(-limit, limit);
++        if distance == 0.0 {
++            self.clear(grid, rows);
++            return;
++        }
++        let count = distance.abs().ceil() as u32;
++        let mut copy = |from: u32, to: u32| {
++            let (bg, fg) = match &*grid {
++                GridRenderer::Cpu(r) => (&r.bg_cells, &r.fg_rows),
++                #[cfg(target_os = "linux")]
++                GridRenderer::Vulkan(r) => (&r.cells.bg, &r.cells.fg),
++                #[cfg(feature = "wgpu")]
++                GridRenderer::Wgpu(r) => (&r.cells.bg, &r.cells.fg),
++                #[cfg(target_os = "macos")]
++                GridRenderer::Metal(r) => (&r.bg_cpu, &r.fg_rows),
++            };
++            let col = from as usize * cols as usize;
++            // Pi paints its scrollbar in the last column, over the
++            // scrolling document. Only live rows may paint that column.
++            let mut bg = bg[col..col + cols as usize].to_vec();
++            bg[cols as usize - 1] = super::CellBg::TRANSPARENT;
++            let mut fg = fg[from as usize + 1].clone();
++            fg.retain(|glyph| u32::from(glyph.grid_pos[0]) + 1 < cols);
++            for glyph in &mut fg {
++                glyph.grid_pos[1] = to as u16;
++            }
++            grid.write_row(to, &bg, &fg);
++        };
++        if distance * delta as f32 > 0.0 {
++            for i in (n..count).rev() {
++                copy(rows + i - n, rows + i);
++            }
++            for i in 0..n.min(count) {
++                let from = if delta > 0 {
++                    band.start + n - 1 - i
++                } else {
++                    band.end - n + i
++                };
++                copy(from, rows + i);
++            }
++        } else {
++            // A reversal can bring some saved rows back into the live grid.
++            for i in 0..count {
++                copy(rows + i + n, rows + i);
++            }
++        }
++        for i in count..self.retained {
++            grid.clear_row(rows + i);
++        }
++        self.start = band.start;
++        self.end = band.end;
++        self.retained = count;
++        self.since = Some(now);
++        self.distance = distance;
++        self.velocity = if old == 0.0 {
++            -2.0 * distance / DURATION
++        } else {
++            // Limit overshoot when a reversal puts the destination close by.
++            -distance * (-speed / distance).clamp(0.0, 3.0 / DURATION)
++        };
++    }
++
++    pub fn paint(
++        &mut self,
++        grid: &mut GridRenderer,
++        uniforms: &mut GridUniforms,
++        now: Instant,
++    ) -> bool {
++        uniforms._pad_cursor = [0; 2];
++        if self.since.is_none() {
++            return false;
++        }
++
++        let (pos, _) = self.sample(now);
++        let mut px = (pos * uniforms.cell_size[1]).round() as i32;
++        if self.since == Some(now) && pos.fract() == 0.0 {
++            // The very first presentation must already move a pixel.
++            px -= px.signum();
++        }
++        if px == 0 {
++            self.clear(grid, uniforms.grid_size[1]);
++            return false;
++        }
++        uniforms._pad_cursor = [self.start | (self.end << 16), px as u32];
++        true
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::grid::{cpu::CpuGridRenderer, CellBg, CellText};
++    use bytemuck::Zeroable;
++    use std::time::Duration;
++
++    #[test]
++    fn overlapping_steps_keep_position_velocity_and_the_departing_edge() {
++        let rows = 32;
++        let mut grid =
++            GridRenderer::Cpu(CpuGridRenderer::new(2, rows + ScrollGlide::EXTRA));
++        for y in 0..rows {
++            let bg = CellBg {
++                rgba: [y as u8, 0, 0, 255],
++            };
++            let glyph = CellText {
++                grid_pos: [0, y as u16],
++                glyph_pos: [y, 0],
++                ..Default::default()
++            };
++            let bar = CellText {
++                grid_pos: [1, y as u16],
++                ..glyph
++            };
++            grid.write_row(y, &[bg, bg], &[glyph, bar]);
++        }
++        let mut glide = ScrollGlide::default();
++        let mut u = GridUniforms::zeroed();
++        u.grid_size = [2, rows];
++        u.cell_size = [9.0, 20.0];
++        let mut now = Instant::now();
++        for step in 0..6 {
++            let (position, speed) = glide.sample(now);
++            glide.shift(&mut grid, u.grid_size, 2..30, 3, now);
++            assert!(grid.scroll_rows(2, 30, 3));
++            let (next, velocity) = glide.sample(now);
++            assert!((next - position - 3.0).abs() < 0.001);
++            if step > 0 {
++                assert!((speed - velocity).abs() < 0.001);
++            }
++            assert!(glide.paint(&mut grid, &mut u, now));
++            let GridRenderer::Cpu(cpu) = &grid else {
++                unreachable!()
++            };
++            for i in 0..glide.retained {
++                let expected = 4 + step * 3 - i;
++                assert_eq!(
++                    cpu.bg_cells[(rows + i) as usize * 2].rgba[0],
++                    expected as u8
++                );
++                assert_eq!(
++                    cpu.bg_cells[(rows + i) as usize * 2 + 1],
++                    CellBg::TRANSPARENT
++                );
++                assert_eq!(cpu.fg_rows[(rows + i + 1) as usize].len(), 1);
++                assert_eq!(
++                    cpu.fg_rows[(rows + i + 1) as usize][0].glyph_pos[0],
++                    expected
++                );
++            }
++            assert_eq!(cpu.bg_cells[2].rgba[0], 1);
++            assert_eq!(cpu.bg_cells[60].rgba[0], 30);
++            now += Duration::from_millis(30);
++        }
++        assert!(!glide.paint(&mut grid, &mut u, now + Duration::from_millis(100)));
++        assert_eq!(u._pad_cursor, [0; 2]);
++    }
++
++    #[test]
++    fn fast_spin_saturates_without_snapping_and_settles() {
++        let mut grid =
++            GridRenderer::Cpu(CpuGridRenderer::new(2, 60 + ScrollGlide::EXTRA));
++        let mut glide = ScrollGlide::default();
++        let mut u = GridUniforms::zeroed();
++        u.grid_size = [2, 60];
++        u.cell_size = [9.0, 20.0];
++        let start = Instant::now();
++        let mut target = 0;
++        let mut previous = 0;
++        for frame in 0..360 {
++            let now = start + Duration::from_secs_f64(frame as f64 / 480.0);
++            while target < 150 && now >= start + Duration::from_millis(target as u64 * 4)
++            {
++                glide.shift(&mut grid, u.grid_size, 2..55, 5, now);
++                assert!(grid.scroll_rows(2, 55, 5));
++                target += 5;
++            }
++            glide.paint(&mut grid, &mut u, now);
++            let current = target * 20 - u._pad_cursor[1] as i32;
++            assert!(
++                (0..=60).contains(&(current - previous)),
++                "frame {frame}: {previous} -> {current}"
++            );
++            previous = current;
++        }
++        assert_eq!(previous, 150 * 20);
++        assert_eq!(u._pad_cursor, [0; 2]);
++    }
++}
+diff --git a/sugarloaf/src/grid/metal.rs b/sugarloaf/src/grid/metal.rs
+index 806f6703238f43ceaa605e57634caf50a91d9295..25d96aa8d7a5030f614b9e12994e4b4616970b36 100644
+--- a/sugarloaf/src/grid/metal.rs
++++ b/sugarloaf/src/grid/metal.rs
+@@ -298,7 +298,7 @@ pub struct MetalGridRenderer {
+     /// Decoupling the writes from the GPU buffer is what makes
+     /// triple-buffering safe — the CPU can mutate `bg_cpu` while the
+     /// GPU is still reading from a previous slot.
+-    bg_cpu: Vec<CellBg>,
++    pub(super) bg_cpu: Vec<CellBg>,
+
+     /// One GPU `CellBg` buffer per in-flight frame slot. The slot
+     /// active for a given frame is selected by `next_frame()` and
+@@ -314,7 +314,7 @@ pub struct MetalGridRenderer {
+     /// Per-row FG glyph storage (CPU-side, single copy across all
+     /// frame slots). Slot 0 = block cursor cells, 1..=rows = content
+     /// rows, last = non-block cursor cells.
+-    fg_rows: Vec<Vec<CellText>>,
++    pub(super) fg_rows: Vec<Vec<CellText>>,
+
+     /// One per-instance `CellText` vertex buffer per in-flight frame
+     /// slot. Re-uploaded from `fg_rows` on the slot's first frame
 diff --git a/sugarloaf/src/grid/mod.rs b/sugarloaf/src/grid/mod.rs
-index c418657b034870c668dfec24ef7bd7fbd9b0d374..1cad9a7db8c11bc1e1ad8ff78fc72f1df27ec7aa 100644
+index c418657b034870c668dfec24ef7bd7fbd9b0d374..5bde2fc9b29576314040600edfb59d06d6eb8ac8 100644
 --- a/sugarloaf/src/grid/mod.rs
 +++ b/sugarloaf/src/grid/mod.rs
-@@ -22,6 +22,8 @@
+@@ -22,6 +22,10 @@
  pub mod atlas;
  pub mod cell;
  pub mod cpu;
++mod glide;
++pub use glide::ScrollGlide;
 +#[cfg(any(target_os = "linux", feature = "wgpu"))]
 +mod upload;
  #[cfg(target_os = "macos")]
  pub mod metal;
  #[cfg(target_os = "linux")]
-@@ -34,6 +36,33 @@ use crate::context::{Context, ContextType};
+@@ -34,6 +38,33 @@ use crate::context::{Context, ContextType};
  pub use atlas::{AtlasSlot, GlyphKey, RasterizedGlyph};
  pub use cell::{CellBg, CellText, GridUniforms};
 
@@ -332,7 +739,7 @@ index c418657b034870c668dfec24ef7bd7fbd9b0d374..1cad9a7db8c11bc1e1ad8ff78fc72f1d
  /// Backend-dispatching grid renderer. One of these lives per terminal
  /// panel; it owns the per-panel cell buffers and submits grid draw
  /// calls to the sugarloaf context's encoder / render pass.
-@@ -287,9 +316,10 @@ impl GridRenderer {
+@@ -287,9 +318,10 @@ impl GridRenderer {
          buf_w: u32,
          buf_h: u32,
          uniforms: &GridUniforms,
@@ -344,7 +751,7 @@ index c418657b034870c668dfec24ef7bd7fbd9b0d374..1cad9a7db8c11bc1e1ad8ff78fc72f1d
          }
      }
 
-@@ -300,9 +330,10 @@ impl GridRenderer {
+@@ -300,9 +332,10 @@ impl GridRenderer {
          buf_w: u32,
          buf_h: u32,
          uniforms: &GridUniforms,
@@ -356,6 +763,144 @@ index c418657b034870c668dfec24ef7bd7fbd9b0d374..1cad9a7db8c11bc1e1ad8ff78fc72f1d
          }
      }
 
+diff --git a/sugarloaf/src/grid/shaders/grid.metal b/sugarloaf/src/grid/shaders/grid.metal
+index 70d2c1fafa6d8fb6ce45e0e281722311fdc3cf12..9cb5052f1572582c469d53220fd2a9ea35422e3d 100644
+--- a/sugarloaf/src/grid/shaders/grid.metal
++++ b/sugarloaf/src/grid/shaders/grid.metal
+@@ -194,6 +194,14 @@ fragment float4 grid_bg_fragment(
+     }
+
+  // Load the cell and convert to normalized premultiplied color.
++    int start = int(uniforms._pad_cursor.x & 65535u);
++    int end = int(uniforms._pad_cursor.x >> 16);
++    if (grid_pos.x + 1 < int(uniforms.grid_size.x) && grid_pos.y >= start && grid_pos.y < end) {
++        int y = int(floor((in.position.y - uniforms.grid_padding.x
++                          - float(int(uniforms._pad_cursor.y))) / uniforms.cell_size.y));
++        int rows = int(uniforms.grid_size.y);
++        grid_pos.y = y < start ? rows + start - 1 - y : (y >= end ? rows + y - end : y);
++    }
+     uchar4 cell = cells[grid_pos.y * int(uniforms.grid_size.x) + grid_pos.x];
+     float4 color = float4(cell) / 255.0;
+     color.rgb = grid_prepare_output_rgb(color.rgb, uniforms.input_colorspace);
+@@ -276,11 +284,25 @@ vertex CellTextVertexOut grid_text_vertex(
+     quad.y += uniforms.grid_padding.x;
+
+     CellTextVertexOut out;
++    int start = int(uniforms._pad_cursor.x & 65535u);
++    int end = int(uniforms._pad_cursor.x >> 16);
++    int row = int(in.grid_pos.y);
++    int extra = row - int(uniforms.grid_size.y);
++    float clip = 0.0;
++    if (uint(in.grid_pos.x) + 1u < uniforms.grid_size.x && ((row >= start && row < end) || extra >= 0)) {
++        int px = int(uniforms._pad_cursor.y);
++        int y = extra < 0 ? row : (px > 0 ? start - 1 - extra : end + extra);
++        quad.y += float(y - row) * uniforms.cell_size.y + float(px);
++        clip = clamp(quad.y, uniforms.grid_padding.x + float(start) * uniforms.cell_size.y,
++                             uniforms.grid_padding.x + float(end) * uniforms.cell_size.y) - quad.y;
++        quad.y += clip;
++    }
+     out.position = uniforms.projection * float4(quad.x, quad.y, 0.0, 1.0);
+
+  // Atlas tex coords in pixel space (the sampler is set to
+  // `coord::pixel`, so no normalization needed).
+     out.tex_coord = float2(in.glyph_pos) + float2(in.glyph_size) * corner;
++    out.tex_coord.y += clip;
+     out.atlas = uint(in.atlas);
+
+  // Foreground color — u8 → float, convert to output space, then
+diff --git a/sugarloaf/src/grid/shaders/grid.wgsl b/sugarloaf/src/grid/shaders/grid.wgsl
+index 5bfcf0f38b37e2abd37254b08ddba2e538bfa708..5e75b07972ce278072381edae6f9d50bea418b57 100644
+--- a/sugarloaf/src/grid/shaders/grid.wgsl
++++ b/sugarloaf/src/grid/shaders/grid.wgsl
+@@ -181,6 +181,13 @@ fn grid_bg_fragment(in: VsOut) -> @location(0) vec4<f32> {
+  // Same pipeline as the quad fill in `sugarloaf/src/renderer/renderer.metal`
+  // so the grid and window-fill paths produce identical framebuffer
+  // values.
++    let start = i32(uniforms._pad_cursor.x & 65535u);
++    let end = i32(uniforms._pad_cursor.x >> 16u);
++    if (grid_pos.x < cols - 1 && grid_pos.y >= start && grid_pos.y < end) {
++        let y = i32(floor((in.position.y - uniforms.grid_padding.x
++                          - f32(bitcast<i32>(uniforms._pad_cursor.y))) / uniforms.cell_size.y));
++        grid_pos.y = select(select(y, rows + y - end, y >= end), rows + start - 1 - y, y < start);
++    }
+     let idx = u32(grid_pos.y) * uniforms.grid_size.x + u32(grid_pos.x);
+     let word = cells[idx];
+     let r = f32((word >>  0u) & 0xFFu) / 255.0;
+@@ -262,11 +269,25 @@ fn grid_text_vertex(
+     quad.y += uniforms.grid_padding.x;
+
+     var out: TextVsOut;
++    let start = i32(uniforms._pad_cursor.x & 65535u);
++    let end = i32(uniforms._pad_cursor.x >> 16u);
++    let row = i32(in.grid_pos.y);
++    let extra = row - i32(uniforms.grid_size.y);
++    var clip = 0.0;
++    if (in.grid_pos.x + 1u < uniforms.grid_size.x && ((row >= start && row < end) || extra >= 0)) {
++        let px = bitcast<i32>(uniforms._pad_cursor.y);
++        let y = select(row, select(end + extra, start - 1 - extra, px > 0), extra >= 0);
++        quad.y += f32(y - row) * uniforms.cell_size.y + f32(px);
++        clip = clamp(quad.y, uniforms.grid_padding.x + f32(start) * uniforms.cell_size.y,
++                             uniforms.grid_padding.x + f32(end) * uniforms.cell_size.y) - quad.y;
++        quad.y += clip;
++    }
+     out.position = uniforms.projection * vec4<f32>(quad, 0.0, 1.0);
+
+  // Atlas tex coords in PIXEL space — sampler is set to nearest,
+  // unnormalized coords equivalent via textureLoad below.
+     out.tex_coord = vec2<f32>(in.glyph_pos) + vec2<f32>(in.glyph_size) * corner;
++    out.tex_coord.y += clip;
+     out.atlas = in.atlas;
+
+  // Foreground color — `in.color` arrives normalized via UNorm8x4.
+diff --git a/sugarloaf/src/grid/shaders/grid_bg.frag.glsl b/sugarloaf/src/grid/shaders/grid_bg.frag.glsl
+index 811d3178db5f18bf10ed130f4875389c723e54c0..bf3fc11cc17ed0ec1f9103bf0a0533ea99fef466 100644
+--- a/sugarloaf/src/grid/shaders/grid_bg.frag.glsl
++++ b/sugarloaf/src/grid/shaders/grid_bg.frag.glsl
+@@ -142,6 +142,14 @@ void main() {
+     }
+
+     // Load + decode the CellBg.
++    int start = int(uniforms._pad_cursor.x & 65535u);
++    int end = int(uniforms._pad_cursor.x >> 16);
++    if (grid_pos.x + 1 < int(uniforms.grid_size.x) && grid_pos.y >= start && grid_pos.y < end) {
++        int y = int(floor((gl_FragCoord.y - uniforms.grid_padding.x
++                          - float(int(uniforms._pad_cursor.y))) / uniforms.cell_size.y));
++        int rows = int(uniforms.grid_size.y);
++        grid_pos.y = y < start ? rows + start - 1 - y : (y >= end ? rows + y - end : y);
++    }
+     uint idx = uint(grid_pos.y) * uniforms.grid_size.x + uint(grid_pos.x);
+     vec4 color = unpackUnorm4x8(cells[idx]);
+     color.rgb = grid_prepare_output_rgb(color.rgb, uniforms.input_colorspace);
+diff --git a/sugarloaf/src/grid/shaders/grid_text.vert.glsl b/sugarloaf/src/grid/shaders/grid_text.vert.glsl
+index ace5013a4da87410d86761712b1669b19d03ef79..48e1337bafe2e6e336d68dc9e8dba5ccd409fb86 100644
+--- a/sugarloaf/src/grid/shaders/grid_text.vert.glsl
++++ b/sugarloaf/src/grid/shaders/grid_text.vert.glsl
+@@ -107,11 +107,25 @@ void main() {
+     quad.x += uniforms.grid_padding.w; // left
+     quad.y += uniforms.grid_padding.x; // top
+
++    int start = int(uniforms._pad_cursor.x & 65535u);
++    int end = int(uniforms._pad_cursor.x >> 16);
++    int row = int(in_grid_pos.y);
++    int extra = row - int(uniforms.grid_size.y);
++    float clip = 0.0;
++    if (in_grid_pos.x + 1u < uniforms.grid_size.x && ((row >= start && row < end) || extra >= 0)) {
++        int px = int(uniforms._pad_cursor.y);
++        int y = extra < 0 ? row : (px > 0 ? start - 1 - extra : end + extra);
++        quad.y += float(y - row) * uniforms.cell_size.y + float(px);
++        clip = clamp(quad.y, uniforms.grid_padding.x + float(start) * uniforms.cell_size.y,
++                             uniforms.grid_padding.x + float(end) * uniforms.cell_size.y) - quad.y;
++        quad.y += clip;
++    }
+     gl_Position = uniforms.projection * vec4(quad, 0.0, 1.0);
+
+     // Atlas tex coord in PIXEL space — we sample with `texelFetch`
+     // (nearest filter, no normalization needed).
+     out_tex_coord = vec2(in_glyph_pos) + size * corner;
++    out_tex_coord.y += clip;
+
+     // Foreground color through the same colorspace pipeline as the bg
+     // pass. `in_color` is already 0..1 from R8G8B8A8_UNORM.
 diff --git a/sugarloaf/src/grid/upload.rs b/sugarloaf/src/grid/upload.rs
 new file mode 100644
 index 0000000000000000000000000000000000000000..a8f9674cda5ceb9f466519d2362aa27c17f65cee
@@ -557,7 +1102,7 @@ index 0000000000000000000000000000000000000000..a8f9674cda5ceb9f466519d2362aa27c
 +    }
 +}
 diff --git a/sugarloaf/src/grid/vulkan.rs b/sugarloaf/src/grid/vulkan.rs
-index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..6b3552376c904af98deb41132333aeb06465fe8b 100644
+index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..ee079c9973df612230a00b4de59bda3bb3f608e0 100644
 --- a/sugarloaf/src/grid/vulkan.rs
 +++ b/sugarloaf/src/grid/vulkan.rs
 @@ -24,20 +24,14 @@ const TEXT_VERT_SPV: &[u8] =
@@ -932,7 +1477,7 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..6b3552376c904af98deb41132333aeb0
 -    cols: u32,
 -    rows: u32,
 -
-+    cells: super::upload::UploadRows<FRAMES_IN_FLIGHT>,
++    pub(super) cells: super::upload::UploadRows<FRAMES_IN_FLIGHT>,
      bg_buffers: [VulkanBuffer; FRAMES_IN_FLIGHT],
 -    bg_dirty: [bool; FRAMES_IN_FLIGHT],
 -    bg_cpu: Vec<CellBg>,
@@ -1556,7 +2101,7 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..6b3552376c904af98deb41132333aeb0
  fn color_subresource_range() -> vk::ImageSubresourceRange {
      vk::ImageSubresourceRange::default()
 diff --git a/sugarloaf/src/grid/webgpu.rs b/sugarloaf/src/grid/webgpu.rs
-index eddcaba94095b4df3581756f3f94deeca483bfd3..b1135e9b79b18af856d67969233789de7f06cbb2 100644
+index eddcaba94095b4df3581756f3f94deeca483bfd3..4ad8b4fc500f345830b2a093862a816f86e6aa68 100644
 --- a/sugarloaf/src/grid/webgpu.rs
 +++ b/sugarloaf/src/grid/webgpu.rs
 @@ -10,15 +10,61 @@
@@ -1741,7 +2286,7 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..b1135e9b79b18af856d67969233789de
 -    fg_buffers: [wgpu::Buffer; FRAMES_IN_FLIGHT],
 -    fg_capacity: [usize; FRAMES_IN_FLIGHT],
 -    fg_staging: Vec<CellText>,
-+    cells: super::upload::UploadRows<1>,
++    pub(super) cells: super::upload::UploadRows<1>,
 +    bg_buffer: wgpu::Buffer,
 
 -    /// GPU-resident instance count in `fg_buffers[0]` from the last
