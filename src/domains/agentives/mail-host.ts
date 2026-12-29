@@ -1454,7 +1454,7 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		});
 		if (decision.added && decision.envelope !== null) await after(decision.envelope, claim.relayed?.kind);
 		// Keep the claim until the answer is durable. Replay reuses the decision without another delivery.
-		if (answered) inbox.release(claim.id);
+		if (answered) inbox?.release(claim.id);
 	};
 
 	const wakeNow = async (): Promise<void> => {

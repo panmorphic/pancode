@@ -105,7 +105,6 @@ export function createReceiptWatcher(deps: ReceiptWatcherDeps): ReceiptWatcher {
 
 	const cancel = (): void => {
 		for (const controller of active.values()) controller.abort();
-		timers.clear();
 		active.clear();
 	};
 
