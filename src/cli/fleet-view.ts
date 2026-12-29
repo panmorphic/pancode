@@ -35,13 +35,13 @@ import { join } from "node:path";
 import { resolvePackageRoot } from "../core/package-root.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { BLIND_RUNS_NOTE, blindRuns } from "../domains/agentives/index.js";
-import { readLedgerSnapshot } from "../domains/dispatch/state.js";
+import { resolveVisibleRun } from "../domains/dispatch/state.js";
 import { PANTERM_CLOSE_AFTER_RUN_FLAG, PANTERM_LANE_FLAG, PANTERM_PARENT_TAB_FLAG } from "../lib/panterm/control.js";
 import { viewOwner } from "../lib/panterm/view-owner.js";
 import { applyCliDirs } from "./dir-flags.js";
 import { fleetInspectionScope, resolveFleetRootId } from "./fleet-project-scope.js";
 import { parseCollectiveTarget, resolveAgentLedgerId, runCollectiveView } from "./fleet-view-collective.js";
-import { DEFAULT_WIDTH, loadRunView, MIN_WIDTH, resolveRunId } from "./fleet-view-model.js";
+import { DEFAULT_WIDTH, loadRunView, MIN_WIDTH } from "./fleet-view-model.js";
 import { renderRunView } from "./fleet-view-render.js";
 import {
 	CODE_STEP_PREFIX,
@@ -187,18 +187,8 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 		process.stdout.write(`${renderFleetRunView(fleetModel, terminalWidth()).join("\n")}\n`);
 		return 0;
 	}
-	let resolved = resolveRunId(target, scope);
-	if (!("runId" in resolved) && resolved.candidates.length === 0 && flags["panterm-lane"]) {
-		// Background ledger persistence after run.started can lag tab launch by a moment; retry briefly.
-		for (let attempt = 0; attempt < 20; attempt += 1) {
-			await new Promise<void>((resolveDelay) => {
-				setTimeout(resolveDelay, 100);
-			});
-			resolved = resolveRunId(target, scope);
-			if ("runId" in resolved || resolved.candidates.length > 0) break;
-		}
-	}
-	if (!("runId" in resolved) && target.startsWith(CODE_STEP_PREFIX)) {
+	const resolved = await resolveVisibleRun(target, scope.seesRun, flags["panterm-lane"] === true);
+	if (!("run" in resolved) && target.startsWith(CODE_STEP_PREFIX)) {
 		const step = loadCodeStepViewModel(target, scope);
 		if (step !== null) {
 			if (follow) return fail("a code step has settled; drop --follow");
@@ -207,7 +197,7 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 			return 0;
 		}
 	}
-	if (!("runId" in resolved)) {
+	if (!("run" in resolved)) {
 		const resolvedLedger = resolveAgentLedgerId(target);
 		if ("ledgerId" in resolvedLedger) {
 			return runCollectiveView({
@@ -227,13 +217,12 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 				)
 			: fail(`run id '${target}' is ambiguous: ${resolved.candidates.slice(0, 8).join(", ")}`);
 	}
-	const runId = resolved.runId;
-	if (blindRuns(() => readLedgerSnapshot(null).runs).has(runId)) return fail(`run '${runId}': ${BLIND_RUNS_NOTE}`);
+	const runId = resolved.run.id;
+	if (blindRuns(() => resolved.ledger.runs).has(runId)) return fail(`run '${runId}': ${BLIND_RUNS_NOTE}`);
 	// A pipe has no alternate screen and no keypresses, so a follow there could neither be read nor quit.
 	const interactive = process.stdout.isTTY === true && process.stdin.isTTY === true;
 	if (follow && interactive) return followRun(runId, flags, owner ? args.at(-1) : undefined);
-	const snapshot = loadRunView(runId, scope);
-	if (snapshot === null) return fail(`unknown run '${runId}'; run 'pancode fleet status' to list runs`);
+	const snapshot = loadRunView(resolved.run);
 	if (json) {
 		process.stdout.write(`${JSON.stringify(snapshot.model, null, 2)}\n`);
 		return 0;

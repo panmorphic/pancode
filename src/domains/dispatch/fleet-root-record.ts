@@ -19,10 +19,8 @@ import { join } from "node:path";
 import { readJsonObjectFile } from "../../core/json-file.js";
 import { type OwnerIdentity, ownerIdentity, ownerState } from "../../core/process-identity.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
-import { runRecordEnded, runRecordWord } from "../../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { readFleetRun } from "./state.js";
-import type { RunEnvelope } from "./types.js";
 
 export const FLEET_ROOT_PREFIX = "fleet-";
 
@@ -236,16 +234,6 @@ export function fleetRootState(record: FleetRootRecord, hasResult?: boolean): Fl
 	if (record.state === "sealed" || (hasResult ?? readFleetResult(record.rootId) !== null)) return "sealed";
 	if (record.state === "result_not_saved") return "result_not_saved";
 	return ownerState(record.owner) === "gone" ? "orphaned" : "running";
-}
-
-/**
- * A ledger row's state in one word, by the rule `fleetRootState` reads a root with: `orphaned` while the run is open
- * and the process that drives it is gone. Readers leave the row open; recovery at a session's start closes it. An owner
- * that lives, here or on a host that cannot be probed, keeps its run whatever became of the worker.
- */
-export function runStateWord(row: RunEnvelope): string {
-	const orphaned = row.owner !== undefined && !runRecordEnded(row) && ownerState(row.owner) === "gone";
-	return orphaned ? "orphaned" : runRecordWord(row);
 }
 
 function idsIn(dir: string): string[] {
