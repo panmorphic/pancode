@@ -12,7 +12,7 @@ import { dateLocal, wallClockLocal } from "../core/format-time.js";
 import { presentationTier } from "../core/presentation-tier.js";
 import { pancodeProjectRoot } from "../core/project-root.js";
 import { mainRoute } from "../core/route-layers.js";
-import { terminalBackground, terminalBackgroundColor } from "../core/terminal-background.js";
+import { terminalBackground } from "../core/terminal-background.js";
 import { asciiOnly, screenReaderMode } from "../core/terminal-preferences.js";
 import type { ProvidersContract } from "../domains/providers/index.js";
 import type { ObservedCheck } from "../domains/session/task-board.js";
@@ -35,7 +35,7 @@ import {
 	TAGLINE,
 } from "./theme/first-light.js";
 import { collapseHomePath, GLYPH, pancodeTheme, wordmarkName } from "./theme/index.js";
-import { skinEpoch } from "./theme/tokens.js";
+import { chatGround, skinEpoch } from "./theme/tokens.js";
 import type { TranscriptViewport } from "./transcript-runs.js";
 
 const NO_WORDS = ["", ""] as const;
@@ -236,12 +236,13 @@ function draw(
 ) {
 	const theme = pancodeTheme();
 	if (hasPicture(width, rows)) {
-		const ink = FIRST_LIGHT_INK[terminalBackground() === "light" ? "light" : "dark"];
+		const light = terminalBackground() === "light";
+		const ink = FIRST_LIGHT_INK[light ? "light" : "dark"];
 		const room = rows - ROWS_BELOW;
 		const words = { folder: facts.folder, say, ...headerEnds(facts, width - HEADER_LEFT - HEADER_RIGHT) };
 		const picture = drawFirstLight(words, width, room, welcome ? 0 : risen, {
 			...ink,
-			ground: terminalBackgroundColor() ?? ink.ground,
+			ground: chatGround(light),
 		});
 		return welcome ? picture : picture.slice(0, room - MESSAGE_ROWS);
 	}

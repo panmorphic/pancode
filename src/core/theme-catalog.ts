@@ -32,7 +32,7 @@ export const BUILTIN_THEMES: Readonly<Record<CuratedThemeId, ThemeSpec>> = {
 		id: "pancode-dark",
 		label: "PanCode Dark",
 		mode: "dark",
-		ground: BRAND_GROUND.dark,
+		ground: { paper: "#000000", ink: BRAND_GROUND.dark.ink },
 	},
 	"pancode-light": {
 		id: "pancode-light",
