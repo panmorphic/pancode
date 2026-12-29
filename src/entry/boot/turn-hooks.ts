@@ -196,7 +196,7 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 	termination.onDrain(bus.subscribe("session.reattached", reseedUsage));
 	termination.onDrain(bus.subscribe("session.turn_switched", reseedUsage));
 
-	const turnOutcomeCollector = createTurnOutcomeCollector({ workspaceRoot: memoryWorkspaceRoot });
+	const turnOutcomeCollector = createTurnOutcomeCollector();
 	let outcomeSessionId: string | null = null;
 	const seedOutcomeFromSession = (): void => {
 		const meta = session?.current();
