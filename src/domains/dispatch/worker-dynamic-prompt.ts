@@ -17,7 +17,7 @@ import { projectPythonLine } from "../../core/project-python.js";
 import { type ToolName, ToolNames } from "../../core/tool-names.js";
 import { turnScopeGuidance } from "../../core/turn-constraints.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
-import { parseWorkerContextSeed } from "../../lib/worker-wire/context-seed.js";
+import { validateWorkerContextSeed } from "../../lib/worker-wire/context-seed.js";
 import {
 	WORKER_SCOPED_RULE_MAX_BODY_CHARS,
 	WORKER_SCOPED_RULE_MAX_GLOB_CHARS,
@@ -46,7 +46,7 @@ import {
 import { renderProjectContextFragment } from "../context/pancode-md.js";
 import type { SisterRepositoryRules } from "../context/sister-repository.js";
 import { WORKER_CONTEXT_PREAMBLE } from "../context/worker/select.js";
-import { renderWorkerReadOnlySection, workerPermitLine, workerSafetyOneLiner } from "../prompts/compiler.js";
+import { renderWorkerReadOnlySection, workerSafetyOneLiner } from "../prompts/compiler.js";
 import type { RuntimeDescriptor } from "../providers/index.js";
 import type { WorkerPermit, workerPermissionModeForPermit } from "../safety/worker-permit.js";
 import { type LedgerAssignment, renderPeerBoard, renderWorkspacePriorBoard } from "./agent-ledger.js";
@@ -103,7 +103,7 @@ export function sharedPrefixSignature(
 	return promptCompositionHash([systemPrompt, shared, ...(seed ? [seed.contentHash] : [])]);
 }
 
-export function promptCompositionHash(parts: ReadonlyArray<string>): string | null {
+function promptCompositionHash(parts: ReadonlyArray<string>): string | null {
 	const text = parts
 		.map((part) => part.trim())
 		.filter((part) => part.length > 0)
@@ -574,16 +574,6 @@ function renderPredecessorHandoffs(handoffs: ReadonlyArray<ExecutionHandoff>): W
 	return { id: "dispatch-predecessor-handoffs", body, contentHash: sha256Hex(body) };
 }
 
-/**
- * Compute the pipeline provenance for a request without rebuilding the message,
- * used by the lifecycle stages to fold `pipeline` onto the envelope/receipt.
- * Returns null when the request carries no pipeline input.
- */
-export function pipelineProvenanceFor(req: DispatchRequest): RunPipelineProvenance | null {
-	if (!req.pipelineInput) return null;
-	return renderPipelineInput(req.pipelineInput).provenance;
-}
-
 export function briefingProvenanceFor(req: DispatchRequest): RunBriefingProvenance | null {
 	if (req.briefing === undefined) return null;
 	return { bytes: Buffer.byteLength(req.briefing, "utf8"), contentHash: sha256Hex(req.briefing) };
@@ -619,7 +609,7 @@ export function keepsPeerInstructionFiles(
  * handbook. Before that message existed, every receipt in a nine-turn live
  * drive read `bounded chars:0` while its worker hunted for the repository.
  */
-export function projectContextProvenanceFor(
+function projectContextProvenanceFor(
 	tier: AgentProjectContextTier,
 	messages: ReadonlyArray<WorkerPromptMessage>,
 	peer: PeerInstructions | null = null,
@@ -730,8 +720,6 @@ export interface WorkerDynamicContext {
 	onPermission?: WorkerPermissionMode | null;
 	/** The permit a mediated worker runs under; the safety line names it instead of an autonomy level. */
 	permit?: Pick<WorkerPermit, "ceiling" | "allowance">;
-	/** True when the host created a task worktree this run owns. */
-	taskWorktree?: boolean;
 	/** Captured authored handbooks. */
 	projectPrompt?: ProjectPromptContext | null;
 	/** The rules compiled for a delegated harness from the handbooks and its own files; sent in their place. */
@@ -883,11 +871,29 @@ export function packWorkerScopedRules(input: {
 	return packed;
 }
 
-export function buildDynamicPromptMessages(
+/** The receipt describes the exact bytes we supplied, including any truncated pipeline input. */
+export function composeWorkerPrompt(
 	req: DispatchRequest,
-	dynamicContext: WorkerDynamicContext = {},
-): WorkerPromptMessage[] {
-	return buildDynamicPromptWithHandbook(req, dynamicContext).messages;
+	systemPrompt: string,
+	context: WorkerDynamicContext,
+	peer: PeerInstructions | null = null,
+) {
+	const { messages, omittedHandbookUnits, pipeline } = buildDynamicPromptMessages(req, context);
+	const text = messages.map((message) => message.body).join("\n\n");
+	const compiledPromptHash = promptCompositionHash([
+		systemPrompt,
+		text,
+		...(req.contextSeed ? [req.contextSeed.provenance.contentHash] : []),
+	]);
+	return {
+		dynamicPromptMessages: messages,
+		omittedHandbookUnits,
+		pipeline,
+		projectContext: projectContextProvenanceFor(context.projectContextTier ?? "none", messages, peer),
+		compiledPromptHash,
+		promptSignature: compiledPromptHash,
+		dynamicHash: sha256Hex(text),
+	};
 }
 
 /** The handbook rules a worker is sent, or null when one of the handbooks is prose, which goes out as a bounded prefix. */
@@ -905,14 +911,19 @@ export function selectHandbookForWorker(
 	});
 }
 
-export function buildDynamicPromptWithHandbook(
+export function buildDynamicPromptMessages(
 	req: DispatchRequest,
 	dynamicContext: WorkerDynamicContext = {},
-): { messages: WorkerPromptMessage[]; omittedHandbookUnits: OmittedHandbookUnit[] } {
+): {
+	messages: WorkerPromptMessage[];
+	omittedHandbookUnits: OmittedHandbookUnit[];
+	pipeline: RunPipelineProvenance | null;
+} {
 	const messages: WorkerPromptMessage[] = [];
 	let omittedHandbookUnits: OmittedHandbookUnit[] = [];
 	if (req.contextSeed) {
-		const seed = parseWorkerContextSeed(req.contextSeed);
+		const seed = req.contextSeed;
+		validateWorkerContextSeed(seed);
 		const body =
 			seed.provenance.mode === "fork"
 				? WORKER_CONTEXT_PREAMBLE
@@ -1002,17 +1013,13 @@ export function buildDynamicPromptWithHandbook(
 	const autonomy = dynamicContext.autonomy;
 	if (autonomy) {
 		const permission = dynamicContext.onPermission ?? "deny";
-		const posture =
-			dynamicContext.permit !== undefined
-				? workerPermitLine(dynamicContext.permit, permission, dynamicContext.taskWorktree === true)
-				: `autonomy ${autonomy}.`;
 		const sandbox = dynamicContext.sandboxLine === undefined ? "" : ` ${dynamicContext.sandboxLine}`;
 		// A permit is compiled into the worker's system prompt word for word, so
 		// repeating it here only resent the same 300 bytes on every request.
 		const body =
 			dynamicContext.permit !== undefined
 				? `Safety posture: the permit in your instructions applies. Worker permission routing: ${permission}.${sandbox}`
-				: `Safety posture: ${posture} ${workerSafetyOneLiner(permission, dynamicContext.readOnly === true)} Worker permission routing: ${permission}.${sandbox}`;
+				: `Safety posture: autonomy ${autonomy}. ${workerSafetyOneLiner(permission, dynamicContext.readOnly === true)} Worker permission routing: ${permission}.${sandbox}`;
 		messages.push({ id: "dispatch-safety-posture", body, contentHash: sha256Hex(body) });
 	}
 	if (dynamicContext.readOnly === true) {
@@ -1109,10 +1116,9 @@ export function buildDynamicPromptWithHandbook(
 		const handoffMessage = renderPredecessorHandoffs(req.predecessorHandoffs);
 		if (handoffMessage !== null) messages.push(handoffMessage);
 	}
-	if (req.pipelineInput) {
-		messages.push(renderPipelineInput(req.pipelineInput).message);
-	}
-	return { messages, omittedHandbookUnits };
+	const pipeline = req.pipelineInput ? renderPipelineInput(req.pipelineInput) : null;
+	if (pipeline) messages.push(pipeline.message);
+	return { messages, omittedHandbookUnits, pipeline: pipeline?.provenance ?? null };
 }
 
 export function assertWorkerContextRequest(req: DispatchRequest, native: boolean): void {
@@ -1122,8 +1128,9 @@ export function assertWorkerContextRequest(req: DispatchRequest, native: boolean
 		return;
 	}
 	if (!req.contextSeed) throw new Error("worker context: inheritance requires a host-captured seed");
-	const seed = parseWorkerContextSeed(req.contextSeed);
-	if (seed.provenance.mode !== mode) throw new Error("worker context: seed mode differs from admitted request");
+	validateWorkerContextSeed(req.contextSeed);
+	if (req.contextSeed.provenance.mode !== mode)
+		throw new Error("worker context: seed mode differs from admitted request");
 	if (mode === "fork" && !native)
 		throw new Error("worker context: fork requires a native Pi runtime; use splice for external agents");
 }

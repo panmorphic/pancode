@@ -123,7 +123,7 @@ export function conservativeRouteAdmissionEstimateUsd(
 ): number {
 	if (pricing.pricedBy === "free") return 0;
 	if (pricing.rates === null) return UNKNOWN_PRICING_ADMISSION_ESTIMATE_USD;
-	const messages = prompt?.dynamicPromptMessages ?? buildDynamicPromptMessages(req);
+	const messages = prompt?.dynamicPromptMessages ?? buildDynamicPromptMessages(req).messages;
 	const inputTokens = Math.max(
 		ADMISSION_INPUT_TOKEN_ESTIMATE,
 		ceilChars(
