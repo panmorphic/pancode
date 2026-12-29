@@ -73,7 +73,7 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 	const means = week === null ? 7 : cost === null ? 8 : 9;
 	const height = Math.min(most, Math.max(means, 2 * fits + (fits < count ? 4 : 3)));
 	const sheet = new Sheet(cols, height, colours);
-	const middle = Math.floor(cols / 2) + (busy ? 0.5 : 0);
+	const middle = Math.floor(cols / 2) + (busy && !yolo ? 0.5 : 0);
 	const left = 1;
 	const right = cols - 1;
 	const last = height - 2;
@@ -85,7 +85,7 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 			(x < left + near || x > right - near) && (y < high || y > height - high);
 		if (x < left || x > right || corner(1, 0.5) || corner(0.5, 1)) return null;
 		if (off > up + 0.8) return x < middle ? "work" : "means";
-		return off < up - 0.8 ? "you" : null;
+		return !yolo && off < up - 0.8 ? "you" : null;
 	};
 	const deep = (colours.light ? 0.2 : 0.12) * CHROME_LIGHT;
 	const lit = !busy || ask !== null;
@@ -97,8 +97,9 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 				? mixInk(point, mixInk(k.youTop, k.youFoot, y / (height - 2)), CHROME_LIGHT)
 				: mixInk(k.ground, k.youTop, (colours.light ? 0.24 : 0.17) * CHROME_LIGHT);
 		if (piece === "work") return mixInk(k.ground, k.work, (busy ? deep : deep * 0.7) + near);
-		return yolo ? k.yolo : mixInk(k.ground, mixInk(k.contextTop, k.contextFoot, y / height), deep + near);
+		return mixInk(k.ground, mixInk(k.contextTop, k.contextFoot, y / height), deep + near);
 	});
+	if (yolo) sheet.outline(middle, height);
 
 	/** The cells a row has between the stone's edge and the cut. */
 	const room = (y: number): number => Math.floor(middle) - height + y - 5;
@@ -109,7 +110,7 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 	/** A slab grows from the outer edge towards the middle; its end is cut like the stone. */
 	const slab = (side: "left" | "right", y: number, share: number, ink: Ink): void => {
 		const length = middle - height + y - 5;
-		const fill = side === "right" && yolo ? ink : mixInk(k.ground, ink, CHROME_LIGHT);
+		const fill = mixInk(k.ground, ink, CHROME_LIGHT);
 		sheet.shape(
 			(x, at) => {
 				const from = side === "left" ? x - left - 2 : right - 2 - x;
@@ -123,16 +124,10 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 		);
 	};
 
-	const ink = yolo ? k.dark : k.ink;
-	const fill = yolo ? k.white : k.contextFoot;
-	// The level stands under the model. A limit with no room beside what YOLO runs without stands at the left end.
-	const level = (...warns: Array<string | null>): Run[] => [
-		[yolo ? "YOLO" : facts.autonomy, ink, yolo !== null],
-		[warns.flatMap((text) => (text ? ` ${text}` : [])).join(","), ink],
-	];
-	const whole = level(yolo?.limit ?? null, yolo?.exposed ?? null);
-	const crowded = wide(whole) > room(2) + 4;
-	onRight(2, crowded ? level(yolo?.exposed ?? null) : whole);
+	const ink = k.ink;
+	const level = yolo ? (yolo.limit ?? "") : facts.autonomy;
+	const crowded = visibleWidth(level) > room(2) + 4;
+	if (!crowded) onRight(2, [[level, ink]]);
 	const notice = facts.notice ?? (crowded && yolo?.limit ? { forms: [yolo.limit], alarm: true } : null);
 
 	let y = 1;
@@ -191,6 +186,8 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 		if (facts.footChosen) chosenMark(last);
 	}
 
+	const exposed = yolo?.exposed ?? "";
+	const nameRoom = room(1) - (exposed ? visibleWidth(exposed) + 2 : 0);
 	const name = fitting(
 		[facts.level && ` ${facts.level}`, ""].flatMap((tail) =>
 			facts.model.map((model): Run[] => [
@@ -198,9 +195,10 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 				[tail, ink],
 			]),
 		),
-		room(1),
+		nameRoom,
 	);
-	onRight(1, name.length > 0 ? name : [[cut(facts.model.at(-1) ?? "", room(1)), ink, true]]);
+	const model: readonly Run[] = name.length > 0 ? name : [[cut(facts.model.at(-1) ?? "", nameRoom), ink, true]];
+	onRight(1, [[exposed, ink, true], [exposed && wide(model) ? "  " : "", ink], ...model]);
 	const percent = (at: number, share: number, of: string) =>
 		onRight(at, [
 			[`${Math.round(share * 100)}%`, ink, true],
@@ -208,11 +206,11 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 		]);
 	if (used !== null) {
 		percent(3, used, facts.window);
-		slab("right", 4, used, fill);
+		slab("right", 4, used, k.contextFoot);
 	}
 	if (week !== null) {
 		percent(5, week, "the week");
-		slab("right", 6, week, fill);
+		slab("right", 6, week, k.contextFoot);
 	}
 	if (cost !== null)
 		onRight(last, [
@@ -220,11 +218,13 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 			[" this session", ink],
 		]);
 
-	const wideAt = (line: number): number => 2 * (height - line) - 7;
+	const start = yolo ? 2 : 1;
+	if (yolo) centred(1, [["YOLO", ink, true]]);
+	const wideAt = (line: number): number => 2 * (height - line - start) - (yolo ? 2 : 5);
 	const time = clock === null ? [] : [clock, clock.replace(/( h \d+)? min.*$/u, (_, hour?: string) => hour ?? " min")];
 	if (busy && ask === null)
 		centred(
-			1,
+			start,
 			fitting(
 				time.map((text): Run[] => [[text, k.ink, true]]),
 				wideAt(0),
@@ -233,6 +233,6 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 	const words = ask ? ask.who.split(" ") : busy ? [] : ["your", "turn"];
 	const named = !ask?.wants && words.every((word, line) => visibleWidth(word) <= wideAt(line));
 	for (const [line, word] of (named ? words : [words[0] ?? "", "needs", "you"]).entries())
-		centred(1 + line, [[cut(word, wideAt(line)), k.dark, true]]);
+		centred(start + line, [[cut(word, wideAt(line)), yolo ? ink : k.dark, true]]);
 	return sheet.lines();
 }

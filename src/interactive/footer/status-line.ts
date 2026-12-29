@@ -214,7 +214,7 @@ function yoloFacts(state: FooterDashboardRenderState): NonNullable<StoneFacts["y
 }
 
 const PAUSED: StoneAsk = {
-	who: "YOLO paused",
+	who: "paused",
 	wants: "",
 	brief: "",
 	keys: [{ key: GLYPH.enterKey, long: "continues", short: "continues" }],
