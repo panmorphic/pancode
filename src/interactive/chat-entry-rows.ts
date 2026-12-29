@@ -10,6 +10,7 @@ import { AssistantProseProjection } from "../core/assistant-prose.js";
 import { clockLocal } from "../core/format-time.js";
 import { UNICODE_GLYPH } from "../core/glyphs.js";
 import { selfSentHeading, WORKER_RESULT_ORIGIN } from "../core/turn-origin.js";
+import { countNoun } from "../core/views/count-words.js";
 import {
 	COPY_END_MARK,
 	COPY_TIGHT_MARK,
@@ -59,8 +60,9 @@ import {
 	carriesOutput,
 	type ErrorSegment,
 	findSkillSuggestionLine,
-	hasVisibleOutput,
 	isStraySegment,
+	isThought,
+	reasoningFromTurnUsage,
 	skillSuggestionSplit,
 	type TextSegment,
 	type TextSegmentParts,
@@ -912,13 +914,8 @@ export function renderEntryLines(
 		const waiting = queued?.card(entry, width, detail) ?? [];
 		return waiting.length === 0 ? rows : [...rows, ...waiting];
 	}
-	// A settled assistant entry that rendered nothing at all contributes nothing.
-	// A mid-turn notice splits the transcript, so the events after it open a
-	// fresh entry that a stopped turn never fills; that entry used to reach the
-	// tail below and print a lone agent bubble under the notice.
-	if (!entry.pending && entry.turnUsage === undefined && !hasVisibleOutput(entry) && entry.segments.length === 0) {
-		return [];
-	}
+	// A stop just after a notice can leave an empty assistant entry.
+	if (!entry.pending && !entry.turnUsage && entry.segments.length === 0) return [];
 	const blocks: TurnBlock[] = [];
 	// The model row says which model answered when that changed: the first turn,
 	// a switch, or a failover inside the turn. Repeating it on every turn cost a
@@ -940,21 +937,20 @@ export function renderEntryLines(
 	// after a failover the row says which of the turn's models asked for it.
 	const nameRequester = (entry.models?.length ?? 0) > 1;
 	const settledKey = settledLayoutKey(fullWidth, detail, terminalRows, unboundedToolBodies, nameRequester);
-	// Reasoning stays between the prose and actions that surround it, one block
-	// per run of it: stretches that nothing visible separates read as one, so a run
-	// is held until the block after it. Compact shows none; `/views` keeps it.
+	// Compact summarizes the turn once; other views keep reasoning where it happened.
 	const showsReasoning = unboundedToolBodies || detail.reasoningRows > 0;
 	let reasoning = "";
 	let reasoningAt = 0;
 	let reasoningOpen = false;
 	let reasoningIndex = 0;
-	let panosHeaderEmitted = false;
 	// Only a live turn keeps a head: a settled one renders once into the panel's entry cache.
 	const headKey = entry.pending
 		? `${settledKey}|${bareFences}|${copyMarks}|${detail.reasoningRows}|${detail.invocationRows}|${detail.errorRows}|${entry.models?.join("\u0000") ?? ""}|${entry.sameModelAsBefore === true}`
 		: undefined;
 	let start = 0;
 	const head = headKey === undefined ? undefined : settledHeadFor(entry, headKey);
+	let panosHeaderEmitted = head?.panosHeaderEmitted ?? false;
+	let proseHasHeader = false;
 	if (head !== undefined) {
 		blocks.length = 0;
 		blocks.push({
@@ -964,7 +960,6 @@ export function renderEntryLines(
 		});
 		start = head.marks.length;
 		reasoningIndex = head.reasoningIndex;
-		panosHeaderEmitted = head.panosHeaderEmitted;
 	}
 	// Where a longer head could end: every segment before it settled, and a finalized text block last.
 	let headable = true;
@@ -999,11 +994,7 @@ export function renderEntryLines(
 				lines = streamThinkingRail(cached.stream, text, wordsWidth, limit);
 			} else lines = renderThinkingRail(text, wordsWidth, limit, unboundedToolBodies, reasoningOpen);
 			lines = stamped(lines, reasoningAt);
-			cached.layouts.set(key, lines);
-			if (cached.layouts.size > 3) {
-				const oldest = cached.layouts.keys().next().value;
-				if (oldest !== undefined) cached.layouts.delete(oldest);
-			}
+			keepLayout(cached.layouts, key, lines);
 		}
 		blocks.push({ kind: "thinking", lines, body: lines.length > 1 });
 	};
@@ -1016,14 +1007,12 @@ export function renderEntryLines(
 		return { header, lead: { prefix: PROSE_GUTTER, at: undefined, width } };
 	};
 	const buildProseBlock = (target: TextSegment): TurnBlock | null => {
-		if (split !== undefined && entry.pending && !target.finalized) {
-			const parts = renderTextSegmentParts(target, contentWidth, bareFences, copyMarks);
-			if (parts.chunks.length === 0 && (parts.tail.length === 0 || parts.tail.every(isBlankRow))) return null;
+		const parts =
+			split !== undefined && entry.pending && !target.finalized
+				? renderTextSegmentParts(target, contentWidth, bareFences, copyMarks)
+				: undefined;
+		if (parts && parts.chunks.length > 0) {
 			const { header, lead } = leadProse(target.at);
-			if (parts.chunks.length === 0) {
-				const body = hangSegmentLines(target, parts.tail, lead, copyMarks);
-				return { kind: "prose", lines: header === undefined ? body : [header[0], ...trimLeadingBlanks(body)] };
-			}
 			const hung = hangSegmentParts(target, parts, lead, copyMarks);
 			return {
 				kind: "prose",
@@ -1031,10 +1020,11 @@ export function renderEntryLines(
 				lines: hung.tail,
 			};
 		}
-		const rendered = renderTextSegmentLines(target, contentWidth, bareFences, copyMarks);
-		if (rendered.length === 0 || rendered.every(isBlankRow)) return null;
+		const rendered = parts?.tail ?? renderTextSegmentLines(target, contentWidth, bareFences, copyMarks);
+		if (rendered.every(isBlankRow)) return null;
 		const { header, lead } = leadProse(target.at);
 		const body = hangSegmentLines(target, rendered, lead, copyMarks);
+		proseHasHeader = header !== undefined;
 		return { kind: "prose", lines: header === undefined ? body : [header[0], ...trimLeadingBlanks(body)] };
 	};
 	const suggestionRows = (suggestion: string, at: number | undefined): string[] => {
@@ -1172,10 +1162,23 @@ export function renderEntryLines(
 			};
 		}
 	}
-	// Reasoning at the tail is either still streaming or the turn's last word.
 	flushReasoning();
+	const tail = blocks.at(-1);
 	if (entry.turnUsage && !entry.pending) {
 		blocks.push({ kind: "receipt", lines: renderTurnUsageLine(entry.turnUsage, width, detail.receipt, nowMs) });
+	}
+	if (!showsReasoning && !entry.pending) {
+		const answer = panosHeaderEmitted && tail?.kind === "prose" ? tail : undefined;
+		const closing = answer ?? (entry.turnUsage && blocks.at(-1));
+		const { tokens, provenance } = reasoningFromTurnUsage(entry.turnUsage);
+		const counted = tokens > 0 && provenance !== "unmeasured";
+		if (closing && (counted || (entry.turnThought ?? entry.segments.some(isThought)))) {
+			const label = counted && provenance === "provider" ? `Thought for ${countNoun(tokens, "token")}` : "Thinking";
+			const glyph = pancodeTheme().fg("activityMedium", GLYPH.phaseThinking);
+			const row = speakerHeaderRow(`${glyph} `, label, dimText, width, copyMarks);
+			if (answer && proseHasHeader) answer.lines.splice(1, 0, row);
+			else closing.lines = [row, ...trimLeadingBlanks(closing.lines)];
+		}
 	}
 	let joined: JoinedRows | undefined;
 	if (entry.pending) {
