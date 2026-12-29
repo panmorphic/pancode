@@ -139,9 +139,9 @@
 					"keys": ["Enter"]
 				},
 				{
-					"until": "(?:✓ Done|! Partly done)\\s·",
-					"approve": true,
-					"timeout": 90
+					"wait": "Remembered for",
+					"timeout": 20,
+					"pause": 0.8
 				},
 				{
 					"type": "/memory"
@@ -987,8 +987,7 @@
 				"width": 1600,
 				"height": 840,
 				"scale": 1.5
-			},
-			"privateNet": true
+			}
 		},
 		{
 			"id": "home-panels",
@@ -1247,8 +1246,8 @@
 			"shots": {
 				"tui-usage": {
 					"label": "/usage",
-					"alt": "PanCode 0.9.19 with the Activity tab selected in /usage and separate totals for fresh and cached tokens.",
-					"caption": "Open /usage to compare fresh and cached tokens. An unmeasured cost is not a zero cost."
+					"alt": "PanCode 0.9.19 with the Activity tab selected in /usage: 26 weeks of activity, the tokens of this session and a cost that was not measured.",
+					"caption": "Open /usage to see what a session used. An unmeasured cost is not a zero cost."
 				},
 				"tui-tree": {
 					"label": "/tree",
@@ -2357,6 +2356,18 @@
 					"timeout": 15
 				},
 				{
+					"type": "pancode doctor --fix --yes > /dev/null 2>&1; clear",
+					"delay": 10
+				},
+				{
+					"keys": ["Enter"],
+					"pause": 3
+				},
+				{
+					"wait": "\\$\\s*$",
+					"timeout": 30
+				},
+				{
 					"type": "pancode gui --foreground --no-open",
 					"delay": 10
 				},
@@ -2399,7 +2410,8 @@
 					"timeout": 10
 				},
 				{
-					"see": "absolute.zero|kelvinToCelsius",
+					"see": "tests pass|7 pass|all 7",
+					"timeout": 30,
 					"pause": 2
 				},
 				{
@@ -2485,26 +2497,31 @@
 					"keys": ["Enter"]
 				},
 				{
+					"wait": "Allow servers\\? \\[y/N\\]",
+					"timeout": 30,
+					"pause": 0.4
+				},
+				{
+					"type": "n",
+					"keys": ["Enter"]
+				},
+				{
+					"wait": "Allow network\\? \\[y/N\\]",
+					"timeout": 30,
+					"pause": 0.4
+				},
+				{
+					"type": "n",
+					"keys": ["Enter"]
+				},
+				{
 					"wait": "installed plugin:data-analytics[\\s\\S]*\\$\\s*$",
 					"timeout": 60,
 					"pause": 0.8
 				},
 				{
-					"type": "pancode hub components --kind skill --source package",
-					"delay": 12
-				},
-				{
-					"pause": 0.3,
-					"keys": ["Enter"]
-				},
-				{
-					"wait": "tableau[\\s\\S]*\\$\\s*$",
-					"timeout": 60,
-					"pause": 0.8
-				},
-				{
 					"shot": "cli-data-analytics-setup",
-					"rows": [1, 20]
+					"rows": [1, 21]
 				},
 				{
 					"type": "exit"
