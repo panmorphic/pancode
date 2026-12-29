@@ -68,8 +68,11 @@ import {
 } from "../../src/domains/dispatch/path-scope.js";
 import {
 	createDispatchReservation,
+	planQueueSlot,
 	rebindDispatchReservationMember,
+	releaseDispatchReservation,
 	releaseDispatchReservationMemberAsync,
+	reservedPlanPeakSlots,
 	sweepDispatchReservationsAtStartup,
 } from "../../src/domains/dispatch/reservation-store.js";
 import { flushRunFeed, readRunFeed } from "../../src/domains/dispatch/run-feed.js";
@@ -93,6 +96,7 @@ import copilotSdkRuntime from "../../src/domains/providers/runtimes/copilot/copi
 import { quotaSharedStatePath } from "../../src/domains/quota/shared-state.js";
 import { credentialFingerprint } from "../../src/domains/quota/types.js";
 import { isSubset, READONLY_SCOPE, WORKSPACE_SCOPE } from "../../src/domains/safety/scope.js";
+import { createSchedulingBundle } from "../../src/domains/scheduling/extension.js";
 import { stripTerminalSequences } from "../../src/engine/tui.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { planLimits, planRouteSources, readDispatchPlan } from "../../src/interactive/dispatch-plan-summary.js";
@@ -2739,6 +2743,63 @@ describe("dispatch admission boundary", () => {
 			await bundle.extension.stop?.();
 		}
 	});
+	for (const count of [16, 24]) {
+		it(`starts ${count} tasks that fit across the local and SSH hosts together under auto`, async () => {
+			const settings = settingsWith((s) => {
+				s.fleet.concurrency = "auto";
+				s.fleet.hosts = [{ id: "blade", host: "blade", maxWorkers: 8 }];
+			});
+			const { contract } = createSchedulingBundle(dispatchStubContext({ settings }), {
+				localCapacity: {
+					observe: () => ({ cpus: 24, availableMemoryBytes: 64 * 1024 ** 3, cgroupAvailableBytes: null }),
+				},
+			});
+			const global = contract.maxWorkers();
+			const slots = contract.fleet?.list() ?? [];
+			const hosts = Object.fromEntries(slots.map((host) => [host.id, host.maxWorkers]));
+			const limits = () => ({ global, hosts, endpoints: {} });
+			const peer = createCapacityAdmissionController({ limits });
+			const controller = createCapacityAdmissionController({ limits, reservedPlanPeak: reservedPlanPeakSlots });
+			if (count === 16) await peer.admit({ assignmentId: "other-session", hostId: "local" });
+			const tasks = Array.from({ length: count }, (_, i) => ({
+				memberId: `member-${i}`,
+				wave: 0,
+				hostId: i < count - 8 ? "local" : "blade",
+				costUpperBoundUsd: 0,
+			}));
+			const { ownerId } = createDispatchReservation({
+				topology: "parallel",
+				tasks,
+				capacity: {
+					global: { active: 0, limit: global },
+					hosts: Object.fromEntries(slots.map((host) => [host.id, { active: 0, limit: host.maxWorkers }])),
+					endpoints: {},
+					budget: { currentUsd: 0, ceilingUsd: 0 },
+				},
+			});
+			let peak = 0;
+			const launch = async ({ memberId, hostId }: (typeof tasks)[number]) => {
+				await controller.admit({
+					assignmentId: memberId,
+					hostId,
+					...planQueueSlot(ownerId, memberId),
+					reservation: { ownerId, memberId },
+				});
+				peak = Math.max(peak, controller.activePlanCount(ownerId));
+				controller.releaseAssignment(memberId);
+			};
+			try {
+				await Promise.all(tasks.map(launch));
+				strictEqual(peak, count);
+				settings.fleet.concurrency = 5;
+				strictEqual(contract.maxWorkers(), 5, "a numeric fleet limit includes SSH workers");
+			} finally {
+				peer.releaseAssignment("other-session");
+				releaseDispatchReservation(ownerId);
+				await Promise.all([controller.stop(), peer.stop()]);
+			}
+		});
+	}
 	it("hands a slot to the next queued assignment when the holder is released early, and a second release is a no-op", async () => {
 		// A merge card waits on the operator after its worker exited; it releases the
 		// slot before waiting so other dispatches are not queued behind it.

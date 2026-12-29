@@ -273,7 +273,7 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 	}
 
 	function configuredGlobalCapacity(settings: EffectiveSettings): number {
-		return scheduling.maxWorkers?.() ?? resolveGlobalConcurrency(settings?.fleet.concurrency);
+		return scheduling.maxWorkers?.() ?? resolveGlobalConcurrency(settings?.fleet.concurrency, settings?.fleet.hosts);
 	}
 
 	/** The local host alone follows host facts under `auto`; global and SSH limits do not. */

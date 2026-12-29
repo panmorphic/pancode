@@ -133,7 +133,7 @@ export function createFleetRegistry(
 				kind: "local",
 				state: state.state,
 				stateReason: state.stateReason,
-				activeWorkers: activeWorkers?.(LOCAL_HOST_ID) ?? 0,
+				activeWorkers: capacity?.used ?? activeWorkers?.(LOCAL_HOST_ID) ?? 0,
 				maxWorkers: capacity?.limit ?? Number.POSITIVE_INFINITY,
 				capacityBound: capacity?.bound ?? null,
 				labels: [],
