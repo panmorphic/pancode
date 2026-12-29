@@ -333,9 +333,10 @@ const PLAIN_BUILTINS = new Set([":", "true", "false", "echo", "pwd", "test", "["
  * In a successful, unmasked && list, Bash ran every pipeline and pipefail says every stage passed. A list that
  * can terminate the shell early, change its environment or move to another checkout proves no separate identity.
  * Keep the failure reader's filter boundary: `head` and `grep` are not transparent like a draining `tail`.
+ * A final list after a prefix may be just one pipeline. Declaration indices still refer to the whole command.
  */
-export function andListChecks(command: string, declared: ReadonlySet<number>): string[] {
-	if (!command.includes("&&") || command.includes("\n")) return [];
+export function andListChecks(command: string, declared: ReadonlySet<number>, stepOffset = 0): string[] {
+	if (command.includes("\n")) return [];
 	const reading = readCommand(command);
 	const script = reading.syntax;
 	const item = script?.items[0];
@@ -343,14 +344,15 @@ export function andListChecks(command: string, declared: ReadonlySet<number>): s
 		!item ||
 		script?.items.length !== 1 ||
 		item.background ||
-		!item.andOr.ops.length ||
+		(stepOffset === 0 && !item.andOr.ops.length) ||
 		item.andOr.ops.some((op) => op !== "&&") ||
 		item.andOr.pipelines.some((pipeline) => pipeline.negated)
 	)
 		return [];
 	const steps = reading.checkSteps;
 	const commands = item.andOr.pipelines.flatMap((pipeline) => pipeline.commands);
-	if (commands.length !== steps.length || command.slice(commands.at(-1)?.end).trim()) return [];
+	const trailing = command.slice(commands.at(-1)?.end).trim();
+	if (commands.length !== steps.length || (trailing && !(stepOffset > 0 && trailing === ";"))) return [];
 	const checks: string[] = [];
 	for (const [index, step] of steps.entries()) {
 		const simple = commands[index];
@@ -367,10 +369,11 @@ export function andListChecks(command: string, declared: ReadonlySet<number>): s
 		if (
 			!head ||
 			(BASH_BUILTINS.has(head) && !PLAIN_BUILTINS.has(head)) ||
+			segmentShellScript(step.argv) !== null ||
 			step.tokens.some((token) => token.hiddenContent || token.unterminated || token.substitutions)
 		)
 			return [];
-		if (!isCheckStep(step) && !declared.has(index)) continue;
+		if (!isCheckStep(step) && !declared.has(index + stepOffset)) continue;
 		// Input piped into a check can select a different test set from the standalone command.
 		if (index > 0 && steps[index - 1]?.joinedBy !== "&&") return [];
 		checks.push(command.slice(simple.start, simple.end).trim());
@@ -405,6 +408,7 @@ export function shellStatusMasked(command: string): boolean {
 export function finalListAfterPlainSteps(
 	command: string,
 	declaredSteps: ReadonlySet<number> = new Set(),
+	onSetup?: () => void,
 ): string | null {
 	const steps = stepsOf(readCommand(command).bodyless);
 	let last = -1;
@@ -418,9 +422,21 @@ export function finalListAfterPlainSteps(
 		if (position >= last) return true;
 		if (isCheckStep(step) || declaredSteps.has(position)) return false;
 		if (step.tokens.some((token) => token.hiddenContent === true || token.unterminated === true)) return false;
-		const argv = step.argv.slice(step.index);
-		if (step.argv.slice(0, step.index + 1).some((word) => COMPOUND_COMMAND_WORDS.has(word))) return false;
-		if (LIST_BENDING_BUILTINS.has(argv[0] ?? "") || segmentShellScript(step.argv) !== null) return false;
+		// Unlike a transparent wrapper, exec replaces the shell before it can reach the final list.
+		const index = commandTokenIndex(step.argv, 0, (wrapper) => wrapper.word !== "exec" && wrapper.changes !== "input");
+		if (index === null) return false;
+		const argv = step.argv.slice(index);
+		if (step.argv.slice(0, index + 1).some((word) => COMPOUND_COMMAND_WORDS.has(word))) return false;
+		const [head = "", option] = argv;
+		if (
+			LIST_BENDING_BUILTINS.has(head) ||
+			segmentShellScript(step.argv) !== null ||
+			head === "suspend" ||
+			(head === "printf" && option?.startsWith("-v"))
+		)
+			return false;
+		// Setup can change what a check runs without masking the exit of the complete command.
+		if (SHELL_SETUP_STEPS.has(head) || /[$`]/u.test(head)) onSetup?.();
 		return (
 			(inlinePythonVerdict(command, step) ?? stepVerdict(argv, false)) !== "unknown" ||
 			!SHELL_STATE_BUILTINS.has(argv[0] ?? "")

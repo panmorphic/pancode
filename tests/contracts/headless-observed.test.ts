@@ -519,6 +519,9 @@ test("only an attributable zero-exit && list settles individual checks, after an
 	};
 	for (const command of [
 		teamRerun,
+		"echo before; npm test",
+		"echo before\nnpm test",
+		"git diff HEAD~4 --stat 2>/dev/null || git diff 96769ce --stat; echo ---; npm test 2>&1 | tail -15",
 		"echo before && npm test && git status",
 		"git merge x && npm test",
 		"npm run lint && npm test | tail -12",
@@ -549,9 +552,16 @@ test("only an attributable zero-exit && list settles individual checks, after an
 			command,
 		);
 	}
+	for (const command of ["export A=1; npm test", "export PATH=/opt/bin:$PATH\nnpm test"]) {
+		const { last, observed } = observe(command);
+		strictEqual(last.check?.settled, true, command);
+		strictEqual(last.check?.members, undefined, command);
+		strictEqual(observed.namedFailures, "npm test", command);
+	}
 	for (const command of [
-		"echo before; npm test",
-		"echo before\nnpm test",
+		'command ex""ec true; npm test',
+		"suspend; npm test",
+		"printf -v PATH /x; npm test",
 		"echo before || npm test",
 		"echo before & npm test",
 		"! false && npm test",
@@ -573,6 +583,16 @@ test("only an attributable zero-exit && list settles individual checks, after an
 		"echo before && npm test && exit 0",
 	]) {
 		const { observed } = observe(command);
+		strictEqual(observed.namedFailures, "npm test", command);
+	}
+	for (const command of [
+		"npm test; node --test b.js",
+		"npm test; npm run lint",
+		"node scripts/test.mjs; npm run lint",
+	]) {
+		const { last, observed } = observe(command);
+		strictEqual(last.check?.settled, false, command);
+		strictEqual(last.check?.members, undefined, command);
 		strictEqual(observed.namedFailures, "npm test", command);
 	}
 	for (const command of ["cd x && npm test", "git merge x && npm test", "npm test && npm run lint"]) {
