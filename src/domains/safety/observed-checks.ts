@@ -541,7 +541,7 @@ export function createFactFold(options: FactFoldOptions) {
 			const checkOutcomes = new Map<string, boolean>();
 			const validationOutcomes = new Map<string, boolean>();
 			const validationCommands = new Set<string>();
-			const failedBashChecks = new Map<string, string>();
+			const failedWorkerChecks = new Map<string, string>();
 			for (const e of sealed) {
 				for (const k of e.receiptKeys) checkOutcomes.set(k, e.passed);
 				if (e.tool !== ToolNames.Verify) validationOutcomes.set(e.name, e.passed);
@@ -549,16 +549,25 @@ export function createFactFold(options: FactFoldOptions) {
 					for (const check of e.declared) validationCommands.add(check.id);
 					if (e.receiptLabel) validationCommands.add(e.receiptLabel);
 				}
-				if (
-					!e.passed &&
-					e.fresh &&
-					!e.mutatedSelf &&
-					e.tool !== ToolNames.Verify &&
-					effectiveBase(root, e.args) === root &&
-					!e.outsideCwd
-				) {
+				if (!e.passed && e.fresh && !e.mutatedSelf && effectiveBase(root, e.args) === root && !e.outsideCwd) {
+					if (e.tool === ToolNames.Verify) {
+						// The resolved command must be the one the host classified, not just a label on the tool result.
+						const [id, resolved] = e.receiptKeys;
+						if (!id) continue;
+						// Before an SSH return the local tree may not resolve argv. A bare package check still has
+						// its host-assigned script name; never turn a narrowed check into a full-suite run.
+						const bareScript =
+							e.identity === `check:${e.name}` &&
+							e.name === `npm run ${id}` &&
+							Object.keys(e.args ?? {}).every((key) => ["check", "timeout_ms", "max_output_bytes"].includes(key));
+						const command = resolved ?? e.name;
+						const identity = checkIdentity(command);
+						if (identity !== e.identity && !(bareScript && identity === checkIdentity(e.name))) continue;
+						for (const key of [e.name, e.identity, id, `verify ${id}`, command]) failedWorkerChecks.set(key, command);
+						continue;
+					}
 					const first = readCommand(e.name).checkSteps[0];
-					failedBashChecks.set(
+					failedWorkerChecks.set(
 						e.name,
 						observedValidationCommand(
 							finalListAfterPlainSteps(e.name) ??
@@ -582,7 +591,7 @@ export function createFactFold(options: FactFoldOptions) {
 				mutationPathsByCount,
 				validationCommands,
 				validationOutcomes,
-				failedBashChecks,
+				failedWorkerChecks,
 				checkOutcomes,
 				notRunChecks: new Set([...notRunChecks].filter((k) => !checkOutcomes.has(k))),
 				checksAllBlocked: checkingCalls.size > 0 && [...checkingCalls.values()].every((v) => v === "blocked"),

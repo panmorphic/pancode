@@ -11,6 +11,7 @@ import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { sha256Hex } from "../../src/core/hash.js";
 import { readPancodeVersion } from "../../src/core/package-root.js";
 import { installedBuildId } from "../../src/core/running-build.js";
+import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
 import { taskWorktreeClaimParent } from "../../src/core/task-worktree-claim.js";
 import { returnStagedWork } from "../../src/domains/dispatch/delivery-return.js";
 import { type HomeDeliveryRecord, homeDeliveryPaths } from "../../src/domains/dispatch/delivery-state.js";
@@ -172,7 +173,19 @@ test("SSH playbook steps use the project preflight and carry their changes throu
 	const { dir, root, clone } = independentCheckouts();
 	process.env.PATH = `${dir}:${process.env.PATH}`;
 	writeFileSync(join(root, "target.txt"), "original");
-	git(root, "add", "target.txt");
+	const compareReturned = sandboxAvailability().backend === "bwrap";
+	if (compareReturned) {
+		writeFileSync(
+			join(root, "target.test.cjs"),
+			[
+				"const { test } = require('node:test');",
+				"const state = require('node:fs').readFileSync('target.txt', 'utf8');",
+				"test('returned ' + state, () => require('node:assert/strict').notEqual(state, 'original'));",
+				"test('sibling bug', () => require('node:assert/strict').fail('standing failure'));",
+			].join("\n"),
+		);
+	}
+	git(root, "add", "target.txt", ...(compareReturned ? ["target.test.cjs"] : []));
 	git(root, "commit", "-qm", "fixture");
 	const { host, path } = clone("mini");
 	const settings = structuredClone(DEFAULT_SETTINGS);
@@ -187,6 +200,7 @@ test("SSH playbook steps use the project preflight and carry their changes throu
 	const agents = ctx.getContract("agents");
 	ok(agents);
 	const starts: string[] = [];
+	let firstRun = "";
 	const transport: WorkerTransport = {
 		kind: "ssh",
 		host: { ...host, kind: "ssh" },
@@ -198,6 +212,7 @@ test("SSH playbook steps use the project preflight and carry their changes throu
 			const remote = tree.path.replace(root, path);
 			const file = join(remote, "target.txt");
 			starts.push(readFileSync(file, "utf8"));
+			if (!firstRun) firstRun = tree.runId;
 			writeFileSync(file, starts.length === 1 ? "draft" : "fixed");
 			return {
 				pid: null,
@@ -214,6 +229,7 @@ test("SSH playbook steps use the project preflight and carry their changes throu
 								completion: { state: "done", limitations: [], unverified: [] },
 								mutatedPaths: ["target.txt"],
 								validations: [],
+								...(compareReturned && starts.length === 1 ? { declaredChecks: ["node --test"] } : {}),
 							}),
 						},
 					};
@@ -290,6 +306,11 @@ test("SSH playbook steps use the project preflight and carry their changes throu
 			onStepSettled: (step) => notes.push(step.failureReason ?? step.run?.outcomeDetail ?? step.stepId),
 		});
 		strictEqual(outcome.cleanRun, true, notes.join("\n"));
+		if (compareReturned) {
+			match(notes.join("\n"), /already failing before the change: node --test/u);
+			const log = join(env.dir, "state", "artifacts", firstRun, "verification", "verification-1-worker-red-1.log");
+			match(readFileSync(log, "utf8"), /returned draft/u);
+		}
 		strictEqual(starts.join(","), "original,draft stamped");
 		strictEqual(readFileSync(join(kept, "target.txt"), "utf8"), "fixed");
 		strictEqual(readFileSync(join(root, "target.txt"), "utf8"), "original");

@@ -37,7 +37,7 @@ export interface RunEffects {
 	validationOutcomes: ReadonlyMap<string, boolean>;
 	checkOutcomes: ReadonlyMap<string, boolean>;
 	notRunChecks: ReadonlySet<string>;
-	failedBashChecks?: ReadonlyMap<string, string>;
+	failedWorkerChecks?: ReadonlyMap<string, string>;
 	baselineFailures?: ReadonlyMap<string, string>;
 	mutationObserved: boolean;
 	checksAllBlocked?: boolean;
@@ -513,7 +513,7 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 				failedMutationPaths: new Set([...failedMutationPaths].filter((t) => !mutatedPaths.has(t))),
 				validationCommands: state.validationCommands,
 				validationOutcomes: state.validationOutcomes,
-				...(state.failedBashChecks.size ? { failedBashChecks: state.failedBashChecks } : {}),
+				...(state.failedWorkerChecks.size ? { failedWorkerChecks: state.failedWorkerChecks } : {}),
 				checkOutcomes: state.checkOutcomes,
 				notRunChecks: state.notRunChecks,
 				mutationObserved: state.mutationCount > 0,

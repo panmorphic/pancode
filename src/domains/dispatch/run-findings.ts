@@ -194,6 +194,13 @@ export function typedValidationFactsFromCallFacts(
 		const passed = fact.outcome === "passed";
 		if (tool === ToolNames.Verify) {
 			const key = checkIdentity ?? fact.check.identity;
+			// The verify aggregate and the command row describe one execution. A confirmed baseline is neither a
+			// failure of the change nor a pass, and must not revive a previous pass.
+			if (!passed && baselineFailures?.has(fact.check.identity)) {
+				verify.delete(key);
+				commands.delete(fact.check.identity);
+				continue;
+			}
 			const outcomes = verify.get(key) ?? [];
 			outcomes.push(passed ? "ok" : "error");
 			verify.set(key, outcomes);
