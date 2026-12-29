@@ -80,8 +80,10 @@ export function previewDispatchStep(
 	request: DispatchRequest,
 	id: string,
 	unavailableSeat?: UnavailableSeat,
+	previewed?: DispatchPlanTaskResolution,
 ) {
 	if (unavailableSeat?.(id)) return null;
+	if (previewed) return previewed;
 	try {
 		return dispatch.preview?.(request);
 	} catch (error) {
@@ -231,8 +233,13 @@ export function launchDispatchPlan<C extends { receipt: RunResult }>(input: {
 			for (const step of steps) {
 				const request = requestFor(step);
 				if (hooks.hostStep?.(step.id)) continue;
-				const resolution =
-					input.previewed?.get(step.id) ?? previewDispatchStep(dispatch, request, step.id, hooks.unavailableSeat);
+				const resolution = previewDispatchStep(
+					dispatch,
+					request,
+					step.id,
+					hooks.unavailableSeat,
+					input.previewed?.get(step.id),
+				);
 				input.previewed?.delete(step.id);
 				if (resolution === null) continue;
 				hooks.validateRoute?.(step, resolution);

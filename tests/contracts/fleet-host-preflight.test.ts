@@ -13,6 +13,7 @@ import { readPancodeVersion } from "../../src/core/package-root.js";
 import { installedBuildId } from "../../src/core/running-build.js";
 import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
 import { taskWorktreeClaimParent } from "../../src/core/task-worktree-claim.js";
+import { withTelemetryContext } from "../../src/core/telemetry/context.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
 import {
 	assignSeat,
@@ -21,6 +22,8 @@ import {
 	openPeerCollective,
 	releaseHostLedger,
 } from "../../src/domains/agentives/index.js";
+import { endAttemptSeat, joinAttemptSeat, seatRequest } from "../../src/domains/dispatch/attempt-ledger.js";
+import type { DispatchRequest } from "../../src/domains/dispatch/contract.js";
 import { returnStagedWork } from "../../src/domains/dispatch/delivery-return.js";
 import { type HomeDeliveryRecord, homeDeliveryPaths } from "../../src/domains/dispatch/delivery-state.js";
 import { freeHostNotice, remoteJobsByHost } from "../../src/domains/dispatch/delivery-status.js";
@@ -63,6 +66,7 @@ import { recoverGate } from "../../src/tools/dispatch-gate-runs.js";
 import type { DispatchToolDeps } from "../../src/tools/dispatch-types.js";
 import { makeDispatchBundle, observedReadEvents } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
+import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 test("a confirmed spool receipt does not release the host of a held worktree", async () => {
@@ -364,6 +368,97 @@ test("a council uses the admitted SSH hosts, seals each seat there and judges lo
 	ok(refused.kind === "error");
 	match(refused.message, /not preflighted/);
 	deepStrictEqual(starts, []);
+});
+
+test("review and compete launch the host approved for each gate role, not the first worker's host", async (t) => {
+	const env = await isolatePancodeEnv();
+	t.after(() => env.restore());
+	const { root } = independentCheckouts();
+	const calls: string[] = [];
+	const dispatch = {
+		getRun: () => null,
+		abort: () => {},
+		listRuns: () => [],
+		costCeilingUsd: () => 1,
+		preview({ agentId, host, hosts }: DispatchRequest) {
+			const id = host ?? hosts?.[0] ?? "local";
+			return {
+				agentId,
+				connectionId: "fixture",
+				wireModelId: "model",
+				host: id === "local" ? { id, kind: "local" } : { id, kind: "ssh", host: `${id}.invalid` },
+			};
+		},
+		async dispatch(req: DispatchRequest) {
+			const { gate, host, plannedHost } = req;
+			ok(gate && plannedHost);
+			strictEqual(plannedHost.id, host);
+			calls.push(`${gate.role}:${host}`);
+			const runId = newRunId();
+			const checks = [{ name: "answer", passed: true, evidence: "read result", cites: ["s1.handback"] }];
+			const content =
+				gate.role === "reviewer"
+					? JSON.stringify({ verdict: "pass", checks })
+					: gate.role === "judge"
+						? JSON.stringify({ winner: 1, checks })
+						: "candidate answer";
+			const receipt = {
+				...fixtureReceiptDraft(fixtureEnvelope(runId)),
+				agentId: req.agentId,
+				task: req.task,
+				cwd: req.cwd,
+				gate,
+				host: plannedHost,
+				digest: "0".repeat(64),
+			};
+			const seat = await seatRequest(req);
+			if (seat) {
+				joinAttemptSeat(seat, {
+					run: runId,
+					host: plannedHost.id,
+					agent: req.agentId,
+					role: gate.role,
+					route: { connection: "fixture", model: "model" },
+					capabilities: {
+						hostFacts: true,
+						readBoard: false,
+						propose: false,
+						peerData: false,
+						directive: false,
+						abort: true,
+					},
+				});
+				endAttemptSeat(seat, receipt, true);
+			}
+			return {
+				runId,
+				finalPromise: Promise.resolve(receipt),
+				events: (async function* () {
+					yield { type: "message_end", message: { role: "assistant", stopReason: "stop", content } };
+				})(),
+			};
+		},
+	} as unknown as DispatchToolDeps["dispatch"];
+	const tool = createDispatchTool({ dispatch, getWorkspaceRoot: () => root, getAgentSpecs: () => [] });
+	const task = { agent: "coder", task: "Compare the options.", cwd: root, host: "mini" };
+	const options = { approval: { requestId: "gate-test", requestedBy: "test", actionClass: "dispatch" as const } };
+	await withTelemetryContext({ sessionId: "gates", agent: { role: "main", id: "gates" } }, async () => {
+		const reviewed = await tool.run({ ...task, review: { host: "blade", max_cycles: 1 } }, options);
+		ok(reviewed.kind === "ok", reviewed.kind === "error" ? reviewed.message : "review did not finish");
+		deepStrictEqual(calls.splice(0), ["builder:mini", "reviewer:blade"]);
+		const competed = await tool.run(
+			{
+				...task,
+				mode: "compete",
+				candidates: [{ route: "fixture", host: "blade" }, "fixture"],
+				judge: { host: "local" },
+			},
+			options,
+		);
+		ok(competed.kind === "ok", competed.kind === "error" ? competed.message : "compete did not finish");
+		deepStrictEqual(calls.slice(0, -1).sort(), ["candidate:blade", "candidate:mini"]);
+		strictEqual(calls.at(-1), "judge:local");
+	});
 });
 
 test("SSH playbook steps use the project preflight and carry their changes through a local code step", {
