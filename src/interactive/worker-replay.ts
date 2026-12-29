@@ -229,18 +229,24 @@ export function workerEntriesFromRunEntries(
 		// Without them a resumed council drew its members by task and its report as raw JSON.
 		if (last.agentId === COUNCIL_SEALED_REPORT_AGENT_ID) sealedReports.push({ assignmentId, text: facts?.text ?? "" });
 	}
+	if (sealedReports.length === 0) return states;
+	const byRun = new Map([...states.values()].map((state, order) => [state.runId, { state, order }]));
 	for (const sealed of sealedReports) {
 		const report = parseCouncilReport(sealed.text);
 		const synthesis = states.get(sealed.assignmentId);
 		if (report === null || synthesis === undefined) continue;
-		const seat = [...states.values()].find((state) => report.members.some((member) => member.runId === state.runId));
-		const group = `${councilWord(seat?.task ?? "")}-${synthesis.runId}`;
+		// A report may list seats in a different order than the session recorded them.
+		let first: { state: WorkerEntryState; order: number } | undefined;
+		for (const member of report.members) {
+			const seat = byRun.get(member.runId);
+			if (seat && (!first || seat.order < first.order)) first = seat;
+		}
+		const group = `${councilWord(first?.state.task ?? "")}-${synthesis.runId}`;
 		let lastRound = 1;
 		for (const member of report.members) {
 			lastRound = Math.max(lastRound, member.round);
-			for (const state of states.values()) {
-				if (state.runId === member.runId) state.council = { group, label: member.label, round: member.round };
-			}
+			const seat = byRun.get(member.runId);
+			if (seat) seat.state.council = { group, label: member.label, round: member.round };
 		}
 		synthesis.council = { group, label: COUNCIL_SYNTHESIS_LABEL, round: lastRound };
 	}

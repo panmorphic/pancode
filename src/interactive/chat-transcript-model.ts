@@ -788,35 +788,6 @@ export const runStartFallback = (transcript: TranscriptEntry[], target: number |
 	return 0;
 };
 
-/**
- * Locate the most recent tool segment with this call id anywhere in the
- * transcript. A mid-turn notice entry (safety-net block, approval parked,
- * context-engine notice) splits the transcript, so an in-flight call's
- * segment can live in an earlier assistant entry than the tail. Unfinished
- * segments win over finished ones so an id the model reuses binds to the
- * live call, not the settled one. Among finished segments only a
- * force-settled one (no end event of its own) is returned: a late true
- * result may upgrade the synthetic settle, but a segment that finished
- * with its own result is never rewritten after the fact.
- */
-export const findToolSegmentOwner = (
-	transcript: TranscriptEntry[],
-	toolCallId: string,
-): { segment: ToolSegment; entry: TranscriptEntry } | undefined => {
-	let settledMatch: { segment: ToolSegment; entry: TranscriptEntry } | undefined;
-	for (let entryIndex = transcript.length - 1; entryIndex >= 0; entryIndex -= 1) {
-		const entry = transcript[entryIndex];
-		if (entry?.role !== "assistant") continue;
-		for (let segIndex = entry.segments.length - 1; segIndex >= 0; segIndex -= 1) {
-			const seg = entry.segments[segIndex];
-			if (seg?.kind !== "tool" || seg.id !== toolCallId) continue;
-			if (!seg.finished) return { segment: seg, entry };
-			if (seg.settledWithoutResult === true) settledMatch ??= { segment: seg, entry };
-		}
-	}
-	return settledMatch;
-};
-
 /** The retry row of the turn on screen: attempts after the newest prompt share it. */
 export const turnRetryRow = (
 	transcript: TranscriptEntry[],

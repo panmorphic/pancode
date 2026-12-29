@@ -12,7 +12,6 @@ import { settledPrefixLength } from "../../engine/apis/diffusion-frames.js";
 import { holdCutOffText } from "../../lib/secrets/redaction.js";
 import {
 	appendSegmentText,
-	findToolSegmentOwner,
 	openThinkingSegment,
 	replaceSegmentText,
 	type TextSegment,
@@ -39,7 +38,7 @@ export function createChatSegments(scope: ChatPanelScope) {
 		void editPreviewDiff(seg.args).then((diff) => {
 			if (diff === null || seg.finished) return;
 			seg.previewDiff = diff;
-			const owner = findToolSegmentOwner(transcript, seg.id);
+			const owner = scope.toolOwners.get(seg.id);
 			if (owner?.segment === seg) invalidateEntryCache(owner.entry);
 			markDirty();
 			options.requestRender?.();
@@ -80,6 +79,7 @@ export function createChatSegments(scope: ChatPanelScope) {
 		// Commit any deferred scrollback receipts before shifting indices or growing the transcript.
 		scope.receipts.flushDeferred();
 		transcript.splice(at, 0, entry);
+		scope.cache.movedFrom(at);
 		if (scope.runStartIndex !== undefined && at <= scope.runStartIndex) scope.runStartIndex += 1;
 		// Runs are stretches of indices: the ones behind the cut move up by one, and one it lands inside splits there.
 		runs.insert(at);
@@ -110,7 +110,7 @@ export function createChatSegments(scope: ChatPanelScope) {
 	const attachModel = (assistant: Extract<TranscriptEntry, { role: "assistant" }>, model: string | null): boolean => {
 		if (model === null || assistant.models?.includes(model)) return false;
 		if (assistant.models === undefined) {
-			const at = transcript.lastIndexOf(assistant);
+			const at = scope.cache.entryIndex(assistant);
 			let before: string | undefined;
 			for (let index = (at < 0 ? transcript.length : at) - 1; index >= 0 && before === undefined; index -= 1) {
 				const prior = transcript[index];
@@ -133,6 +133,7 @@ export function createChatSegments(scope: ChatPanelScope) {
 			// without always invalidating; a run covering it would keep
 			// serving the settled render of this tail entry.
 			unfreezeTail();
+			scope.openAssistants.add(last);
 			return last;
 		}
 		const entry: Extract<TranscriptEntry, { role: "assistant" }> = {
@@ -143,7 +144,16 @@ export function createChatSegments(scope: ChatPanelScope) {
 		};
 		scope.receipts.flushDeferred();
 		transcript.push(entry);
+		scope.openAssistants.add(entry);
 		return entry;
+	};
+
+	const appendTool = (segment: ToolSegment): void => {
+		const entry = ensureAssistant();
+		entry.pending = true;
+		closeOpenThinking(entry);
+		entry.segments.push(segment);
+		scope.toolOwners.set(segment.id, { entry, segment });
 	};
 
 	/**
@@ -289,6 +299,7 @@ export function createChatSegments(scope: ChatPanelScope) {
 	};
 
 	return {
+		appendTool,
 		startEditPreview,
 		settleUnfinishedToolSegment,
 		insertEntryAt,

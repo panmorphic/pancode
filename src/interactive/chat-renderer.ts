@@ -792,8 +792,7 @@ function replayEntries(
 			...(Number.isFinite(endedAt) ? { endedAtMs: endedAt } : {}),
 			...(runColdReasons.length > 0 ? { coldReasons: [...runColdReasons] } : {}),
 		};
-		const outlived = [...workerEnds].flatMap(([runId, endedAtMs]) => (endedAtMs > endedAt ? [runId] : []));
-		if (outlived.length > 0) replayed.workersOutlived = new Set(outlived);
+		if (workerEnds.size > 0) replayed.workerEnds = workerEnds;
 		if (timing?.humanWaitMs !== undefined) replayed.humanWaitMs = timing.humanWaitMs;
 		if (timing?.assessed !== undefined) replayed.assessed = timing.assessed;
 		if (timing?.commandsLeft !== undefined) replayed.commandsLeft = timing.commandsLeft;
