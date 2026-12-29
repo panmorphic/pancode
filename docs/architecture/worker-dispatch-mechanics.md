@@ -167,7 +167,7 @@ Only `none` can be asked for, with `routing.failover`. `connection-auth`, `conne
 ### Attempts and run ids
 
 Each attempt is a new process with its own run id and its own sealed record. The first attempt's id is the assignment id:
-`monitor` and `steer` accept it and reach the current attempt, and `collect` returns the last one with
+`monitor` accepts it and reaches the current attempt, and `collect` returns the last one with
 `attemptRunIds`. A retry passes admission again, starts without the first attempt's grants, and has execution role
 `recovery`.
 

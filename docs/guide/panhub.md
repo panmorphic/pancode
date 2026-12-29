@@ -24,7 +24,7 @@ pancode hub install plugin:hpc --project           # this project; default is --
 - Packages a package requires are installed first, in the same scope. A missing one is refused with `hub_requirement_missing`, a disabled or broken one with `hub_requirement_inactive`.
 - An installed package is not overwritten without `--force`, which keeps your edited files in a recovery folder. `--force` does not accept content that differs from the catalog's checksum.
 - A local folder with the same name wins over the catalog. A GitHub address is taken only by `hub import`.
-- An extension install first shows what the extension may do. If that later changes, the extension stays off until you review it again.
+- An install shows one card: the text it brings, and a line each for `program`, `servers`, `network`, `model` and `credentials`. Each line needs your yes; a line without it stays off. `--yes` accepts text only, `--allow <lines>` names lines, and `pancode hub allow <ref> <lines>` turns them on later. If the content of a line later changes, it stays off until you review it again.
 - Exit codes: 0 done, 1 failed or refused, 2 wrong usage.
 
 ## Update, disable, remove and repair a package
@@ -38,7 +38,7 @@ pancode hub install plugin:hpc --project           # this project; default is --
 
 A changed copy shows as `damaged` and does not load. Repair it with `pancode hub update <ref> --force`; `enable` does not. Other states are `loadable`, `disabled`, `untrusted`, `shadowed`, `invalid` and `incompatible`. A valid project copy wins over a user copy, also when it is disabled.
 
-Packages live in `<configDir>/plugins/<name>/` or `.pancode/plugins/<name>/`, extensions in `extensions/<id>/` beside it, each with a `state.json`.
+Packages live in `<configDir>/plugins/<name>/` or `.pancode/plugins/<name>/`, extensions in `extensions/<id>/` beside it; `plugins/state.json` records both.
 
 ## Workspace trust for project packages
 
@@ -49,11 +49,11 @@ pancode config trust plugins                  # show what would be approved
 pancode config trust plugins --hash <sha256>  # approve exactly that
 ```
 
-Use `extensions` instead of `plugins` for extensions, and `--revoke` to withdraw. Until then a copy shows as `untrusted` and changes nothing. A project install you run yourself approves its own result, unless the project already had packages you had not approved. The model can never run `config trust`.
+This covers extensions too; `--revoke` withdraws. Until then a copy shows as `untrusted` and changes nothing. A project install you run yourself approves its own result, unless the project already had packages you had not approved. The model can never run `config trust`.
 
 ## Package egress presets
 
-A package can ask that sandboxed commands may reach `npm`, `pypi`, `github`, `crates` or `go`. A user install at a terminal asks `Add <presets> to safety.egress.main.presets in user settings? [y/N]`. Without a terminal, with `--json`, and for a project install, your settings stay as they are and the output names what to add. Removing or disabling the package offers to take the presets out again. The network rules for workers never change.
+A package can ask that sandboxed commands may reach `npm`, `pypi`, `github`, `crates` or `go`. They are part of the `network` line of a user install, and a yes adds them to `safety.egress.main.presets`. Without a yes, and for a project install, your settings stay as they are. Removing or disabling the package offers to take the presets out again. The network rules for workers never change.
 
 ## Keys in the hub browser
 
@@ -65,7 +65,7 @@ A package can ask that sandboxed commands may reach `npm`, `pypi`, `github`, `cr
 | `s` | Act on user or project scope |
 | `Enter` | Show what an installed package contains |
 | `i`, `u`, `e`, `x` | Install, update, enable or disable, remove; each opens a review first |
-| `k` | In a review: leave the network presets as they are |
+| `1`, `2` and so on | In a review: say yes or no to a line |
 | `c` | The extension that belongs to a plugin |
 | `v` | Use the selected skill, agent, prompt or playbook |
 | `o` | Take over skills and servers from other coding agents ([Interoperability](interop.md)) |
@@ -111,7 +111,7 @@ Then `/reload hub` and `/reload mcp`. The servers of `plugin:hpc` and `plugin:sc
 
 ## Where packages come from: indexes and tiers
 
-Later ones win: the index in this release, the signed index from `https://pancode.dev/hub-index/`, your `<configDir>/hub.yaml`, the project's `.pancode/hub.yaml`, an index given with `--from`.
+Later ones win: the index in this release, the signed index from `https://pancode.dev/hub-index/`, your `<configDir>/hub.yaml`, the project's `.pancode/hub.yaml`. An index given with `--from` is read alone.
 
 | Tier | Means | Skills and prompts load |
 | --- | --- | --- |

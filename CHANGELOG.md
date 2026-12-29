@@ -2,6 +2,73 @@
 
 ## Unreleased
 
+### What's new
+
+- **Esc gives you Panos back.** One Esc while Panos waits for workers frees the conversation, and the workers go on. A second Esc within three seconds stops them.
+- **Doubts are said in one line.** When a turn ends with a failed check, an unchecked change or something else still open, one line under the reply says so. `Alt+V` sends Panos back with exactly those facts, `Alt+H` shows the full record of the turn. A turn nobody watches is sent back once by itself.
+- **Nothing gets lost in a long reply.** Under it stands how many questions it asks and how many decisions Panos made without you. `Alt+F` opens them, and you answer, keep or change each one. The session list says when one waits.
+- **A second reader for self-written checks.** When the only checks of a worker or an unattended turn are ones it wrote itself, your judge model, or the same model without the history, compares them with the task once. If that reader finds a rule missing, a worker's result does not count as done and is not merged.
+- **Work survives a crash.** After a crash or a kill, Enter on the empty input box goes on with an interrupted plan, council, competition or review, and finished workers do not run again. Jobs and `pancode run` in that session go on by themselves.
+- **Councils on all your computers.** Each member of a council can run on another machine, with `host` in the roster or in the call. Councils, competitions, pipelines and reviews can run in the background now.
+- **One card for an install.** It lists what a package brings and asks a yes for each line: its program, its servers, the network, your model, your credentials. What you do not allow stays off, and `pancode hub allow` turns it on later.
+- **While you were away.** When Panos worked by itself, the next thing you write is met with a short summary: changed files, checks, open questions and what still runs.
+- **Less to read for the model.** Every rule of the instructions stands in one place now, so a session starts with a clearly smaller first request.
+
+### Changed, look here first
+
+- Install your extensions again, once: `pancode hub install extension:<name>`. This version keeps one list for plugins and extensions and does not read the old one, so an extension from before shows as `invalid` and does not load. Plugins stay installed.
+- `pancode config trust extensions` is gone. `pancode config trust plugins` covers both, and a project's extensions need that yes again.
+- `pancode hub install` without a terminal, or with `--yes`, accepts text only. Name the rest with `--allow program,servers,network,model,credentials`.
+- `--from <index>` in `pancode hub` reads only the index you name.
+- The tools `steer` and `limitation` are gone. `monitor` guides, cancels and approves, and takes `action` and `target`; `tasks` records what could not be checked, and takes a list `ops`. Change the names in your agent files, hooks and tool lists: `pancode agents validate` finds them in agents, `--allow-tools` refuses them, and a hook for them never runs.
+- Several PanHub packages named the old tools and have new versions. `pancode hub update --all` fetches them.
+- `Alt+F` opens the open points and no longer moves the cursor one word to the right. `Alt+Right` and `Ctrl+Right` still do.
+- `pancode run` exits with 1 and `verify_failed` when a check your task names failed and did not pass afterwards. With `--exit-code`, a failed check without a declared end counts too.
+- `pancode run` no longer exits with 1 because an early dispatch was refused, when a later one ran.
+- `fleet.concurrency: auto` counts the places on your SSH hosts on top of those on this machine.
+- If you go back to 0.9.18, it does not load extensions installed with this version, and it cannot read some of the newer run results.
+- We did not try this version on a Mac before the release. If something breaks there, `/report` reaches us.
+
+### Safety
+
+- An MCP server that a project declares gets no network in a worker's files when another step could have changed them.
+- A worktree whose task says to change nothing is never merged by itself.
+- Cancelling a background command through `monitor` is judged like `kill`, and a message to another session like any agent mail.
+- An extension's yes holds for its permissions and its files. When either changes, it stays off until you allow it again.
+
+### Checks and evidence
+
+- In a green `a && b && npm test` every check counts by its own name, and so do the checks after a harmless setup step. `npm test; echo EXIT=$?` is read by the exit code of the test.
+- `--help`, `--version` and commands that only list tests prove nothing.
+- A green run of one test file no longer hides that the whole suite was red.
+- A reviewer that opens a playbook may report a test that is red before the work starts, when PanCode saw that red itself.
+- A worker's report goes back once with the exact reason when a check it claims cannot be confirmed.
+
+### Workers and runs
+
+- When your message says which computer or model a task should use and the model leaves it out, PanCode fills it in.
+- A worker that writes on a computer with its own copy of the project gets a worktree by itself.
+- A result from another computer survives a broken connection, a restart on either side and a slow reader. When two windows answer the same question of such a worker, the first saved answer counts.
+- `/arena resume` and `/climb resume` go on with a round that a crash cut off. After a cancel or a limit the round starts over, as before.
+- `pancode fleet hosts setup --all` sets up all hosts at the same time.
+- A model that repeats itself is asked again, at most twice per turn. The same check with the same result and no change in between is stopped after three runs, and so are small rounds over the same files.
+- A dropped connection to LiteLLM is tried again in every round, also after tools ran.
+- A background command says how long it may still run. A picture that was held back is no longer reported as shown.
+- A warning Anthropic gives for one model family counts for that family only.
+- A briefing for a worker may be up to 32,000 bytes long.
+
+### Terminal and web app
+
+- Results of workers, mail and background commands that arrive together wake Panos once.
+- Running workers stay visible when the footer is closed.
+- Tabs and panes of Herdr 0.9.5 are recognized.
+- The web app sends a message once when it falls between the end of a turn and the next start, and an answer that streams while you write stays whole.
+- After a reload, the same browser tab has its input box again.
+
+### The window
+
+- The PanCode window is unchanged at 0.5.32-23. Macs keep 0.5.32-21.
+
 ## 0.9.18 - 2026-12-27
 
 ### What's new
