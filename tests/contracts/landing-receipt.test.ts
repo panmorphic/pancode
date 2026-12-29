@@ -306,7 +306,7 @@ test("a local writer arriving at publication wins and the SSH return is held", a
 	deepStrictEqual(readdirSync(join(input.worktree.path, "reports")), ["first.txt"]);
 });
 
-for (const interruptedAt of ["apply.file.rename", "apply.file.linked"]) {
+for (const interruptedAt of ["apply.file.write", "apply.file.rename", "apply.file.linked"]) {
 	test(`SSH return resumes after process exit at ${interruptedAt} without deleting unrelated files`, async () => {
 		const input = await filesOnlyDelivery();
 		const child = spawnSync(
@@ -317,23 +317,40 @@ for (const interruptedAt of ["apply.file.rename", "apply.file.linked"]) {
 				"--input-type=module",
 				"-e",
 				`
-			import { readFileSync } from "node:fs";
+			import { readFileSync, writeSync } from "node:fs";
 			import { returnStagedWork } from "${new URL("../../src/domains/dispatch/delivery-return.ts", import.meta.url).href}";
 			const input = JSON.parse(readFileSync(0, "utf8"));
 			input.filePayloads = new Map(input.policy.declaredOutputs.map(path => [path, Buffer.from(path)]));
-			await returnStagedWork({ ...input, fault(point) {
-				if (point === "${interruptedAt}") process.exit(86);
-			} });
+			let partial = false;
+			await returnStagedWork({
+				...input,
+				fault(point) {
+					if (point !== "${interruptedAt}") return;
+					if (point === "apply.file.write") partial = true;
+					else process.exit(86);
+				},
+				io: {
+					writeSync(fd, bytes, offset, length) {
+						if (!partial) return writeSync(fd, bytes, offset, length);
+						writeSync(fd, bytes, offset, 3);
+						process.exit(86);
+					},
+				},
+			});
 		`,
 			],
 			{ input: JSON.stringify(input), encoding: "utf8", timeout: 30_000 },
 		);
 		strictEqual(child.status, 86, child.stderr);
 		const reports = join(input.worktree.path, "reports");
+		if (interruptedAt === "apply.file.write") {
+			const [temp] = readdirSync(reports);
+			strictEqual(readFileSync(join(reports, temp ?? ""), "utf8"), "rep");
+		}
 		if (interruptedAt === "apply.file.linked") {
 			const unrelated = join(reports, `.pancode-return-${"0".repeat(32)}.tmp`);
 			writeFileSync(unrelated, "operator", { flag: "wx" });
-			await rejects(returnStagedWork(input), /dirty; preserved/u);
+			await rejects(returnStagedWork(input), /dirty; preserved "reports\/\.pancode-return-0{32}\.tmp"/u);
 			strictEqual(readFileSync(unrelated, "utf8"), "operator");
 			unlinkSync(unrelated);
 		}

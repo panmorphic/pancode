@@ -505,7 +505,7 @@ function matchesApplyIntent(
 	);
 }
 
-/** A crash can leave the synced temporary alone or still linked to its published output. Never sweep by filename. */
+/** A crash can leave a partial temporary, or one still linked to its published output. Never sweep by filename. */
 function reconcileOutputTemps(input: StagedWorkInput, plan: ApplyIntentRecord, io: HomeDeliveryIo): Set<string> {
 	const removed = new Set<string>();
 	const root = input.worktree.path;
@@ -522,15 +522,16 @@ function reconcileOutputTemps(input: StagedWorkInput, plan: ApplyIntentRecord, i
 		const stat = inspected.stat;
 		if (typeof process.getuid === "function" && stat.uid !== process.getuid()) continue;
 		const tempPath = join(root, relTemp);
-		if (stat.nlink === 1) {
-			if (stat.size !== entry.bytes || sha256Hex(readOwnedRegularFileSync(tempPath)) !== entry.sha256) continue;
-		} else {
+		// The durable intent reserved this private name before the first byte was written. Only the
+		// verified delivery payload is replayed, never the temporary's possibly incomplete contents.
+		if (stat.nlink !== 1) {
 			const target = inspectWorktreeFile(root, entry.path);
 			if (stat.nlink !== 2 || !target.ok || target.stat?.dev !== stat.dev || target.stat.ino !== stat.ino) continue;
 		}
 		assertOwnership(input.worktree);
 		const current = lstatSync(tempPath);
-		if (current.dev !== stat.dev || current.ino !== stat.ino) continue;
+		if (current.dev !== stat.dev || current.ino !== stat.ino || current.uid !== stat.uid || current.nlink !== stat.nlink)
+			continue;
 		io.unlinkSync(tempPath);
 		io.fsyncDirSync(dirname(tempPath));
 		removed.add(relTemp);
@@ -705,7 +706,7 @@ async function importStagedWorkBundle(input: StagedWorkInput): Promise<ImportSta
 		const isAllowedReturnedOutput =
 			localHead === expectedTip && entry.code === "??" && allowedOutputPaths.has(entry.path);
 		if (!isAllowedReturnedOutput) {
-			throw new Error("SSH work return: local task worktree is dirty; preserved");
+			throw new Error(`SSH work return: local task worktree is dirty; preserved ${JSON.stringify(entry.path)}`);
 		}
 	}
 
