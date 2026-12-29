@@ -5,10 +5,10 @@ Subject: [PATCH] panterm: local control socket/pipe, window api verbs and watch-
 
 diff --git a/frontends/rioterm/src/panterm_control.rs b/frontends/rioterm/src/panterm_control.rs
 new file mode 100644
-index 0000000..6090ef5
+index 0000000..5a08755
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_control.rs
-@@ -0,0 +1,2220 @@
+@@ -0,0 +1,2221 @@
 +//! Local control channel: the PanTerm instance that owns `--config-dir` listens on
 +//! `<base>/pancode/control-<hash>.sock` (a 0600 unix socket inside a private user-owned directory
 +//! under `$XDG_RUNTIME_DIR`, or the macOS per-user temp dir, when it fits `sun_path`, falling
@@ -198,6 +198,7 @@ index 0000000..6090ef5
 +}
 +
 +pub fn changed() {
++    crate::sidebar_tree::model_changed();
 +    CHANGED.store(true, Ordering::Relaxed);
 +}
 +

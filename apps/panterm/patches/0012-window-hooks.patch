@@ -1121,7 +1121,7 @@ index 46cf4f1..2ae1e7f 100644
 +    }
  }
 diff --git a/frontends/rioterm/src/context/mod.rs b/frontends/rioterm/src/context/mod.rs
-index 5d9c394..214e119 100644
+index 5d9c394..ecc8616 100644
 --- a/frontends/rioterm/src/context/mod.rs
 +++ b/frontends/rioterm/src/context/mod.rs
 @@ -1,14 +1,27 @@
@@ -1972,7 +1972,7 @@ index 5d9c394..214e119 100644
          let wanted = self.window_focused.then(|| self.current().route_id);
          if wanted == self.focused_route {
              return;
-@@ -1264,19 +1369,8 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1264,25 +1369,15 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
          &mut self,
          route_id: usize,
      ) -> Option<&mut ContextGridItem<T>> {
@@ -1994,7 +1994,14 @@ index 5d9c394..214e119 100644
      }
 
      #[inline]
-@@ -1365,7 +1459,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+     pub fn contexts_mut(
+         &mut self,
+     ) -> &mut SmallVec<[ContextGrid<T>; DEFAULT_CONTEXT_CAPACITY]> {
++        crate::sidebar_tree::model_changed();
+         &mut self.contexts
+     }
+
+@@ -1365,7 +1460,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
 
      #[inline]
      pub fn current_route(&self) -> usize {
@@ -2003,7 +2010,7 @@ index 5d9c394..214e119 100644
      }
 
      #[inline]
-@@ -1421,27 +1515,35 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1421,27 +1516,35 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
 
      #[inline]
      pub fn move_current_to_prev(&mut self) {
@@ -2041,7 +2048,7 @@ index 5d9c394..214e119 100644
          self.select_tab(target_index);
      }
 
-@@ -1452,12 +1554,18 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1452,12 +1555,18 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
          }
 
          let current = self.current_index;
@@ -2061,7 +2068,7 @@ index 5d9c394..214e119 100644
          self.set_current(target);
      }
 
-@@ -1496,6 +1604,8 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1496,6 +1605,8 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
              rich_text_id,
              self.current().dimension,
              &cloned_config,
@@ -2070,7 +2077,7 @@ index 5d9c394..214e119 100644
          ) {
              Ok(new_context) => {
                  if split_down {
-@@ -1504,8 +1614,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1504,8 +1615,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
                      self.contexts[self.current_index].split_right(new_context);
                  }
 
@@ -2080,7 +2087,7 @@ index 5d9c394..214e119 100644
                  self.sync_current_route();
              }
              Err(..) => {
-@@ -1528,6 +1637,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1528,6 +1638,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
          );
 
          let context_manager_config = ContextManagerConfig {
@@ -2088,7 +2095,7 @@ index 5d9c394..214e119 100644
              #[cfg(test)]
              dead_pty: false,
              cwd: config.navigation.current_working_directory,
-@@ -1559,6 +1669,8 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1559,6 +1670,8 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
              rich_text_id,
              self.current().dimension,
              &context_manager_config,
@@ -2097,7 +2104,7 @@ index 5d9c394..214e119 100644
          ) {
              Ok(new_context) => {
                  if split_down {
-@@ -1567,8 +1679,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1567,8 +1680,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
                      self.contexts[self.current_index].split_right(new_context);
                  }
 
@@ -2107,7 +2114,7 @@ index 5d9c394..214e119 100644
                  self.sync_current_route();
              }
              Err(..) => {
-@@ -1579,76 +1690,20 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1579,76 +1691,20 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
 
      #[inline]
      pub fn add_context(&mut self, redirect: bool, rich_text_id: usize) {
@@ -2192,7 +2199,7 @@ index 5d9c394..214e119 100644
              }
          }
      }
-@@ -2110,6 +2165,49 @@ pub mod test {
+@@ -2110,6 +2166,49 @@ pub mod test {
          assert!(!cm.hold_exited(usize::MAX));
      }
 

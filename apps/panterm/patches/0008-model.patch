@@ -1439,10 +1439,10 @@ index 0000000..5fea2ab
 +}
 diff --git a/frontends/rioterm/src/context/panterm_api.rs b/frontends/rioterm/src/context/panterm_api.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..7127be5b64253c95af14996b41ebcc72339e853f
+index 0000000000000000000000000000000000000000..3336f10738d3a1e062b5f93b3da423ffb8b670ba
 --- /dev/null
 +++ b/frontends/rioterm/src/context/panterm_api.rs
-@@ -0,0 +1,288 @@
+@@ -0,0 +1,290 @@
 +//! PanTerm window API: tab reordering, grouping, manual group folding, and pane swapping.
 +
 +use super::panterm::{PaneId, TabId};
@@ -1579,6 +1579,7 @@ index 0000000000000000000000000000000000000000..7127be5b64253c95af14996b41ebcc72
 +
 +        if let Some(grid) = self.grid_mut(tab) {
 +            grid.group_override = override_val;
++            crate::sidebar_tree::model_changed();
 +        }
 +        if let Some(idx) = self.visible_index(tab) {
 +            self.place_by_opener(idx);
@@ -1617,6 +1618,7 @@ index 0000000000000000000000000000000000000000..7127be5b64253c95af14996b41ebcc72
 +            self.folded_groups.remove(&key);
 +        }
 +        self.prune_folded_groups();
++        crate::sidebar_tree::model_changed();
 +        let slots = self.strip_slots(self.strip_fits());
 +        let folded = StripSlot::of(&slots, idx)
 +            .is_some_and(|slot| matches!(slots[slot], StripSlot::Stack { .. }));
@@ -2406,10 +2408,10 @@ index 0000000000000000000000000000000000000000..e5bb0987c40934e1b4f998e20f40b1b6
 +}
 diff --git a/frontends/rioterm/src/context/tabs.rs b/frontends/rioterm/src/context/tabs.rs
 new file mode 100644
-index 0000000..b4320ee
+index 0000000..2c7ed51
 --- /dev/null
 +++ b/frontends/rioterm/src/context/tabs.rs
-@@ -0,0 +1,904 @@
+@@ -0,0 +1,905 @@
 +use super::*;
 +
 +/// One equal-width place in the tab strip: a tab, or a folded group's tabs
@@ -2527,6 +2529,7 @@ index 0000000..b4320ee
 +
 +    pub fn grid_mut(&mut self, tab: usize) -> Option<&mut ContextGrid<T>> {
 +        if let Some(&(i, _)) = self.parked.by_id.get(&tab) {
++            crate::sidebar_tree::model_changed();
 +            self.parked.dirty.insert(tab);
 +            return self.parked.grids.get_mut(i);
 +        }
@@ -5048,10 +5051,10 @@ index 0000000000000000000000000000000000000000..f25b6cd3869b4e958d9ddd7f9ba207da
 +}
 diff --git a/frontends/rioterm/src/sidebar_tree.rs b/frontends/rioterm/src/sidebar_tree.rs
 new file mode 100644
-index 0000000..7a88ae9
+index 0000000..17e198d
 --- /dev/null
 +++ b/frontends/rioterm/src/sidebar_tree.rs
-@@ -0,0 +1,1212 @@
+@@ -0,0 +1,1245 @@
 +//! One projection of the manager's visible grids, including #95 offers. Stable
 +//! identities survive tab moves; no separate tree of sessions is maintained.
 +use crate::context::panterm::{PaneId, TabId};
@@ -5061,7 +5064,15 @@ index 0000000..7a88ae9
 +use rio_backend::event::EventListener;
 +use std::collections::{BTreeMap, BTreeSet};
 +use std::path::{Component, Path, PathBuf};
++use std::sync::atomic::{AtomicU64, Ordering};
 +use std::time::{Duration, Instant};
++
++// Each window consumes changes independently of the control subscribers.
++static MODEL: AtomicU64 = AtomicU64::new(0);
++
++pub fn model_changed() {
++    MODEL.fetch_add(1, Ordering::Relaxed);
++}
 +
 +#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 +pub struct Summary {
@@ -5264,6 +5275,8 @@ index 0000000..7a88ae9
 +// poll it on every frame of an animation or a resize.
 +#[derive(Default)]
 +pub struct DirectoryCache {
++    synced: Option<(u64, bool, Option<TabId>, usize, usize)>,
++    probe_due: Option<Instant>,
 +    memo: BTreeMap<usize, DirMemo>,
 +    #[cfg(unix)]
 +    paths: BTreeMap<usize, (Instant, Option<ProjectKey>)>,
@@ -5274,6 +5287,27 @@ index 0000000..7a88ae9
 +}
 +
 +impl DirectoryCache {
++    pub fn needs_sync<T: EventListener + Clone + Send + 'static>(
++        &mut self,
++        tabs: &ContextManager<T>,
++        expanded: bool,
++        now: Instant,
++    ) -> bool {
++        let stamp = (
++            MODEL.load(Ordering::Relaxed),
++            expanded,
++            tabs.tabs().get(tabs.current_index()).map(|g| g.tab_id),
++            tabs.tabs().len(),
++            tabs.hidden_tabs().len(),
++        );
++        if self.synced == Some(stamp) && self.probe_due.is_none_or(|due| now < due) {
++            return false;
++        }
++        self.synced = Some(stamp);
++        self.probe_due = None;
++        true
++    }
++
 +    fn memo_host(&mut self, route: usize, host: &str) -> &str {
 +        let hit = self
 +            .memo
@@ -5369,6 +5403,8 @@ index 0000000..7a88ae9
 +                    self.paths
 +                        .insert(route, (now + Duration::from_secs(1), probed));
 +                }
++                let until = self.paths[&route].0;
++                self.probe_due = Some(self.probe_due.map_or(until, |d| d.min(until)));
 +                if self.paths.get(&route).is_some_and(|(_, k)| k.is_some()) {
 +                    return self.paths[&route].1.as_deref().unwrap();
 +                }

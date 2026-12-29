@@ -5913,10 +5913,10 @@ index 0000000000000000000000000000000000000000..44507ac36d3ea44d7699866133ee30f8
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/sidebar.rs b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
 new file mode 100644
-index 0000000..5d838fa
+index 0000000..a467b08
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
-@@ -0,0 +1,5317 @@
+@@ -0,0 +1,5327 @@
 +//! Window-local sidebar layout. Keep one set of logical row rectangles for
 +//! painting, scrolling, pointer hit tests and drop feedback.
 +use super::badge::{
@@ -7601,18 +7601,16 @@ index 0000000..5d838fa
 +        self.rehit_hover(self.viewport_width, height);
 +    }
 +
-+    fn sync_with_state<
-+        T: EventListener + Clone + Send + 'static,
-+        S: SidebarStateAccess,
-+    >(
++    fn sync_model<T: EventListener + Clone + Send + 'static>(
 +        &mut self,
 +        tabs: &ContextManager<T>,
 +        now: Instant,
 +        expanded: bool,
-+        height: f32,
-+        store: &mut S,
-+    ) -> Option<&Breadcrumb> {
-+        let active = tabs.tabs().get(tabs.current_index()).map(|g| g.tab_id);
++        store: &mut impl SidebarStateAccess,
++    ) {
++        if !self.cache.needs_sync(tabs, expanded, now) {
++            return;
++        }
 +        let mut needs_count = 0;
 +        let mut shortcuts_changed = false;
 +        // The clock follows the tab even while folded, parked or in strip mode.
@@ -7660,7 +7658,6 @@ index 0000000..5d838fa
 +        if self.states.len() > tabs.tabs().len() + tabs.hidden_tabs().len() {
 +            self.states.retain(|id, _| tabs.grid(*id).is_some());
 +        }
-+        self.age_deadline = None;
 +        let delta = self.projection.sync_from_tabs_at(
 +            tabs,
 +            &mut self.cache,
@@ -7678,6 +7675,19 @@ index 0000000..5d838fa
 +        if delta.projection_changed || shortcuts_changed {
 +            self.projection_gen = self.projection_gen.wrapping_add(1);
 +        }
++    }
++
++    fn sync_with_state<T: EventListener + Clone + Send + 'static>(
++        &mut self,
++        tabs: &ContextManager<T>,
++        now: Instant,
++        expanded: bool,
++        height: f32,
++        store: &mut impl SidebarStateAccess,
++    ) -> Option<&Breadcrumb> {
++        self.sync_model(tabs, now, expanded, store);
++        self.age_deadline = None;
++        let active = tabs.tabs().get(tabs.current_index()).map(|g| g.tab_id);
 +        if !expanded {
 +            self.capture = None;
 +            self.cancel_edit();
