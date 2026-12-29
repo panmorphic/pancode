@@ -84,6 +84,7 @@ import {
 	readHomeWorkReturnSidecar,
 	readOwnedRegularFileSync,
 	releaseDeliveryClaim,
+	resolveHomeDeliveryIo,
 	unwrapHomeToken,
 	updateHomeDeliveryRecord,
 	verifyDeliveryClaim,
@@ -551,15 +552,20 @@ async function recoverFromExistingSettlement(
 	if (expectedRoot === null && existsSync(paths.finalMetaPath)) {
 		try {
 			const rawMeta = parseStrictJsonObject(
-				readOwnedRegularFileSync(paths.finalMetaPath).toString("utf8").trim(),
+				readOwnedRegularFileSync(paths.finalMetaPath, resolveHomeDeliveryIo(rt.deps.io)).toString("utf8").trim(),
 				"stage/meta.json",
 			);
 			const parsedMeta = parseFinalSpoolMeta(rawMeta, "stage/meta.json");
 			if (parsedMeta.deliveryId === delivery.deliveryId && parsedMeta.runId === rt.runId) {
 				expectedRoot = parsedMeta.rootDigest;
 			}
-		} catch {
-			expectedRoot = null;
+		} catch (error) {
+			return {
+				runId: rt.runId,
+				deliveryId: delivery.deliveryId,
+				status: "incomplete",
+				reason: `cannot recover staged metadata: ${maskDeliveryDiagnostics(String(error), rt.secretsToMask)}`,
+			};
 		}
 	}
 
@@ -631,8 +637,17 @@ async function completeFromFinalMeta(
 		meta: rawMeta,
 		...(rt.deps.io !== undefined ? { io: rt.deps.io } : {}),
 		...(rt.deps.fault !== undefined ? { fault: rt.deps.fault } : {}),
-	});
+	}).catch((error: unknown) => ({
+		ok: false as const,
+		conflict: false,
+		reason: maskDeliveryDiagnostics(String(error), rt.secretsToMask),
+		ioFailure: true,
+	}));
 	if (!verified.ok) {
+		if ("ioFailure" in verified) {
+			safeUpdateDelivery(rt, (current) => ({ ...current, phase: "incomplete", reasonCode: "stage_failed" }));
+			return { runId: rt.runId, deliveryId: delivery.deliveryId, status: "incomplete", reason: verified.reason };
+		}
 		if (verified.conflict) {
 			safeUpdateDelivery(rt, (current) => ({ ...current, phase: "conflict", reasonCode: "conflict" }));
 			return {

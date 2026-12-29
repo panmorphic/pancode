@@ -614,7 +614,7 @@ export async function stageAndVerifyFinalMeta(
 	const canonicalMetaBytes = Buffer.from(`${canonicalDeliveryJson(parsed)}\n`, "utf8");
 
 	if (existsSync(paths.finalMetaPath)) {
-		const existingBytes = readOwnedRegularFileSync(paths.finalMetaPath);
+		const existingBytes = readOwnedRegularFileSync(paths.finalMetaPath, io);
 		if (!existingBytes.equals(canonicalMetaBytes)) {
 			const reason = "conflicting final metadata compared to previously staged stage/meta.json";
 			writeStageConflictMarker({

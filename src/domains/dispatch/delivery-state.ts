@@ -453,12 +453,18 @@ function writeExclusiveHomeFileSync(
 	}
 }
 
-/** Read an owner-checked regular file without following symlinks. */
-export function readOwnedRegularFileSync(filePath: string): Buffer {
+/** A recovered rename is visible before it is durable. When requested, sync the
+ * exact descriptor we read and the directory containing its name. */
+export function readOwnedRegularFileSync(filePath: string, resync?: HomeDeliveryIo): Buffer {
 	assertOwnedHomeFile(filePath);
 	const fd = openSync(filePath, fsConstants.O_RDONLY | O_NOFOLLOW);
 	try {
-		return readFileSync(fd);
+		const bytes = readFileSync(fd);
+		if (resync) {
+			resync.fsyncFileSync(fd);
+			resync.fsyncDirSync(dirname(filePath));
+		}
+		return bytes;
 	} finally {
 		closeSync(fd);
 	}

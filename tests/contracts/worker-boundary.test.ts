@@ -40,13 +40,16 @@ import {
 	createDeliveryStager,
 	reconstructContiguousCursors,
 	recoverStageLog,
+	stageAndVerifyFinalMeta,
 } from "../../src/domains/dispatch/delivery-stage.js";
 import {
 	acquireDeliveryClaim,
 	homeDeliveryPaths,
+	readHomeDeliveryRecord,
 	readHomeReceiptPrivateKeyPem,
 	readOwnedRegularFileSync,
 	releaseDeliveryClaim,
+	resolveHomeDeliveryIo,
 	unwrapHomeToken,
 } from "../../src/domains/dispatch/delivery-state.js";
 import { isDeterministicOutcomeCode } from "../../src/domains/dispatch/failure-classification.js";
@@ -1226,6 +1229,33 @@ describe("worker channel facts", () => {
 					deliveryId: delivery.deliveryId,
 					wrappedText: readOwnedRegularFileSync(homePaths.tokenPath).toString("utf8"),
 				});
+				// A previous process could have died after meta.json appeared but before syncing stage/.
+				const record = readHomeDeliveryRecord(delivery.stateDir, detachRunId);
+				ok(record);
+				const syncs: string[] = [];
+				const io = resolveHomeDeliveryIo();
+				await rejects(
+					stageAndVerifyFinalMeta({
+						stateDir: delivery.stateDir,
+						runId: detachRunId,
+						delivery: record,
+						keys: deriveDeliveryKeys(deliveryToken, delivery.deliveryId),
+						meta: verified.meta,
+						io: {
+							fsyncFileSync(fd) {
+								io.fsyncFileSync(fd);
+								syncs.push("file");
+							},
+							fsyncDirSync(dir) {
+								syncs.push(dir);
+								throw Object.assign(new Error("stage parent sync failed"), { code: "EIO" });
+							},
+						},
+					}),
+					/stage parent sync failed/,
+				);
+				deepStrictEqual(syncs, ["file", homePaths.stageDir]);
+				ok(existsSync(remoteSpoolDir));
 				const receiptPayload = {
 					kind: "home" as const,
 					deliveryId: delivery.deliveryId,
