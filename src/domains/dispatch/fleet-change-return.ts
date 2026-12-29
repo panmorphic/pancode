@@ -1,29 +1,21 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { relative, resolve, sep } from "node:path";
 import { PANCODE_COMMIT_EMAIL, PANCODE_COMMIT_NAME } from "../../core/commit-attribution.js";
 import { landCommitAttribution } from "../../core/git-commit-attribution.js";
 import { sha256Hex } from "../../core/hash.js";
 import { gitVia } from "../../core/internal-git-run.js";
-import { writeRootsCover } from "../../core/path-boundary.js";
-import { relativePathEscapes } from "../../core/path-containment.js";
 import { PROJECT_IGNORE } from "../../core/project-ignore.js";
 import { runCommandVector } from "../../core/safe-exec.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
 import { shellQuote } from "../../core/shell-quote.js";
 import { canonicalDeliveryJson, deriveDeliveryKeys } from "../../lib/worker-wire/delivery-codec.js";
 import type { WorkManifest } from "../../lib/worker-wire/delivery-work.js";
-import {
-	applyOrReconcileStagedWork,
-	assembleStagedWorkArtifacts,
-	type DeliveryGitRunner,
-	importStagedWorkBundle,
-} from "./delivery-return.js";
+import { type DeliveryGitRunner, returnStagedWork, verifyReturnedCommit } from "./delivery-return.js";
+import { assembleStagedWorkArtifacts, reconstructContiguousCursors } from "./delivery-stage.js";
 import {
 	type DeliveryFaultHook,
 	type HomeDeliveryIo,
 	homeDeliveryPaths,
-	readHomeDeliveryRecord,
 	readHomeReceiptPrivateKeyPem,
 	readHomeWorkReturnSidecar,
 	readOwnedRegularFileSync,
@@ -39,6 +31,7 @@ import {
 	hostCommitIdents,
 	LEFT_UNCOMMITTED_LIST_LIMIT,
 } from "./worktree/worktree-commit.js";
+import { fastForwardReturnedWork } from "./worktree/worktree-merge.js";
 
 /**
  * Remote operations own only this run's worktree and branch. Nothing removes them on failure.
@@ -270,31 +263,10 @@ export async function importFleetChanges(
 		["fetch", "--no-tags", "--no-write-fetch-head", "--", endpoint, `refs/heads/${w.branch}:${fetchedRef}`],
 		{ GIT_SSH_COMMAND: ["ssh", ...sshOptions.map(shellQuote)].join(" ") },
 	);
-	if ((await git(w.root, ["rev-parse", fetchedRef])).trim() !== commit)
-		throw new Error("SSH change return: branch changed during transfer; preserved");
-	if ((await git(w.root, ["merge-base", w.base, commit])).trim() !== w.base)
-		throw new Error("SSH change return: returned commit does not descend from approved baseline");
-	// The first parent chain must end at the baseline; merge commits could import unrelated history.
-	if ((await git(w.root, ["rev-list", "--merges", `${w.base}..${commit}`])).trim())
-		throw new Error("SSH change return: merge commits are not supported; remote branch preserved");
-	const changed = (await git(w.root, ["diff", "--no-renames", "--name-only", "-z", w.base, commit]))
-		.split("\0")
-		.filter(Boolean);
-	for (const name of changed) {
-		const candidate = resolve(w.path, name);
-		const rel = relative(w.path, candidate);
-		if (!rel || relativePathEscapes(rel) || (writeRoots.length > 0 && !writeRootsCover(writeRoots, candidate)))
-			throw new Error(`SSH change return: path outside write permit: ${name}; remote branch preserved`);
-		if (protectedPaths.some((path) => candidate === path || candidate.startsWith(`${path}${sep}`)))
-			throw new Error(`SSH change return: protected path changed: ${name}; remote branch preserved`);
-	}
-	if (
-		(await git(w.path, ["symbolic-ref", "HEAD"])).trim() !== `refs/heads/${w.branch}` ||
-		(await git(w.path, ["rev-parse", "HEAD"])).trim() !== w.base ||
-		(await git(w.path, ["status", "--porcelain"])).trim()
-	)
+	await verifyReturnedCommit({ worktree: w, ref: fetchedRef, tip: commit, writeRoots, protectedPaths });
+	if ((await git(w.path, ["status", "--porcelain", "--untracked-files=all"])).trim())
 		throw new Error("SSH change return: local task worktree changed; remote branch preserved");
-	await git(w.path, ["merge", "--ff-only", "--no-edit", commit]);
+	await fastForwardReturnedWork(w, commit, git);
 	return imported;
 }
 
@@ -330,71 +302,24 @@ export async function importStagedFleetChanges(input: ImportStagedFleetChangesIn
 		throw new Error("SSH work return: local task worktree identity disagrees with frozen stage/return.enc");
 	}
 
-	const assembled = assembleStagedWorkArtifacts({
-		stateDir: input.stateDir,
-		runId: input.runId,
-		deliveryId: input.deliveryId,
-		keys,
-		...(input.expectedManifest !== undefined ? { expectedManifest: input.expectedManifest } : {}),
-	});
+	const assembled = assembleStagedWorkArtifacts(
+		reconstructContiguousCursors(input.stateDir, input.runId, input.deliveryId, keys),
+		input.deliveryId,
+		input.expectedManifest,
+	);
 
-	const imported = await importStagedWorkBundle({
-		stateDir: input.stateDir,
-		runId: input.runId,
-		deliveryId: input.deliveryId,
-		worktree: wt,
+	const { imported, reconciled, work } = await returnStagedWork({
+		...input,
 		policy: sidecar.policy,
-		manifest: assembled.manifest,
-		bundleBytes: assembled.bundleBytes,
-		filePayloads: assembled.filePayloads,
-		writeRoots: input.writeRoots,
-		protectedPaths: input.protectedPaths,
-		...(input.runGit !== undefined ? { runGit: input.runGit } : {}),
-		...(input.io !== undefined ? { io: input.io } : {}),
-		...(input.fault !== undefined ? { fault: input.fault } : {}),
+		...assembled,
 	});
 
-	const policyDigest = sha256Hex(canonicalDeliveryJson(sidecar.policy));
-	const reconciled = await applyOrReconcileStagedWork({
-		stateDir: input.stateDir,
-		runId: input.runId,
-		deliveryId: input.deliveryId,
-		rootDigest: input.rootDigest,
-		worktree: wt,
-		tip: imported.tip,
-		ref: imported.ref,
-		manifest: assembled.manifest,
-		filePayloads: assembled.filePayloads,
-		policyDigest,
-		...(input.allowMutate !== undefined ? { allowMutate: input.allowMutate } : {}),
-		...(input.holdReason !== undefined ? { holdReason: input.holdReason } : {}),
-		writeRoots: input.writeRoots,
-		protectedPaths: input.protectedPaths,
-		...(input.runGit !== undefined ? { runGit: input.runGit } : {}),
-		...(input.io !== undefined ? { io: input.io } : {}),
-		...(input.fault !== undefined ? { fault: input.fault } : {}),
-	});
-
-	if (readHomeDeliveryRecord(input.stateDir, input.runId) !== null) {
-		updateHomeDeliveryRecord(
-			input.stateDir,
-			input.runId,
-			(current) => ({
-				...current,
-				work: {
-					...current.work,
-					intentRef: "apply-intent.json",
-					state: reconciled.phase,
-					unaccountedWork: imported.unaccountedWork,
-					unreturnedCount: imported.unreturned.length,
-				},
-			}),
-			{
-				...(input.io !== undefined ? { io: input.io } : {}),
-				...(input.fault !== undefined ? { fault: input.fault } : {}),
-			},
-		);
-	}
+	updateHomeDeliveryRecord(
+		input.stateDir,
+		input.runId,
+		(current) => ({ ...current, work: { ...current.work, ...work } }),
+		input,
+	);
 
 	const unreturnedPaths = imported.unreturned.slice(0, LEFT_UNCOMMITTED_LIST_LIMIT).map((entry) => entry.pathId);
 	return {

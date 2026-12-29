@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 import type { TaskWorktree, TaskWorktreeReceipt } from "./task-worktree.js";
 import { checkTaskWorktreeHead } from "./task-worktree-ownership.js";
@@ -8,6 +8,7 @@ import { WORKTREE_DESTINATION_MOVED } from "./task-worktree-reasons.js";
 import { leftUncommittedReport } from "./worktree-branch-diff.js";
 import {
 	GONE_STAMP,
+	ignoredAuthoredPaths,
 	LEFT_UNCOMMITTED_LIST_LIMIT,
 	nullDelimitedPaths,
 	untrackedPaths,
@@ -62,7 +63,12 @@ function heldDrift(
 	const changed = [...stamps]
 		.filter(([entry, stamp]) => stamp !== GONE_STAMP && accounted.untracked.get(entry) !== stamp)
 		.map(([entry]) => entry);
-	const ignored = (accounted.ignored ?? []).filter((entry) => existsSync(join(worktree.path, entry)));
+	const ignored = [
+		...ignoredAuthoredPaths(worktree.path, null),
+		...(accounted.ignored ?? []).filter(
+			(entry) => lstatSync(join(worktree.path, entry), { throwIfNoEntry: false }) !== undefined,
+		),
+	];
 	const paths = [...new Set([...tracked, ...directories, ...changed, ...ignored])].sort();
 	if (tracked.length > 0) return { detail: "has uncommitted changes", paths };
 	const directory = directories[0];

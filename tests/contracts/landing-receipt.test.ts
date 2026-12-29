@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, doesNotMatch, notStrictEqual, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, doesNotMatch, notStrictEqual, rejects, strictEqual } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, truncateSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { sha256Hex } from "../../src/core/hash.js";
 import { mainAgent } from "../../src/core/telemetry/context.js";
 import { newCallId } from "../../src/core/telemetry/ids.js";
 import { telemetrySessionDirectory } from "../../src/core/telemetry/paths.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
+import { readApplyIntent, returnStagedWork, verifyReturnedCommit } from "../../src/domains/dispatch/delivery-return.js";
 import { runHostVerification } from "../../src/domains/dispatch/host-verification.js";
 import { readRunLanding, recordRunLanding } from "../../src/domains/dispatch/run-directory-records.js";
 import { attemptChain, keptTaskRun } from "../../src/domains/dispatch/run-result-facts.js";
@@ -19,9 +21,12 @@ import type { RunLineage, RunResultDraft } from "../../src/domains/dispatch/type
 import { executeTaskLand, planTaskLand } from "../../src/domains/dispatch/worktree/task-land.js";
 import {
 	applyTaskWorktree,
+	cleanupAccountedTaskWorktree,
 	createTaskWorktree,
 	settleTaskWorktree,
 } from "../../src/domains/dispatch/worktree/task-worktree.js";
+import { pruneMergedTaskWorktrees } from "../../src/domains/dispatch/worktree/task-worktree-claims.js";
+import type { TaskWorktreePreview } from "../../src/domains/dispatch/worktree/task-worktree-preview.js";
 import { openCallJournal } from "../../src/domains/telemetry/call-journal.js";
 import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -102,6 +107,164 @@ test("a landing's receipt names the full source, before and after commits and sa
 	strictEqual(again?.changed, false);
 	recordRunLanding("run-kept", again);
 	deepStrictEqual(readRunLanding(pancodeStateDir(), "run-kept"), landing);
+});
+
+test("a kept landing refuses a switched task or destination even at the planned commit", async () => {
+	const root = repository();
+	const worktree = await createTaskWorktree(root, "run-switched");
+	writeFileSync(join(worktree.path, "a.txt"), "worker\n");
+	settleTaskWorktree(worktree);
+	const plan = () => planTaskLand({ root, ref: worktree.runId, mode: "merge" });
+	const uncommitted = plan();
+	git(worktree.path, "switch", "-q", "--detach");
+	await rejects(executeTaskLand(uncommitted), /detached HEAD/u);
+	strictEqual(git(worktree.path, "rev-parse", "HEAD"), worktree.base);
+	strictEqual(readFileSync(join(worktree.path, "a.txt"), "utf8"), "worker\n");
+
+	git(worktree.path, "switch", "-q", worktree.branch);
+	git(worktree.path, "commit", "-qam", "task");
+	const committed = plan();
+	git(root, "switch", "-qc", "elsewhere");
+	await rejects(executeTaskLand(committed), /main moved/u);
+	strictEqual(git(root, "rev-parse", "HEAD"), worktree.base);
+	strictEqual(git(root, "rev-parse", worktree.branch), committed.tip);
+});
+
+test("a kept landing refuses to autostash an operator edit and report a conflicted restore as landed", async () => {
+	const root = repository();
+	const worktree = await createTaskWorktree(root, "run-autostash");
+	writeFileSync(join(worktree.path, "a.txt"), "worker\n");
+	git(worktree.path, "commit", "-qam", "task");
+	settleTaskWorktree(worktree);
+	git(root, "config", "merge.autoStash", "true");
+	writeFileSync(join(root, "a.txt"), "operator\n");
+	const plan = planTaskLand({ root, ref: worktree.runId, mode: "merge" });
+	await rejects(executeTaskLand(plan), /refused to fast-forward/u);
+	strictEqual(git(root, "rev-parse", "HEAD"), worktree.base);
+	strictEqual(readFileSync(join(root, "a.txt"), "utf8"), "operator\n");
+	strictEqual(git(worktree.path, "rev-parse", "HEAD"), plan.tip);
+});
+
+test("a nonempty write permit outside the worktree never widens to the whole checkout", async () => {
+	const root = repository();
+	const worktree = await createTaskWorktree(root, "run-outside");
+	writeFileSync(join(worktree.path, "a.txt"), "worker\n");
+	git(worktree.path, "add", "a.txt");
+	const receipt = await applyTaskWorktree({
+		worktree,
+		apply: "merge",
+		authoredPaths: null,
+		mergeRoots: [join(root, "other")],
+	});
+	strictEqual(receipt.applied, false);
+	strictEqual(git(root, "rev-parse", "HEAD"), worktree.base);
+	strictEqual(git(worktree.path, "diff", "--cached", "--name-only"), "a.txt");
+});
+
+test("ignored work arriving after the host commit survives both immediate cleanup and restart pruning", async () => {
+	const root = repository();
+	const worktree = await createTaskWorktree(root, "run-ignored");
+	writeFileSync(join(worktree.path, ".gitignore"), "result.dat\n");
+	let accounted: TaskWorktreePreview | undefined;
+	const receipt = await applyTaskWorktree({
+		worktree,
+		apply: "merge",
+		authoredPaths: null,
+		onAccounted(value) {
+			accounted = value;
+		},
+	});
+	strictEqual(receipt.applied, true);
+	const result = join(worktree.path, "result.dat");
+	writeFileSync(result, "late work\n");
+	deepStrictEqual(cleanupAccountedTaskWorktree(worktree, accounted)?.paths, ["result.dat"]);
+	deepStrictEqual(await pruneMergedTaskWorktrees(root), []);
+	strictEqual(readFileSync(result, "utf8"), "late work\n");
+});
+
+test("a returned branch cannot hide an out-of-root write by reverting it before handback", async () => {
+	const worktree = await createTaskWorktree(repository(), "run-returned");
+	writeFileSync(join(worktree.path, "a.txt"), "outside\n");
+	git(worktree.path, "commit", "-qam", "outside");
+	writeFileSync(join(worktree.path, "a.txt"), "one\n");
+	git(worktree.path, "commit", "-qam", "revert");
+	await rejects(
+		verifyReturnedCommit({
+			worktree,
+			ref: `refs/heads/${worktree.branch}`,
+			tip: git(worktree.path, "rev-parse", "HEAD"),
+			writeRoots: [join(worktree.path, "allowed")],
+			protectedPaths: [],
+		}),
+		/outside write permit: a.txt/u,
+	);
+});
+
+async function filesOnlyDelivery() {
+	const worktree = await createTaskWorktree(repository(), "run-outputs");
+	const deliveryId = "a".repeat(32);
+	const declaredOutputs = ["reports/first.txt", "reports/second.txt"];
+	const filePayloads = new Map(declaredOutputs.map((path) => [path, Buffer.from(path)]));
+	const { base: baseCommit, branch, path: worktreePath, runId } = worktree;
+	return {
+		stateDir: pancodeStateDir(),
+		runId,
+		deliveryId,
+		rootDigest: "b".repeat(64),
+		worktree,
+		policy: { baseCommit, branch, worktreePath, writeRoots: ["reports/"], protectedPaths: [], declaredOutputs },
+		manifest: {
+			version: 1,
+			deliveryId,
+			baseCommit,
+			branch,
+			tip: null,
+			bundle: null,
+			entries: [...filePayloads].map(([path, bytes]) => ({
+				path,
+				bytes: bytes.length,
+				sha256: sha256Hex(bytes),
+				kind: "output" as const,
+				mode: 0o644,
+				source: "files" as const,
+			})),
+			unaccountedWork: false,
+			unreturned: [],
+			complete: true,
+		},
+		bundleBytes: null,
+		filePayloads,
+		writeRoots: [join(worktreePath, "reports")],
+		protectedPaths: [],
+	} as const;
+}
+
+test("files-only delivery resumes between nested outputs and never publishes a completed file twice", async () => {
+	const input = await filesOnlyDelivery();
+	const writes: unknown[] = [];
+	const attempt = () =>
+		returnStagedWork({
+			...input,
+			fault(point, context) {
+				if (point === "apply.file") writes.push(context?.relPath);
+				if (point === "apply.file.dirsync" && writes.length === 1) throw new Error("interrupted");
+			},
+		});
+	await rejects(attempt(), /interrupted/u);
+	strictEqual(readApplyIntent(input.stateDir, input.runId)?.phase, "planned");
+	strictEqual((await attempt()).work.state, "applied");
+	strictEqual((await attempt()).reconciled.alreadyApplied, true);
+	deepStrictEqual(writes, input.policy.declaredOutputs);
+	for (const [path, bytes] of input.filePayloads) deepStrictEqual(readFileSync(join(input.worktree.path, path)), bytes);
+});
+
+test("recovery preserves edits after delivery instead of treating local content as a new pre-image", async () => {
+	const input = await filesOnlyDelivery();
+	await returnStagedWork(input);
+	const edited = join(input.worktree.path, "reports/first.txt");
+	writeFileSync(edited, "operator\n");
+	strictEqual((await returnStagedWork(input)).work.state, "held");
+	strictEqual(readFileSync(edited, "utf8"), "operator\n");
 });
 
 const PROMPT = "PROMPT-TEXT rename the widget";

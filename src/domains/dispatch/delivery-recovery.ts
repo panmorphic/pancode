@@ -23,8 +23,8 @@
 
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
+import { dirname } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { sha256Hex } from "../../core/hash.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { type RunOwnerTelemetryContext, workerAgent } from "../../core/telemetry/context.js";
 import { readWorkerTelemetryRecord } from "../../core/telemetry/forwarder.js";
@@ -56,13 +56,9 @@ import {
 import { readRunJournalRecords, readSettledRun, telemetryRunDirectory } from "../telemetry/index.js";
 import { markDeliveryControlConsumed, readPendingDeliveryControls } from "./delivery-controls.js";
 import { deliverSignedHomeReceipt, verifyLocalSealedDelivery } from "./delivery-receipt.js";
+import { type DeliveryGitRunner, returnStagedWork } from "./delivery-return.js";
 import {
-	applyOrReconcileStagedWork,
 	assembleStagedWorkArtifacts,
-	type DeliveryGitRunner,
-	importStagedWorkBundle,
-} from "./delivery-return.js";
-import {
 	type ReconstructedStage,
 	reconstructContiguousCursors,
 	type StageDeliveryRecordResult,
@@ -692,55 +688,30 @@ async function completeFromFinalMeta(
 	// Import & reconcile work artifacts locally when work delivery + return sidecar exist.
 	let workApplyPhase: "none" | "applied" | "held" = "none";
 	let workApplyReason: string | undefined;
-	const workSidecar = readHomeWorkReturnSidecar(rt.stateDir, rt.runId, delivery.deliveryId, rt.privateKeyPem);
+	let workSidecar: HomeWorkReturnSidecar | null = null;
 
-	if (verified.workManifest !== null && workSidecar !== null) {
+	if (verified.workManifest !== null) {
 		try {
-			const assembled = assembleStagedWorkArtifacts({
-				stateDir: rt.stateDir,
-				runId: rt.runId,
-				deliveryId: delivery.deliveryId,
-				keys: rt.keys,
-				expectedManifest: verified.workManifest,
-			});
-			const imported = await importStagedWorkBundle({
-				stateDir: rt.stateDir,
-				runId: rt.runId,
-				deliveryId: delivery.deliveryId,
-				worktree: workSidecar.taskWorktree,
-				policy: workSidecar.policy,
-				manifest: assembled.manifest,
-				bundleBytes: assembled.bundleBytes,
-				filePayloads: assembled.filePayloads,
-				writeRoots: [],
-				protectedPaths: [],
-				...(rt.deps.runGit !== undefined ? { runGit: rt.deps.runGit } : {}),
-				...(rt.deps.io !== undefined ? { io: rt.deps.io } : {}),
-				...(rt.deps.fault !== undefined ? { fault: rt.deps.fault } : {}),
-			});
-			const allowMutate =
-				verified.meta.exitCode === 0 &&
-				!verifiedDelivery.cancelRequested &&
-				!assembled.manifest.unaccountedWork &&
-				assembled.manifest.complete;
+			workSidecar = readHomeWorkReturnSidecar(rt.stateDir, rt.runId, delivery.deliveryId, rt.privateKeyPem);
+			if (workSidecar === null) throw new Error("SSH work return: frozen stage/return.enc work-return policy is missing");
+			const assembled = assembleStagedWorkArtifacts(verified.reconstructed, delivery.deliveryId, verified.workManifest);
 			const holdReason = verifiedDelivery.cancelRequested
 				? "run was canceled; automatic worktree apply withheld"
 				: verified.meta.exitCode !== 0
 					? `worker exited with code ${verified.meta.exitCode}; automatic worktree apply withheld`
 					: undefined;
-			const policyDigest = sha256Hex(canonicalDeliveryJson(workSidecar.policy));
-			const reconciled = await applyOrReconcileStagedWork({
+			const { reconciled, work } = await returnStagedWork({
 				stateDir: rt.stateDir,
 				runId: rt.runId,
 				deliveryId: delivery.deliveryId,
 				rootDigest: verified.rootDigest,
-				worktree: workSidecar.taskWorktree,
-				tip: imported.tip,
-				ref: imported.ref,
-				manifest: assembled.manifest,
-				filePayloads: assembled.filePayloads,
-				policyDigest,
-				allowMutate,
+				worktree: { ...workSidecar.taskWorktree, parent: dirname(workSidecar.taskWorktree.path) },
+				policy: workSidecar.policy,
+				...assembled,
+				// The frozen policy enforces the original roots and protected paths on restart.
+				writeRoots: [],
+				protectedPaths: [],
+				allowMutate: holdReason === undefined,
 				...(holdReason !== undefined ? { holdReason } : {}),
 				...(rt.deps.runGit !== undefined ? { runGit: rt.deps.runGit } : {}),
 				...(rt.deps.io !== undefined ? { io: rt.deps.io } : {}),
@@ -748,16 +719,7 @@ async function completeFromFinalMeta(
 			});
 			workApplyPhase = reconciled.phase;
 			workApplyReason = reconciled.reason;
-			safeUpdateDelivery(rt, (current) => ({
-				...current,
-				work: {
-					...current.work,
-					intentRef: "apply-intent.json",
-					state: reconciled.phase,
-					unaccountedWork: imported.unaccountedWork,
-					unreturnedCount: imported.unreturned.length,
-				},
-			}));
+			safeUpdateDelivery(rt, (current) => ({ ...current, work: { ...current.work, ...work } }));
 		} catch (error) {
 			await runJournal.close().catch(() => undefined);
 			const masked = maskDeliveryDiagnostics(error instanceof Error ? error.message : String(error), rt.secretsToMask);
