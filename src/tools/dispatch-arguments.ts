@@ -52,7 +52,7 @@ export const dispatchPathRepairs = new WeakMap<DispatchRequest, string[]>();
  * code_nav under that profile, so a member can search the code it is asked
  * about; `researcher` keeps only read under it.
  */
-const COUNCIL_DEFAULT_AGENT_ID = "scout";
+export const COUNCIL_DEFAULT_AGENT_ID = "scout";
 
 type GateSeatRoute = Pick<DispatchRequest, "route" | "host" | "hosts">;
 

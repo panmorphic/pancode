@@ -66,14 +66,14 @@ export function councilSettingsFromArgs(
 ): { ok: true; council: DispatchCouncilSettings } | { ok: false; message: string } {
 	const rosterName = stringArg(args, "roster");
 	const hasMembers = Object.hasOwn(args, "members");
-	if (rosterName === undefined && !hasMembers) {
-		const rosters = Object.keys(deps.getWorkerRosters?.() ?? {});
+	if (rosterName === undefined && (!hasMembers || (Array.isArray(args.members) && args.members.length === 0))) {
+		const rosters = Object.keys(deps.getWorkerRosters?.() ?? {}).sort();
 		return {
 			ok: false,
 			message:
 				rosters.length === 0
 					? "dispatch: council needs a roster and fleet.rosters has none; the operator adds one there, then a new session offers it"
-					: `dispatch: council needs roster (${rosters.join(", ")}) or members. If your dispatch tool shows no such field, send the call as gateway {"op":"call","capability":"dispatch","args":{"mode":"council","roster":"${rosters[0]}",...}}`,
+					: `dispatch: council needs roster (${rosters.join(", ")}) or members. Use gateway op=describe capability=dispatch for seats, then op=call capability=dispatch with the requested roster.`,
 		};
 	}
 	if (rosterName !== undefined && hasMembers) {
@@ -81,8 +81,13 @@ export function councilSettingsFromArgs(
 	}
 	let members: DispatchCouncilSettings["members"];
 	if (rosterName !== undefined) {
-		const roster = deps.getWorkerRosters?.()[rosterName];
-		if (roster === undefined) return { ok: false, message: `council_roster_unknown: ${rosterName}` };
+		const rosters = deps.getWorkerRosters?.() ?? {};
+		const roster = Object.hasOwn(rosters, rosterName) ? rosters[rosterName] : undefined;
+		if (roster === undefined)
+			return {
+				ok: false,
+				message: `council_roster_unknown: ${rosterName}; configured rosters: ${Object.keys(rosters).sort().join(", ") || "none"}`,
+			};
 		members = roster.members.map((member) => ({
 			label: member.label,
 			...(member.host !== undefined ? { host: member.host } : {}),
