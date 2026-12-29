@@ -21,9 +21,12 @@ import type { RunLineage, RunResultDraft } from "../../src/domains/dispatch/type
 import { executeTaskLand, planTaskLand } from "../../src/domains/dispatch/worktree/task-land.js";
 import {
 	applyTaskWorktree,
+	cleanupAccountedTaskWorktree,
 	createTaskWorktree,
 	settleTaskWorktree,
 } from "../../src/domains/dispatch/worktree/task-worktree.js";
+import { pruneMergedTaskWorktrees } from "../../src/domains/dispatch/worktree/task-worktree-claims.js";
+import type { TaskWorktreePreview } from "../../src/domains/dispatch/worktree/task-worktree-preview.js";
 import { openCallJournal } from "../../src/domains/telemetry/call-journal.js";
 import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -140,6 +143,43 @@ test("a kept landing refuses to autostash an operator edit and report a conflict
 	strictEqual(git(root, "rev-parse", "HEAD"), worktree.base);
 	strictEqual(readFileSync(join(root, "a.txt"), "utf8"), "operator\n");
 	strictEqual(git(worktree.path, "rev-parse", "HEAD"), plan.tip);
+});
+
+test("a nonempty write permit outside the worktree never widens to the whole checkout", async () => {
+	const root = repository();
+	const worktree = await createTaskWorktree(root, "run-outside");
+	writeFileSync(join(worktree.path, "a.txt"), "worker\n");
+	git(worktree.path, "add", "a.txt");
+	const receipt = await applyTaskWorktree({
+		worktree,
+		apply: "merge",
+		authoredPaths: null,
+		mergeRoots: [join(root, "other")],
+	});
+	strictEqual(receipt.applied, false);
+	strictEqual(git(root, "rev-parse", "HEAD"), worktree.base);
+	strictEqual(git(worktree.path, "diff", "--cached", "--name-only"), "a.txt");
+});
+
+test("ignored work arriving after the host commit survives both immediate cleanup and restart pruning", async () => {
+	const root = repository();
+	const worktree = await createTaskWorktree(root, "run-ignored");
+	writeFileSync(join(worktree.path, ".gitignore"), "result.dat\n");
+	let accounted: TaskWorktreePreview | undefined;
+	const receipt = await applyTaskWorktree({
+		worktree,
+		apply: "merge",
+		authoredPaths: null,
+		onAccounted(value) {
+			accounted = value;
+		},
+	});
+	strictEqual(receipt.applied, true);
+	const result = join(worktree.path, "result.dat");
+	writeFileSync(result, "late work\n");
+	deepStrictEqual(cleanupAccountedTaskWorktree(worktree, accounted)?.paths, ["result.dat"]);
+	deepStrictEqual(await pruneMergedTaskWorktrees(root), []);
+	strictEqual(readFileSync(result, "utf8"), "late work\n");
 });
 
 async function filesOnlyDelivery() {

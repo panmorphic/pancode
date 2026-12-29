@@ -364,11 +364,6 @@ export async function refreshTaskWorktreeIndex(worktree: TaskWorktree): Promise<
 	}
 }
 
-function taskWorktreeDiffHash(worktree: Pick<TaskWorktree, "root" | "base">, commit: string): string {
-	const bytes = gitBytes(worktree.root, ["diff", `${worktree.base}..${commit}`]);
-	return sha256Hex(bytes);
-}
-
 /** Preserve failure evidence without committing a peer's incomplete edits; `leftOut` names files that are not the run's change. */
 export function snapshotTaskWorktree(
 	worktree: TaskWorktree,
@@ -442,15 +437,27 @@ export function taskWorktreeBaseDiff(worktree: TaskWorktree): string | null {
 
 function committedReceipt(worktree: TaskWorktree, commit: string, apply: TaskWorktreeApply): TaskWorktreeReceipt {
 	const range = `${worktree.base}..${commit}`;
-	const deletedPaths = nullDelimitedPaths(
-		gitBytes(worktree.root, ["diff", "--name-only", "-z", "--diff-filter=D", range]),
-	);
+	const changedPaths: string[] = [];
+	const deletedPaths: string[] = [];
+	const empty = worktree.base === commit;
+	if (!empty) {
+		const fields = gitBytes(worktree.root, ["diff", "--name-status", "-z", range]).toString("utf8").split("\0");
+		for (let i = 0; i < fields.length - 1; ) {
+			const status = fields[i++];
+			// Renames and copies carry both paths; --name-only reports the destination.
+			if (status?.startsWith("R") || status?.startsWith("C")) i++;
+			const path = fields[i++];
+			if (!status || !path) throw new Error("git diff returned an incomplete change record");
+			changedPaths.push(path);
+			if (status === "D") deletedPaths.push(path);
+		}
+	}
 	return {
 		path: worktree.path,
 		branch: worktree.branch,
-		diffHash: taskWorktreeDiffHash(worktree, commit),
-		changedPaths: nullDelimitedPaths(gitBytes(worktree.root, ["diff", "--name-only", "-z", range])),
-		...(deletedPaths.length > 0 ? { deletedPaths } : {}),
+		diffHash: sha256Hex(empty ? "" : gitBytes(worktree.root, ["diff", range])),
+		changedPaths: changedPaths.sort(),
+		...(deletedPaths.length > 0 ? { deletedPaths: deletedPaths.sort() } : {}),
 		commit,
 		apply,
 		applied: false,
