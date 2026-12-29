@@ -32,6 +32,7 @@ import {
 	workerPage,
 } from "../../src/domains/agentives/index.js";
 import type { AgentsContract } from "../../src/domains/agents/contract.js";
+import { parseCouncilReport } from "../../src/domains/agents/index.js";
 import type { DispatchContract, DispatchRequest } from "../../src/domains/dispatch/contract.js";
 import {
 	getDetachedBatch,
@@ -40,6 +41,7 @@ import {
 	markDetachedBatchOwnerTold,
 	registerDetachedBatch,
 } from "../../src/domains/dispatch/detached-batches.js";
+import { createDispatchRunEventRegistry } from "../../src/domains/dispatch/dispatch-run-events.js";
 import {
 	gateDecisionsDirectory,
 	preparePendingGateDecisionRecovery,
@@ -98,6 +100,7 @@ import { verifyRunRecordReport } from "../../src/session-control/view-artifacts/
 import { registerAllTools } from "../../src/tools/bootstrap.js";
 import { builtin } from "../../src/tools/builtin-tool-catalog.js";
 import type { RegisteredDispatchToolDeps } from "../../src/tools/dispatch-call.js";
+import { runCouncil } from "../../src/tools/dispatch-council.js";
 import { runForegroundPlan } from "../../src/tools/dispatch-modes.js";
 import { describeDispatchPlan } from "../../src/tools/dispatch-plan.js";
 import { loadVerifiedScoutSource } from "../../src/tools/dispatch-scout-admission.js";
@@ -112,7 +115,7 @@ import {
 	restoreDispatchState,
 } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
-import { fixtureEnvelope } from "../harness/receipt.js";
+import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
 describe("dispatch heartbeat and finalization", () => {
@@ -2283,6 +2286,78 @@ describe("detail ledger resume", () => {
 			await loop.whenSettled();
 			await session.close();
 		}
+	});
+});
+
+describe("council gate results", () => {
+	beforeEach(async () => isolateDispatchState());
+	afterEach(() => restoreDispatchState());
+
+	async function judged(failed?: string) {
+		let sealed = "";
+		const receipt = (id: string) => ({ ...fixtureReceiptDraft(fixtureEnvelope(id)), digest: "0".repeat(64) });
+		const deps = {
+			getAgentSpecs: () => [],
+			runEvents: createDispatchRunEventRegistry({ journal: null }),
+			dispatch: {
+				getRun: () => null,
+				abort: () => {},
+				dispatch: async ({ council, gate, briefing }: DispatchRequest) => {
+					const label = council?.label;
+					if (label === "offline") throw new Error("dispatch: connection 'lab' unavailable: offline");
+					const judge = label === "synthesis";
+					if (judge) {
+						match(briefing ?? "", /\[offline\] failed.*connection 'lab' unavailable/);
+						strictEqual(gate?.subjects?.length, 2);
+					}
+					const content = judge ? '{"verdict":"Keep","text":"Both agree."}' : "Keep.";
+					const runId = `run-${label}`;
+					const result = { ...receipt(runId), gate, council };
+					return {
+						runId,
+						events: (async function* () {
+							yield { type: "message_end", message: { role: "assistant", content } };
+						})(),
+						finalPromise: Promise.resolve(label === failed ? { ...result, exitCode: 1, outcome: "failed" } : result),
+					};
+				},
+				sealCouncilSynthesis: async ({ text }: { text: string }) => {
+					sealed = text;
+					return receipt("run-report");
+				},
+			},
+		} as unknown as RegisteredDispatchToolDeps;
+		const result = await runCouncil({
+			deps,
+			base: { agentId: "scout", executionRole: "seat", task: "Keep it?" },
+			council: { members: [{ label: "one" }, { label: "offline" }, { label: "two" }], rounds: 1, synthesis: "judge" },
+			sessionId: null,
+		});
+		const report = parseCouncilReport(sealed);
+		ok(report);
+		return { result, report };
+	}
+
+	it("shows the verdict and explanation beside an unavailable seat without counting it as a failed answer", async () => {
+		const { result, report } = await judged();
+		ok(result.kind === "ok");
+		match(result.output, /\[offline\] seat not run \(connection unavailable\): connection 'lab' unavailable/);
+		match(result.output, /\[synthesis\] judge\nkeep\nBoth agree\./);
+		strictEqual(report.synthesis.judgeRunId, "run-synthesis");
+		strictEqual(report.members[1]?.runId, "not-run");
+	});
+
+	it("does not publish a failed judge's apparent verdict as the decision", async () => {
+		const { result, report } = await judged("synthesis");
+		ok(result.kind === "error");
+		match(result.message, /judge failed: outcome=failed/);
+		strictEqual(report.synthesis.verdict, undefined);
+	});
+
+	it("identifies a failed seat even when its route is known", async () => {
+		const { result } = await judged("two");
+		ok(result.kind === "error");
+		match(result.message, /\[two\].*\nfailed: outcome=failed/);
 	});
 });
 

@@ -53,16 +53,29 @@ function councilSeats(labels: readonly string[], rounds: number) {
 	);
 }
 
-function seatAnswer(receipt: SeatReceipt, text: string) {
-	let path: string | null = null;
-	try {
-		const candidate = gateRuns.gateResultPath(receipt);
-		if (existsSync(candidate)) path = candidate;
-	} catch {
-		// A receipt without a readable result object gets an excerpt notice without a path.
-	}
+function seatAnswer(receipt: SeatReceipt, raw: string) {
+	let cachedPath: string | null | undefined;
+	const path = () => {
+		if (cachedPath !== undefined) return cachedPath;
+		try {
+			const candidate = gateRuns.gateResultPath(receipt);
+			cachedPath = existsSync(candidate) ? candidate : null;
+		} catch {
+			// A receipt without a readable result object gets an excerpt notice without a path.
+			cachedPath = null;
+		}
+		return cachedPath;
+	};
 	const failure = gateRuns.isPipelineStepFailure(receipt) ? gateRuns.pipelineFailureReason(receipt) : null;
-	return { receipt, runId: receipt.runId, text, failure, detail: receipt.outcomeDetail, path };
+	return {
+		receipt,
+		runId: receipt.runId,
+		raw,
+		fields: cs.councilAnswerFields(raw),
+		failure,
+		detail: receipt.outcomeDetail,
+		path,
+	};
 }
 
 function createCouncilRuntime(
@@ -92,15 +105,16 @@ function createCouncilRuntime(
 	const roundSeats = (round: number) => seats.filter((s) => s.round === round).map(withAnswer);
 	let ref: { ledger: string; collective: string } | null = null;
 	let sealedRun: output.CompletedRun | null = null;
+	let finalReport: rc.CouncilReport | undefined;
 	const report = () =>
-		cs.buildCouncilReport(
+		(finalReport ??= cs.buildCouncilReport(
 			seats.map(withAnswer),
 			synthesis,
 			rc.COUNCIL_SEAT_NOT_RUN_ID,
 			rc.councilVerdictKey,
 			timedOut,
 			answers.get("synthesis-1"),
-		);
+		));
 	const synthesize = async () => {
 		const finals = roundSeats(rounds).flatMap(({ answer }) => answer?.receipt ?? []);
 		const first = finals[0];
@@ -212,7 +226,7 @@ function createCouncilRuntime(
 			if (ref) await agentives.heldLedger(ref.ledger)?.flush();
 		},
 	};
-	return { hooks, timedOut, report, sealedRun: () => sealedRun };
+	return { hooks, report, sealedRun: () => sealedRun };
 }
 
 /** Hooks for resuming an interrupted council plan from its durable FleetRunRecord. */
@@ -387,12 +401,9 @@ export async function runCouncil(input: CouncilInput): Promise<ToolResult> {
 		...[...(prior?.runs.values() ?? [])].map((r) => [r.runId, r] as const),
 		...runs.map((r) => [r.receipt.runId, r.receipt] as const),
 	]);
-	const pj = prior?.runs.get("synthesis-1");
-	const synthFail =
-		!result.results.has("synthesis-1") ||
-		runs.some((r) => r.receipt.gate?.role === "synthesis" && gateRuns.isPipelineStepFailure(r.receipt)) ||
-		(pj !== undefined && gateRuns.isPipelineStepFailure(pj));
-	const { sections, failed } = cs.formatCouncilSections(report, routes, isolation, rt.timedOut, synthFail);
+	const synthesis = result.results.get("synthesis-1");
+	const failure = synthesis?.succeeded ? undefined : (synthesis?.failureReason ?? "synthesis did not complete");
+	const { sections, failed } = cs.formatCouncilSections(report, routes, isolation, failure);
 	const details = {
 		...output.dispatchDetails(deps, "council", runs),
 		council: { group, isolation, ...(board ? { board } : {}), ...report },
