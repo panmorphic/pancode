@@ -30,7 +30,7 @@ These run by themselves when needed: one compact-and-retry when the server rejec
 
 ## Automatic compaction and its failure pause
 
-Automatic compaction runs before your message is sent and between tool batches. Turn it off with `context.compaction.auto: false`. A request that does not fit is still reduced.
+Automatic compaction runs before your message is sent and between tool batches. Background summaries pre-compact ahead of the threshold so a summary is ready before the limit is hit. Turn it off with `context.compaction.auto: false`. A request that does not fit is still reduced.
 
 When a summary fails, the turn goes on without it: `[PanCode] auto-compaction failed: /context compact retries, /model picks another route. This turn goes on without it, ...`. After three failures in a row PanCode stops trying:
 

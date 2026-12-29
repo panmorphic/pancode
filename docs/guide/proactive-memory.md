@@ -22,7 +22,7 @@ The full command list is in [Memory CLI](../architecture/evidence-and-memory.md#
 
 Set `context.memory.enabled: false`, or use `/settings`, **Context and memory**, **Proactive memory**. This stops observation, model calls, reminders, the `# Memory` prompt section and handoff offers, also for workers. `memory_note` then answers `memory_note: note writing is off for this session` and `memory_recall` answers `memory_recall: memory is off`. The session is marked, so later history reviews read nothing past that point.
 
-`routes.memory: off` stops only the model calls; rules, reminders and stored lessons keep working.
+`routes.memory: off` stops only the model calls; rules, reminders and stored lessons keep working. Background memory stays on your session's active connection, or a connection marked `yours` or `no-retention`, until you route `routes.memory` elsewhere.
 
 ## Tell PanCode what to remember
 

@@ -56,7 +56,7 @@ An option wins over its variable.
 
 ### Desktop entry and background app
 
-On an interactive desktop the installer also sets up the PanCode launcher and the background app; `--gui` forces it and `--no-gui` skips it. If that step fails the installation still stands: run `pancode doctor --fix`. See [Desktop app](gui.md).
+On an interactive desktop the installer also sets up the PanCode launcher and the background app; `--gui` forces it and `--no-gui` skips it. The launcher goes into the app launcher on Linux, the Start Menu on Windows and WSL, or `~/Applications/PanCode.app` on macOS. If that step fails the installation still stands: run `pancode doctor --fix`. See [Desktop app](gui.md).
 
 ### Install from a source checkout
 
@@ -80,6 +80,28 @@ It goes to `components/claude-agent-sdk/<version>/` in the data directory and su
 ### SDK components configured connections need
 
 An install or upgrade also restores `copilot-sdk` and `claude-sdk` when a saved connection uses them. When that fails it prints `Could not restore <id> (needed by connection <connection>): <reason>. Run: pancode programs install <id>`, and `pancode doctor` shows the gap on that connection's row. Not with `--bundle`, which stays offline.
+
+### Non-interactive setup from an external agent or script
+
+An external agent or setup script can install and configure PanCode without a terminal:
+
+```bash
+curl -fsSL https://pancode.dev/install.sh | sh -s -- --no-gui --yes
+export PATH="$HOME/.local/bin:$PATH"
+"$HOME/.local/bin/pancode" --version
+pancode configure --list --all
+pancode configure --id local --runtime ollama \
+  --url http://127.0.0.1:11434 --model <model>
+pancode routes set main local/<model>
+pancode routes plan --apply
+pancode doctor
+pancode run --read-only "Summarize this repository and how to run its tests."
+```
+
+- `pancode configure --list --all` lists every built-in runtime with its authentication requirement and model hints.
+- `pancode routes plan --apply` leaves any role without an eligible model unrouted.
+- For GitHub Copilot, after signing in ([GitHub Copilot](configuration-and-connections.md#github-copilot)) and running `pancode programs install copilot-sdk`, save the connection non-interactively with `pancode configure --id copilot --runtime copilot-sdk --model <model>` and `pancode routes set main copilot/<model>`.
+- Inside a PanCode session, ordinary agent tool calls cannot run mutating `configure`, `routes` or `programs` commands, or grant package permissions with `--allow` or `pancode hub allow`. Those remain operator actions alongside subscription sign-ins and the interactive terminal.
 
 ## Where PanCode keeps its files
 
@@ -110,12 +132,12 @@ What you write there (`settings*.yaml`, `safety.yaml`, `hooks*.yaml`, `mcp.yaml`
 
 | Install | What happens |
 | --- | --- |
-| Installer | The new version goes beside the old one and starts with the next `pancode`. |
+| Installer | The new version goes beside the old one and starts with the next `pancode`. A setting it no longer knows is taken out of `settings.yaml`, and your old file stays beside it as `settings.yaml.before-<version>`. |
 | npm | The package is replaced in place. While other sessions of it run, `upgrade` lists them and exits 75; `/upgrade` offers to install after they quit. |
 | pnpm, Bun, Homebrew, winget | Prints the manager's command, such as `brew upgrade pancode` or `winget upgrade --id PanCode.PanCode --exact`. Run it, then `pancode upgrade --post-install`. |
 | Source checkout | Prints the git steps. |
 
-`--restart` starts PanCode again in this folder after the update; `pancode --continue` picks up the last session. An update never installs an older version, except from a pre-release to stable with `--channel latest`.
+After updating an npm installation by hand, run `pancode upgrade --post-install` to refresh installed packages and extension permissions. `--restart` starts PanCode again in this folder after the update; `pancode --continue` picks up the last session. An update never installs an older version, except from a pre-release to stable with `--channel latest`.
 
 ### Pinned version
 

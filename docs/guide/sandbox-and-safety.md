@@ -21,6 +21,8 @@ At `default` and contained `yolo`, the main session's `bash`, `run_script` and c
 
 The full lists are in [The main-session sandbox](../architecture/safety-model.md#the-main-session-sandbox).
 
+Recognized credentials are also masked in JSON output, ACP frames, and session exports.
+
 ## When a command leaves the sandbox
 
 A command leaves the sandbox in two ways.

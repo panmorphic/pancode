@@ -257,8 +257,67 @@ function writeLauncher(root, node, launcher) {
 	return cmd;
 }
 
-function checkCandidate(node, prefix, postInstall, echo = true) {
-	for (const args of [[entry(prefix), "--version"], ...(postInstall ? [[entry(prefix), "doctor", "--json"]] : [])]) {
+function repairSettings(node, prefix, version, detail) {
+	const file = path.join(pancodeRoot("config"), "settings.yaml");
+	let original;
+	let repaired;
+	let temp;
+	try {
+		original = fs.readFileSync(file);
+		// doctor --fix can also restart the web service and repair stores and install records.
+		temp = fs.mkdtempSync(path.join(os.tmpdir(), "pancode-repair-"));
+		const env = { ...process.env };
+		for (const role of ["config", "data", "state", "cache"]) {
+			const dir = path.join(temp, role);
+			fs.mkdirSync(dir);
+			env[`PANCODE_${role.toUpperCase()}_DIR`] = dir;
+		}
+		const copy = path.join(temp, "config", "settings.yaml");
+		fs.writeFileSync(copy, original, { mode: 0o600 });
+		spawnSync(node, [entry(prefix), "doctor", "--fix", "--yes"], {
+			cwd: temp,
+			env,
+			stdio: "ignore",
+			timeout: 60_000,
+		});
+		repaired = fs.readFileSync(copy);
+		if (repaired.equals(original)) return false;
+	} catch {
+		return false;
+	} finally {
+		if (temp) fs.rmSync(temp, { recursive: true, force: true });
+	}
+	const base = `${file}.before-${version}`;
+	let backup = base;
+	for (let n = 2; ; n++) {
+		try {
+			fs.writeFileSync(backup, original, { flag: "wx", mode: 0o600 });
+			break;
+		} catch (error) {
+			if (error.code !== "EEXIST") return false;
+			backup = `${base}-${n}`;
+		}
+	}
+	try {
+		// Write through a settings symlink rather than replacing it.
+		fs.writeFileSync(file, repaired);
+		checkCandidate(node, prefix);
+	} catch (error) {
+		fs.writeFileSync(file, original);
+		fs.unlinkSync(backup);
+		throw error;
+	}
+	const keys = Array.from(detail.matchAll(/([^:;]+): unknown key\b/gu), ([, key]) => key.trim());
+	process.stdout.write(
+		`[install] repaired ${keys.join(", ") || detail} in settings.yaml; original saved to ${backup}\n`,
+	);
+	return true;
+}
+
+function checkCandidate(node, prefix, { versionOnly, echo, repairVersion } = {}) {
+	const checks = [[entry(prefix), "--version"]];
+	if (!versionOnly) checks.push([entry(prefix), "doctor", "--json"]);
+	for (const args of checks) {
 		const result = spawnSync(node, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1024 * 1024 });
 		if (
 			(result.status !== 0 && !(args[1] === "doctor" && result.status === 1)) ||
@@ -291,15 +350,23 @@ function checkCandidate(node, prefix, postInstall, echo = true) {
 				const missing = initializable && /(?:^missing| missing) \(run /u.test(finding.detail);
 				return !finding.ok && integrity.has(finding.name) && !missing;
 			});
+			if (
+				repairVersion &&
+				failures.length === 1 &&
+				failures[0].name === "settings.yaml" &&
+				/\bunknown key\b/u.test(failures[0].detail) &&
+				repairSettings(node, prefix, repairVersion, failures[0].detail)
+			)
+				return;
 			if (failures.length) throw new Error(failures.map((finding) => `${finding.name}: ${finding.detail}`).join("\n"));
 		} else if (echo) process.stdout.write(result.stdout);
 		process.stderr.write(result.stderr);
 	}
 }
 
-function check(node, prefix, postInstall, echo = true) {
+function check(node, prefix, options) {
 	try {
-		checkCandidate(node, prefix, postInstall, echo);
+		checkCandidate(node, prefix, options);
 	} catch (error) {
 		const detail = error instanceof Error ? error.message : String(error);
 		const quote = (value) =>
@@ -758,7 +825,7 @@ async function main() {
 	const [action, root, ...args] = process.argv.slice(2);
 	if (action === "probe") {
 		// Whether the installers may reuse a kept version prefix: the --version check activation runs, on its own Node.
-		checkCandidate(nodeOf(root), root, false, false);
+		checkCandidate(nodeOf(root), root, { versionOnly: true });
 		return;
 	}
 	if (action === "launch") {
@@ -877,7 +944,7 @@ async function main() {
 		if (!old?.previous || !inside(path.join(root, "versions"), old.previous))
 			throw new Error("No owned previous install available");
 		const node = nodeOf(old.previous);
-		check(node, old.previous, false, false);
+		check(node, old.previous, { versionOnly: true });
 		// Two builds of one -dev version differ only by their prefix, so both labels name it then.
 		const restoredVersion = packageVersion(old.previous);
 		const replacedVersion = packageVersion(old.current);
@@ -906,7 +973,7 @@ async function main() {
 		return;
 	}
 	if (action !== "activate") throw new Error(`Unknown installer action ${action}`);
-	let [current, launcher, channel, pin, autoUpdate, postInstall, pinSource] = args;
+	let [current, launcher, channel, pin, autoUpdate, , pinSource] = args;
 	const node = nodeOf(current);
 	if (process.env.PANCODE_BACKGROUND_UPDATE === "1") {
 		if (
@@ -918,7 +985,6 @@ async function main() {
 			throw new Error("Background update policy changed; candidate not activated");
 		pin = "-";
 		autoUpdate = "1";
-		postInstall = "0";
 	}
 	if (autoUpdate === "preserve") autoUpdate = old?.autoUpdate === false && !old?.versionPin ? "0" : "1";
 	if (!inside(path.join(root, "versions"), current)) throw new Error("Candidate is outside owned install directories");
@@ -931,7 +997,11 @@ async function main() {
 			`[install] Leaving the pre-release channel: installing stable ${toVersion} from ${fromVersion}.\n`,
 		);
 	}
-	check(node, current, postInstall === "1");
+	const core = (version) => /^(\d+\.\d+\.\d+)(?:-[\w.-]+)?$/u.exec(version)?.[1];
+	const from = core(fromVersion);
+	const to = core(toVersion);
+	const canRepair = from && to && from.localeCompare(to, "en", { numeric: true }) <= 0;
+	check(node, current, { echo: true, repairVersion: canRepair ? toVersion : undefined });
 	// Reinstalling the active bundle activates its own prefix again; the version before it stays the rollback target.
 	const previous = old?.current && !samePath(old.current, current) ? old.current : old?.previous || "";
 	const activePin = !pin || pin === "-" ? "" : pin;

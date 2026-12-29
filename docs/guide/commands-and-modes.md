@@ -11,7 +11,7 @@ An unknown command prints `error: unknown subcommand: <name>` and exits 2. Exit 
 | `pancode` | Start a conversation in this folder. | [Launch flags](#launch-flags) |
 | `pancode run "<task>"` | Run one task without a terminal; `--agent <id>` runs a fleet agent. | [Headless run flags](#headless-run-flags) |
 | `pancode arena`, `climb` | Let 2 to 4 models compete on one task, or improve one number round by round. | [Arena and climb](arena-and-climb.md) |
-| `pancode acp` | Serve PanCode to an editor over stdio. | [ACP](../architecture/acp.md) |
+| `pancode acp` | Serve PanCode to an editor over stdio, or run a read-only repository observer with `--guardian --grant-file <path>`. | [ACP](../architecture/acp.md) |
 | `pancode gui` | Open the desktop app. | [Desktop app](gui.md) |
 | `pancode session` | List, show, export, rename, fork, compact, remove and attach to sessions. | [Context continuity](context-continuity.md) |
 | `pancode fleet`, `playbook` | Run playbooks; inspect, wait on, verify, land or cancel runs; manage SSH hosts. | [Fleet dispatch](fleet-dispatch.md) |
@@ -142,7 +142,7 @@ PanCode ignores a project's own configuration until you trust it. Review and app
 | Require a result | `--output <path>`, `--verify "<cmd>"` with `--verify-timeout` (300 s by default) and `--fail-on-verify`, `--exit-code`, `--fail-on-noop` |
 | Continue a session | `--resume <id>`, `--continue`, `--fork`, `--name <text>` |
 | Start at most once | `--idempotency-key <key>`, kept 24 hours or `--idempotency-ttl`, then `--status`, `--result` |
-| Look before running | `--dry-run`, with `--show-system-prompt` |
+| Look before running | `--dry-run` prints prompt sections and estimated tokens; `--show-system-prompt` adds the full prompt text |
 | Steer while it runs | `--steer-channel <path>`, `--attach` |
 | Run a fleet agent | `--agent <id>` with `--runtime`, `--tool-profile`, `--require`, `--worktree`, `--review`, `--record` |
 
@@ -253,7 +253,8 @@ Type `/` at the start of the composer for the command list, or `/help` for comma
 | `/context` | Show the context window; `/context board` keeps it beside the chat (`Alt+K`). |
 | `/compact [instructions]` | Summarize older history now; refused while a turn runs. Same as `/context compact`. |
 | `/context recall <ref>` | Bring back output that was folded away. |
-| `/context init`, `refresh`, `reset`, `wiki` | Handbook, codemap and wiki of the project. Alias `/init`. See [Project context](../architecture/project-context.md). |
+| `/context init`, `refresh`, `reset` | Handbook and codemap of the project. Alias `/init`. See [Project context](../architecture/project-context.md). |
+| `/context wiki` | Open the project architecture wiki reader for `.pancode/wiki/`. Generate or refresh the wiki with `pancode context wiki` or `/context wiki generate` (add `--confirm` after preview). |
 | `/memory`, `/remember [--for <duration>] <text>`, `/forget <target>` | See, add and remove memory. `/remember undo` and `/forget undo` take the last one back. See [Proactive memory](proactive-memory.md). |
 
 ### Setup and help: /settings, /hub, /mcp, /skill, /trust, /reload, /doctor, /usage, /upgrade, /report
@@ -286,7 +287,7 @@ Tap `Ctrl+Space` to start and again to stop, or hold it while you speak. The tex
 
 ## Keybindings
 
-`Alt` and a letter runs a PanCode action, and `Ctrl+G` and the same letter does it in terminals that do not deliver `Alt`. `Ctrl+G` alone opens the menu; `?` on an empty composer shows the keys, and `/help` lists every binding and conflict. Registry: `src/domains/config/keybindings.ts`. Terminal problems are in [Keyboard and terminals](keyboard-and-terminals.md).
+`Alt` and a letter runs a PanCode action, and `Ctrl+G` and the same letter does it in terminals that do not deliver `Alt`. `Ctrl+G` applies to registered `Alt` action shortcuts, not editor bindings such as `Alt+Enter` or `Alt+Backspace`. `Ctrl+G` alone opens the menu; `?` on an empty composer shows the keys, and `/help` lists every binding and conflict. Registry: `src/domains/config/keybindings.ts`. Terminal problems are in [Keyboard and terminals](keyboard-and-terminals.md).
 
 <!-- keyboard-model:start -->
 | Alt key | Menu letter | Action | Command |
@@ -415,7 +416,7 @@ safety:
 
 ### When a model stalls, loops or answers with nothing
 
-PanCode stops a reply that repeats itself and asks the model once to act or answer; a second loop ends the turn. A reply that writes out a tool call as text, or is empty, is asked again up to 3 times in a row. A repeated failing call is blocked with its earlier error. Nothing of this needs a setting.
+PanCode stops a reply that repeats itself and asks the model again to act or answer, at most twice in a turn; another loop ends the turn. A reply that writes out a tool call as text, or is empty, is asked again up to 3 times in a row. A repeated failing call is blocked with its earlier error. Nothing of this needs a setting.
 
 ## Output styles
 
@@ -431,6 +432,12 @@ PanCode stops a reply that repeats itself and asks the model once to act or answ
 | File changes | 0 | 8 | 20 |
 | Worker answers | 0 | 3 | 8 |
 | Errors | 4 | 4 | 12 |
+
+In `compact`, one line above the answer says how much the model thought.
+
+A line below the reply counts the open questions in it and the decisions Panos made without asking. Press `Alt+F` to answer a question or to keep or change a decision.
+
+When Panos runs self-started turns while you are away, your next message shows a summary of changed files, checks, open questions, and still-running work.
 
 ### See full tool output with /views
 

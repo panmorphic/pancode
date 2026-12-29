@@ -550,7 +550,7 @@ a turn is refused for that reason, remove `connections:` from the project file o
 | `lifecycle` | `user-managed` keeps PanCode from loading or unloading models; `pancode-managed` allows it |
 | `modelRouter` | `true` for one URL with a backend per model |
 | `pricing` | `free` or a rate map ([pricing](#pricing-and-cost-provenance)) |
-| `data` | `yours`, `no-retention`, `hosted`, or a map of model id to one of them. Undeclared: `yours` only for a local server on loopback, else `hosted`. |
+| `data` | `yours` (*Yours*), `no-retention` (*Hosted, nothing kept*), `hosted` (*Hosted*), or a map of model id to one of them. Undeclared: `yours` only for a local server on loopback, else `hosted`. |
 | `funding` | `{pool: <id>}` ([funding](#funding-facts)) |
 | `maxConcurrentRequests` | request slots, overriding discovery |
 | `cache` | `retention` (`none`, `short`, `long`), `deployment`, `warm` ([prompt cache](../architecture/provider-cache-matrix.md#cache-retention-short-or-long)) |

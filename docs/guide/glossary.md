@@ -29,7 +29,7 @@ More in [Sandbox and safety](sandbox-and-safety.md).
 | --- | --- |
 | Autonomy level | `default` or `yolo`. `default` asks you what the judge cannot decide. `yolo` shows no approval cards and refuses such a call instead. |
 | Contained, unconfined yolo | Contained yolo, the standard, keeps the sandbox and the judge. Unconfined yolo runs everything except the yolo floor and your own rules. |
-| Yolo floor | The few actions no level allows, such as wiping a disk or your home, or changing PanCode's own files. |
+| Yolo floor | The few actions no level allows, such as wiping `/`, system trees, a disk, or your home, or changing PanCode's own state. |
 | Sandbox, contained | The operating system's wall around shell commands. A command in it writes only to the project, scratch folders and a cache of its own, and sees no credentials. |
 | Safety judge | The model that compares a risky call with what you asked for, and allows it, refuses it or passes it to you. |
 | Approval card | The question you answer for one call. |

@@ -16,7 +16,7 @@
 
 ### Changed, look here first
 
-- The setting `interface.smoothStreaming` is gone, because text now always shows as it arrives. PanCode does not start while `settings.yaml` still names it, and `pancode doctor --fix --yes` takes the line out. The PanHub presets `minimal`, `everyday` and `fleet` had set it.
+- The setting `interface.smoothStreaming` is gone, because text now always shows as it arrives. If your `settings.yaml` still names it, the upgrade takes the line out and keeps your old file beside it as `settings.yaml.before-0.9.19`. After an update with npm, run `pancode doctor --fix --yes` instead, because PanCode does not start while the line is there.
 - Your extensions need your permission again, once. The upgrade installs those from PanHub again and updates your other packages. The installer asks for each permission when you run it in a terminal. Otherwise an extension stays off, and `pancode upgrade` prints the `pancode hub allow` command for it. After an update in the background, `/extensions` shows that command.
 - Some extensions you have to install again yourself: those from a folder, for which the upgrade prints the command, and those in a project's `.pancode/`. If you update PanCode with npm, run `pancode upgrade --post-install` afterwards. An install from a bundle file only prints the commands, because it uses no network.
 - An upgrade that cannot ask you leaves a package as it is when the new version needs a permission you gave before, and prints the command to update it.

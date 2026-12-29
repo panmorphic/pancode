@@ -42,7 +42,7 @@ Run each check as `verify(check="<id>")`, without `args` and `cwd`, after the la
 | `failed` | The last run failed or did not finish. |
 | `stale` | It ran with `args` or `cwd`, changed its own inputs, or something changed afterwards. Run it again. |
 | `unavailable` | PanCode could not compare the inputs; the message says why, see [below](#why-a-check-is-unavailable). |
-| `limited` | `allowLimitations` is on, and a [recorded limitation](tool-usage.md#limitation-record-what-a-turn-could-not-verify) names the check in `paths`. It stays unverified. |
+| `limited` | `allowLimitations` is on, and a [recorded limitation](tool-usage.md#tasks-op-limit-record-what-a-turn-could-not-verify) names the check in `paths`. It stays unverified. |
 
 The message reads `[PanCode] project quality policy has outstanding checks: <rule>/<check>: <state> (<reason>)`. With `numeric-compare`, `perf-budget`, `reproduce` and `browser`, the judgement counts, not the exit code. A worker is assessed in its own workspace; at high rigor a check left open makes its run fail. The findings are also in the journal event `completion.evaluated`.
 
@@ -68,9 +68,12 @@ Rigor says what evidence a finished change needs. At `normal` an unverified chan
 ### What counts as validation without a quality policy
 
 - A recognized check command that passed after the last edit, through `verify` or `bash`. A command behind your own script counts when `safety.validationWrappers` names the script: an entry with a slash matches that path, a bare name such as `test-slot.sh` any path.
+- Commands that only print `--help`, `--version`, or test lists do not count as a check.
+- A passing single test file or narrowed test run does not clear a failing full suite.
 - Every changed file ran with exit 0 after its last edit, such as `python clean.py`, or a notebook through `jupyter nbconvert --execute`, `jupyter execute` or `papermill`.
-- A [recorded limitation](tool-usage.md#limitation-record-what-a-turn-could-not-verify).
+- A [recorded limitation](tool-usage.md#tasks-op-limit-record-what-a-turn-could-not-verify).
 - Nothing is needed when only prose changed, or when the workspace has no check for the changed files.
+- When a worker validates its work only with tests it wrote itself, the judge model or a fresh-context reader checks those tests against the original request. If requirements are missed, the run does not count as done and its branch is not merged.
 
 ### validation.yaml: the validation contract
 

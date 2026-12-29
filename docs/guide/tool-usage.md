@@ -16,7 +16,7 @@ You never call these tools yourself. Ask in plain words, and the agent picks the
 | --- | --- |
 | Read and search the workspace | [`read`](#read-page-through-a-file-with-offset-limit-and-tail), [`grep`](#grep-search-file-contents-with-ripgrep), [`find`](#find-locate-files-and-directories-by-glob-pattern), [`ls`](#ls-list-one-directory), [`count`](#count-words-lines-and-bytes-of-one-file), [`code_nav`](#code_nav-navigate-the-codemap) |
 | Change the workspace | [`edit`](#edit-exact-text-replacements-in-one-file), [`write`](#write-create-or-overwrite-a-whole-file), [`bash`](#bash-run-a-shell-command), [`run_script`](#run_script-stream-a-scientific-processing-step-to-disk), [`store`](#store-keep-results-and-datasets-outside-the-working-tree) |
-| Prove something works | [`verify`](#verify-run-declared-verification-checks), [`evidence`](#evidence-inspect-canonical-evidence-and-trust-status), [`limitation`](#limitation-record-what-a-turn-could-not-verify), [`finish`](#finish-declare-how-the-turn-ended) |
+| Prove something works | [`verify`](#verify-run-declared-verification-checks), [`evidence`](#evidence-inspect-canonical-evidence-and-trust-status), [`tasks` (op `limit`)](#tasks-op-limit-record-what-a-turn-could-not-verify), [`finish`](#finish-declare-how-the-turn-ended) |
 | Delegate and supervise work | [`dispatch`](#dispatch-run-bounded-tasks-on-fleet-agents), [`monitor`](#monitor-observe-guide-cancel-or-answer-dispatched-work), [`graph`](#graph-edit-an-open-collective-plan), [`job`](#job-and-loop-repeat-a-prompt-poll-a-command-or-wait-for-an-event), [`ledger`](#ledger-coordinate-peer-workers-through-typed-entries), [`agents`](#agents-one-hop-cross-session-agent-mail), [`terminal`](#terminal-manage-window-tabs-and-panes-by-name) |
 | Track and record decisions | [`tasks`](#tasks-the-session-task-board), [`decide`](#decide-record-a-design-decision), [`artifact`](#artifact-plans-reviews-and-reports), [`memory_note`](#memory_note-keep-a-note-for-later-sessions), [`memory_recall`](#memory_recall-search-task-lesson-and-note-memory), [`scratchpad`](#scratchpad-panoss-per-repository-working-scratchpad) |
 | Look things up | [`gateway`](#gateway-discover-and-call-secondary-capabilities), [`pancode_docs`](#pancode_docs-retrieve-bundled-documentation-through-the-gateway), [`pancode_hub`](#pancode_hub-inspect-the-component-catalog-through-the-gateway), [`context`](#context-workspace-skill-activation-and-recall), [`git`](#git-typed-inspection-staging-and-commits), [`data`](#data-inspect-structured-files-through-the-gateway) |
@@ -846,7 +846,7 @@ tasks(ops=[{op: "done", id: "t1", note: "reproduced and fixed; targeted test pas
 - `start`, `done`, `block` and `drop` change tasks. Several tasks may be active. `done` starts the next pending task unless the call starts another.
 - `done` needs a `note`. It records a claim, not a check. `block` needs its reason in `note`.
 - `pick` takes a task (`uN`) from the operator's inbox.
-- `limit` records [what could not be verified](#limitation-record-what-a-turn-could-not-verify). A worker's `tasks` has only this one.
+- `limit` records [what could not be verified](#tasks-op-limit-record-what-a-turn-could-not-verify). A worker's `tasks` has only this one.
 - `scope: "thread"` reads the session's goal with `list` and proposes to settle it with `done`; the operator confirms.
 
 Open tasks at the end of a turn cause one reminder. The board survives resume and fork.
@@ -949,7 +949,7 @@ gateway(op="call", capability="evidence", args={mode: "inspect", runId: "r-42"})
 
 `list` returns at most 12 runs per page, newest first, with outcome, seal (`verified`, `unsealed` or `failed`) and trust verdict; continue with `cursor`. `inspect` returns one run's trust, findings, verdicts and totals. `session` returns this session's runs and refuses another session's id with `evidence_foreign`. A run that has not settled is reported with `artifactAbsent: true`. Results stop at 16 KiB.
 
-## limitation: record what a turn could not verify
+## tasks (op limit): record what a turn could not verify
 
 The `limit` operation of [`tasks`](#tasks-the-session-task-board) records that changed files could not be validated, and why. Call it once, before the final reply. [`finish`](#finish-declare-how-the-turn-ended) accepts it in place of a check; saying so in prose does not count. Source: [limitation.ts](../../src/tools/limitation.ts).
 
@@ -985,7 +985,7 @@ PanCode seals its own assessment beside the declared state. A `done` with someth
 | `observation_budget` | A headless run's last reads were refused by the spent pool. |
 | `missing_output` | A file the operator asked for does not exist. |
 
-The terminal shows a lowered `done` as `declared done, assessed partly done: ...`. For exit codes see [Completion and `--exit-code`](exit-codes-and-output.md#completion-and---exit-code).
+The terminal shows a lowered `done` as `declared done, assessed partly done: ...`. When a check failed, a change went unverified, or an obligation stayed open, one standing doubt line appears under the reply with hints for `Alt+V` and `Alt+H`. For exit codes see [Completion and `--exit-code`](exit-codes-and-output.md#completion-and---exit-code).
 
 ## memory_note: keep a note for later sessions
 
