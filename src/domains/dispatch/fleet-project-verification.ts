@@ -28,20 +28,20 @@ export function remoteGit(args: ReadonlyArray<string>): string {
 
 // Unlike fsmonitor, configured clean/process filters cannot be neutralized by
 // the shared fixed flags. Inspect the remote effective config, not our own.
-// Stock LFS can itself run extension commands. Only NUL may start a new field;
+// Stock LFS can itself run extensions and transfer agents. Only NUL may start a new record;
 // fold embedded newlines to "=" so they cannot manufacture another record.
 const filterConfig = remoteGit([
 	"config",
 	"--null",
-	"--show-scope",
 	"--get-regexp",
-	"^(filter\\..*\\.(clean|process)|lfs\\..*\\.(clean|smudge))$",
+	"^(filter\\..*\\.(clean|smudge|process)|lfs\\..*)$",
 ]);
 const REMOTE_FILTER_CHECK = `{ LC_ALL=C ${filterConfig} 2>/dev/null; printf 'status=%s\\000' "$?"; } | LC_ALL=C tr '\\000\\n' '\\n=' | LC_ALL=C awk '
-	NR % 2 && ($0 == "system" || $0 == "global") { next }
-	NR % 2 == 0 && $0 == "filter.lfs.clean=git-lfs clean -- %f" && !clean++ { next }
-	NR % 2 == 0 && $0 == "filter.lfs.process=git-lfs filter-process" && !process++ { next }
-	{ ok = (NR == 1 && $0 == "status=1") || (NR > 1 && NR % 2 && $0 == "status=0"); exit }
+	$0 == "filter.lfs.clean=git-lfs clean -- %f" { next }
+	$0 == "filter.lfs.smudge=git-lfs smudge -- %f" { next }
+	$0 == "filter.lfs.process=git-lfs filter-process" { next }
+	/^lfs[.]/ && tolower($0) !~ /^lfs[.]((customtransfer|extension)[.]|standalonetransferagent(=|$))/ { next }
+	{ ok = (NR == 1 && $0 == "status=1") || (NR > 1 && $0 == "status=0"); exit }
 	END { exit !ok }
 '`;
 
