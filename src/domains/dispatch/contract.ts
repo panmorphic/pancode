@@ -135,6 +135,11 @@ export interface DispatchRequest extends JobSpec {
 	 * outside git, instead of moving to a task worktree. It widens nothing. Never model-authored.
 	 */
 	rootsInPlace?: true;
+	/**
+	 * The task forbids writes, not commands: a read-only run keeps its recipe's shell where the worker's sandbox refuses
+	 * every write. Never model-authored.
+	 */
+	readOnlyShell?: true;
 	/** An inspection may use the builder's tools, but its worktree never feeds another stage or lands automatically. */
 	inspectionWorktree?: true;
 	/** Orchestrator-prepared task worktree state. Model arguments cannot author it. */

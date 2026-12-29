@@ -197,6 +197,7 @@ export function resolveDispatchEnvelopeStage(input: {
 		delegates: (tool) => turnDelegatesTool(req.turnConstraints, tool),
 		ledger: req.ledger !== undefined,
 		write: { mode, roots: facts.roots },
+		readOnlyShell: req.readOnlyShell === true && mode === "none",
 		runtime: {
 			toolsSupported: connectionToolCapability(connection),
 			ownLoop,

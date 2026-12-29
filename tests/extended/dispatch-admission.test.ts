@@ -2932,6 +2932,7 @@ describe("dispatch admission boundary", () => {
 			s.routes = {
 				coder: { to: "fixture/model", host: ["mini"] },
 				tester: { to: "fixture/model", host: ["blade"] },
+				scout: { to: "fixture/model" },
 				"beta-scout": { to: "fixture/model" },
 			};
 		});
@@ -3010,6 +3011,37 @@ describe("dispatch admission boundary", () => {
 				});
 				match(refusalOf(admission, args) ?? "", /task_forbids_writes:.*Keep coder; remove .*prohibition/u);
 			}
+			// Session 3jsxjv46p5aa: the sentence sent testers, the calls named no agent, and the default lost its shell.
+			const operator = {
+				message: {
+					text:
+						"Send two testers, one each to the hosts mini and blade. Each runs exactly the shell command `hostname`. Nobody writes or changes a file.",
+				},
+				knownHost: (id: string) => id === "mini" || id === "blade",
+				knownRoute: () => false,
+			};
+			const single = (task: string, host: string, message?: typeof operator) => {
+				const args = admission.prepareAdmissionArguments({ tasks: [{ task, host }] }, message);
+				const snapshot = admission.state.trustedExecutionSnapshots.get(args);
+				admission.disposeAdmissionArguments(args);
+				return snapshot?.kind === "dispatch" ? snapshot.requests[0] : undefined;
+			};
+			const command = "Run exactly this shell command in the project root: `hostname`.";
+			strictEqual(single(`${command} Do not write or change any file.`, "mini", operator), undefined);
+			for (const [request, agentId] of [
+				[single(`${command} Do not write or change any file.`, "mini", operator), "tester"],
+				[single(`${command} Do not write or change any file.`, "blade", operator), "tester"],
+				[single(`${command} Report its literal output.`, "mini"), "coder"],
+			] as const) {
+				ok(request);
+				strictEqual(request.agentId, agentId);
+				strictEqual(request.worktree, undefined);
+				const ceiling = bundle.contract.derivedGrants?.(request)?.permit.ceiling;
+				strictEqual(ceiling?.readOnly, true);
+				ok(ceiling.tools.includes(ToolNames.Bash));
+				ok(![ToolNames.Write, ToolNames.Edit].some((tool) => ceiling.tools.includes(tool)));
+			}
+			strictEqual(single("Find where we run the `build` script and cite it.", "mini")?.agentId, "scout");
 			const conditional = admission.prepareAdmissionArguments({
 				agent: "coder",
 				task: "If the test already passes, make no changes; otherwise fix it.",
