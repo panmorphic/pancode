@@ -21,18 +21,6 @@ import type { ResultContract } from "../agents/result-contract-types.js";
 export const COUNCIL_MIN_MEMBERS = 2;
 export const COUNCIL_MAX_MEMBERS = 5;
 
-/**
- * A seat whose connection the providers domain reports unusable right now (health
- * down, not available) sits as a failed seat rather than refusing the council,
- * and the live seats still deliberate. The reason is admission's own words.
- * Null for any other refusal, which still refuses the whole council.
- */
-export function councilSeatDownReason(error: unknown): string | null {
-	const message = error instanceof Error ? error.message : String(error);
-	const match = /^dispatch: (connection '[^']*' unavailable: .+)$/su.exec(message);
-	return match?.[1] === undefined ? null : `seat not run: ${match[1]}`;
-}
-
 /** The refusal when down seats leave fewer live seats than the council floor. */
 export function councilTooFewLiveSeats(
 	total: number,

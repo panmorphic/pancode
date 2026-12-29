@@ -11,9 +11,11 @@ import type { BuiltBriefing } from "../domains/context/index.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import * as cs from "../domains/dispatch/council-synthesis.js";
 import { councilJudgeAgentId } from "../domains/dispatch/execution-role.js";
+import { lostHostReason } from "../domains/dispatch/fleet-host-failure.js";
 import * as prompts from "../domains/dispatch/gate-role-prompts.js";
 import type { CouncilPlanResumeState } from "../domains/dispatch/state.js";
 import type { RunResult } from "../domains/dispatch/types.js";
+import { councilSeatDownReason } from "./dispatch-admission/settings.js";
 import { councilJudgeScope, councilMemberPersona, withGateSeatRoute } from "./dispatch-arguments.js";
 import { newGateGroupId, sessionLedgerId } from "./dispatch-call.js";
 import type * as detach from "./dispatch-detach.js";
@@ -63,14 +65,16 @@ function seatAnswer(receipt: SeatReceipt, raw: string) {
 		}
 		return cachedPath;
 	};
-	const failure = gateRuns.isPipelineStepFailure(receipt) ? gateRuns.pipelineFailureReason(receipt) : null;
+	const lostHost = lostHostReason(receipt);
+	const failure = lostHost ?? (gateRuns.isPipelineStepFailure(receipt) ? gateRuns.pipelineFailureReason(receipt) : null);
 	return {
 		receipt,
 		runId: receipt.runId,
 		raw,
 		fields: cs.councilAnswerFields(raw),
 		failure,
-		detail: receipt.outcomeDetail,
+		lostHost,
+		detail: lostHost ? null : receipt.outcomeDetail,
 		path,
 	};
 }
@@ -89,10 +93,20 @@ function createCouncilRuntime(
 	const briefings = new Map<string, BuiltBriefing>();
 	const answers = new Map<string, ReturnType<typeof seatAnswer> | undefined>();
 	const planned = seats.filter((s) => !down.has(s.label));
+	const markDown = (label: string, reason: string) => {
+		if (down.has(label)) return;
+		down.set(label, reason);
+		meta.downSeats = [...(meta.downSeats ?? []), { label, reason }];
+	};
+	const remember = (id: string, answer: ReturnType<typeof seatAnswer> | undefined) => {
+		answers.set(id, answer);
+		const seat = byStep.get(id);
+		if (seat && answer?.lostHost) markDown(seat.label, `seat not run: ${answer.lostHost}`);
+	};
 	for (const [id, receipt] of priorRuns ?? []) {
 		const { result } = receipt.record;
 		const text = result?.state === "resolved" ? (result.value.output?.text ?? "").trim() : "";
-		answers.set(id, seatAnswer(receipt, text));
+		remember(id, seatAnswer(receipt, text));
 		if (memberDeadlineMs && receipt.outcome === "timed_out" && byStep.has(id)) timedOutSteps.add(id);
 	}
 	const withAnswer = (s: (typeof seats)[number]) => ({ ...s, answer: answers.get(s.id), down: down.get(s.label) });
@@ -140,6 +154,8 @@ function createCouncilRuntime(
 	};
 
 	const recordBarrier = (round: number) => {
+		if (labels.length - down.size < prompts.COUNCIL_MIN_MEMBERS)
+			throw new Error(prompts.councilTooFewLiveSeats(labels.length, meta.downSeats ?? []));
 		if (!ref) return;
 		const ledger = agentives.heldLedger(ref.ledger);
 		const view = ledger?.collective(ref.collective);
@@ -164,6 +180,12 @@ function createCouncilRuntime(
 			for (let r = 1; r <= rounds && complete(r); r++) recordBarrier(r);
 		},
 		seatMember: (step) => byStep.get(step.id)?.member,
+		unavailableSeat(id, reason) {
+			const seat = byStep.get(id);
+			if (!seat) return false;
+			if (reason) markDown(seat.label, `seat not run: ${reason}`);
+			return down.has(seat.label);
+		},
 		prepareStep(step, req) {
 			const judge = req.gate?.role === "synthesis";
 			const seat = byStep.get(step.id);
@@ -178,11 +200,8 @@ function createCouncilRuntime(
 		},
 		onDispatchError(step, _req, error) {
 			const s = byStep.get(step.id);
-			const reason = s ? prompts.councilSeatDownReason(error) : null;
-			if (s && reason) {
-				down.set(s.label, reason);
-				meta.downSeats = [...(meta.downSeats ?? []), { label: s.label, reason }];
-			}
+			const reason = s ? councilSeatDownReason(error) : null;
+			if (s && reason) markDown(s.label, reason);
 			return reason;
 		},
 		onStepStarted(step, req, runId) {
@@ -212,17 +231,13 @@ function createCouncilRuntime(
 			const seat = byStep.get(step.id);
 			if (!seat && synthesis !== "judge") return;
 			const answer = run && seatAnswer(run.receipt, gateRuns.normalizedAssistantText(run.summary));
-			answers.set(step.id, answer);
+			remember(step.id, answer);
 			if (!seat && run && deps.dispatch.sealCouncilSynthesis) sealedRun = await synthesize();
-			if (seat && complete(seat.round)) {
-				if (seat.round === 1 && labels.length - down.size < prompts.COUNCIL_MIN_MEMBERS)
-					throw new Error(prompts.councilTooFewLiveSeats(labels.length, meta.downSeats ?? []));
-				recordBarrier(seat.round);
-			}
+			if (seat && complete(seat.round)) recordBarrier(seat.round);
 			if (ref) await agentives.heldLedger(ref.ledger)?.flush();
 		},
 	};
-	return { hooks, report, sealedRun: () => sealedRun };
+	return { hooks, report, down, sealedRun: () => sealedRun };
 }
 
 /** Hooks for resuming an interrupted council plan from its durable FleetRunRecord. */
@@ -230,6 +245,7 @@ export function councilResumeHooks(
 	deps: detach.DispatchPlanLaunchInput["deps"],
 	meta: CouncilPlanResumeState,
 	replayed: ReadonlyMap<string, { terminalRunId: string; runDigest: string }>,
+	requests: Readonly<Record<string, DispatchRequest>>,
 ): NonNullable<detach.DispatchPlanLaunchInput["hooks"]> {
 	const priorRuns = new Map<string, gateRuns.VerifiedGateRun>();
 	const seats = councilSeats(meta.labels, meta.rounds).flat();
@@ -237,8 +253,12 @@ export function councilResumeHooks(
 		const run = gateRuns.readVerifiedGateRun(deps, r.terminalRunId, r.runDigest);
 		const seat = seats.find((s) => s.id === id);
 		const c = run?.row.council;
+		const request = requests[id];
 		if (
 			!run ||
+			!request ||
+			(!seat && id !== "synthesis-1") ||
+			(request.plannedHost && (run.host?.id ?? "local") !== request.plannedHost.id) ||
 			c?.group !== meta.group ||
 			run.row.gate?.group !== meta.group ||
 			run.row.gate.role !== (seat ? "member" : "synthesis") ||
@@ -262,7 +282,16 @@ export async function runCouncil(input: CouncilInput): Promise<ToolResult> {
 	const rounds = councilSeats(labels, council.rounds).map((round) => round.filter((s) => !down.has(s.label)));
 	const roundIds = (r: number) => rounds[r - 1]?.map((s) => s.id) ?? [];
 	const pins = resolvedTasks?.map((t) => [t.role, t.position, t.agent, t.host, t.connection, t.model]);
-	const work = [base.cwd ?? process.cwd(), base.agentId, base.task, base.intent, base.briefing];
+	const work = [
+		base.cwd ?? process.cwd(),
+		base.agentId,
+		base.task,
+		base.intent,
+		base.briefing,
+		base.host,
+		base.hosts,
+		base.route,
+	];
 	const prefix = `council:${sha256Hex(JSON.stringify([work, base.contextSeed?.provenance.contentHash, base.decisionRefs, settings, pins]))}:`;
 	const recoverId = (r: gateRuns.VerifiedGateRun, seen: ReadonlyMap<string, gateRuns.VerifiedGateRun>) => {
 		const { gate: g, council: c } = r.row;
@@ -271,6 +300,8 @@ export async function runCouncil(input: CouncilInput): Promise<ToolResult> {
 		const seat = rounds[c.round - 1]?.find((s) => s.label === c.label);
 		const id = judge ? "synthesis-1" : g.role === "member" ? seat?.id : null;
 		if (!id || seen.has(id)) return null;
+		const pin = resolvedTasks?.find((t) => t.role === g.role && t.position === (judge ? 1 : seat?.position));
+		if (pin && (r.host?.id ?? "local") !== pin.host) return null;
 		const prior = rounds[judge ? council.rounds - 1 : c.round - 2] ?? [];
 		const peers = prior.filter((s) => judge || s.label !== c.label);
 		if (prior.some((s) => !seen.has(s.id)) || peers.length !== (g.subjects?.length ?? 0)) return null;
@@ -333,6 +364,7 @@ export async function runCouncil(input: CouncilInput): Promise<ToolResult> {
 			council: { group, label: "synthesis", round: council.rounds },
 		};
 		const pin = resolvedTasks?.find((t) => t.role === "synthesis");
+		if (resolvedTasks && !pin) throw new Error("dispatch: resolved council plan has no judge task");
 		requests.push(withResolvedPlanTaskPin(req, pin, pinOpts));
 	} else {
 		requests.push({
@@ -379,7 +411,7 @@ export async function runCouncil(input: CouncilInput): Promise<ToolResult> {
 	]);
 	const synthesis = result.results.get("synthesis-1");
 	const failure = synthesis?.succeeded ? undefined : (synthesis?.failureReason ?? "synthesis did not complete");
-	const { sections, failed, summary } = cs.formatCouncilSections(report, routes, failure);
+	const { sections, failed, summary } = cs.formatCouncilSections(report, routes, failure, rt.down);
 	const details = {
 		...output.dispatchDetails(deps, "council", runs),
 		council: { group, isolation, ...(board ? { board } : {}), ...report },

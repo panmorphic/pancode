@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { isRecord } from "../../core/type-guards.js";
 import type { DispatchRequest, DispatchSelectRule } from "../../domains/dispatch/contract.js";
+import { hostUnavailableReason } from "../../domains/dispatch/fleet-host-failure.js";
 import { COUNCIL_MAX_MEMBERS, COUNCIL_MIN_MEMBERS } from "../../domains/dispatch/gate-role-prompts.js";
 import { COMPETE_MAX_CANDIDATES, COMPETE_MAX_TEAM } from "../../domains/dispatch/worktree/compete-worktrees.js";
 import { overlappingWriteRootsWarning } from "../../domains/dispatch/writer-set.js";
@@ -30,6 +31,15 @@ const COMPETE_MIN_CANDIDATES = 2;
 const COMPETE_MIN_TEAM = 1;
 const COMPETE_MAX_TOTAL_WORKERS = 8;
 const COUNCIL_LABEL = /^[a-z][a-z0-9_-]{0,31}$/u;
+
+/** A down provider or an offline machine leaves a seat empty. Bad pins, trust and project refusals still stop the plan. */
+export function councilSeatDownReason(error: unknown): string | null {
+	const host = hostUnavailableReason(error);
+	if (host) return `seat not run: ${host}`;
+	const message = error instanceof Error ? error.message : String(error);
+	const match = /^dispatch: (connection '[^']*' unavailable: .+)$/su.exec(message);
+	return match?.[1] === undefined ? null : `seat not run: ${match[1]}`;
+}
 
 function judgeSettingsFromArgs(
 	raw: Record<string, unknown>,

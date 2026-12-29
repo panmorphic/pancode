@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { doesNotMatch, match, ok, strictEqual, throws } from "node:assert/strict";
+import { deepStrictEqual, doesNotMatch, match, ok, strictEqual, throws } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,6 +12,7 @@ import { sha256Hex } from "../../src/core/hash.js";
 import { readPancodeVersion } from "../../src/core/package-root.js";
 import { installedBuildId } from "../../src/core/running-build.js";
 import { taskWorktreeClaimParent } from "../../src/core/task-worktree-claim.js";
+import { pancodeStateDir } from "../../src/core/xdg.js";
 import { returnStagedWork } from "../../src/domains/dispatch/delivery-return.js";
 import { type HomeDeliveryRecord, homeDeliveryPaths } from "../../src/domains/dispatch/delivery-state.js";
 import { freeHostNotice, remoteJobsByHost } from "../../src/domains/dispatch/delivery-status.js";
@@ -47,7 +48,9 @@ import {
 import { claimPathFor } from "../../src/domains/dispatch/worktree/task-worktree-ownership.js";
 import { runDoctorFleetChecks } from "../../src/domains/install/doctor/fleet.js";
 import { createFleetRegistry } from "../../src/domains/scheduling/cluster.js";
+import { readVerifiedRun } from "../../src/domains/telemetry/index.js";
 import { generateReceiptKeyPair } from "../../src/lib/worker-wire/delivery-codec.js";
+import { createDispatchTool } from "../../src/tools/dispatch.js";
 import { makeDispatchBundle, observedReadEvents } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -198,6 +201,110 @@ test("only a transient host failure is a missing worker, not a wrong pin, failed
 	const failed = { runId: "seat", digest: "a".repeat(64), host, outcome: "failed" };
 	match(lostHostReason({ ...failed, record: { settled: { frameType: "ssh_link" } } }) ?? "", /mini.*lost/);
 	strictEqual(lostHostReason({ ...failed, record: { settled: { frameType: null } } }), null);
+});
+
+test("a council uses the admitted SSH hosts, seals each seat there and judges locally after one link is lost", {
+	skip: process.platform === "win32",
+}, async (t) => {
+	const env = await isolatePancodeEnv();
+	t.after(() => env.restore());
+	const { dir, root, clone } = independentCheckouts();
+	process.env.PATH = `${dir}:${process.env.PATH}`;
+	writeFileSync(join(root, "target.txt"), "original");
+	git(root, "add", "target.txt");
+	git(root, "commit", "-qm", "fixture");
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	settings.safety.autonomy = "yolo";
+	settings.fleet.retry.maxRetries = 0;
+	settings.fleet.hosts = ["mini", "blade", "away"].map((id) => ({ ...clone(id).host, maxWorkers: 1 }));
+	settings.connections = [{ id: "fixture", runtime: "openai", defaultModel: "model" }];
+	settings.routes = { agents: { to: "fixture/model", host: ["blade"] } };
+	const fleet = createFleetRegistry(() => settings.fleet.hosts);
+	const ctx = dispatchStubContext({ settings, scheduling: { fleet } });
+	const starts: string[] = [];
+	const spawnOn =
+		(host: string): WorkerTransport["spawn"] =>
+		(spec) => {
+			starts.push(host);
+			strictEqual(spec.envelope.write.mode, "none");
+			strictEqual(spec.permit.ceiling.readOnly, true);
+			strictEqual(spec.toolProfile, "council-read-only");
+			strictEqual(spec.envelope.network.shell, false);
+			const judge = host === "local";
+			const briefing = JSON.stringify(spec.dynamicPromptMessages);
+			if (judge) {
+				match(briefing, /answer from mini/);
+				match(briefing, /answer from blade/);
+				match(briefing, /SSH link to host 'away' was lost/);
+			} else doesNotMatch(briefing, /answer from /);
+			const lost = host === "away";
+			return {
+				pid: null,
+				heartbeatAt: { current: Date.now(), monotonic: 0 },
+				promise: Promise.resolve(
+					lost ? { exitCode: 1, signal: null, channelFailure: "ssh_link" } : { exitCode: 0, signal: null },
+				),
+				events: (async function* () {
+					if (lost) return;
+					yield* observedReadEvents("target.txt");
+					const content = judge ? '{"verdict":"Keep","text":"Two agree."}' : `answer from ${host}`;
+					yield { type: "message_end", message: { role: "assistant", stopReason: "stop", content } };
+				})(),
+				abort() {},
+			};
+		};
+	const placement = {
+		getSettings: () => settings,
+		fleet,
+		transportForHost: ({ id, host }: { id: string; host: string }): WorkerTransport => ({
+			kind: "ssh",
+			host: { id, host, kind: "ssh" },
+			spawn: spawnOn(id),
+		}),
+		hostSandbox: () => ({ available: true, backend: "bwrap" as const, reason: null, network: null }),
+		preflightVerdict: (_host: unknown, project: string) => ({
+			ok: project === root,
+			current: true,
+			reason: `not preflighted: ${project}`,
+		}),
+	};
+	const bundle = makeDispatchBundle(ctx, {
+		previewHost: createFleetPlacementPreviewResolver(placement),
+		resolveHost: createFleetPlacementResolver(placement),
+		spawnWorker: spawnOn("local"),
+	});
+	await bundle.extension.start();
+	t.after(() => bundle.extension.stop?.());
+	const tool = createDispatchTool({
+		dispatch: bundle.contract,
+		getWorkspaceRoot: () => root,
+		getAgentSpecs: () => ctx.getContract("agents")?.listSpecs() ?? [],
+		getAutonomy: () => "yolo",
+	});
+	const result = await tool.run({
+		mode: "council",
+		task: "Should we keep target.txt?",
+		cwd: root,
+		synthesis: "judge",
+		members: [
+			{ label: "north", agent: "scout", host: "mini" },
+			{ label: "south", agent: "scout" },
+			{ label: "west", agent: "scout", host: "away" },
+		],
+	});
+	ok(result.kind === "ok", result.kind === "error" ? result.message : "council did not return an answer");
+	match(result.output, /missing seat: SSH link to host 'away' was lost/);
+	match(result.output, /Two agree\./);
+	deepStrictEqual(starts.slice(0, -1).sort(), ["away", "blade", "mini"]);
+	strictEqual(starts.at(-1), "local");
+	const seats = bundle.contract.listRuns().filter((run) => run.gate?.role === "member");
+	strictEqual(seats.length, 3);
+	for (const seat of seats) {
+		const sealed = readVerifiedRun(pancodeStateDir(), seat.id);
+		ok(sealed);
+		strictEqual(sealed.settled.host?.id, seat.host?.id);
+		strictEqual(sealed.settled.envelope?.write.mode, "none");
+	}
 });
 
 test("SSH playbook steps use the project preflight and carry their changes through a local code step", {

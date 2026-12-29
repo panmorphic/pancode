@@ -333,6 +333,7 @@ export function formatCouncilSections(
 	report: CouncilReport,
 	routes: ReadonlyMap<string, { connectionId?: string; wireModelId?: string }>,
 	synthesisFailure: string | undefined,
+	down: ReadonlyMap<string, string>,
 ) {
 	const last = report.members.filter((m) => m.round === report.members.at(-1)?.round);
 	const timedOut = new Set(report.partial?.timedOut);
@@ -341,6 +342,7 @@ export function formatCouncilSections(
 			const reason = (m.failed?.reason ?? "").replace(/^seat not run:?\s*/u, "");
 			return `[${m.label}] ${reason ? `${COUNCIL_SEAT_NOT_RUN_WORDS}: ${reason}` : "seat not run"}`;
 		}
+		if (m.failed && down.has(m.label)) return `[${m.label}] missing seat: ${m.failed.reason}`;
 		const r = routes.get(m.runId);
 		const route = r ? ` ${r.connectionId}/${r.wireModelId}` : "";
 		return `[${m.label}]${route}\n${m.failed ? `failed: ${m.failed.reason}` : m.answer}`;
@@ -354,7 +356,10 @@ export function formatCouncilSections(
 	if (timedOut.size)
 		sections.unshift(`[partial] council returned without ${[...timedOut].join(", ")}: member deadline passed`);
 	const failed =
-		!answered || failedJudge || !!synthesisFailure || finals.some((m) => m.failed && !timedOut.has(m.label));
+		!answered ||
+		failedJudge ||
+		!!synthesisFailure ||
+		finals.some((m) => m.failed && !down.has(m.label) && !timedOut.has(m.label));
 	const status = failed ? "failed" : answered < last.length ? "partial" : "completed";
 	const summary = `${status}: ${answered} of ${last.length} members answered`;
 	return { sections, failed, summary };

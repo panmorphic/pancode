@@ -37,7 +37,11 @@ import type {
 } from "../domains/dispatch/execution-scheduler.js";
 import { findResumablePlans, openDispatchPlan, type ResumableDispatchPlan } from "../domains/dispatch/fleet-resume.js";
 import type { PendingGateDecisionHandle } from "../domains/dispatch/gate-decisions.js";
-import { launchDispatchPlan } from "../domains/dispatch/launch-dispatch-plan.js";
+import {
+	launchDispatchPlan,
+	previewDispatchStep,
+	type UnavailableSeat,
+} from "../domains/dispatch/launch-dispatch-plan.js";
 import type { LiveCollectiveHandle } from "../domains/dispatch/live-collectives.js";
 import { dispatchOwnerOf } from "../domains/dispatch/ownership.js";
 import type { DispatchPlanOptions } from "../domains/dispatch/state.js";
@@ -102,6 +106,7 @@ export interface DispatchPlanLaunchInput extends Omit<DispatchPlanOptions, "mode
 			completed: StepRuns,
 		) => DispatchRequest | null;
 		seatMember?: (step: ExecutionPlanAgentStep, request: DispatchRequest) => string | undefined;
+		unavailableSeat?: UnavailableSeat;
 		onDispatchError?: (step: ExecutionPlanAgentStep, request: DispatchRequest, error: unknown) => string | null;
 		onStepStarted?: (step: ExecutionPlanAgentStep, request: DispatchRequest, runId: string) => void;
 		stepDeadline?: (
@@ -228,7 +233,8 @@ export function startToolPlan(
 				(writers === 1 ? capability !== "read-only" : capability === "workspace-edit" || capability === "artifact-write"));
 		let resolution: DispatchPlanTaskResolution | undefined;
 		try {
-			if (!hostStep(id) && !input.resume?.replayed?.has(id)) resolution = dispatch.preview?.(request);
+			if (!hostStep(id) && !input.resume?.replayed?.has(id))
+				resolution = previewDispatchStep(dispatch, request, id, hooks?.unavailableSeat) ?? undefined;
 		} catch (error) {
 			if (reservationOwnerId) dispatch.reservations?.rollbackUnconsumed(reservationOwnerId);
 			throw error;
@@ -388,6 +394,7 @@ export function startToolPlan(
 					checked = undefined;
 				},
 				hostStep,
+				unavailableSeat: hooks?.unavailableSeat,
 				async runHost({ step, place, signal }) {
 					// A vote has a real terminal run and ledger seat, but never reserves or starts another model.
 					if (dispatch.sealCouncilSynthesis) {
@@ -914,7 +921,12 @@ export async function resumeDispatchPlan(dispatch: DispatchContract, item: Resum
 	};
 	if (saved.mode === "council") {
 		if (!saved.council) throw new Error("Missing council roster for the interrupted plan.");
-		input.hooks = (await import("./dispatch-council.js")).councilResumeHooks(deps, saved.council, item.replayed);
+		input.hooks = (await import("./dispatch-council.js")).councilResumeHooks(
+			deps,
+			saved.council,
+			item.replayed,
+			saved.requests,
+		);
 	}
 	let result: ToolResult;
 	if (saved.mode === "compete") {
