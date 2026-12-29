@@ -3004,12 +3004,21 @@ describe("dispatch admission boundary", () => {
 			]) {
 				const args = admission.prepareAdmissionArguments({
 					agent: "coder",
-					task: "Make no changes.",
+					task: "Do not edit any file.",
 					worktree: true,
 					...conflict,
 				});
 				match(refusalOf(admission, args) ?? "", /task_forbids_writes:.*Keep coder; remove .*prohibition/u);
 			}
+			const conditional = admission.prepareAdmissionArguments({
+				agent: "coder",
+				task: "If the test already passes, make no changes; otherwise fix it.",
+				worktree: true,
+			});
+			const fix = admission.state.trustedExecutionSnapshots.get(conditional);
+			ok(fix?.kind === "dispatch", refusalOf(admission, conditional));
+			strictEqual(fix.planView.tasks[0]?.apply, "merge");
+			admission.disposeAdmissionArguments(conditional);
 		});
 	});
 
@@ -3055,7 +3064,7 @@ describe("dispatch admission boundary", () => {
 					const admission = admissionCtrl(bundle, ctx);
 					const args = admission.prepareAdmissionArguments({
 						agent: "coder",
-						task: "Inspect input.txt. Change nothing.",
+						task: "Inspect input.txt. Do not edit any file.",
 						worktree: true,
 					});
 					const snapshot = admission.state.trustedExecutionSnapshots.get(args);
