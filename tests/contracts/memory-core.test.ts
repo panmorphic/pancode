@@ -2244,9 +2244,9 @@ describe("memory forget primitive (M1)", () => {
 	it("confirms the classified scope once and reports a late move after the first placement", async (t) => {
 		const { dataDir, repo } = setup();
 		const scopes: Array<string | undefined> = [];
-		const late = deferred<TaskMemoryModelResponse>();
-		const started = deferred<void>();
-		const moved = deferred<void>();
+		let late = deferred<TaskMemoryModelResponse>();
+		let started = deferred<void>();
+		let moved = deferred<void>();
 		const verdict = { text: '{"scope":"global","kind":"preference"}' };
 		let slow = false;
 		const memory = createOperatorMemory({
@@ -2284,6 +2284,29 @@ describe("memory forget primitive (M1)", () => {
 		late.resolve(verdict);
 		await moved.promise;
 		deepStrictEqual(scopes, ["global", "project", "global"]);
+
+		late = deferred<TaskMemoryModelResponse>();
+		moved = deferred<void>();
+		scopes.length = 0;
+		const mixed = await memory.handleTyped("Remember that I prefer plain text. Now explain this change.");
+		strictEqual(mixed?.captureOnly, false);
+		deepStrictEqual(scopes, []);
+		late.resolve(verdict);
+		await moved.promise;
+		deepStrictEqual(scopes, ["global"]);
+
+		for (const action of ["undo", "rescope"]) {
+			late = deferred<TaskMemoryModelResponse>();
+			started = deferred<void>();
+			scopes.length = 0;
+			const pending = memory.handleTyped(`Remember that I prefer ${action} examples.`);
+			await started.promise;
+			const report = action === "undo" ? await memory.undo() : await memory.rescope("session");
+			strictEqual(report.chip?.scope, action === "undo" ? "project" : "session");
+			late.resolve(verdict);
+			await pending;
+			deepStrictEqual(scopes, []);
+		}
 	});
 
 	it("1. drop removes record, journals before image, blocks claim and text recapture, and operator restatement lifts it", async () => {
