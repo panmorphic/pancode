@@ -36,9 +36,9 @@
 	const paper = getComputedStyle(document.documentElement).getPropertyValue("--paper").trim();
 	for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.content = paper;
 })();</script><script src="/js/analytics.js?v=5d6c22779c" data-ga4="G-65SSCG9E0G" defer></script>
-<meta property="og:locale" content="en_US"><meta property="og:site_name" content="PanCode"><meta property="og:type" content="article"><meta property="og:url" content="https://pancode.dev/research/scheduling.html"><meta property="og:title" content="When is a separate reviewer worth it? · PanCode"><meta property="og:description" content="How PanCode decides what a run owes, grades it from observed facts and reviews a patch, and what we still don&#39;t know about a separate reviewer."><meta property="og:image" content="https://pancode.dev/assets/research/scheduling-share.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="PanCode research: When is a separate reviewer worth it?"><meta property="article:published_time" content="2026-11-25T17:59:55-06:00"><meta property="article:modified_time" content="2026-12-27T06:45:22-06:00">
+<meta property="og:locale" content="en_US"><meta property="og:site_name" content="PanCode"><meta property="og:type" content="article"><meta property="og:url" content="https://pancode.dev/research/scheduling.html"><meta property="og:title" content="When is a separate reviewer worth it? · PanCode"><meta property="og:description" content="How PanCode decides what a run owes, grades it from observed facts and reviews a patch, and what we still don&#39;t know about a separate reviewer."><meta property="og:image" content="https://pancode.dev/assets/research/scheduling-share.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="PanCode research: When is a separate reviewer worth it?"><meta property="article:published_time" content="2026-11-25T17:59:55-06:00"><meta property="article:modified_time" content="2026-12-29T14:21:14-06:00">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="When is a separate reviewer worth it? · PanCode"><meta name="twitter:description" content="How PanCode decides what a run owes, grades it from observed facts and reviews a patch, and what we still don&#39;t know about a separate reviewer."><meta name="twitter:image" content="https://pancode.dev/assets/research/scheduling-share.png"><meta name="twitter:image:alt" content="PanCode research: When is a separate reviewer worth it?">
-<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pancode.dev/#site","name":"PanCode","url":"https://pancode.dev/","description":"PanCode opens in its own window and runs the same engine in any terminal, scripts and CI, ACP editors, and the local web interface. Connect Copilot, ChatGPT or Claude plans, API keys or local servers, assign roles with scoped route tables, delegate work to Claude Code, Codex, OpenCode, Copilot CLI or Antigravity, verify changes with declared checks, and run eligible shell commands in an OS sandbox. Install without root, including on HPC login nodes.","inLanguage":"en","publisher":{"@id":"https://pancode.dev/#publisher"},"copyrightHolder":{"@id":"https://pancode.dev/#publisher"},"copyrightYear":2026},{"@type":"Article","@id":"https://pancode.dev/research/scheduling.html#page","name":"When is a separate reviewer worth it? · PanCode","description":"How PanCode decides what a run owes, grades it from observed facts and reviews a patch, and what we still don't know about a separate reviewer.","url":"https://pancode.dev/research/scheduling.html","isPartOf":{"@id":"https://pancode.dev/#site"},"inLanguage":"en","primaryImageOfPage":{"@type":"ImageObject","url":"https://pancode.dev/assets/research/scheduling-share.png","width":1200,"height":630},"datePublished":"2026-11-25T17:59:55-06:00","dateModified":"2026-12-27T06:45:22-06:00","headline":"When is a separate reviewer worth it?","mainEntityOfPage":"https://pancode.dev/research/scheduling.html","author":{"@id":"https://pancode.dev/#founder"},"publisher":{"@id":"https://pancode.dev/#publisher"},"image":["https://pancode.dev/assets/research/scheduling-share.png"],"about":{"@id":"https://pancode.dev/#application"},"breadcrumb":{"@id":"https://pancode.dev/research/scheduling.html#breadcrumbs"}},{"@type":"Organization","@id":"https://pancode.dev/#publisher","name":"Panmorphic","url":"https://pancode.dev/","sameAs":["https://panmorphic.io/","https://github.com/panmorphic"],"founder":{"@id":"https://pancode.dev/#founder"}},{"@type":"Person","@id":"https://pancode.dev/#founder","name":"Anthony Kougkas","url":"https://akougkas.io/","jobTitle":"Founder, Panmorphic","sameAs":["https://github.com/akougkas","https://www.linkedin.com/in/anthonykougkas/"]},{"@type":"BreadcrumbList","@id":"https://pancode.dev/research/scheduling.html#breadcrumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"PanCode","item":"https://pancode.dev/"},{"@type":"ListItem","position":2,"name":"Research","item":"https://pancode.dev/research.html"},{"@type":"ListItem","position":3,"name":"When is a separate reviewer worth it?","item":"https://pancode.dev/research/scheduling.html"}]}]}</script><link rel="stylesheet" href="/css/article.css?v=d969a72fb5"><link rel="stylesheet" href="/css/research.css?v=e54793a8fa"></head><body>
+<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pancode.dev/#site","name":"PanCode","url":"https://pancode.dev/","description":"PanCode opens in its own window and runs the same engine in any terminal, scripts and CI, ACP editors, and the local web interface. Connect Copilot, ChatGPT or Claude plans, API keys or local servers, assign roles with scoped route tables, delegate work to Claude Code, Codex, OpenCode, Copilot CLI or Antigravity, verify changes with declared checks, and run eligible shell commands in an OS sandbox. Install without root, including on HPC login nodes.","inLanguage":"en","publisher":{"@id":"https://pancode.dev/#publisher"},"copyrightHolder":{"@id":"https://pancode.dev/#publisher"},"copyrightYear":2026},{"@type":"Article","@id":"https://pancode.dev/research/scheduling.html#page","name":"When is a separate reviewer worth it? · PanCode","description":"How PanCode decides what a run owes, grades it from observed facts and reviews a patch, and what we still don't know about a separate reviewer.","url":"https://pancode.dev/research/scheduling.html","isPartOf":{"@id":"https://pancode.dev/#site"},"inLanguage":"en","primaryImageOfPage":{"@type":"ImageObject","url":"https://pancode.dev/assets/research/scheduling-share.png","width":1200,"height":630},"datePublished":"2026-11-25T17:59:55-06:00","dateModified":"2026-12-29T14:21:14-06:00","headline":"When is a separate reviewer worth it?","mainEntityOfPage":"https://pancode.dev/research/scheduling.html","author":{"@id":"https://pancode.dev/#founder"},"publisher":{"@id":"https://pancode.dev/#publisher"},"image":["https://pancode.dev/assets/research/scheduling-share.png"],"about":{"@id":"https://pancode.dev/#application"},"breadcrumb":{"@id":"https://pancode.dev/research/scheduling.html#breadcrumbs"}},{"@type":"Organization","@id":"https://pancode.dev/#publisher","name":"Panmorphic","url":"https://pancode.dev/","sameAs":["https://panmorphic.io/","https://github.com/panmorphic"],"founder":{"@id":"https://pancode.dev/#founder"}},{"@type":"Person","@id":"https://pancode.dev/#founder","name":"Anthony Kougkas","url":"https://akougkas.io/","jobTitle":"Founder, Panmorphic","sameAs":["https://github.com/akougkas","https://www.linkedin.com/in/anthonykougkas/"]},{"@type":"BreadcrumbList","@id":"https://pancode.dev/research/scheduling.html#breadcrumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"PanCode","item":"https://pancode.dev/"},{"@type":"ListItem","position":2,"name":"Research","item":"https://pancode.dev/research.html"},{"@type":"ListItem","position":3,"name":"When is a separate reviewer worth it?","item":"https://pancode.dev/research/scheduling.html"}]}]}</script><link rel="stylesheet" href="/css/article.css?v=d969a72fb5"><link rel="stylesheet" href="/css/research.css?v=e54793a8fa"></head><body>
 <a class="skip" href="#content">Skip to content</a><section class="consent" data-consent hidden aria-label="Analytics choice">
   <p>pancode.dev uses Google Analytics. Accept allows cookies that count return visits; Decline keeps it cookieless. <a href="/privacy.html">Privacy</a></p>
   <div class="consent-actions"><button class="btn" type="button" data-consent-choice="granted">Accept</button><button class="btn-ghost" type="button" data-consent-choice="denied">Decline</button></div>
@@ -56,7 +56,7 @@
       <h1>When is a separate reviewer worth it?</h1>
       <p class="lede">How PanCode decides what a run owes, grades it from observed facts and reviews a patch, and what we still don&#39;t know about a separate reviewer.</p>
       <p class="facts"><span class="topic"><a href="/research.html#scheduling"><svg class="part part-scheduling" viewBox="4 4 56 56" aria-hidden="true" focusable="false"><path fill-rule="evenodd" d="M6.04 10.72L30.45 60L18 60A14 14 0 0 1 4 46L4 18A14 14 0 0 1 6.04 10.72Z"/><path fill-rule="evenodd" d="M18 4L46 4A14 14 0 0 1 54.34 6.76L46.55 22.5L17.45 22.5L9.66 6.76A14 14 0 0 1 18 4Z"/><path class="is" fill-rule="evenodd" d="M33.55 60L57.96 10.72A14 14 0 0 1 60 18L60 46A14 14 0 0 1 46 60L33.55 60Z"/><path fill-rule="evenodd" d="M19.93 27.5L44.07 27.5L32 51.87L19.93 27.5Z"/></svg>Scheduling</a></span><span class="state state-planned"><svg viewBox="0 0 12 11" aria-hidden="true" focusable="false"><path d="M1 1H11L6 10Z"/><path class="half" d="M6 1V10L1 1Z"/></svg>Study planned</span><span>3 min read</span></p>
-      <p class="facts"><span>By Anthony Kougkas</span><span>Published <time datetime="2026-11-25T17:59:55-06:00">November 25, 2026</time></span><span>Updated <time datetime="2026-12-27T06:45:22-06:00">December 27, 2026</time></span></p>
+      <p class="facts"><span>By Anthony Kougkas</span><span>Published <time datetime="2026-11-25T17:59:55-06:00">November 25, 2026</time></span><span>Updated <time datetime="2026-12-29T14:21:14-06:00">December 29, 2026</time></span></p>
     </div>
   </header>
   <div class="page reading tutorial-layout">
@@ -71,11 +71,11 @@
 <a href="#take-part">Take part</a>
 <a href="#related-guides">Related guides</a></details><p>A reviewer can agree with a coder for the wrong reason. If both rely on a test that skips empty input, neither may notice a parser that crashes on an empty file. Scheduling is the part of PanCode that decides who works, where, and whose word counts.</p>
 <h2 id="how-pancode-runs-other-agents">How PanCode runs other agents</h2>
-<p>This page describes PanCode 0.9.18, read from its source.</p>
+<p>This page describes PanCode 0.9.20, read from its source.</p>
 <p>A piece of work handed to another agent is a run. Its role fixes what it owes before it starts. A coder owes a change, or a stated reason for none. A checker owes commands that ran. A reviewer owes a verdict that cites evidence.</p>
 <p>PanCode grades each run against facts it observed itself, not against how the reply is worded. One table of rules gives the verdict, the first rule that fails decides it, and every rule&#39;s answer is kept with the run. A run that missed what it owed gets one more try, on another model from the same route, if the route lists one.</p>
 <p>With <code>review: true</code> on a <a href="/docs/guide/fleet-dispatch.html">dispatch</a>, a read-only reviewer gets the coder&#39;s reply, the diff and the results of the checks PanCode ran. A pass that cites none of it does not count. A fail sends the patch back, a limited number of times.</p>
-<p>A worker with its own copy of the project returns its change as a branch. PanCode holds the merge back when a check failed, and when the diff removes existing tests, unless you asked for that.</p>
+<p>A worker with its own copy of the project returns its change as a branch. PanCode holds the merge back when a check failed, and when the diff removes existing tests, unless you asked for that. If the only passing tests are ones the worker wrote itself, a second reader compares them with the task. When they miss a requirement, the change is not merged.</p>
 <h2 id="source-map">Source map</h2>
 <div class="guide-compare"><div class="doc-table" role="region" aria-label="Reference table 1" tabindex="0"><table>
 <thead>
@@ -88,67 +88,73 @@
 </thead>
 <tbody><tr>
 <td>What a run owes</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/dispatch/obligation.ts">obligation.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/obligation.ts">obligation.ts</a></td>
 <td>Yes</td>
 <td>None</td>
 </tr>
 <tr>
 <td>The verdict</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/dispatch/grading.ts">grading.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/grading.ts">grading.ts</a></td>
 <td>Yes</td>
 <td>None</td>
 </tr>
 <tr>
 <td>Second try on another model</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/dispatch/retry-route-plan.ts">retry-route-plan.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/retry-route-plan.ts">retry-route-plan.ts</a></td>
 <td>Yes, if the route lists one</td>
 <td><code>fleet.retry.maxRetries</code></td>
 </tr>
 <tr>
 <td>Review</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/dispatch/evidence-packet.ts">evidence-packet.ts</a>, <a href="https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/dispatch/gate-decisions.ts">gate-decisions.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/evidence-packet.ts">evidence-packet.ts</a>, <a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/gate-decisions.ts">gate-decisions.ts</a></td>
 <td>When you ask</td>
 <td><code>review</code> on a dispatch</td>
 </tr>
 <tr>
 <td>Checks PanCode runs itself</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/dispatch/host-verification.ts">host-verification.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/host-verification.ts">host-verification.ts</a></td>
 <td>When checks are declared</td>
 <td><code>.pancode/verifiers.yaml</code></td>
 </tr>
 <tr>
 <td>A failed check tried on the code before the change</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/dispatch/host-verification-replay.ts">host-verification-replay.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/host-verification-replay.ts">host-verification-replay.ts</a></td>
 <td>With bubblewrap, for work in its own copy</td>
 <td>None</td>
 </tr>
 <tr>
+<td>Second look at tests a worker wrote itself</td>
+<td><a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/attempt-verify.ts">attempt-verify.ts</a></td>
+<td>Yes</td>
+<td>None</td>
+</tr>
+<tr>
 <td>Merge or hold</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/dispatch/merge-gate.ts">merge-gate.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/merge-gate.ts">merge-gate.ts</a></td>
 <td>Yes</td>
 <td>None</td>
 </tr>
 <tr>
 <td>One group of writers in a checkout</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/dispatch/writer-set.ts">writer-set.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/writer-set.ts">writer-set.ts</a></td>
 <td>Yes</td>
 <td>None</td>
 </tr>
 <tr>
 <td>Slots per machine and model</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/dispatch/capacity-lease.ts">capacity-lease.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/capacity-lease.ts">capacity-lease.ts</a></td>
 <td>Yes</td>
 <td><code>fleet.concurrency</code></td>
 </tr>
 <tr>
 <td>Move past a full or limited model</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/dispatch/route-smart-order.ts">route-smart-order.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/route-smart-order.ts">route-smart-order.ts</a></td>
 <td>Yes, with several targets</td>
 <td>None</td>
 </tr>
 <tr>
 <td>Resume a playbook</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/src/domains/dispatch/fleet-resume.ts">fleet-resume.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/fleet-resume.ts">fleet-resume.ts</a></td>
 <td>When you ask</td>
 <td><code>pancode fleet run --resume</code></td>
 </tr>
@@ -157,7 +163,7 @@
 <ul>
 <li>A reviewer may run on the same model as the coder. PanCode does not require a different one.</li>
 <li>Whether a worker&#39;s claim matches a command that ran is a comparison of text. It is generous on purpose, so an odd spelling is not called a lie.</li>
-<li>The built-in reviewer has no shell. It reads and cites; it does not run your tests.</li>
+<li>The built-in reviewer has no shell. It can run the checks your project declares, and no other command.</li>
 <li>Other coding agents run under the nearest limits their own command line offers. Those can be weaker than PanCode&#39;s.</li>
 </ul>
 <h2 id="review-an-existing-patch">Review an existing patch</h2>
@@ -172,7 +178,7 @@
 <h2 id="planned-evaluation">Planned evaluation</h2>
 <p><strong>Planned, not yet run.</strong> We&#39;ll compare a lone coder, a coder that checks and repairs its own patch, and a coder with a reviewer. We&#39;ll use public bugs and independent tests, then compare elapsed time and token use per accepted patch.</p>
 <h2 id="take-part">Take part</h2>
-<p><a href="https://github.com/panmorphic/pancode/issues">Suggest a bug</a> with a regression test or <a href="https://github.com/panmorphic/pancode/blob/a36d0036a47a617a98294b1b8577d5ad8993b22c/CONTRIBUTING.md">contribute a case</a> for the <a href="/tutorials/run-a-playbook-and-land-it.html">review workflow</a>. The neighbouring question is <a href="/research/fleets-and-local-models.html">when several coders on one task pay off</a>.</p>
+<p><a href="https://github.com/panmorphic/pancode/issues">Suggest a bug</a> with a regression test or <a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/CONTRIBUTING.md">contribute a case</a> for the <a href="/tutorials/run-a-playbook-and-land-it.html">review workflow</a>. The neighbouring question is <a href="/research/fleets-and-local-models.html">when several coders on one task pay off</a>.</p>
 
         <h2 id="related-guides">Related guides</h2><nav class="guide-next" aria-label="Related guides"><ul><li><a href="/docs/guide/fleet-dispatch.html">Workers and fleets</a></li><li><a href="/docs/guide/built-in-agents.html">Built-in and custom agents</a></li></ul></nav>
       </div>
