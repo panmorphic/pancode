@@ -19,6 +19,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
+import { installDiagnosticSink } from "../../src/core/diagnostics.js";
 import { setThreadSettingsSource } from "../../src/core/settings-layers.js";
 import { withStateFileLock } from "../../src/core/state-file-lock.js";
 import { makeTelemetryRecord } from "../../src/core/telemetry/envelope.js";
@@ -191,6 +192,53 @@ describe("dispatch heartbeat and finalization", () => {
 		requestOrigin: "internal" as const,
 		resultContractOverride: { kind: "provenance-report" as const },
 	};
+
+	it("does not look up a discarded batch branch when cancellation returned no commit", async (t) => {
+		const cwd = mkdtempSync(join(tmpdir(), "canceled-batch-"));
+		t.after(() => rmSync(cwd, { recursive: true, force: true }));
+		execFileSync("git", ["init", "-q", "-b", "main"], { cwd });
+		execFileSync(
+			"git",
+			["-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-qm", "base", "--allow-empty"],
+			{ cwd },
+		);
+		const controlled = controlledWorker();
+		const context = dispatchStubContext();
+		const bundle = makeDispatchBundle(context, { spawnWorker: () => controlled.worker });
+		const diagnostics: string[] = [];
+		t.after(installDiagnosticSink((text) => diagnostics.push(text)));
+		await bundle.extension.start();
+		try {
+			const { board, runs } = await runForegroundPlan({
+				deps: {
+					dispatch: bundle.contract,
+					getAgentSpecs: () => context.getContract("agents")?.listSpecs() ?? [],
+					runEvents: createDispatchRunEventRegistry({ journal: null }),
+				},
+				mode: "parallel",
+				sessionId: null,
+				envelope: { runs: 1 },
+				requests: [{ agentId: "coder", task: "Edit input.txt", executionRole: "builder", worktree: true, cwd }],
+				hooks: { onStepStarted: (_step, _request, runId) => bundle.contract.abort(runId) },
+			});
+			const receipt = runs[0]?.receipt;
+			strictEqual(receipt?.outcome, "canceled");
+			ok(receipt.worktree);
+			strictEqual(receipt.worktree.commit, undefined);
+			strictEqual(existsSync(receipt.worktree.path), false);
+			ok(board);
+			const collective = readCollective(board.ledger, board.collective);
+			ok(collective?.close);
+			deepStrictEqual(collective.board.submissions, []);
+			deepStrictEqual(
+				diagnostics.filter((text) => text.includes("submission for worktree run")),
+				[],
+			);
+		} finally {
+			controlled.finish();
+			await bundle.extension.stop?.();
+		}
+	});
 
 	it("never accepts a zero exit without verified SSH delivery metadata", async () => {
 		const controlled = controlledWorker();
