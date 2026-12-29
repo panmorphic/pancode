@@ -568,11 +568,13 @@ function copyAvailableUpdate(
 	copy: Pick<HubCopy, "kind" | "name" | "version" | "recordedDigest">,
 	entry: HubCatalogEntry | undefined,
 	fromCatalog: boolean,
+	namedCatalog = false,
 ): HubCopyUpdate | undefined {
 	if (fromCatalog && entry) {
 		const update = catalogCopyUpdate(copy, entry);
 		if (update) return update;
 	}
+	if (namedCatalog) return undefined;
 	const bundled = bundledPluginBehindVersion(copy.kind, copy.name, copy.version);
 	if (!bundled) return undefined;
 	return { version: bundled, reason: fromCatalog ? "newer-version" : "behind-bundled" };
@@ -1177,7 +1179,12 @@ function readHubInventoryInPass(options: HubInventoryOptions): HubInventory {
 					: classifyHubOrigin({ kind: "catalog-row", entry });
 			const refusal = discovery.refusals[ref];
 			for (const copy of own) {
-				const update = copyAvailableUpdate(copy, entry, catalogInstalled.has(`${copy.ref}@${copy.scope}`));
+				const update = copyAvailableUpdate(
+					copy,
+					entry,
+					catalogInstalled.has(`${copy.ref}@${copy.scope}`),
+					options.catalog !== undefined,
+				);
 				if (update) copy.update = update;
 			}
 			const record: HubCatalogRecord = {
@@ -1211,7 +1218,7 @@ function readHubInventoryInPass(options: HubInventoryOptions): HubInventory {
 			if (packageMatches(record, options, selection, entry.triggers) && !packages.push(record)) break;
 		}
 		const catalogEntries = discovery.entries.filter((entry) => entry.origin !== "installed");
-		if (catalogEntries.length > 0) {
+		if (options.catalog === undefined && catalogEntries.length > 0) {
 			const catalogRefs = new Set(catalogEntries.map((entry) => `${entry.kind}:${entry.name}`));
 			for (const copy of copies) {
 				if (!catalogInstalled.has(`${copy.ref}@${copy.scope}`) || catalogRefs.has(copy.ref)) continue;
@@ -1407,9 +1414,15 @@ export function inspectHubCopy(
 		"catalogEntry" in options
 			? options.catalogEntry
 			: loadCatalog().find((item) => item.kind === copy.kind && item.name === copy.name);
-	const update = copyAvailableUpdate(copy, catalogEntry, record?.origin.kind === "catalog");
+	const update = copyAvailableUpdate(
+		copy,
+		catalogEntry,
+		record?.origin.kind === "catalog",
+		options.catalog !== undefined,
+	);
 	if (update) copy.update = update;
 	if (
+		options.catalog === undefined &&
 		catalogEntry === undefined &&
 		record?.origin.kind === "catalog" &&
 		(record.origin.index === "bundled" || record.origin.index === "remote")
@@ -1504,6 +1517,7 @@ export function listOperatorCopies(options: {
 	scope?: PluginScope;
 	all?: boolean;
 	catalogByRef?: ReadonlyMap<string, HubCatalogEntry>;
+	namedCatalog?: boolean;
 }): OperatorHubCopy[] {
 	return withPluginDiscoveryPass(() => {
 		const entries = listInstalledPackages(
@@ -1529,10 +1543,10 @@ export function listOperatorCopies(options: {
 				: [];
 			const catalogEntry = options.catalogByRef?.get(base.ref);
 			const update = options.catalogByRef
-				? copyAvailableUpdate(base, catalogEntry, record?.origin.kind === "catalog")
+				? copyAvailableUpdate(base, catalogEntry, record?.origin.kind === "catalog", options.namedCatalog)
 				: undefined;
 			const delisted =
-				catalogEntries && (!catalogEntry || catalogEntry.origin === "installed")
+				!options.namedCatalog && catalogEntries && (!catalogEntry || catalogEntry.origin === "installed")
 					? delistedHubCopyNotice(base, record, catalogEntries)
 					: undefined;
 			if (delisted && !base.diagnostics.includes(delisted)) base.diagnostics.push(delisted);

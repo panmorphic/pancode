@@ -220,28 +220,6 @@ export interface ResolvedDispatchPlanArtifact {
 	confirmation?: { branch: string; group: string; index: number; cwd?: string };
 }
 
-/**
- * Compete candidate `index` (1-based) on the route its call entry named. Plan
- * admission and the runner both build candidates here, so the previewed plan
- * and the executed candidates pin the same route.
- */
-export function withCompeteCandidateRoute(
-	request: DispatchRequest,
-	routes:
-		| ReadonlyArray<{ route?: string | ReadonlyArray<string>; host?: string; hosts?: ReadonlyArray<string> }>
-		| undefined,
-	index: number,
-): DispatchRequest {
-	const entry = routes?.[index - 1];
-	if (entry === undefined) return request;
-	return {
-		...request,
-		...(entry.route !== undefined ? { route: Array.isArray(entry.route) ? [...entry.route] : entry.route } : {}),
-		...(entry.host !== undefined ? { host: entry.host } : {}),
-		...(entry.hosts !== undefined ? { hosts: [...entry.hosts] } : {}),
-	};
-}
-
 export function withResolvedPlanTaskPin(
 	request: DispatchRequest,
 	task: ResolvedDispatchPlanArtifact["tasks"][number] | undefined,

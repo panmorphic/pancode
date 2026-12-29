@@ -76,21 +76,27 @@ export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitS
 		const submittedAt = performance.now();
 		const submittedWallAt = Date.now();
 		const continuedMessage = options.queued ?? options.continuesMessage;
-		// Memory hot keywords read only words the operator typed: never a continuation, a machine or peer turn, a
-		// queued resubmit (read when it was first submitted), a worker's shared answer, or file and skill bodies
-		// an expansion inlined without keeping the typed line.
+		// Only words the operator typed: never a continuation, a machine or peer turn, a worker's
+		// shared answer, or file and skill bodies an expansion inlined without keeping the typed line.
 		const typedWords =
 			options.origin !== undefined ||
 			options.machineTurn !== undefined ||
 			options.requestContinuation === true ||
 			options.yoloContinuation === true ||
-			continuedMessage !== undefined ||
-			options.queuedBatch !== undefined ||
+			options.queued?.origin !== undefined ||
+			options.queued?.workerResult === true ||
 			options.workerResult === true
 				? null
-				: (options.display?.text ??
+				: (options.queuedBatch?.members
+						.filter((member) => member.origin === undefined)
+						.map((member) => member.displayText)
+						.join("\n") ??
+					options.display?.text ??
+					options.queued?.display?.text ??
 					((options.workingContextPaths?.length ?? 0) + (options.pendingSkillRequests?.length ?? 0) > 0 ? null : text));
-		const memoryCapture = typedWords === null ? null : operatorMemory.handleTyped(typedWords);
+		// Memory hot keywords were already read on the queued message's first submission.
+		const memoryCapture =
+			typedWords === null || continuedMessage || options.queuedBatch ? null : operatorMemory.handleTyped(typedWords);
 		if (memoryCapture !== null) {
 			const { captureOnly } = await memoryCapture;
 			if (captureOnly) {
@@ -154,6 +160,7 @@ export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitS
 			const prepared = await prepareSubmittedTurn(loop, state, turn, {
 				options,
 				text,
+				typedWords,
 				owner,
 				generation,
 				ticketSeq,
@@ -296,6 +303,7 @@ export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitS
 				// Template bounds end with their turn; prewarm and jobs see only
 				// the host's remaining prompt or session ceiling (#423).
 				state.currentTurnConstraints = state.promptToolLimits;
+				state.currentOperatorMessage = undefined;
 				if (!state.disposed) queues.settleSubmit(turn.promptStarted);
 			}
 		}

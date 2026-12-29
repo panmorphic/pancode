@@ -151,6 +151,8 @@ export interface DispatchRequest extends JobSpec {
 	taskWorktreeBase?: string;
 	/** Host-only root operator HEAD commit that a chained stage's branch lands against; never model-authored. */
 	taskWorktreeLandBase?: string;
+	/** Host-known exposure to another worker's writes, including in-place peers. Only narrows MCP egress. */
+	checkoutExposure?: "inherited" | "shared";
 	/**
 	 * A compete candidate's own checkout, the checkout it was cut from, and the commit it started at. Host verification
 	 * compares a candidate's failing check against that base, as it does a task worktree's. Set by compete only; never
@@ -365,6 +367,10 @@ export interface DispatchPreparationOptions {
 /** Side-effect-free effective routing used to construct a dispatch approval artifact. */
 export interface DispatchPlanTaskResolution {
 	agentId: string;
+	/** Host write decision, not the plan's role or the human-readable writes line. */
+	writeNone?: boolean;
+	/** A server can start or reconnect after this worker begins running. */
+	mcpNetworkGranted?: true;
 	/** Stable identity of the recipe surface this route would execute. */
 	specFingerprint: string;
 	connectionId: string;

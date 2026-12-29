@@ -191,8 +191,25 @@ export interface DispatchAdmissionStage {
 	toolProfile?: ToolProfileName;
 	/** Every MCP capability the recipe names, resolved once from the dispatch's project root. */
 	mcp?: WorkerMcpAttestation;
-	/** Granted servers whose code this run can write, started without network. */
+	/** Granted servers whose code this run or an earlier step could write, started without network. */
 	mcpNetworkWithheld?: ReadonlyArray<WorkerMcpNetworkWithheld>;
+}
+
+/** A read-only permit protects this attempt, not the contents it inherited from another worker. */
+function checkoutExposure(req: DispatchRequest): DispatchRequest["checkoutExposure"] {
+	if (req.checkoutExposure) return req.checkoutExposure;
+	if (req.fleetWorktree || req.taskWorktree?.startCommit !== undefined || req.taskWorktreeLandBase !== undefined)
+		return "inherited";
+	// Retry and write-root continuation reuse the prepared tree, unlike a new candidate cut from the baseline.
+	if (!req.taskWorktree && !req.candidateWorktree && !req.protectedArtifactRemap) return undefined;
+	if (
+		req.inheritedPermitAllowance !== undefined ||
+		req.heldAttempt !== undefined ||
+		(req.routeTried?.length ?? 0) > 0 ||
+		(req.taskWorktree !== undefined && req.runIdHint !== undefined && req.taskWorktree.runId !== req.runIdHint)
+	)
+		return "inherited";
+	return undefined;
 }
 
 /**
@@ -294,9 +311,14 @@ export function resolveDispatchAdmissionStage(
 			hoareContract: isHoareResultContract(run.contract),
 			resultContractKind: recipe.resultContract?.kind,
 		});
-		const treeRoot = req.taskWorktree?.path ?? req.cwd ?? process.cwd();
-		const writeRoots = readOnly ? [] : pathScope.writeBoundaries.length > 0 ? pathScope.writeBoundaries : [treeRoot];
-		const scoped = withholdWritableMcpNetwork(mcp, { writeRoots, launchRoot: treeRoot });
+		const launchRoot = req.taskWorktree?.path ?? req.cwd ?? process.cwd();
+		const exposure = checkoutExposure(req);
+		const writeRoots = readOnly ? [] : pathScope.writeBoundaries.length > 0 ? pathScope.writeBoundaries : [launchRoot];
+		const scoped = withholdWritableMcpNetwork(mcp, {
+			launchRoot,
+			exposure,
+			writeRoots: exposure && !writeRoots.includes(launchRoot) ? [launchRoot, ...writeRoots] : writeRoots,
+		});
 		mcp = scoped.attestation;
 		mcpNetworkWithheld = scoped.withheld;
 	}

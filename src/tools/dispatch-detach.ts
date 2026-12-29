@@ -37,9 +37,14 @@ import type {
 } from "../domains/dispatch/execution-scheduler.js";
 import { findResumablePlans, openDispatchPlan, type ResumableDispatchPlan } from "../domains/dispatch/fleet-resume.js";
 import type { PendingGateDecisionHandle } from "../domains/dispatch/gate-decisions.js";
-import { launchDispatchPlan } from "../domains/dispatch/launch-dispatch-plan.js";
+import {
+	launchDispatchPlan,
+	previewDispatchStep,
+	type UnavailableSeat,
+} from "../domains/dispatch/launch-dispatch-plan.js";
 import type { LiveCollectiveHandle } from "../domains/dispatch/live-collectives.js";
 import { dispatchOwnerOf } from "../domains/dispatch/ownership.js";
+import { runPlacement } from "../domains/dispatch/report-words.js";
 import type { DispatchPlanOptions } from "../domains/dispatch/state.js";
 import type { RunResult } from "../domains/dispatch/types.js";
 import { gitHeadCommit } from "../domains/dispatch/worktree/task-worktree.js";
@@ -102,6 +107,7 @@ export interface DispatchPlanLaunchInput extends Omit<DispatchPlanOptions, "mode
 			completed: StepRuns,
 		) => DispatchRequest | null;
 		seatMember?: (step: ExecutionPlanAgentStep, request: DispatchRequest) => string | undefined;
+		unavailableSeat?: UnavailableSeat;
 		onDispatchError?: (step: ExecutionPlanAgentStep, request: DispatchRequest, error: unknown) => string | null;
 		onStepStarted?: (step: ExecutionPlanAgentStep, request: DispatchRequest, runId: string) => void;
 		stepDeadline?: (
@@ -228,7 +234,8 @@ export function startToolPlan(
 				(writers === 1 ? capability !== "read-only" : capability === "workspace-edit" || capability === "artifact-write"));
 		let resolution: DispatchPlanTaskResolution | undefined;
 		try {
-			if (!hostStep(id) && !input.resume?.replayed?.has(id)) resolution = dispatch.preview?.(request);
+			if (!hostStep(id) && !input.resume?.replayed?.has(id))
+				resolution = previewDispatchStep(dispatch, request, id, hooks?.unavailableSeat) ?? undefined;
 		} catch (error) {
 			if (reservationOwnerId) dispatch.reservations?.rollbackUnconsumed(reservationOwnerId);
 			throw error;
@@ -388,6 +395,7 @@ export function startToolPlan(
 					checked = undefined;
 				},
 				hostStep,
+				unavailableSeat: hooks?.unavailableSeat,
 				async runHost({ step, place, signal }) {
 					// A vote has a real terminal run and ledger seat, but never reserves or starts another model.
 					if (dispatch.sealCouncilSynthesis) {
@@ -450,7 +458,7 @@ export function startToolPlan(
 						...base,
 						...(slot && base.ledger ? {} : seated),
 						...(base.worktree && baseCommit ? { taskWorktreeBase: base.taskWorktreeBase ?? baseCommit } : {}),
-						...(base.worktree ? upstream?.chainBase : {}),
+						...(base.worktree && upstream?.chainBase ? { ...upstream.chainBase, checkoutExposure: "inherited" } : {}),
 						...(!hooks?.prepareStep && handoffs.length ? { predecessorHandoffs: handoffs } : {}),
 						...(!prior && !startedIds[step.id] && runIdHint ? { runIdHint } : {}),
 					};
@@ -702,6 +710,20 @@ async function registerBatchRecord(
 	}
 }
 
+function detachedRunLines(dispatch: DispatchContract, runs: readonly DetachedBatchRun[], stepIds?: readonly string[]) {
+	let checksWithheld = false;
+	const lines = runs.map((run, index) => {
+		const admitted = dispatch.getRun(run.runId);
+		const withheld = admitted?.projection?.withheld ?? [];
+		checksWithheld ||= withheld.some((entry) => entry.reason === "write-roots-unconfined");
+		const step = stepIds?.[index];
+		const placement = admitted ? runPlacement(admitted) : "placement unavailable";
+		return `- ${run.assignmentId}${step ? ` task=${step}` : ""} ${placement}${withheld.length ? ` [withheld: ${withheld.map((e) => e.capability).join(", ")}]` : ""}`;
+	});
+	if (checksWithheld) lines.push(CHECKS_WITHHELD_DETACHED);
+	return lines;
+}
+
 export async function runDetached(input: DispatchPlanLaunchInput, onStarted?: () => void): Promise<ToolResult> {
 	const { deps } = input;
 	if (!deps.dispatch.detached) return { kind: "error", message: "dispatch: detach is not supported in this context" };
@@ -725,18 +747,11 @@ export async function runDetached(input: DispatchPlanLaunchInput, onStarted?: ()
 		await launch.done;
 		return { kind: "ok", output: batchId };
 	}
-	const withheldOf = (run: DetachedBatchRun) => deps.dispatch.getRun(run.runId)?.projection?.withheld ?? [];
 	const head = `dispatch (detached) batch=${batchId}${collective ? ` collective=${collective.collective}` : ""} started ${runs.length} run(s)${canceledStepIds.length ? ` (${canceledStepIds.length} queued canceled: ${canceledStepIds.join(", ")})` : ""}`;
 	const lines = [
 		...(ledgerUnavailable !== undefined ? [`[warning] ${ledgerUnavailable}`] : []),
 		head,
-		...runs.map((run, i) => {
-			const w = withheldOf(run);
-			return `- ${run.assignmentId} task=${stepIds[i]} agent=${run.agentId}${w.length ? ` [withheld: ${w.map((e) => e.capability).join(", ")}]` : ""}`;
-		}),
-		...(runs.some((r) => withheldOf(r).some((e) => e.reason === "write-roots-unconfined"))
-			? [CHECKS_WITHHELD_DETACHED]
-			: []),
+		...detachedRunLines(deps.dispatch, runs, stepIds),
 		"",
 		detachedNextStep(batchId),
 	];
@@ -830,12 +845,12 @@ export async function backgroundedDispatchResult(
 			: `dispatch (${mode}): the wait ended; workers keep running in the background. ${tail}`;
 	const lines = [
 		head,
-		...live.map((run) => `- ${run.assignmentId} agent=${run.agentId}`),
+		...detachedRunLines(deps.dispatch, live),
 		...converted.pending.map((id) => `- ${id} (waiting)`),
 		...(yielded.length ? ["", ...yielded.flatMap(grantRequestLines)] : []),
 		...(settled.length
 			? [
-					`${settled.length} earlier ${mode} step(s) had already finished: ${settled.map((r) => r.receipt.runId).join(", ")}. Read them with monitor(action="record", target=<id>).`,
+					`${settled.length} earlier ${mode} step(s) had already finished: ${settled.map(({ receipt }) => `${receipt.runId} ${runPlacement(receipt)}`).join("; ")}. Read them with monitor(action="record", target=<id>).`,
 				]
 			: []),
 		"",
@@ -914,7 +929,12 @@ export async function resumeDispatchPlan(dispatch: DispatchContract, item: Resum
 	};
 	if (saved.mode === "council") {
 		if (!saved.council) throw new Error("Missing council roster for the interrupted plan.");
-		input.hooks = (await import("./dispatch-council.js")).councilResumeHooks(deps, saved.council, item.replayed);
+		input.hooks = (await import("./dispatch-council.js")).councilResumeHooks(
+			deps,
+			saved.council,
+			item.replayed,
+			saved.requests,
+		);
 	}
 	let result: ToolResult;
 	if (saved.mode === "compete") {

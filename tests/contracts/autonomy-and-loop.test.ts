@@ -82,6 +82,7 @@ import {
 	renderFooterRows,
 	renderOpenFooterRows,
 } from "../../src/interactive/footer/status-line.js";
+import { assessDraftLoop, assessRepetition, shouldAssessRepetition } from "../../src/lib/turn-control/repetition.js";
 import {
 	claimToolMarkupReprompt,
 	EMPTY_ANSWER_REPROMPT_NOTICE_KEY,
@@ -93,13 +94,7 @@ import {
 } from "../../src/session-control/chat-loop/messages.js";
 import type { ChatLoop, ChatLoopEvent, CreateChatLoopDeps } from "../../src/session-control/chat-loop.js";
 import { createChatLoop } from "../../src/session-control/chat-loop.js";
-import {
-	assessDraftLoop,
-	assessRepetition,
-	assessToolCallFlood,
-	shouldAssessRepetition,
-	thinkingOverrunReason,
-} from "../../src/session-control/repetition-detector.js";
+import { assessToolCallFlood, thinkingOverrunReason } from "../../src/session-control/repetition-detector.js";
 import {
 	commitObservationReservation,
 	finalizeObservation,

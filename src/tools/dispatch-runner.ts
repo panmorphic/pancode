@@ -553,6 +553,8 @@ export async function runDispatchTool(
 			};
 		}
 		requests = requests.map((request, index) => {
+			// Each member has its own approved pin. The first member is not the roster's default.
+			if (mode === "council") return request;
 			const task = executionTasks[index];
 			const pinned = withResolvedPlanTaskPin(request, task);
 			return reservationOwnerId !== undefined && task?.role !== undefined && task.position !== undefined

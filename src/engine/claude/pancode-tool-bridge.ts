@@ -14,6 +14,7 @@
  * execute call at both seams.
  */
 import type { McpSdkServerConfigWithInstance, SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
+import type { CallFactProducer } from "../../core/call-fact.js";
 import type { PendingSkillToolPolicy } from "../../core/skill-activation.js";
 import type { ToolName } from "../../core/tool-names.js";
 import type { BudgetEconomicsPort } from "../../domains/dispatch/contract.js";
@@ -81,6 +82,7 @@ function toCallToolResult(result: AgentToolResult<unknown>): CallToolResult {
 
 interface PancodeToolBridgeInput {
 	allowedTools: ReadonlySet<string>;
+	callFacts: CallFactProducer;
 	safety: SafetyContract;
 	/** Worker event sink: execution events and the authoritative finish for each bridged call. */
 	emit: WorkerEventEmit;
@@ -130,6 +132,7 @@ function pancodeBridgeToolDefinitions(input: PancodeToolBridgeInput): BridgedToo
 	});
 	const agentTools = resolveAgentTools({
 		registry,
+		callFacts: input.callFacts,
 		envelopeTools: tools,
 		includeInteractiveTools: false,
 		attachCapabilitiesDirectly: true,

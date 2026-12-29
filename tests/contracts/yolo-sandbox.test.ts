@@ -2970,7 +2970,7 @@ function containedRegistry(
 
 function finishGateTurn(
 	contained: boolean,
-	options: { tools?: string[]; checks?: unknown[]; extra?: MiddlewareEffect[] } = {},
+	options: { tools?: string[]; checks?: unknown[]; extra?: MiddlewareEffect[]; hasBackgroundWork?: () => boolean } = {},
 ) {
 	const rawEntries: unknown[] = [
 		{ kind: "message", role: "user", turnId: "user-1", payload: { text: "change the file" } },
@@ -3050,6 +3050,7 @@ function finishGateTurn(
 			footerText.push(text);
 		},
 		hostCompletionFacts: () => [...declaredFacts],
+		...(options.hasBackgroundWork ? { hasBackgroundWork: options.hasBackgroundWork } : {}),
 	});
 	const runtime = {
 		wireModelId: "fixture",
@@ -3502,6 +3503,13 @@ describe("contained yolo", () => {
 			severity: "warn",
 			fact: "open_task",
 		};
+		let uncollected = true;
+		const background = finishGateTurn(true, { extra: [openTask], hasBackgroundWork: () => uncollected });
+		await declare(background, "done");
+		deepStrictEqual(background.state.turnSealedCompletion?.facts, ["unvalidated_mutation"]);
+		uncollected = false;
+		await background.finish();
+		strictEqual(background.state.turnSealedCompletion?.doubts?.includes("tasks are still open"), true);
 		for (const claim of ["partly_done", "not_done"] as const) {
 			const turn = await declare(finishGateTurn(true, { extra: [openTask] }), claim);
 			strictEqual(turn.state.turnSealedCompletion?.assessed, claim);

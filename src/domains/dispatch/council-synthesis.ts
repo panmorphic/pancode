@@ -16,10 +16,7 @@ import { readPiMonoVersion } from "../../engine/pi-mono-names.js";
 import { COUNCIL_SEAT_NOT_RUN_WORDS, type CouncilReport, isCouncilSeatNotRun } from "../agents/index.js";
 import { type BriefingNotice, type BriefingPart, type BuiltBriefing, buildBriefing } from "../context/index.js";
 import { telemetryRunDirectory } from "../telemetry/index.js";
-import type { DispatchRequest } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
-import { type DispatchIntent, declaredScopeIntent, narrowDispatchIntentToReadOnly } from "./intent.js";
-import { resolveDispatchPathScope } from "./path-scope.js";
 import type { collectReproducibilityMetadata } from "./reproducibility.js";
 import { defaultRoutingIntent } from "./routing-intent.js";
 import { createRunResultQuality } from "./run-findings.js";
@@ -214,15 +211,6 @@ const COUNCIL_FRAMING =
 const COUNCIL_PROSE = "Your recipe's own result shape does not apply to this run: reply in plain prose, never JSON.";
 const clipNotice: BriefingNotice = (o, t) => `\n[pancode: ${o} of ${t} bytes omitted from this excerpt]\n`;
 
-export function councilScopeIntent(base: DispatchRequest): DispatchIntent {
-	if (base.intent) return narrowDispatchIntentToReadOnly(base.intent);
-	const declared = declaredScopeIntent({ relevantPaths: resolveDispatchPathScope(base).workingContextPaths });
-	if (declared.ok) return declared.intent;
-	const empty = declaredScopeIntent({});
-	if (!empty.ok) throw new Error(`dispatch: council scope: ${empty.message}`);
-	return empty.intent;
-}
-
 export function councilAnswerFields(raw: string) {
 	const parsed = raw.includes("{") ? parseJsonObjectPayload(raw) : undefined;
 	const value = parsed?.ok ? parsed.value : undefined;
@@ -333,6 +321,7 @@ export function formatCouncilSections(
 	report: CouncilReport,
 	routes: ReadonlyMap<string, { connectionId?: string; wireModelId?: string }>,
 	synthesisFailure: string | undefined,
+	down: ReadonlyMap<string, string>,
 ) {
 	const last = report.members.filter((m) => m.round === report.members.at(-1)?.round);
 	const timedOut = new Set(report.partial?.timedOut);
@@ -341,6 +330,7 @@ export function formatCouncilSections(
 			const reason = (m.failed?.reason ?? "").replace(/^seat not run:?\s*/u, "");
 			return `[${m.label}] ${reason ? `${COUNCIL_SEAT_NOT_RUN_WORDS}: ${reason}` : "seat not run"}`;
 		}
+		if (m.failed && down.has(m.label)) return `[${m.label}] missing seat: ${m.failed.reason}`;
 		const r = routes.get(m.runId);
 		const route = r ? ` ${r.connectionId}/${r.wireModelId}` : "";
 		return `[${m.label}]${route}\n${m.failed ? `failed: ${m.failed.reason}` : m.answer}`;
@@ -354,7 +344,10 @@ export function formatCouncilSections(
 	if (timedOut.size)
 		sections.unshift(`[partial] council returned without ${[...timedOut].join(", ")}: member deadline passed`);
 	const failed =
-		!answered || failedJudge || !!synthesisFailure || finals.some((m) => m.failed && !timedOut.has(m.label));
+		!answered ||
+		failedJudge ||
+		!!synthesisFailure ||
+		finals.some((m) => m.failed && !down.has(m.label) && !timedOut.has(m.label));
 	const status = failed ? "failed" : answered < last.length ? "partial" : "completed";
 	const summary = `${status}: ${answered} of ${last.length} members answered`;
 	return { sections, failed, summary };

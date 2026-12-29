@@ -282,5 +282,5 @@ export const dataToolSurface: ToolSurface = {
 		),
 	}),
 	prepareArguments: prepareDataArguments,
-	prepareAdmissionArguments: prepareDataAdmissionArguments,
+	prepareAdmissionArguments: (args) => prepareDataAdmissionArguments(args),
 };

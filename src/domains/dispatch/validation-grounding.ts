@@ -40,11 +40,13 @@
 
 import { parseVerifierPayload } from "../../core/json-payload.js";
 import type { ValidationGroundingBasis } from "../../core/telemetry/run-vocabulary.js";
+import { ToolNames } from "../../core/tool-names.js";
 import { parseVerifierResult } from "../agents/result-contract-gate.js";
 import type { ResultContract } from "../agents/result-contract-types.js";
 import { typedValidationSummary } from "../safety/finish-validation-evidence.js";
 import { checkWritesTree } from "../safety/index.js";
 import { detectValidationCommand } from "../safety/protected-artifacts.js";
+import type { RunEffectsRecorder } from "../safety/run-effects.js";
 
 /** Contract kinds whose terminal payload carries a correctness claim to ground. */
 const GROUNDED_CONTRACT_KINDS: ReadonlySet<ResultContract["kind"]> = new Set([
@@ -63,6 +65,8 @@ interface ValidationGrounding {
 	grounded: number;
 	/** Claim names with no matching execution, stably ordered, bounded. */
 	ungrounded: ReadonlyArray<string>;
+	/** Diagnostic only: a matching failed execution is not an absent execution or a pass. */
+	refuted?: ReadonlyArray<{ name: string; check: string }>;
 	/**
 	 * Why the unmatched claims are unmatched. `no-command-executed` means the run
 	 * ran nothing that could have checked anything, which is the only basis that
@@ -86,6 +90,8 @@ export interface ValidationGroundingInput {
 	output: string | null;
 	/** Canonical validation commands the run ran to a clean exit. */
 	executedCommands: ReadonlySet<string>;
+	/** Settled checks on this revision, including failures which cannot ground a passing claim. */
+	currentChecks?: ReturnType<RunEffectsRecorder["currentCheckCalls"]>;
 	/** Commands that ran in a bash call whose exit status was not theirs; they ground no claim (bt-9). */
 	unattributableCommands?: ReadonlySet<string>;
 	/** Successful shell and typed-verification calls this run made, matched or not. */
@@ -370,6 +376,17 @@ export function groundClaimedValidations(input: ValidationGroundingInput): Valid
 	);
 	if (claims.length === 0) return null;
 	const ungrounded: string[] = [];
+	const refuted: Array<{ name: string; check: string }> = [];
+	const failures = (input.toolLaneObserved === false ? [] : (input.currentChecks ?? []))
+		.filter((call) => !call.passed && call.keys.length > 0)
+		.map((call) => {
+			const [check = "", command = ""] = call.keys;
+			return {
+				check,
+				commands: withTypedCheckNames(new Set(call.keys), input.taskGates ?? []),
+				verify: call.tool === ToolNames.Verify ? [{ check, command }] : [],
+			};
+		});
 	const staleEdited: string[] = [];
 	const recordEdited = (paths: ReadonlyArray<string>): void => {
 		for (const editedPath of paths) if (!staleEdited.includes(editedPath)) staleEdited.push(editedPath);
@@ -382,7 +399,13 @@ export function groundClaimedValidations(input: ValidationGroundingInput): Valid
 			grounded += 1;
 			continue;
 		}
-		if (!ungrounded.includes(claim.name)) ungrounded.push(claim.name);
+		if (!ungrounded.includes(claim.name)) {
+			ungrounded.push(claim.name);
+			const failed = failures.find(
+				(run) => isExecuted(claim.name, run.commands) || groundedByVerifyRun(claim, run.verify),
+			);
+			if (failed && ungrounded.length <= UNGROUNDED_NAME_LIMIT) refuted.push({ name: claim.name, check: failed.check });
+		}
 		let claimStale = false;
 		for (const run of input.staleVerifyRuns ?? []) {
 			if (!groundedByVerifyRun(claim, [run])) continue;
@@ -417,6 +440,7 @@ export function groundClaimedValidations(input: ValidationGroundingInput): Valid
 		claimed: claims.length,
 		grounded,
 		ungrounded: ungrounded.slice(0, UNGROUNDED_NAME_LIMIT),
+		...(refuted.length ? { refuted } : {}),
 		basis,
 		...(basis === "stale-after-edit" && staleEdited.length > 0
 			? { staleEditedPaths: staleEdited.slice(0, UNGROUNDED_NAME_LIMIT) }
@@ -478,13 +502,17 @@ export function invalidatesQuality(grounding: ValidationGrounding): boolean {
 	return grounding.ungrounded.length > 0 && grounding.basis === "no-command-executed";
 }
 
-/** One line naming what the run claimed and never ran, for the sealed outcome. */
+/** One line naming claims with no passing execution on the final tree. */
 export function describeUngroundedValidations(grounding: ValidationGrounding): string {
 	const named = grounding.ungrounded.map((name) => JSON.stringify(name)).join(", ");
 	const msg = (kind: string, detail: string): string =>
 		`${kind}: this run claimed ${named} passed${detail} (${grounding.grounded}/${grounding.claimed} claims grounded)`;
 	if (grounding.basis === "unobserved-lane")
 		return msg("unobserved validation", " in a tool lane PanCode does not observe, so no execution backs or refutes it");
+	if (grounding.refuted?.length) {
+		const failed = grounding.refuted.map(({ check }) => JSON.stringify(check)).join(", ");
+		return msg("refuted validation", `; ${failed} ran and failed on the final tree`);
+	}
 	if (grounding.basis === "stale-after-edit") {
 		const edited = grounding.staleEditedPaths?.length ? ` to ${grounding.staleEditedPaths.join(", ")}` : "";
 		return msg("stale validation", `, but it passed before an edit${edited}; rerun it`);

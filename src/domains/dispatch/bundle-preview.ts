@@ -453,8 +453,19 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		const outputBoundTokens = admissionMaxOutputTokens(settings, connection.modelCapabilities);
 		const costUpperBoundUsd = conservativeRouteAdmissionEstimateUsd(connection.effectivePricing, outputBoundTokens, req);
 		const costUpperBoundKnown = connection.effectivePricing.pricedBy !== "none";
+		const withheld = withheldLines(stage.envelope.withheld);
+		for (const { serverId, reason } of admission.mcpNetworkWithheld ?? []) {
+			if (
+				admission.mcp?.tools.some(
+					(entry) => entry.serverId === serverId && effectiveTools.includes(`mcp_${serverId}__${entry.tool}` as ToolName),
+				)
+			)
+				withheld.push(`MCP server '${serverId}' network: ${reason}`);
+		}
 		const resolution: DispatchPlanTaskResolution = {
 			agentId: req.agentId,
+			writeNone: stage.readOnly,
+			...(admission.mcp?.tools.some((tool) => tool.network) ? { mcpNetworkGranted: true } : {}),
 			specFingerprint: agentSpecFingerprint(agentSpec),
 			connectionId: connection.connection.id,
 			wireModelId: connection.wireModelId,
@@ -494,7 +505,7 @@ export function createRoutePreview(rt: DispatchRuntime) {
 			...(connection.routeSource !== undefined ? { route: connection.routeSource } : {}),
 			routeFrom: connection.routeFrom,
 			...(connection.routeSkipped.length > 0 ? { routeSkipped: [...connection.routeSkipped] } : {}),
-			...(stage.envelope.withheld.length > 0 ? { withheld: withheldLines(stage.envelope.withheld) } : {}),
+			...(withheld.length > 0 ? { withheld } : {}),
 		};
 		return {
 			constrained,

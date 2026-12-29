@@ -637,7 +637,8 @@ that failed or changes protected files is never merged. Losing work is archived 
 
 ### Council
 
-Two to five read-only members answer the same question on this machine:
+Two to five read-only members answer the same question. A member's `host` overrides the call's host; otherwise
+normal agent placement applies. The judge runs locally unless `judge.host` names another host.
 
 ```text
 /council [--roster <name>] [--rounds <n>] [--synthesis judge|vote|none] [--agent <id>] [--deadline <N|Ns|Nm>] <task>
@@ -654,7 +655,7 @@ seconds; a member past it is stopped and the report says it is partial.
 | `vote` | a majority count; no majority over half reports `no_majority` |
 | `judge` | one more read-only run, `oracle` by default, combines the answers |
 
-Refusals: `council_too_few_live_seats` (fewer than two reachable members), `council_member_remote_host`,
+Refusals include `council_too_few_live_seats` (fewer than two reachable members) and
 `council_member_agent_unknown`. A vote is one line of at most 64 bytes.
 
 ### Plan approval

@@ -10,6 +10,7 @@ import { isRecord } from "../core/type-guards.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { type CollectiveView, foldLedger, readLedgerSource } from "../domains/agentives/index.js";
 import type { DispatchContract, DispatchRequest } from "../domains/dispatch/contract.js";
+import { readHomeDeliveryRecord } from "../domains/dispatch/delivery-state.js";
 import { drainSingleDispatch } from "../domains/dispatch/dispatch-run-events.js";
 import {
 	type AgentRoleFactsResolver,
@@ -553,12 +554,24 @@ export function recoverGate(
 		.collectives.reverse()
 		.find((v) => v.policy.origin.startsWith(prefix));
 	if (!view) return;
-	// A kill can leave the last join durable before its run row. It is not evidence of a completed seat.
+	// A local join can precede the run row. An SSH worker can outlive the owner in that same gap.
 	const parallelSeats = label === "council" || label === "compete";
-	const joined = view.attempts.filter(
-		({ run, end }) =>
-			run && (!parallelSeats || end || deps.dispatch.getRun(run) || readSettledRun(pancodeStateDir(), run)),
-	);
+	const joined = view.attempts.filter(({ run, end }) => {
+		if (!run) return false;
+		if (!parallelSeats || end || deps.dispatch.getRun(run)) return true;
+		const join = source.entries.find(
+			(entry) => entry.collective === view.id && entry.body.kind === "member.join" && entry.body.run === run,
+		)?.body;
+		const host =
+			join?.kind === "member.join" && join.host !== "local"
+				? join.host
+				: readHomeDeliveryRecord(pancodeStateDir(), run)?.host.id;
+		if (host)
+			throw new Error(
+				`${label} recovery: cannot verify ${run} on host '${host}'; recover the original SSH delivery before resuming`,
+			);
+		return readSettledRun(pancodeStateDir(), run) !== null;
+	});
 	const last = joined.at(-1)?.run ?? view.policy.resumes?.replayed.at(-1)?.run;
 	if (!last) return;
 	const row = deps.dispatch.getRun(last);

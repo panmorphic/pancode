@@ -5,8 +5,12 @@ import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { telemetryRunDirectory } from "../../core/telemetry/paths.js";
 import { pancodeStateDir } from "../../core/xdg.js";
+import { readCollective } from "../agentives/index.js";
 import type { Playbook } from "../agents/playbook.js";
+import { readVerifiedRun } from "../telemetry/index.js";
 import { configuredWorktreeRoot } from "./boot-recovery.js";
+import { verifyLocalSealedDelivery } from "./delivery-receipt.js";
+import { readHomeDeliveryRecord } from "./delivery-state.js";
 import {
 	compileExecutionPlan,
 	type ExecutionPlan,
@@ -228,6 +232,95 @@ function ownsPlan(plan: DispatchPlanState, sessionId: string | null, contest?: s
 	return plan.compete?.contest === contest && (contest !== undefined || plan.sessionId === sessionId);
 }
 
+/**
+ * The coordinator can die between a remote admission, the plan's started-id write and its step verdict.
+ * The delivery engine alone reattaches. Until that run seals, do not offer a second launch; once it seals,
+ * take over its answer only under the original seat, project, host and delivery bindings.
+ */
+function interruptedCouncilRuns(record: FleetRunRecord): Map<string, ExecutionStepResult> | null {
+	const recovered = new Map<string, ExecutionStepResult>();
+	const saved = record.dispatch;
+	if (saved?.mode !== "council") return recovered;
+	const ref = saved.collective;
+	const view = ref && readCollective(ref.ledger, ref.collective);
+	if (ref && view?.policy.root !== record.id) throw new Error(`Cannot verify the collective of ${record.id}.`);
+	const settled = new Set(record.steps.map((step) => step.stepId));
+	const carried = new Set(view?.policy.resumes?.replayed.map(({ step }) => step));
+	const ids = record.stepIds.filter((id) => !carried.has(id));
+	const stateDir = pancodeStateDir();
+	let rows: ReturnType<typeof store.readLedgerSnapshot> | undefined;
+	for (const [index, id] of ids.entries()) {
+		if (settled.has(id)) continue;
+		const request = saved.requests[id];
+		const task = view?.tasks[index];
+		const attempts = task ? view?.attempts.filter((attempt) => attempt.task === task.id && attempt.run) : undefined;
+		const joined = attempts?.at(-1);
+		const started = saved.started[id];
+		const runId = joined?.run ?? started;
+		if (!runId) continue;
+		rows ??= store.readLedgerSnapshot(null, stateDir);
+		const row = rows.runs.find((run) => run.id === runId);
+		const delivery = readHomeDeliveryRecord(stateDir, runId);
+		const pin = request?.plannedHost?.id ?? request?.host;
+		if (!delivery && row?.host?.kind !== "ssh" && (!pin || pin === "local")) continue;
+		const mismatch = () =>
+			new Error(`Cannot verify remote council step '${id}' of ${record.id} (run ${runId}); refusing to repeat it.`);
+		if (
+			!request ||
+			!row ||
+			!request.council ||
+			!request.gate ||
+			row.sessionId !== saved.sessionId ||
+			canonicalPath(row.cwd) !== canonicalPath(request.cwd ?? record.cwd) ||
+			row.agentId !== request.agentId ||
+			row.host?.kind !== "ssh" ||
+			(pin !== undefined && row.host.id !== pin) ||
+			(delivery && (delivery.host.id !== row.host.id || delivery.sessionId !== saved.sessionId)) ||
+			row.council?.group !== saved.council?.group ||
+			!row.council ||
+			row.council.group !== request.council.group ||
+			row.council.label !== request.council.label ||
+			row.council.round !== request.council.round ||
+			row.gate?.group !== row.council.group ||
+			row.gate.role !== request.gate.role ||
+			row.gate.cycle !== row.council.round ||
+			(joined &&
+				(row.ledgerLocator?.collective !== ref?.collective ||
+					row.ledgerLocator?.ledger !== ref?.ledger ||
+					row.ledgerLocator?.member !== joined.member ||
+					(started && !attempts?.some((a) => a.run === started))))
+		)
+			throw mismatch();
+
+		const verified = delivery?.rootDigest
+			? verifyLocalSealedDelivery(stateDir, runId, delivery.deliveryId, delivery.rootDigest)
+			: null;
+		const run = verified ? (verified.ok ? verified.verifiedRun : null) : readVerifiedRun(stateDir, runId);
+		if (!run) return null;
+		const facts = run.settled;
+		if (
+			facts.host?.id !== row.host.id ||
+			facts.host.kind !== "ssh" ||
+			facts.agentId !== row.agentId ||
+			(joined?.end?.settlement && joined.end.settlement !== facts.digest) ||
+			(delivery && !verified && facts.outcome === "succeeded")
+		)
+			throw mismatch();
+		const succeeded = facts.outcome === "succeeded" && facts.exitCode === 0;
+		if (succeeded && run.result?.state !== "resolved") throw mismatch();
+		recovered.set(id, {
+			stepId: id,
+			assignmentId: started ?? runId,
+			terminalRunId: runId,
+			runDigest: facts.digest,
+			output: run.result?.state === "resolved" ? (run.result.value.output?.text ?? "") : "",
+			integrityValid: true,
+			succeeded,
+		});
+	}
+	return recovered;
+}
+
 export function openDispatchPlan(
 	plan: ExecutionPlan,
 	cwd: string,
@@ -248,6 +341,15 @@ export function openDispatchPlan(
 			prior.steps.some(({ stepId, result }) => resume?.replayed?.get(stepId)?.runDigest !== result.runDigest)
 		)
 			throw new Error(`Cannot verify the interrupted ${dispatch.mode} plan.`);
+		const recovered = interruptedCouncilRuns(prior);
+		if (
+			!recovered ||
+			[...recovered].some(([id, result]) => {
+				const replay = resume?.replayed?.get(id);
+				return replay?.terminalRunId !== result.terminalRunId || replay.runDigest !== result.runDigest;
+			})
+		)
+			throw new Error(`Cannot resume ${resumedFrom} while an SSH delivery is unresolved; refusing a second launch.`);
 	}
 	const record: FleetRunRecord = {
 		version: 1,
@@ -310,6 +412,9 @@ export async function findResumablePlans(sessionId: string | null, cwd: string, 
 		});
 		const planned = planFleetResume(record, plan, { name: record.fleet }, {}, cwd, { verifySealed: true });
 		if (!planned.ok || planned.replayed.size >= plan.steps.length) continue;
+		const recovered = interruptedCouncilRuns(record);
+		if (!recovered) continue;
+		const replayed = new Map([...planned.replayed, ...recovered]);
 		if (
 			record.steps.some(
 				({ stepId, result }) =>
@@ -322,12 +427,12 @@ export async function findResumablePlans(sessionId: string | null, cwd: string, 
 		const kept = new Map(wt.filter((e) => !e.stale).map((e) => [e.runId, e]));
 		const detail = plan.steps.map((s) => {
 			const runId = d.started[s.id];
-			const st = planned.replayed.has(s.id) ? "done" : runId ? "broken off" : "waiting";
+			const st = replayed.has(s.id) ? "done" : runId ? "broken off" : "waiting";
 			const k = st === "broken off" && runId ? kept.get(runId) : undefined;
 			return `${s.id} (${s.kind === "agent" ? s.agentId : s.commandId}): ${st}${k ? ` [kept ${k.branch} at ${k.path}]` : ""}`;
 		});
 		const summary = `${record.fleet} (${record.id}) — ${detail.join(", ")}`;
-		out.push({ record, plan, replayed: planned.replayed, summary });
+		out.push({ record, plan, replayed, summary });
 	}
 	return out;
 }

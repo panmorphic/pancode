@@ -18,13 +18,24 @@ import type { AgentAutomationAuthority, AgentSpec } from "../domains/agents/spec
 import { parseWorkerContextPolicy } from "../domains/context/worker/contract.js";
 import { classifyAgentTask } from "../domains/dispatch/agent-candidates.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
-import { type AgentRoleFactsResolver, withRunRole } from "../domains/dispatch/execution-role.js";
-import { COUNCIL_ADVISER_PROMPT, COUNCIL_VOTER_PROMPT } from "../domains/dispatch/gate-role-prompts.js";
+import { type AgentRoleFactsResolver, councilJudgeAgentId, withRunRole } from "../domains/dispatch/execution-role.js";
+import {
+	COUNCIL_ADVISER_PROMPT,
+	COUNCIL_JUDGE_PROMPT,
+	COUNCIL_VOTER_PROMPT,
+	councilBallotContract,
+	renderCouncilVoteMemberTask,
+} from "../domains/dispatch/gate-role-prompts.js";
 import { answerBudgetForBatch, BATCH_RESULT_BYTES } from "../domains/dispatch/handback.js";
-import type { DispatchIntent } from "../domains/dispatch/intent.js";
+import {
+	type DispatchIntent,
+	declaredScopeIntent,
+	narrowDispatchIntentToReadOnly,
+	withDispatchIntentWriteRoots,
+} from "../domains/dispatch/intent.js";
 import { dispatchIntentScopeWidening } from "../domains/dispatch/intent-compatibility.js";
 import { mergeOperatorNamedChecks } from "../domains/dispatch/operator-checks.js";
-import { DispatchPathWalk } from "../domains/dispatch/path-scope.js";
+import { DispatchPathWalk, resolveDispatchPathScope } from "../domains/dispatch/path-scope.js";
 import { parseRoutingIntent } from "../domains/dispatch/routing-intent.js";
 import { repositorySpanRefusal, scoutReadWorkspace } from "../domains/dispatch/scout-workspace.js";
 import { DISPATCH_BRIEFING_MAX_BYTES } from "../domains/dispatch/validation.js";
@@ -43,17 +54,106 @@ export const dispatchPathRepairs = new WeakMap<DispatchRequest, string[]>();
  */
 const COUNCIL_DEFAULT_AGENT_ID = "scout";
 
-/** A seat pin replaces the batch default for preview and for a run without a resolved plan. */
-export function withCouncilMemberRoute(
-	base: DispatchRequest,
-	member: DispatchCouncilSettings["members"][number],
-): DispatchRequest {
-	if (member.host === undefined && member.route === undefined) return base;
-	const { routeFree: _free, ...request } = base;
+type GateSeatRoute = Pick<DispatchRequest, "route" | "host" | "hosts">;
+
+function seatRoute(seat?: GateSeatRoute) {
+	const hosts = seat?.hosts ?? (seat?.host ? [seat.host] : undefined);
 	return {
-		...request,
-		...(member.route !== undefined ? { route: member.route } : {}),
-		...(member.host !== undefined ? { host: member.host, hosts: [member.host] } : {}),
+		...(seat?.route !== undefined ? { route: Array.isArray(seat.route) ? [...seat.route] : seat.route } : {}),
+		...(seat?.host !== undefined ? { host: seat.host } : {}),
+		...(hosts ? { hosts: [...hosts] } : {}),
+	};
+}
+
+/** A seat's ordered host list must replace a single call pin, which would otherwise win placement. */
+export function withGateSeatRoute(base: DispatchRequest, seat?: GateSeatRoute): DispatchRequest {
+	if (!seat || (seat.host === undefined && seat.hosts === undefined && seat.route === undefined)) return base;
+	const { routeFree: _free, host, hosts, ...request } = base;
+	const placement =
+		seat.host !== undefined || seat.hosts !== undefined
+			? seat
+			: { ...seat, ...(host ? { host } : {}), ...(hosts ? { hosts } : {}) };
+	return { ...request, ...seatRoute(placement) };
+}
+
+/** A decider inherits the caller's limits and read scope, never the builder's writes, checks or route. */
+export function gateDeciderScope(
+	base: DispatchRequest,
+	seat: GateSeatRoute | undefined,
+	scope = narrowDispatchIntentToReadOnly(base.intent ?? withDispatchIntentWriteRoots(undefined, [])),
+) {
+	const keys = [
+		"budget",
+		"record",
+		"cwd",
+		"turnConstraints",
+		"plan",
+		"parentToolCallId",
+		"rootRequestOrigin",
+		"decisionRefs",
+	] as const;
+	return {
+		...Object.fromEntries(keys.filter((key) => base[key] !== undefined).map((key) => [key, base[key]])),
+		readOnly: true as const,
+		intent: scope.verification.length ? { ...scope, verification: [] } : scope,
+		...seatRoute(seat),
+	};
+}
+
+function councilScopeIntent(base: DispatchRequest): DispatchIntent {
+	if (base.intent) return narrowDispatchIntentToReadOnly(base.intent);
+	const declared = declaredScopeIntent({ relevantPaths: resolveDispatchPathScope(base).workingContextPaths });
+	if (declared.ok) return declared.intent;
+	const empty = declaredScopeIntent({});
+	if (!empty.ok) throw new Error(`dispatch: council scope: ${empty.message}`);
+	return empty.intent;
+}
+
+/** Admission and launch must agree on the member recipe, placement and scope, including the judge's local default. */
+export function councilSeatRequests(
+	base: DispatchRequest,
+	{ judge, synthesis, rounds }: DispatchCouncilSettings,
+	group: string,
+	specs: readonly AgentSpec[],
+) {
+	const { resolvedVerification: _checks, ...seatBase } = base;
+	const byId = new Map(specs.map((spec) => [spec.id, spec]));
+	let scope: DispatchIntent | undefined;
+	const intent = () => (scope ??= councilScopeIntent(base));
+	return {
+		member(m: DispatchCouncilSettings["members"][number], round: number): DispatchRequest {
+			const agentId = m.agent ?? base.agentId;
+			return {
+				...withGateSeatRoute(seatBase, m),
+				...councilMemberPersona(byId.get(agentId), synthesis, base.systemPrompt),
+				agentId,
+				readOnly: true,
+				toolProfile: "council-read-only",
+				executionRole: "seat",
+				...(round > 1 || base.intent ? { intent: intent() } : {}),
+				...(synthesis === "vote"
+					? {
+							task: renderCouncilVoteMemberTask(base.task),
+							resultContractOverride: councilBallotContract(base.task),
+						}
+					: {}),
+				gate: { role: "member", group, cycle: round },
+				council: { group, label: m.label, ...(m.color ? { color: m.color } : {}), round },
+			};
+		},
+		judge(task: string, subjects?: Array<{ runId: string; digest: null }>): DispatchRequest {
+			const seat = judge?.host || judge?.hosts?.length ? judge : { ...judge, host: "local" };
+			return {
+				...gateDeciderScope(base, seat, intent()),
+				agentId: councilJudgeAgentId(judge?.agent, base.agentId),
+				toolProfile: "council-read-only",
+				executionRole: "judge",
+				task,
+				systemPrompt: COUNCIL_JUDGE_PROMPT,
+				gate: { role: "synthesis", group, cycle: rounds, ...(subjects ? { subjects } : {}) },
+				council: { group, label: "synthesis", round: rounds },
+			};
+		},
 	};
 }
 
@@ -65,7 +165,7 @@ export function withCouncilMemberRoute(
  * any other recipe keeps its body, and a caller's persona goes on to admission,
  * which refuses it where it cannot be used.
  */
-export function councilMemberPersona(
+function councilMemberPersona(
 	spec: Pick<AgentSpec, "id" | "resultContract"> | undefined,
 	synthesis: DispatchCouncilSettings["synthesis"],
 	callerPersona: string | undefined,
@@ -101,7 +201,7 @@ const EXPLICIT_READ_ONLY_DIAGNOSIS =
 /** Standalone dispatch operations that do not take a single top-level `task` lifted into `tasks`. */
 const STANDALONE_DISPATCH_OPERATIONS = ["list", "playbook", "from_scout", "apply_winner", "land", "discard"] as const;
 
-function hasStandaloneOperation(args: Record<string, unknown>): boolean {
+export function hasStandaloneOperation(args: Record<string, unknown>): boolean {
 	return STANDALONE_DISPATCH_OPERATIONS.some((key) => (key === "list" ? args.list === true : args[key] !== undefined));
 }
 
@@ -686,6 +786,9 @@ export function dispatchRequestsFromArgs(
 			walk,
 		);
 		if (parsed.ok) {
+			// Preview precedes the predecessor commit. The host already knows which worktrees can inherit it.
+			if ((isPipeline || args.mode === "sequential") && parsed.request.worktree && requests.some((r) => r.worktree))
+				parsed.request.checkoutExposure = "inherited";
 			requests.push(parsed.request);
 			positions.push(index + 1);
 			continue;

@@ -197,7 +197,10 @@ export interface ToolSpec {
 	 * immutable artifact—and provisional resources—that admission and execution
 	 * share. Resource owners must pair it with `disposeAdmissionArguments`.
 	 */
-	prepareAdmissionArguments?(args: Record<string, unknown>): Record<string, unknown>;
+	prepareAdmissionArguments?(
+		args: Record<string, unknown>,
+		operator?: ToolInvokeOptions["dispatchOperator"],
+	): Record<string, unknown>;
 	/**
 	 * Awaited before `prepareAdmissionArguments` for facts admission needs that only an
 	 * async read can give, such as whether a remote store blob exists. It returns the

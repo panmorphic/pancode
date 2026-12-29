@@ -64,9 +64,11 @@ export interface WorkerRunScope {
 	toolExecutionsStarted: number;
 	evidenceRepairActive: boolean;
 	acceptedHelperResult: StructuredHelperResult | null;
-	helperExposedThisRound: boolean;
+	/** Launch ids not yet settled by a collection or stop. */
+	runningCommands?: Set<string>;
 	helperTerminalRequest: boolean;
 	helperTurnFailure: string | null;
+	repetitionReason?: string | undefined;
 	readonly observedReadRanges: Map<string, Array<readonly [number, number]>>;
 	/**
 	 * Lines a grep result showed, keyed like the read spans. They ground a

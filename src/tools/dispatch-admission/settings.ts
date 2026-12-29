@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { isRecord } from "../../core/type-guards.js";
 import type { DispatchRequest, DispatchSelectRule } from "../../domains/dispatch/contract.js";
+import { hostUnavailableReason } from "../../domains/dispatch/fleet-host-failure.js";
 import { COUNCIL_MAX_MEMBERS, COUNCIL_MIN_MEMBERS } from "../../domains/dispatch/gate-role-prompts.js";
 import { COMPETE_MAX_CANDIDATES, COMPETE_MAX_TEAM } from "../../domains/dispatch/worktree/compete-worktrees.js";
 import { overlappingWriteRootsWarning } from "../../domains/dispatch/writer-set.js";
@@ -31,8 +32,13 @@ const COMPETE_MIN_TEAM = 1;
 const COMPETE_MAX_TOTAL_WORKERS = 8;
 const COUNCIL_LABEL = /^[a-z][a-z0-9_-]{0,31}$/u;
 
-export function councilRemoteHostMessage(field: string, host: string): string {
-	return `council_member_remote_host: ${field} '${host}' is not local. Council seats run only on this machine; set host: "local" and use route to select a model, or dispatch the remote task outside council mode.`;
+/** A down provider or an offline machine leaves a seat empty. Bad pins, trust and project refusals still stop the plan. */
+export function councilSeatDownReason(error: unknown): string | null {
+	const host = hostUnavailableReason(error);
+	if (host) return `seat not run: ${host}`;
+	const message = error instanceof Error ? error.message : String(error);
+	const match = /^dispatch: (connection '[^']*' unavailable: .+)$/su.exec(message);
+	return match?.[1] === undefined ? null : `seat not run: ${match[1]}`;
 }
 
 function judgeSettingsFromArgs(
@@ -98,8 +104,6 @@ export function councilSettingsFromArgs(
 			}
 			const parsedHost = parseDispatchHostArg(raw.host);
 			if (!parsedHost.ok) return { ok: false, message: `council_member_invalid: members[${index}].${parsedHost.message}` };
-			const remote = parsedHost.hosts?.find((host) => host !== "local");
-			if (remote !== undefined) return { ok: false, message: councilRemoteHostMessage(`members[${index}].host`, remote) };
 			const agent = stringArg(raw, "agent");
 			const parsedRoute = parseDispatchRouteArg(raw.route);
 			if (!parsedRoute.ok) {
@@ -122,7 +126,8 @@ export function councilSettingsFromArgs(
 			}
 			members.push({
 				label,
-				...(parsedHost.hosts !== undefined ? { host: "local" as const } : {}),
+				...(parsedHost.host !== undefined ? { host: parsedHost.host } : {}),
+				...(parsedHost.hosts !== undefined ? { hosts: parsedHost.hosts } : {}),
 				...(route !== undefined ? { route } : {}),
 				...(agent ? { agent } : {}),
 			});

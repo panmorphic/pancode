@@ -10,6 +10,7 @@ import type * as gateDecisions from "../domains/dispatch/gate-decisions.js";
 import { renderDispatchReviewerTask } from "../domains/dispatch/intent-requirements.js";
 import type { RunResult } from "../domains/dispatch/types.js";
 import { builderChangeDiff } from "../domains/dispatch/worktree/worktree-branch-diff.js";
+import { gateDeciderScope } from "./dispatch-arguments.js";
 import { newGateGroupId, sessionLedgerId } from "./dispatch-call.js";
 import type { DispatchPlanLaunchInput, PlanSeatInfo } from "./dispatch-detach.js";
 import * as gatePlan from "./dispatch-gate-plan.js";
@@ -86,7 +87,7 @@ export async function runReview(input: ReviewRunInput): Promise<ToolResult> {
 	const seat = reviewerGateSeat(review.reviewer, deps.getAgentSpecs());
 	// Packet names builder run result by absolute state-dir path; take read-only builder scope like compete judge (M1).
 	const reviewerBase = {
-		...gatePlan.gateDeciderScope(base, review),
+		...gateDeciderScope(base, review),
 		agentId: seat.agentId,
 		executionRole: "reviewer" as const,
 		systemPrompt: seat.systemPrompt,

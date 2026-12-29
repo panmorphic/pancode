@@ -64,6 +64,7 @@ type ThemeNamedColor = (typeof THEME_NAMED_COLORS)[number];
 interface WorkerRosterMember {
 	label: string;
 	route: string | string[];
+	host?: string;
 	color?: ThemeNamedColor | string;
 	/** Agent recipe id this member runs as; a council run checks it against the installed agents. */
 	agent?: string;

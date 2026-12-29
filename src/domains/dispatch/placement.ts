@@ -13,6 +13,7 @@ import type { FleetRegistry } from "../scheduling/cluster.js";
 import type { DispatchHostPlacement } from "./bundle-types.js";
 import { dispatchRouteLayers } from "./connection-resolution.js";
 import type { DispatchRequest } from "./contract.js";
+import { HostUnavailableError } from "./fleet-host-failure.js";
 import type { FleetHostSandbox } from "./fleet-preflight.js";
 import { fleetHostSandbox, fleetPreflightVerdict, readFleetPreflightRecords } from "./fleet-preflight.js";
 import type { WorkerTransport } from "./transport.js";
@@ -136,8 +137,9 @@ function selectFleetHost(
 			}
 			const snapshot = fleet.channelState(host.id);
 			if (snapshot.state !== "online") {
-				firstError ??= admissionError(
-					`fleet host '${host.id}' is ${snapshot.state}${snapshot.stateReason ? ` (${snapshot.stateReason})` : ""}`,
+				firstError ??= new HostUnavailableError(
+					host.id,
+					`is ${snapshot.state}${snapshot.stateReason ? ` (${snapshot.stateReason})` : ""}`,
 				);
 				continue;
 			}

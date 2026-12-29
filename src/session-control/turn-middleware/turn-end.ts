@@ -174,7 +174,24 @@ export function createTurnEnd(
 		};
 		const sync = runMiddlewareTurnHook(input);
 		const later = await runMiddlewareTurnHookAsync(input, sync.effects);
-		const effects = [...sync.effects, ...later.effects];
+		const allEffects = [...sync.effects, ...later.effects];
+		// A board item can be the very work we detached. Do not ask to close it before its answer arrives.
+		const openTasks = new Set(
+			allEffects.flatMap((effect) =>
+				(effect.kind === "inject_reminder" || effect.kind === "request_continuation") && effect.fact === "open_task"
+					? [effect.message]
+					: [],
+			),
+		);
+		const effects =
+			openTasks.size && deps.hasBackgroundWork?.(sessionId)
+				? allEffects.filter((effect) => {
+						if (effect.kind === "request_continuation") return effect.fact !== "open_task";
+						if (effect.kind !== "inject_reminder" || effect.severity === "hard-block") return true;
+						if (effect.fact !== undefined) return effect.fact !== "open_task";
+						return effect.audience !== "model" || !openTasks.has(effect.message);
+					})
+				: allEffects;
 		const firings = new Map([...sync.firings, ...later.firings]);
 		/** The settling firings an effect of which entered the reminder buffer, so the next request carries it. */
 		const entered = new Set<string>();

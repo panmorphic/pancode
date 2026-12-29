@@ -84,7 +84,7 @@ export interface DetachedBatchWake {
 const viewLabel = (v: DetachedBatchNudgeView, done: boolean) =>
 	v.id.startsWith(BACKGROUND_SHELL_PREFIX)
 		? `${v.id}: ${done ? "finished" : "running"}`
-		: `batch ${v.id}: ${v.terminal}/${v.total} run(s) finished`;
+		: `batch ${v.id}: ${v.terminal}/${v.total} run(s) finished${v.placements?.length ? `: ${v.placements.join("; ")}` : ""}`;
 
 export function detachedBatchDecisions(
 	dispatch: Pick<DispatchContract, "detached" | "grants" | "owner">,

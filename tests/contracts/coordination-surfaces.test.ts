@@ -743,10 +743,24 @@ describe("monitor and steer tools", () => {
 				);
 				const batchId = launched.details?.batchId;
 				strictEqual(typeof batchId, "string");
+				const admitted = bundle.contract.listRuns();
+				strictEqual(admitted.length, 3);
+				for (const run of admitted) {
+					ok(
+						launched.output.includes(`agent=scout on this machine, ${run.connectionId}/${run.wireModelId}`),
+						launched.output,
+					);
+				}
 				const result = okResult(await monitor.run({ action: "collect", target: batchId, timeout_ms: 30_000 }, options));
 				strictEqual(result.details?.collected, true, result.output);
 				strictEqual(result.details?.runCount, 3);
 				strictEqual(result.details?.failedCount, 0, result.output);
+				for (const run of admitted) {
+					ok(
+						result.output.includes(`${run.id} agent=scout on this machine, ${run.connectionId}/${run.wireModelId}`),
+						result.output,
+					);
+				}
 				deepStrictEqual(result.output.match(/finding-\d/g)?.sort(), ["finding-1", "finding-2", "finding-3"]);
 				doesNotMatch(result.output, /^runs: /m);
 			} finally {
@@ -764,13 +778,20 @@ describe("monitor and steer tools", () => {
 					failed,
 					{ ...failed, id: "retry", lineage: { attempt: 1, parentRunId: "initial", rootRunId: "initial", depth: 0 } },
 					{ ...failed, id: "cancel", outcome: "canceled" as const },
-					{ ...failed, id: "kept", outcomeCode: "worker_partial_work" as const },
+					{
+						...failed,
+						id: "kept",
+						host: { kind: "ssh" as const, id: "mini" },
+						connectionId: "dynamo",
+						outcomeCode: "worker_partial_work" as const,
+					},
 				];
 				const monitor = createMonitorTool({
 					dispatch: { ...f.contract, getRun: (id) => rows.find((row) => row.id === id) ?? null },
 				});
 				const result = okResult(await monitor.run({ action: "collect", target: ["retry", "cancel", "kept", "missing"] }));
 				match(result.output, /total=4 failed=1 partial=1 canceled=1 missing=1/);
+				match(result.output, /kept agent=coder on mini, dynamo\/model-a state=partial/);
 				match(result.output, /retried retry after attempt 0 initial failed/);
 				doesNotMatch(result.output, /recovered/);
 				strictEqual(result.details?.failedCount, 1);
@@ -986,7 +1007,9 @@ describe("monitor and steer tools", () => {
 				match(collected.output, /cause run_failed: step review failed: tests red/);
 				match(collected.output, /worktree kept: \/work\/fleet-t4root00001 on pancode\/fleet-t4root00001/);
 				match(collected.output, /cost: ~\$0\.25/);
-				const buildAnswer = new RegExp(`build answer \\(run=${build.runId}\\):\\n\\{"confirmedFacts":\\[\\]`);
+				const buildAnswer = new RegExp(
+					`build answer \\(run=${build.runId} agent=scout on this machine, \\S+\\):\\n\\{"confirmedFacts":\\[\\]`,
+				);
 				match(collected.output, buildAnswer, "collect carries each sealed step answer");
 				doesNotMatch(collected.output, /review answer/, "a step without a sealed run record shows no answer");
 				match(fleetEndAnswer(document), buildAnswer, "a playbook call's answer carries its steps' answers");

@@ -17,6 +17,7 @@ import { setAutonomousCommitProcess } from "../../src/core/git-commit-attributio
 import { HEADLESS_PERMISSION_DENIED_REASON } from "../../src/core/headless-permission.js";
 import { presentationTier, setPresentationTier } from "../../src/core/presentation-tier.js";
 import { processBirthToken } from "../../src/core/process-identity.js";
+import { validateSettings } from "../../src/core/settings-validate.js";
 import { storeGrantBoundaries } from "../../src/core/store-paths.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import { ToolNames } from "../../src/core/tool-names.js";
@@ -71,6 +72,7 @@ import {
 	inferredScopeParentTokenNotice,
 	resolveDispatchPathScope,
 } from "../../src/domains/dispatch/path-scope.js";
+import { createFleetPlacementPreviewResolver } from "../../src/domains/dispatch/placement.js";
 import {
 	createDispatchReservation,
 	planQueueSlot,
@@ -100,6 +102,7 @@ import claudeCodeRuntime from "../../src/domains/providers/runtimes/claude/claud
 import anthropic from "../../src/domains/providers/runtimes/cloud/anthropic.js";
 import copilotSdkRuntime from "../../src/domains/providers/runtimes/copilot/copilot-sdk.js";
 import { isSubset, READONLY_SCOPE, WORKSPACE_SCOPE } from "../../src/domains/safety/scope.js";
+import { createFleetRegistry } from "../../src/domains/scheduling/cluster.js";
 import { createSchedulingBundle } from "../../src/domains/scheduling/extension.js";
 import { validateEngineToolArguments } from "../../src/engine/ai.js";
 import { stripTerminalSequences } from "../../src/engine/tui.js";
@@ -358,6 +361,204 @@ async function settledWithin<T>(promise: Promise<T>, turns: number): Promise<boo
 }
 
 describe("dispatch admission boundary", () => {
+	it("fills the s6 hosts batch by path before preview and seals the same host and model on the card", () => {
+		const seen: DispatchRequest[] = [];
+		const admission = createDispatchAdmissionController({
+			dispatch: {
+				preview(request: DispatchRequest) {
+					seen.push(request);
+					return {
+						agentId: request.agentId,
+						host: { id: request.host, kind: "ssh" },
+						connectionId: "litellm",
+						wireModelId: String(request.route).slice("litellm/".length),
+					};
+				},
+				costCeilingUsd: () => 1,
+			} as unknown as DispatchToolDeps["dispatch"],
+			getAgentSpecs: () => CAP_SPECS,
+		});
+		const hosts = ["blade", "mini", "dragon", "dynamo"];
+		const routes = ["mini", "dynamo"].map((host) => `litellm/${host}/qwen4-35b-a3b`);
+		const files = ["parse", "total", "format", "median"].map((name) => `src/${name}.mjs`);
+		const text = `Dispatch one batch of four coders, one per file, each on another host: ${files.map((file, i) => `${file} on host ${hosts[i]} with model ${routes[Math.floor(i / 2)]}`).join(", ")}. Each works in its own task worktree and its result comes back here merged.`;
+		const operator = {
+			message: { text },
+			knownHost: (id: string) => hosts.includes(id),
+			knownRoute: (connection: string, model: string) => routes.includes(`${connection}/${model}`),
+		};
+		const tasks = files.map((file) => ({
+			agent: "coder",
+			task: `Fix the single bug in ${file} in this repo`,
+			intent: { write_roots: [file] },
+		}));
+		const args = { mode: "parallel", worktree: true, apply: "merge", tasks: [...tasks].reverse() };
+		const prepared = admission.prepareAdmissionArguments(args, operator);
+		const snapshot = admission.state.trustedExecutionSnapshots.get(prepared);
+		ok(snapshot?.kind === "dispatch", refusalOf(admission, prepared));
+		const expected = hosts.map((host, i) => [host, routes[Math.floor(i / 2)]]).reverse();
+		for (const requests of [seen, snapshot.requests])
+			deepStrictEqual(
+				requests.map(({ host, route }) => [host, route]),
+				expected,
+			);
+		deepStrictEqual(
+			snapshot.planView.tasks.map((task) => [task.host, `${task.connection}/${task.model}`]),
+			expected,
+		);
+		strictEqual(snapshot.notices?.length, 4);
+		match(
+			snapshot.notices?.[0] ?? "",
+			/tasks\[0\] host dynamo, route litellm\/dynamo\/qwen4-35b-a3b: from the operator's message/u,
+		);
+		ok(args.tasks.every((task) => !("host" in task) && !("route" in task)));
+		const explicit = admission.prepareAdmissionArguments(prepared, { ...operator, message: { text } });
+		const ready = admission.state.trustedExecutionSnapshots.get(explicit);
+		ok(ready?.kind === "dispatch");
+		strictEqual(ready.notices, undefined);
+	});
+
+	it("matches detach, team and numbered German assignments, including intent-only paths", () => {
+		const admission = createDispatchAdmissionController({
+			dispatch: {} as DispatchToolDeps["dispatch"],
+			getAgentSpecs: () => CAP_SPECS,
+		});
+		const m = "litellm/dynamo/qwen4-35b-a3b";
+		const n = "litellm/mini/qwen4-35b-a3b";
+		const prepare = (text: string, args: Record<string, unknown>) => {
+			const prepared = admission.prepareAdmissionArguments(args, {
+				message: { text },
+				knownHost: (id) => id === "mini",
+				knownRoute: (connection, model) => [m, n].includes(`${connection}/${model}`),
+			});
+			const snapshot = admission.state.trustedExecutionSnapshots.get(prepared);
+			ok(snapshot?.kind === "dispatch", refusalOf(admission, prepared));
+			return snapshot;
+		};
+		const tasks = ["total", "format", "parse", "median"].map((name) => ({
+			agent: "coder",
+			task: `Fix ${name}`,
+			intent: { write_roots: [`src/${name}.mjs`] },
+		}));
+		const detached = prepare(
+			`Dispatch a detached batch of two coders, one here for src/total.mjs with model ${m} and one on host mini for src/format.mjs with model ${n}, each in its own task worktree, merged.`,
+			{ detach: true, tasks: tasks.slice(0, 2) },
+		);
+		deepStrictEqual(
+			detached.requests.map((r) => [r.host, r.route, r.worktree]),
+			[
+				["local", m, true],
+				["mini", n, true],
+			],
+		);
+		strictEqual(detached.detach, true);
+		const team = prepare(
+			"Dispatch four coders side by side, one per file (src/parse.mjs, src/total.mjs, src/format.mjs, src/median.mjs), each in its own task worktree, results merged.",
+			{ tasks },
+		);
+		ok(team.requests.every((r) => r.worktree === true));
+		match(team.notices?.join(" ") ?? "", /worktree: true/u);
+		const numbered = prepare(
+			`(1) auf Host mini mit Modell ${n}: wie funktioniert src/x.ts? (2) hier mit Modell ${m}: lies src/y.ts.`,
+			{ agent: "scout", tasks: ["Read src/y.ts", "Inspect src/x.ts"] },
+		);
+		deepStrictEqual(
+			numbered.requests.map((r) => [r.host, r.route]),
+			[
+				["local", m],
+				["mini", n],
+			],
+		);
+		const english = prepare(
+			`Read only: (1) on host mini with model ${n}: how does src/x.ts work; (2) on this machine with model ${m}: read src/y.ts.`,
+			{ agent: "scout", tasks: ["Read src/y.ts", "Inspect src/x.ts"] },
+		);
+		deepStrictEqual(english.requests, numbered.requests);
+	});
+
+	it("leaves the whole batch untouched on contradiction, ambiguity or a path shared by two tasks", () => {
+		const admission = createDispatchAdmissionController({
+			dispatch: {} as DispatchToolDeps["dispatch"],
+			getAgentSpecs: () => CAP_SPECS,
+		});
+		const text = "src/a.ts on host blade, src/b.ts on host mini, each in its own task worktree.";
+		for (const [message, tasks] of [
+			[text, [{ task: "Edit src/a.ts", host: "mini" }, { task: "Edit src/b.ts" }]],
+			["Edit src/a.ts or src/b.ts on host blade", ["Edit src/a.ts", "Edit src/b.ts"]],
+			["Edit src/a.ts on host blade; (2) on host blade: check it.", ["Edit src/a.ts", "Check it"]],
+			[text, ["Edit src/a.ts", "Check src/a.ts and src/b.ts"]],
+		] as const) {
+			const operator = {
+				message: { text: message },
+				knownHost: (id: string) => ["blade", "mini"].includes(id),
+				knownRoute: () => false,
+			};
+			const args = { agent: "coder", tasks };
+			const first = admission.prepareAdmissionArguments(args, operator);
+			deepStrictEqual(first, args);
+			const messageText = refusalOf(admission, first) ?? "";
+			match(messageText, /tasks\[0\].*"host":.*tasks\[1\]/u);
+			if (typeof tasks[0] === "string") match(messageText, /"host":"\?"/u);
+			const again = admission.prepareAdmissionArguments(args, operator);
+			deepStrictEqual(again, args);
+			strictEqual(refusalOf(admission, again), undefined);
+		}
+	});
+
+	it("never replaces an explicit worktree choice or adds a worktree outside Git", () => {
+		withTmpDir("dispatch-no-git-", (dir) => {
+			for (const [workspace, extra] of [
+				[dir, {}],
+				[process.cwd(), { worktree: false }],
+			] as const) {
+				const admission = createDispatchAdmissionController({
+					dispatch: {} as DispatchToolDeps["dispatch"],
+					getWorkspaceRoot: () => workspace,
+					getAgentSpecs: () => CAP_SPECS,
+				});
+				const args = { agent: "coder", tasks: ["Edit src/a.ts"], ...extra };
+				const prepared = admission.prepareAdmissionArguments(args, {
+					message: { text: "Edit src/a.ts in a task worktree." },
+					knownHost: () => false,
+					knownRoute: () => false,
+				});
+				deepStrictEqual(prepared, args);
+				match(refusalOf(admission, prepared) ?? "", /"worktree":true/u);
+			}
+		});
+	});
+
+	it("uses only operator target positions and positive worktree requests, including on graph additions", () => {
+		const admission = createDispatchAdmissionController({
+			dispatch: {} as DispatchToolDeps["dispatch"],
+			getAgentSpecs: () => CAP_SPECS,
+		});
+		const prepare = (text: string, extra: Record<string, unknown> = {}) =>
+			refusalOf(
+				admission,
+				admission.prepareAdmissionArguments(
+					{ task: "Fix a mini issue on dragon in an isolated worktree", agent: "coder", ...extra },
+					{
+						message: { text },
+						knownHost: (host) => ["mini", "blade", "dragon"].includes(host),
+						knownRoute: (connection, model) => connection === "lab" && model === "mini/qwen",
+					},
+				),
+			);
+		for (const text of [
+			"Make a mini fix in src/mini/x.mjs. Work on mini.js and on mini/file.",
+			"Run git worktree list. Do not use an isolated worktree.",
+			"Read src/worktree/x.mjs without using a task worktree.",
+			"Use lab/mini/unknown on missing.",
+		])
+			strictEqual(prepare(text), undefined, text);
+		match(prepare("Use hosts blade, mini and dragon.", { collective: "c1" }) ?? "", /blade, mini, dragon/u);
+		match(prepare("Run auf mini in a task worktree.") ?? "", /mini.*worktree: true/u);
+		strictEqual(prepare("Use an isolated worktree."), undefined);
+		match(prepare("Model lab/mini/qwen.") ?? "", /tasks\[i\]\.route.*lab\/mini\/qwen/u);
+		strictEqual(prepare("On mini using lab/mini/qwen", { host: "mini", route: "lab/mini/qwen:high" }), undefined);
+	});
+
 	it("seals the operator's checks and fork from one turn and never drops a check above the cap", () => {
 		withTmpDir("dispatch-checks-", (cwd) => {
 			const verification = Array.from({ length: 8 }, (_, i) => ({ check: `test:${i}` }));
@@ -430,14 +631,11 @@ describe("dispatch admission boundary", () => {
 		);
 	});
 
-	it("advertises object tasks with scalar pins but accepts string tasks and ordered host and route lists", () => {
+	it("accepts string tasks and ordered host and route lists beside free-form wire items", () => {
 		const wire = wireParameterSchema(coordinatorDispatchParameters());
 		const canonical = buildDispatchParameters();
-		strictEqual(wire.properties.tasks.items.type, "object");
-		for (const fields of [wire.properties, wire.properties.tasks.items.properties]) {
-			strictEqual(fields.host.type, "string");
-			strictEqual(fields.route.type, "string");
-		}
+		strictEqual(wire.properties.host.type, "string");
+		strictEqual(wire.properties.route.type, "string");
 		const args = {
 			host: ["mini", "local"],
 			route: ["main", "backup"],
@@ -459,6 +657,43 @@ describe("dispatch admission boundary", () => {
 			...args,
 			tasks: [{ task: "Inspect the parser" }, ...args.tasks.slice(1)],
 		});
+	});
+
+	it("preserves per-task worktrees and lifts only a unanimous apply before sealing the batch", () => {
+		const admission = createDispatchAdmissionController({
+			dispatch: {} as DispatchToolDeps["dispatch"],
+			getAgentSpecs: () => CAP_SPECS,
+		});
+		const first = { agent: "coder", task: "Edit a.ts", host: "blade", route: "lab/fast", worktree: true };
+		const second = { task: "Edit b.ts", agent: "coder", host: "mini", route: "lab/other", worktree: true };
+		const tasks = [first, second].map((item) => ({ ...item, apply: "preserve" }));
+		const prepared = admission.prepareAdmissionArguments({ tasks });
+		const snapshot = admission.state.trustedExecutionSnapshots.get(prepared);
+		ok(snapshot?.kind === "dispatch", refusalOf(admission, prepared));
+		strictEqual(prepared.apply, "preserve");
+		deepStrictEqual(prepared.tasks, [first, second]);
+		deepStrictEqual(
+			snapshot.requests.map((r) => [r.host, r.route, r.worktree, r.apply]),
+			[
+				["blade", "lab/fast", true, "preserve"],
+				["mini", "lab/other", true, "preserve"],
+			],
+		);
+		const mixed = admission.prepareAdmissionArguments({
+			tasks: [first, { agent: "scout", task: "Read b.ts", worktree: false }],
+		});
+		const admitted = admission.state.trustedExecutionSnapshots.get(mixed);
+		ok(admitted?.kind === "dispatch", refusalOf(admission, mixed));
+		deepStrictEqual(
+			admitted.requests.map((r) => r.worktree === true),
+			[true, false],
+		);
+		for (const input of [
+			{ tasks: [tasks[0], second] },
+			{ tasks: [tasks[0], { ...second, apply: "merge" }] },
+			{ tasks, apply: "merge" },
+		])
+			match(refusalOf(admission, admission.prepareAdmissionArguments(input)) ?? "", /tasks\[.+\]\.apply.*on the call/u);
 	});
 
 	it("carries council, review and compete routes under the route key from the call and the settings roster", () => {
@@ -498,7 +733,28 @@ describe("dispatch admission boundary", () => {
 		ok(!JSON.stringify([rostered, named, review, compete]).includes("target"));
 	});
 
-	it("refuses remote council member pins before preview and carries an explicit local pin into every round", async () => {
+	it("places gate seats by roster, call or agent route, keeping the council judge local unless pinned", () => {
+		const { settings } = validateSettings({
+			version: 2,
+			fleet: {
+				rosters: {
+					pair: {
+						members: [
+							{ label: "first", route: "main", host: "mini" },
+							{ label: "second", route: "main" },
+						],
+					},
+				},
+			},
+		});
+		settings.fleet.hosts = ["mini", "blade"].map((id) => ({ id, host: `${id}.invalid`, maxWorkers: 2 }));
+		settings.routes = { scout: { to: "stub/model", host: ["blade"] }, oracle: { to: "stub/model", host: ["mini"] } };
+		const place = createFleetPlacementPreviewResolver({
+			getSettings: () => settings,
+			fleet: createFleetRegistry(() => settings.fleet.hosts),
+			preflightVerdict: () => ({ ok: true, current: true, reason: null }),
+			hostSandbox: () => null,
+		});
 		const seen: DispatchRequest[] = [];
 		const deps = {
 			dispatch: {
@@ -506,7 +762,7 @@ describe("dispatch admission boundary", () => {
 					seen.push(request);
 					return {
 						agentId: request.agentId,
-						host: { id: "local", kind: "local" },
+						host: place(request).host,
 						connectionId: "stub",
 						wireModelId: "stub",
 					};
@@ -514,30 +770,39 @@ describe("dispatch admission boundary", () => {
 				costCeilingUsd: () => 1,
 			} as unknown as DispatchToolDeps["dispatch"],
 			getAgentSpecs: () => CAP_SPECS,
+			getWorkerRosters: () => settings.fleet.rosters,
 		};
-		const args = (host: unknown) =>
-			COORDINATOR_DISPATCH_ARGUMENTS.restore({
-				mode: "council",
-				task: "Compare the two options.",
-				rounds: 2,
-				members: JSON.stringify([
-					{ label: "first", agent: "scout" },
-					{ label: "remote-seat", agent: "scout", host },
-				]),
-			});
-		const tool = createDispatchTool(deps);
-		for (const host of ["mini", ["mini", "local"]]) {
-			const result = await tool.run(args(host));
-			ok(result.kind === "error");
-			match(result.message, /council_member_remote_host: members\[1\]\.host 'mini'.*host: "local"/u);
-		}
-		strictEqual(seen.length, 0);
 		const admission = createDispatchAdmissionController(deps);
-		const prepared = admission.prepareAdmissionArguments(args("local"));
-		strictEqual(refusalOf(admission, prepared), undefined);
+		const plan = (args: Record<string, unknown>) => {
+			const prepared = admission.prepareAdmissionArguments(args);
+			strictEqual(refusalOf(admission, prepared), undefined);
+			return admission.state.trustedResolvedPlans.get(prepared)?.tasks.map((task) => task.host);
+		};
+		const council = { mode: "council", task: "Compare the two options.", rounds: 2, synthesis: "judge" };
+		deepStrictEqual(plan({ ...council, roster: "pair" }), ["mini", "blade", "mini", "blade", "local"]);
+		const members = [
+			{ label: "first", agent: "scout" },
+			{ label: "second", agent: "scout", host: ["absent", "blade"] },
+		];
 		deepStrictEqual(
-			seen.map(({ host }) => host),
-			[undefined, "local", undefined, "local"],
+			plan(
+				COORDINATOR_DISPATCH_ARGUMENTS.restore({
+					...council,
+					host: "mini",
+					members: JSON.stringify(members),
+					judge: { host: "blade" },
+				}),
+			),
+			["mini", "blade", "mini", "blade", "blade"],
+		);
+		ok(seen.every((request) => request.readOnly && request.toolProfile === "council-read-only"));
+		const refused = admission.prepareAdmissionArguments({ ...council, members, host: "missing" });
+		match(refusalOf(admission, refused) ?? "", /unknown fleet host 'missing'/);
+		const task = { agent: "coder", task: "Implement a parser.", host: "mini" };
+		deepStrictEqual(plan({ ...task, review: { host: "blade", max_cycles: 1 } }), ["mini", "blade"]);
+		deepStrictEqual(
+			plan({ ...task, mode: "compete", candidates: [{ host: "blade", route: "stub" }, "stub"], judge: { host: "local" } }),
+			["blade", "mini", "local"],
 		);
 	});
 

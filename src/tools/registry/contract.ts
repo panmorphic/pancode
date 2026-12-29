@@ -331,6 +331,12 @@ export interface ToolInvokeOptions {
 	};
 	/** Host-owned task scope, preserved on nested gateway calls. */
 	turnConstraints?: TurnConstraints;
+	/** Main operator submission only. Lookups use the session's in-memory inventory. */
+	dispatchOperator?: {
+		readonly message: { readonly text: string };
+		knownHost(id: string): boolean;
+		knownRoute(connection: string, model: string): boolean;
+	};
 	/**
 	 * Host-owned, finish only: whether an earlier assistant message in this user turn already replied, allowing an empty
 	 * `reply` on a pinned declaration round without overwriting that earlier answer.

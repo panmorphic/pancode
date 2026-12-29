@@ -20,7 +20,7 @@ import type { DispatchContract } from "../domains/dispatch/contract.js";
 import type { DispatchEventSummary } from "../domains/dispatch/dispatch-run-events.js";
 import type { WithheldCapability } from "../domains/dispatch/envelope.js";
 import type { PendingGateDecisionHandle } from "../domains/dispatch/gate-decisions.js";
-import { countRunOutcomes, passedReportKind, runResultWord } from "../domains/dispatch/report-words.js";
+import { countRunOutcomes, passedReportKind, runPlacement, runResultWord } from "../domains/dispatch/report-words.js";
 import { isSucceededCheckerVerdict } from "../domains/dispatch/run-result-facts.js";
 import type { RunEnvelope, RunResult } from "../domains/dispatch/types.js";
 import { extractRunProvenance, provenanceCompactSuffix } from "../domains/evidence/provenance.js";
@@ -645,28 +645,22 @@ export function formatDispatchOutput(
 					? compactAnswer(answerText, receipt.runId, perRunOutputBytes)
 					: truncateUtf8(answerText, perRunOutputBytes, TRUNCATION_MARKER);
 		const sshHost = receipt.host?.kind === "ssh" ? receipt.host : null;
-		const sshHostLabel =
-			sshHost === null
-				? null
-				: sshHost.attestedHost !== undefined
-					? `${sshHost.id}(attested=${sshHost.attestedHost})`
-					: sshHost.host !== undefined
-						? `${sshHost.id}(configured=${sshHost.host})`
-						: sshHost.id;
+		const sshHostLabel = sshHost?.attestedHost
+			? ` attested=${sshHost.attestedHost}`
+			: sshHost?.host
+				? ` configured=${sshHost.host}`
+				: "";
 		const rerouteSuffix =
 			receipt.reroutes && receipt.reroutes.length > 0
 				? ` rerouted=${receipt.reroutes.map((hop) => `${hop.fromHost}->${hop.toHost}`).join(",")}`
 				: "";
-		const hostSuffix =
-			(sshHostLabel !== null
-				? ` host=${sshHostLabel}${sshHost?.hostMismatch === true ? ' host_mismatch="attested machine differs from preflight record"' : ""}`
-				: "") + rerouteSuffix;
+		const hostSuffix = `${sshHostLabel}${sshHost?.hostMismatch === true ? ' host_mismatch="attested machine differs from preflight record"' : ""}${rerouteSuffix}`;
 		return {
 			runId: receipt.runId,
 			outcome,
 			answered: answerText.length > 0,
 			lines: [
-				`- ${stepLabel}${receipt.runId} agent=${receipt.agentId} exit=${receipt.exitCode} connection=${receipt.connectionId} model=${receipt.wireModelId}${routeFromSuffix}${routeSkippedSuffix}${hostSuffix} tokens=${renderFactField(receipt.spend.totalTokens)}${evidenceSuffix}${outcomeSuffix}${noteSuffix}${failure}${provenance}${routingSuffix}${placementSuffix}${uncommittedSuffix}${run.recording ? ` recording_manifest=${JSON.stringify(run.recording.manifestPath)}` : ""}`,
+				`- ${stepLabel}${receipt.runId} ${runPlacement(receipt)} exit=${receipt.exitCode}${routeFromSuffix}${routeSkippedSuffix}${hostSuffix} tokens=${renderFactField(receipt.spend.totalTokens)}${evidenceSuffix}${outcomeSuffix}${noteSuffix}${failure}${provenance}${routingSuffix}${placementSuffix}${uncommittedSuffix}${run.recording ? ` recording_manifest=${JSON.stringify(run.recording.manifestPath)}` : ""}`,
 				`  ${workerTextLabel(trustStatus, view)}`,
 				...output.split("\n").map((line) => `  ${line}`),
 				...workerTextNonEvidenceNotices(view, trustStatus, answerText).map((notice) => `  ${notice}`),

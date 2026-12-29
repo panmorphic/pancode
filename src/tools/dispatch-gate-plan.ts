@@ -4,7 +4,6 @@ import * as agentives from "../domains/agentives/index.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import { type EvidencePacket, packetProvenance } from "../domains/dispatch/evidence-packet.js";
 import type { GateDecisionArtifact } from "../domains/dispatch/gate-decisions.js";
-import { narrowDispatchIntentToReadOnly, withDispatchIntentWriteRoots } from "../domains/dispatch/intent.js";
 import type { RunGateSubjectRef } from "../domains/dispatch/types.js";
 import {
 	type BackgroundSwitch,
@@ -14,7 +13,6 @@ import {
 	waitDispatchPlan,
 } from "./dispatch-detach.js";
 import type { VerifiedGateRun } from "./dispatch-gate-runs.js";
-import type { DispatchCompeteSettings } from "./dispatch-types.js";
 import type { OperatorMailChannel } from "./registry/contract.js";
 import type { ToolResult, ToolResultDetails } from "./tool-spec.js";
 
@@ -23,32 +21,6 @@ export interface GatePlanOptions {
 	operatorMail?: OperatorMailChannel | undefined;
 	detach?: boolean | undefined;
 	onStarted?: (() => void) | undefined;
-}
-
-/** A decider inherits the caller's limits and read scope, never the builder's writes, checks or route. */
-export function gateDeciderScope(
-	base: DispatchRequest,
-	seat: DispatchCompeteSettings["judge"],
-	scope = narrowDispatchIntentToReadOnly(base.intent ?? withDispatchIntentWriteRoots(undefined, [])),
-) {
-	const keys = [
-		"budget",
-		"record",
-		"cwd",
-		"turnConstraints",
-		"plan",
-		"parentToolCallId",
-		"rootRequestOrigin",
-		"decisionRefs",
-	] as const;
-	return {
-		...Object.fromEntries(keys.filter((key) => base[key] !== undefined).map((key) => [key, base[key]])),
-		readOnly: true as const,
-		intent: scope.verification.length ? { ...scope, verification: [] } : scope,
-		...(seat?.route !== undefined ? { route: seat.route } : {}),
-		...(seat?.host ? { host: seat.host } : {}),
-		...(seat?.hosts ? { hosts: [...seat.hosts] } : {}),
-	};
 }
 
 /** Replace only the preview stub: a live revision is still part of the decider's task. */

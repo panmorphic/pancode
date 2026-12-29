@@ -66,6 +66,8 @@ export interface TurnMiddlewareDeps {
 	headless?: boolean | undefined;
 	/** Facts the host itself seals on every ended turn beside the middleware's, such as a headless run's spent observation pool (CLI-P42). */
 	hostCompletionFacts?: () => CompletionFact[];
+	/** The session still owns work whose result has not reached the conversation. */
+	hasBackgroundWork?: (sessionId: string | undefined) => boolean;
 	/** The outputs the session's operator prompts named that do not exist at the seal (M-4): each is a `missing_output`. */
 	missingOutputs?: () => string[];
 	/**
