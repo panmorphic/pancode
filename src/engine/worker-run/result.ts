@@ -16,6 +16,7 @@ import { ToolNames } from "../../core/tool-names.js";
 import { formatDoubtReturnMessage, summarizeTurnCalls } from "../../core/turn-end.js";
 import { isRecord } from "../../core/type-guards.js";
 import { validateStructuredHelperResult } from "../../domains/agents/result-contract.js";
+import { projectWorkReport, unknownWorkReportFields } from "../../domains/agents/result-contract-allowance.js";
 import { builderReportFinish, nonBooleanBaselineReason } from "../../domains/agents/result-contract-builder-report.js";
 import { nodeResultContractFilesystem } from "../../domains/agents/result-contract-filesystem.js";
 import { gateCitationViolation } from "../../domains/agents/result-contract-gate.js";
@@ -108,9 +109,14 @@ export function createWorkerResult(scope: WorkerRunScope) {
 		if (!input.resultContract) return "missing helper result contract";
 		const coerced = mutationResult ? nonBooleanBaselineReason(submitted) : null;
 		if (coerced !== null) return coerced;
+		// The tool adapter sees projected arguments, but the wire bound and dropped names cover the original.
+		const original =
+			data !== submitted &&
+			isRecord(submitted) &&
+			unknownWorkReportFields(input.resultContract.kind, Object.keys(submitted)).length > 0;
 		const checked = validateStructuredHelperResult({
 			contract: input.resultContract,
-			data,
+			data: original ? submitted : data,
 			cwd: contractCwd,
 			observedReadRanges: groundingRanges(scope.observedReadRanges, scope.observedGrepLines),
 			networkAllowed: true,
@@ -153,6 +159,8 @@ export function createWorkerResult(scope: WorkerRunScope) {
 					"Submit the final internal result as this tool's arguments. Call alone, after gathering evidence. A validated submission finishes the run; no prose response follows." +
 					(mutationResult ? ` ${MUTATION_FAILURE_RULE}` : ""),
 				parameters: Type.Unsafe<Record<string, unknown>>(helperSchema),
+				prepareArguments: (args) =>
+					input.resultContract && isRecord(args) ? projectWorkReport(input.resultContract.kind, args).data : args,
 				async execute(id, args) {
 					if (scope.acceptedHelperResult !== null || phase.sealedBy !== null) {
 						return {

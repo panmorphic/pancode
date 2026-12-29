@@ -26,7 +26,11 @@ import {
 	isDurableAssistantMessage,
 	WORKER_ANSWER_CAPTURE_BYTES,
 } from "../../core/worker-output.js";
-import { resultContractOutputBytes } from "../agents/result-contract-allowance.js";
+import {
+	projectWorkReportText,
+	resultContractOutputBytes,
+	unknownWorkReportFields,
+} from "../agents/result-contract-allowance.js";
 import type { ResultContract, StructuredHelperResult } from "../agents/result-contract-types.js";
 import type { RunResultOutput } from "./types.js";
 
@@ -186,7 +190,7 @@ const WORKER_OUTPUT_TRUNCATION_MARKER = "\n[worker output truncated]";
  * valid (#350). The contract's own whole-result bound wins when it is larger;
  * structured contracts share the helper acceptance ceiling; prose contracts keep the floor.
  */
-export function workerOutputCaptureBytes(contract: ResultContract | null | undefined): number {
+function workerOutputCaptureBytes(contract: ResultContract | null | undefined): number {
 	return Math.max(WORKER_ANSWER_CAPTURE_BYTES, resultContractOutputBytes(contract) ?? 0);
 }
 
@@ -196,13 +200,9 @@ interface WorkerOutputCapture {
 }
 
 interface WorkerOutputCaptureOptions {
-	/** Byte bound for the sealed text; defaults to WORKER_ANSWER_CAPTURE_BYTES. */
-	maxBytes?: number;
+	contract?: ResultContract | null;
 	/** Only enabled for an admitted helper on a runtime with host-owned terminal events. */
-	helperResult?: {
-		contract: ResultContract;
-		validate(data: unknown): StructuredHelperResult | null;
-	};
+	validateHelper?: (data: unknown) => StructuredHelperResult | null;
 }
 
 const ARTIFACT_KINDS: ReadonlySet<string> = new Set(["plan", "review", "report"]);
@@ -256,10 +256,7 @@ function boundedOutput(state: RunResultOutput["state"], text: string, maxBytes: 
  * run's own (`workerOutputCaptureBytes`), never below the module floor.
  */
 export function createWorkerOutputCapture(options: WorkerOutputCaptureOptions = {}): WorkerOutputCapture {
-	const maxBytes = Math.max(
-		workerOutputCaptureBytes(options.helperResult?.contract),
-		Math.floor(options.maxBytes ?? WORKER_ANSWER_CAPTURE_BYTES),
-	);
+	const maxBytes = workerOutputCaptureBytes(options.contract);
 	let finalText: string | null = null;
 	let partialText = "";
 	let partialBytes = 0;
@@ -283,18 +280,33 @@ export function createWorkerOutputCapture(options: WorkerOutputCaptureOptions = 
 			if (event.type === "pancode_helper_result") {
 				const payload = event.payload;
 				if (
-					!options.helperResult ||
+					!options.validateHelper ||
+					!options.contract ||
 					!isRecord(payload) ||
 					payload.version !== 1 ||
-					payload.kind !== options.helperResult.contract.kind
+					payload.kind !== options.contract.kind
 				)
 					return;
-				const structured = options.helperResult.validate(payload.data);
+				const structured = options.validateHelper(payload.data);
 				if (structured === null || structured.kind !== payload.kind) return;
 				const text = JSON.stringify(structured.data);
 				// Never seal an intact structured payload beside clipped compatibility JSON.
 				if (Buffer.byteLength(text, "utf8") > maxBytes) return;
-				structuredOutput = { ...boundedOutput("final", text, maxBytes), structured: structuredClone(structured) };
+				const { droppedFields = [], ...report } = structured;
+				// A worker can supply diagnostic names, never values or an instruction to omit a required field.
+				const names = payload.droppedFields;
+				const remote =
+					Array.isArray(names) &&
+					names.every((name) => typeof name === "string") &&
+					Buffer.byteLength(JSON.stringify(names), "utf8") <= maxBytes
+						? unknownWorkReportFields(structured.kind, names)
+						: [];
+				const dropped = [...new Set([...droppedFields, ...remote])];
+				structuredOutput = {
+					...boundedOutput("final", text, maxBytes),
+					structured: structuredClone(report),
+					...(dropped.length ? { droppedFields: dropped } : {}),
+				};
 				return;
 			}
 			if (
@@ -370,13 +382,19 @@ export function createWorkerOutputCapture(options: WorkerOutputCaptureOptions = 
 				};
 			}
 			// List every artifact's receipt first so every path survives the byte bound, followed by bodies and any reply.
-			if (artifacts.length > 0) {
-				const receipts = artifacts.map(({ receipt }) => receipt).join("\n");
-				const bodies = artifacts.map(({ body }) => body).join("\n\n");
-				const text = finalText === null ? `${receipts}\n\n${bodies}` : `${receipts}\n\n${bodies}\n\n${finalText}`;
-				return boundedOutput("final", text, maxBytes);
+			if (artifacts.length > 0 || finalText !== null) {
+				const parts = artifacts.length
+					? [artifacts.map(({ receipt }) => receipt).join("\n"), ...artifacts.map(({ body }) => body)]
+					: [];
+				if (finalText !== null) parts.push(finalText);
+				const output = boundedOutput("final", parts.join("\n\n"), maxBytes);
+				// Check the original bound first. Never interpret a document body as the model's report.
+				if (output.truncated || !options.contract || finalText === null) return output;
+				const report = projectWorkReportText(options.contract, finalText);
+				if (report === null) return output;
+				parts[parts.length - 1] = report.text;
+				return { ...boundedOutput("final", parts.join("\n\n"), maxBytes), droppedFields: report.droppedFields };
 			}
-			if (finalText !== null) return boundedOutput("final", finalText, maxBytes);
 			if (contextExhausted && narration.length > 0) return boundedOutput("partial", narration, maxBytes);
 			return undefined;
 		},

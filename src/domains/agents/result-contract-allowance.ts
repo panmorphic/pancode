@@ -1,9 +1,49 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { parseJsonObjectPayload } from "../../core/json-payload.js";
 import type { ResultContract } from "./result-contract-types.js";
 
 /** Shared acceptance/capture ceiling: a worker may not accept a result the parent cannot retain. */
 export const STRUCTURED_HELPER_RESULT_MAX_BYTES = 32_768;
+
+// Only these reports describe work. Verdicts, ballots and every nested object keep their closed shapes.
+const WORK_REPORT_FIELDS: Partial<Record<ResultContract["kind"], readonly string[]>> = {
+	"mutation-report": [
+		"mutatedPaths",
+		"validations",
+		"observations",
+		"declaredChecks",
+		"commitMessage",
+		"summary",
+		"completion",
+	],
+	"artifact-report": ["completion", "summary"],
+	"scout-report": ["findings", "needsSplit", "proposedSubtasks"],
+	"research-report": ["source", "findings"],
+};
+
+export function unknownWorkReportFields(kind: ResultContract["kind"], fields: readonly string[]): string[] {
+	const allowed = WORK_REPORT_FIELDS[kind];
+	return allowed ? fields.filter((key) => !allowed.includes(key)) : [];
+}
+
+/** Keep the submitted object intact for byte limits, rejection diagnostics and pre-coercion checks. */
+export function projectWorkReport(kind: ResultContract["kind"], value: Record<string, unknown>) {
+	const droppedFields = unknownWorkReportFields(kind, Object.keys(value));
+	if (droppedFields.length === 0) return { data: value, droppedFields };
+	const data = { ...value };
+	for (const key of droppedFields) delete data[key];
+	return { data, droppedFields };
+}
+
+/** Keep the original spelling of a plain answer unless its report actually needs filtering. */
+export function projectWorkReportText(contract: ResultContract, text: string) {
+	if (!WORK_REPORT_FIELDS[contract.kind]) return null;
+	const parsed = parseJsonObjectPayload(text);
+	if (!parsed.ok) return null;
+	const { data, droppedFields } = projectWorkReport(contract.kind, parsed.value);
+	return droppedFields.length ? { text: JSON.stringify(data), droppedFields } : null;
+}
 
 /**
  * Bytes of authored commit message a terminal result may carry. A commit

@@ -557,6 +557,7 @@ export function settleFinishedRun(
 						text: receipt.output.text,
 						bytes: receipt.output.bytes,
 						truncated: receipt.output.truncated,
+						...(receipt.output.droppedFields !== undefined ? { droppedFields: receipt.output.droppedFields } : {}),
 						...(receipt.output.structured !== undefined ? { structured: receipt.output.structured } : {}),
 					}
 				: null,

@@ -40,7 +40,6 @@ import {
 	withoutDelegationStandInModel,
 } from "./bundle-support.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
-import { workerOutputCaptureBytes } from "./event-pump.js";
 import { dispatchResultContract, withAttemptRole } from "./execution-role.js";
 import type { GradeContract, GradeFacts } from "./grading.js";
 import { sealedAnswerBudgetBytes } from "./handback.js";
@@ -294,7 +293,7 @@ async function spawnAcp(rt: DispatchRuntime, attempt: LaunchedAttempt, state: Ac
 				? continuation.agent
 				: { instanceId: runId, revisionHash: lifecycle.recipeRevisionHash },
 		outputCaptureOptions: {
-			maxBytes: workerOutputCaptureBytes(dispatchResultContract(req, req.agentId ? agents.getSpec(req.agentId) : null)),
+			contract: dispatchResultContract(req, req.agentId ? agents.getSpec(req.agentId) : null) ?? null,
 		},
 	};
 }

@@ -7,6 +7,7 @@ import { isHoareAssurance } from "../../core/hoare.js";
 import { INTERNAL_HELPER_RESULT_KINDS } from "../../lib/worker-wire/protocol.js";
 import {
 	parseResultSummaryMaxBytes,
+	projectWorkReport,
 	resultContractOutputBytes,
 	STRUCTURED_HELPER_RESULT_MAX_BYTES,
 } from "./result-contract-allowance.js";
@@ -74,7 +75,8 @@ export function validateStructuredHelperResult(
 	}
 	const validation = validateResultContract({ ...input, output });
 	if (validation.conformance !== "pass") return { validation, structured: null };
-	let data = JSON.parse(output) as Record<string, unknown>;
+	const projected = projectWorkReport(input.contract.kind, JSON.parse(output));
+	let data = projected.data;
 	// Salvage is data-only: discard unknown fields and any split/control claims.
 	// Preserve ungrounded observations without accidentally promoting their citations.
 	if (validation.scout?.degradedReason !== undefined) {
@@ -87,7 +89,15 @@ export function validateStructuredHelperResult(
 	// Salvage adds canonical fields; its serialized result must fit too.
 	if (Buffer.byteLength(JSON.stringify(data), "utf8") > maxBytes)
 		return reject(`helper result exceeds ${maxBytes} UTF-8 bytes; shorten the result`);
-	return { validation, structured: { version: 1, kind: input.contract.kind as InternalHelperResultKind, data } };
+	return {
+		validation,
+		structured: {
+			version: 1,
+			kind: input.contract.kind as InternalHelperResultKind,
+			data,
+			...(projected.droppedFields.length ? { droppedFields: projected.droppedFields } : {}),
+		},
+	};
 }
 
 function parseDelegationPlanResult(output: string | null): DelegationPlanResult | null {
@@ -282,15 +292,7 @@ function validateResearch(
 ): ResultContractValidation {
 	const parsed = parseJson(output);
 	if (!parsed.ok) return failure(contract, "unmeasured", `Research result payload failed: ${parsed.reason}`);
-	const value = parsed.value;
-	const unknown = Object.keys(value).filter((key) => key !== "source" && key !== "findings");
-	if (unknown.length > 0) {
-		return failure(
-			contract,
-			"unmeasured",
-			`Research result field${unknown.length === 1 ? "" : "s"} ${unknown.join(", ")} ${unknown.length === 1 ? "is" : "are"} not legal; legal top-level fields are source and findings`,
-		);
-	}
+	const { data: value } = projectWorkReport(contract.kind, parsed.value);
 	if (value.source !== "local" && value.source !== "external") {
 		return failure(contract, "unmeasured", 'Research field "source" must be one of: local | external');
 	}

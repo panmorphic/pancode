@@ -26,7 +26,7 @@ import type { DispatchRuntime } from "./bundle-runtime.js";
 import { connectionToolCapability } from "./connection-resolution.js";
 import type { DispatchPrefixGroup } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
-import { type createWorkerOutputCapture, workerOutputCaptureBytes } from "./event-pump.js";
+import type { createWorkerOutputCapture } from "./event-pump.js";
 import { dispatchResultContract } from "./execution-role.js";
 import { prepareFleetChangeReturn } from "./fleet-change-return.js";
 import { readFleetPreflightRecords } from "./fleet-preflight.js";
@@ -566,7 +566,7 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 	// validated against; a conforming result never arrives clipped.
 	const helperContract = dispatchResultContract(req, lifecycle.recipe);
 	const outputCaptureOptions: Parameters<typeof createWorkerOutputCapture>[0] = {
-		maxBytes: workerOutputCaptureBytes(helperContract),
+		contract: helperContract ?? null,
 		...(attempt.spec.helperResult === true &&
 		acceptsOutcomeCodeEvents &&
 		(helperContract?.kind === "mutation-report" ||
@@ -575,18 +575,15 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 		helperContract &&
 		(INTERNAL_HELPER_RESULT_KINDS as readonly string[]).includes(helperContract.kind)
 			? {
-					helperResult: {
-						contract: helperContract,
-						validate: (data: unknown) =>
-							validateStructuredHelperResult({
-								contract: helperContract,
-								data,
-								cwd: lifecycle.cwd,
-								networkAllowed: workerHasNetworkPosture(lifecycle.admission),
-								observedRunEffects: runEffects.snapshot(),
-								filesystem: nodeResultContractFilesystem(),
-							}).structured,
-					},
+					validateHelper: (data: unknown) =>
+						validateStructuredHelperResult({
+							contract: helperContract,
+							data,
+							cwd: lifecycle.cwd,
+							networkAllowed: workerHasNetworkPosture(lifecycle.admission),
+							observedRunEffects: runEffects.snapshot(),
+							filesystem: nodeResultContractFilesystem(),
+						}).structured,
 				}
 			: {}),
 	};

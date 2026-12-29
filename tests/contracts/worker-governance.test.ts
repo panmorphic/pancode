@@ -1397,7 +1397,7 @@ describe("worker refusal limit", () => {
 					[mark("one")],
 					[mark("two")],
 					[mark("three")],
-					[{ name: "pancode_submit_result", arguments: JSON.stringify(report) }],
+					[{ name: "pancode_submit_result", arguments: JSON.stringify({ ...report, claim: "e16" }) }],
 				],
 				true,
 			);
@@ -1411,7 +1411,9 @@ describe("worker refusal limit", () => {
 				tools: ["bash", "pancode_submit_result"],
 				choice: { type: "function", function: { name: "pancode_submit_result" } },
 			});
-			strictEqual(helper.helperResults.length, 1);
+			deepStrictEqual(helper.helperResults, [
+				{ version: 1, kind: "mutation-report", data: report, droppedFields: ["claim"] },
+			]);
 			const final = stuck.resolved.at(-1) ?? "";
 			ok(final.startsWith("permission refusal limit reached"), final);
 			deepStrictEqual(

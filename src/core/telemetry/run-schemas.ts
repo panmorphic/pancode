@@ -743,6 +743,7 @@ export const RunResultObjectSchema = Type.Object(
 					text: Type.String(),
 					bytes: count,
 					truncated: Type.Boolean(),
+					droppedFields: Type.Optional(Type.Array(Type.String())),
 					/** The host-validated internal handoff; `text` holds the same payload as canonical JSON. */
 					structured: Type.Optional(
 						Type.Object(

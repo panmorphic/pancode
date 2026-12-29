@@ -5,12 +5,13 @@ import { stripAuthoredTrailers } from "../../core/commit-message.js";
 import { type CompletionDeclaration, parseCompletionDeclaration } from "../../core/completion.js";
 import { checkIdentity, observedValidationCommand } from "../safety/protected-artifacts.js";
 import {
+	projectWorkReport,
 	RESULT_COMMIT_MESSAGE_MAX_BYTES,
 	resultContractOutputBytes,
 	resultSummaryMaxBytes,
 } from "./result-contract-allowance.js";
 import { parseChecks } from "./result-contract-code-report.js";
-import { failure, parseJson, string, success, unexpectedResultKeyReason } from "./result-contract-payload.js";
+import { failure, parseJson, string, success } from "./result-contract-payload.js";
 import { MUTATION_FAILURE_RULE } from "./result-contract-schema.js";
 import type {
 	ObservedRunEffects,
@@ -451,11 +452,10 @@ export function validateArtifactReport(
 ): ResultContractValidation {
 	const parsed = parseJson(input.output);
 	if (!parsed.ok) return failure(contract, "unmeasured", parsed.reason);
-	const unexpected = unexpectedResultKeyReason("Artifact result", parsed.value, ["completion", "summary"]);
-	if (unexpected !== null) return failure(contract, "unmeasured", unexpected);
-	const completion = completionFieldReason("Artifact result", parsed.value);
+	const { data } = projectWorkReport(contract.kind, parsed.value);
+	const completion = completionFieldReason("Artifact result", data);
 	if (completion !== null) return failure(contract, "unmeasured", completion);
-	const summary = parsed.value.summary;
+	const summary = data.summary;
 	if (summary !== undefined && summary !== null && typeof summary !== "string")
 		return failure(contract, "unmeasured", "Artifact result summary must be a string when present");
 	if (contract.path !== undefined) {
@@ -491,17 +491,7 @@ export function validateMutation(
 	}
 	const parsed = parseJson(input.output);
 	if (!parsed.ok) return failure(contract, "unmeasured", parsed.reason);
-	const value = parsed.value;
-	const unexpected = unexpectedResultKeyReason("Mutation result", value, [
-		"mutatedPaths",
-		"validations",
-		"observations",
-		"declaredChecks",
-		"commitMessage",
-		"summary",
-		"completion",
-	]);
-	if (unexpected !== null) return failure(contract, "unmeasured", unexpected);
+	const { data: value } = projectWorkReport(contract.kind, parsed.value);
 	const completion = completionFieldReason("Mutation result", value);
 	if (completion !== null) return failure(contract, "unmeasured", completion);
 	if (
