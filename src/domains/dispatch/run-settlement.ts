@@ -20,6 +20,7 @@ import {
 	type RunSettled,
 	SEALED_CHECK_REPORT_KEYS_MAX,
 	type SealedCheckReport,
+	type WithheldChecks,
 } from "../../core/telemetry/run-schemas.js";
 import type { TurnEndReview } from "../../core/turn-end.js";
 import { createRedactionTally, redactSecretsDeep } from "../../lib/secrets/redact.js";
@@ -397,6 +398,7 @@ export function settleFinishedRun(
 		processExitCode: number | null;
 		frameType: string | null;
 		usage: RunUsageFacts | undefined;
+		withheldChecks?: WithheldChecks;
 		/** From the ledger row's phase marks; a producer settling without its row records them unmarked. */
 		phaseTiming?: RunPhaseDurations;
 		/** How the run's step template pipeline ended, when the run drove one (bt-20). */
@@ -573,6 +575,7 @@ export function settleFinishedRun(
 						...(receipt.worktree.changedPaths !== undefined ? { changedPaths: [...receipt.worktree.changedPaths] } : {}),
 						...(receipt.worktree.deletedPaths !== undefined ? { deletedPaths: [...receipt.worktree.deletedPaths] } : {}),
 						...(receipt.worktree.commit !== undefined ? { commit: receipt.worktree.commit } : {}),
+						...(input.withheldChecks ? { withheldChecks: input.withheldChecks } : {}),
 						...(receipt.worktree.landing !== undefined ? { landing: { ...receipt.worktree.landing } } : {}),
 						...(receipt.worktree.reason !== undefined ? { reason: receipt.worktree.reason } : {}),
 						...(receipt.worktree.detail !== undefined ? { detail: receipt.worktree.detail } : {}),
@@ -747,6 +750,7 @@ export function finishRunResult(
 		processExitCode: number | null;
 		frameType: string | null;
 		usage: RunUsageFacts | undefined;
+		withheldChecks?: WithheldChecks;
 		stepPipeline?: RunSettled["stepPipeline"];
 		askedByTool?: ReadonlyMap<string, number>;
 		repairRounds?: number;

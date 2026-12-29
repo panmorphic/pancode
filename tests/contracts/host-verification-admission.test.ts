@@ -1428,6 +1428,11 @@ describe("host checks whose package manager is missing (#102)", () => {
 
 			const kept = await dispatch();
 			strictEqual(kept.outcomeCode, "merge_withheld");
+			const stateDir = process.env.PANCODE_STATE_DIR;
+			ok(stateDir);
+			const stored = readVerifiedRun(stateDir, kept.runId)?.result;
+			ok(stored?.state === "resolved");
+			deepStrictEqual(stored.value.worktree?.withheldChecks, { kind: "requested", names: ["verify test"] });
 			match(kept.outcomeDetail ?? "", WHY);
 			strictEqual(readFileSync(join(root, "input.txt"), "utf8"), "change 1\n");
 			const branch = kept.worktree?.branch ?? "";

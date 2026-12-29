@@ -90,8 +90,8 @@ interface StandingEntry extends Omit<StandingPassRecord, "check"> {
 	receiptLabel?: string | undefined;
 }
 
-function currentWorkspacePass(entry: StandingEntry): boolean {
-	return entry.sealed && entry.passed && entry.fresh === true && !entry.outsideCwd;
+function currentWorkspaceCheck(entry: StandingEntry): boolean {
+	return entry.sealed && entry.fresh === true && !entry.outsideCwd;
 }
 
 const effectiveBase = (root: string, args: Record<string, unknown> | undefined) =>
@@ -506,7 +506,18 @@ export function createFactFold(options: FactFoldOptions) {
 		currentMutationCount: () => mutationCount,
 		currentCheckCalls: () =>
 			[...entries.values()].flatMap((entry) =>
-				entry.launchId !== undefined && currentWorkspacePass(entry) ? [entry.launchId] : [],
+				entry.launchId !== undefined && currentWorkspaceCheck(entry)
+					? [
+							{
+								id: entry.launchId,
+								passed: entry.passed,
+								tool: entry.tool,
+								args: entry.args,
+								keys: entry.receiptKeys,
+								declared: entry.declared,
+							},
+						]
+					: [],
 			),
 		read() {
 			const all = [...entries.values()];
@@ -534,7 +545,7 @@ export function createFactFold(options: FactFoldOptions) {
 			for (const e of sealed) {
 				for (const k of e.receiptKeys) checkOutcomes.set(k, e.passed);
 				if (e.tool !== ToolNames.Verify) validationOutcomes.set(e.name, e.passed);
-				if (currentWorkspacePass(e)) {
+				if (e.passed && currentWorkspaceCheck(e)) {
 					for (const check of e.declared) validationCommands.add(check.id);
 					if (e.receiptLabel) validationCommands.add(e.receiptLabel);
 				}

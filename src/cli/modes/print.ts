@@ -514,7 +514,7 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 	// through them: its expiry starts the shutdown, whose drain aborts the check in flight (CLI-P6).
 	let verify: RunJsonVerifyResult[] | null = null;
 	if (options.verify !== undefined && !termination.isShuttingDown() && result.abortReason === null) {
-		dispatchChecks.startVerify(settlement);
+		dispatchChecks.startVerify(settlement, options.verify.checks.length);
 		const onForceExit = termination.onForceExit?.bind(termination);
 		verifyRun = runHeadlessVerifyChecks(
 			{ ...options.verify, base: verifyBase, scratchDir: join(pancodeStateDir(), "scratch", runId) },

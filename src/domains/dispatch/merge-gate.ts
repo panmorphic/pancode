@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { taskCommitSubject } from "../../core/commit-message.js";
+import type { WithheldChecks } from "../../core/telemetry/run-schemas.js";
 import type { RunAssurance } from "../../core/telemetry/run-vocabulary.js";
 import { isTestFilePath } from "../../core/test-paths.js";
 import { mutationReportDeclaredChecks, mutationReportFailures } from "../agents/result-contract-builder-report.js";
@@ -180,16 +181,21 @@ function compromisedVerdict(
 		return `${named}${names.length > 3 ? `; and ${names.length - 3} more` : ""}`;
 	};
 	const failed = mutationReportFailures(contract, output, notRunChecks, checkOutcomes, baselineFailures);
+	// A verify call records both a tool aggregate and the command it ran. Only the latter names a rerunnable check.
+	const names = [...new Set([...failed, ...failedChecks.filter((name) => name !== "verify")])];
+	const withheldChecks = names.length ? { withheldChecks: { kind: "failed" as const, names } } : {};
 	const already = "if that failure was already there";
 	if (failed.length > 0)
 		return {
 			reason: `the worker's own report lists a failing validation (${listed(failed)})`,
+			...withheldChecks,
 			appliesWhen: already,
 			failedValidation: `failed validation: ${listed(failed)}, in the worker's own report`,
 		};
 	if (failedChecks.length > 0)
 		return {
 			reason: `a check this run executed failed on its final tree (${listed(failedChecks)})`,
+			...withheldChecks,
 			appliesWhen: already,
 			failedValidation: `failed validation: ${listed(failedChecks)}, on its final tree`,
 		};
@@ -296,6 +302,7 @@ export function boundedCheck(check: string): string {
 
 /** Why a merge is held and the condition under which the preserved branch is still safe to merge. */
 interface MergeGateVerdict {
+	withheldChecks?: WithheldChecks;
 	/** The failing or unrun check, as a clause: what the operator is being asked to overlook. */
 	reason: string;
 	/** Completes "`pancode fleet land <branch> --yes` lands it ...". */
@@ -338,7 +345,7 @@ function withheldReason(input: MergeGateInput): MergeGateVerdict | null {
 		};
 	}
 	if (input.assurance === "compromised" && input.expectedRed !== true) {
-		const { reason, appliesWhen } = compromisedVerdict(
+		const { reason, appliesWhen, withheldChecks } = compromisedVerdict(
 			input.contract,
 			input.output,
 			input.failedChecks ?? [],
@@ -346,19 +353,23 @@ function withheldReason(input: MergeGateInput): MergeGateVerdict | null {
 			input.checkOutcomes,
 			input.baselineFailures,
 		);
-		return { reason, appliesWhen };
+		return { reason, appliesWhen, ...(withheldChecks ? { withheldChecks } : {}) };
 	}
 	const unavailable = unavailableHostChecks(input.hostVerification?.checks);
-	if (unavailable.length > 0) return { reason: unavailable.join("; "), appliesWhen: "if you accept it unchecked" };
-	const staleHostChecks =
-		input.hostVerification?.checks.filter((check) => check.notRun === "checkout-changed").map((check) => check.check) ??
-		[];
-	if (staleHostChecks.length > 0) {
-		const named = staleHostChecks.slice(0, 3).map(boundedCheck).join("; ");
-		const more = staleHostChecks.length > 3 ? `; and ${staleHostChecks.length - 3} more` : "";
+	const unanswered =
+		input.hostVerification?.checks
+			.filter((check) => check.notRun === "unavailable" || check.notRun === "checkout-changed")
+			.map((check) => check.check) ?? [];
+	const withheldChecks: WithheldChecks = { kind: "requested", names: unanswered.map((id) => `verify ${id}`) };
+	if (unavailable.length > 0)
+		return { reason: unavailable.join("; "), appliesWhen: "if you accept it unchecked", withheldChecks };
+	if (unanswered.length > 0) {
+		const named = unanswered.slice(0, 3).map(boundedCheck).join("; ");
+		const more = unanswered.length > 3 ? `; and ${unanswered.length - 3} more` : "";
 		return {
 			reason: `the checkout changed during host verification, so its declared checks did not judge the result (${named}${more})`,
 			appliesWhen: "once those checks pass on the settled tree",
+			withheldChecks,
 		};
 	}
 	if (
@@ -368,12 +379,14 @@ function withheldReason(input: MergeGateInput): MergeGateVerdict | null {
 		input.contract === null
 	)
 		return null;
-	const first = mutationReportDeclaredChecks(input.contract, input.output).find(
+	const requested = mutationReportDeclaredChecks(input.contract, input.output).filter(
 		(entry) => !NO_CHECK_APPLIES.test(entry),
 	);
+	const first = requested[0];
 	if (first === undefined) return null;
 	return {
 		reason: `the worker asked for a check the host did not run (${boundedCheck(first)})`,
+		withheldChecks: { kind: "requested", names: requested },
 		appliesWhen: "once that check passes",
 	};
 }

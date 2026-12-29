@@ -190,6 +190,9 @@ export function prepareNativeSettlement(
 			processExitCode: result.exitCode,
 			frameType: result.channelFailure ?? null,
 			usage: settling.finalCallUsage?.facts,
+			...(graded.outcomeCode === "merge_withheld" && settling.withheldVerdict?.withheldChecks
+				? { withheldChecks: settling.withheldVerdict.withheldChecks }
+				: {}),
 			...(attempt.reportedRepairRounds !== undefined ? { repairRounds: attempt.reportedRepairRounds } : {}),
 			...(settling.doubtReview !== undefined ? { review: settling.doubtReview } : {}),
 			...(verifiedDelivery !== null
