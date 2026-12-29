@@ -13,6 +13,13 @@ import { readPancodeVersion } from "../../src/core/package-root.js";
 import { installedBuildId } from "../../src/core/running-build.js";
 import { taskWorktreeClaimParent } from "../../src/core/task-worktree-claim.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
+import {
+	assignSeat,
+	hostLedger,
+	joinSeat,
+	openPeerCollective,
+	releaseHostLedger,
+} from "../../src/domains/agentives/index.js";
 import { returnStagedWork } from "../../src/domains/dispatch/delivery-return.js";
 import { type HomeDeliveryRecord, homeDeliveryPaths } from "../../src/domains/dispatch/delivery-state.js";
 import { freeHostNotice, remoteJobsByHost } from "../../src/domains/dispatch/delivery-status.js";
@@ -51,6 +58,8 @@ import { createFleetRegistry } from "../../src/domains/scheduling/cluster.js";
 import { readVerifiedRun } from "../../src/domains/telemetry/index.js";
 import { generateReceiptKeyPair } from "../../src/lib/worker-wire/delivery-codec.js";
 import { createDispatchTool } from "../../src/tools/dispatch.js";
+import { recoverGate } from "../../src/tools/dispatch-gate-runs.js";
+import type { DispatchToolDeps } from "../../src/tools/dispatch-types.js";
 import { makeDispatchBundle, observedReadEvents } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -203,6 +212,33 @@ test("only a transient host failure is a missing worker, not a wrong pin, failed
 	strictEqual(lostHostReason({ ...failed, record: { settled: { frameType: null } } }), null);
 });
 
+test("a durable SSH join without a run row cannot be silently repeated on council readmission", async (t) => {
+	const env = await isolatePancodeEnv();
+	t.after(() => env.restore());
+	const prefix = "council:crash:";
+	const board = await openPeerCollective({
+		ledger: "interrupted",
+		origin: `${prefix}group`,
+		tasks: [{ title: "member-1: scout", brief: "Compare" }],
+	});
+	const ledger = await hostLedger(board.ledger);
+	const seat = assignSeat(ledger, { id: board.ledger, collective: board.collective, task: board.tasks[0] ?? "t1" });
+	joinSeat(ledger, board.collective, {
+		member: seat.member,
+		attempt: seat.attempt,
+		agent: "scout",
+		role: "seat",
+		run: "joined-remote",
+		host: "mini",
+		route: { connection: "fixture", model: "model" },
+		capabilities: { hostFacts: true, readBoard: false, propose: false, peerData: false, directive: false, abort: true },
+	});
+	await ledger.flush();
+	await releaseHostLedger(board.ledger);
+	const deps = { dispatch: { getRun: () => null } } as unknown as DispatchToolDeps;
+	throws(() => recoverGate(deps, board.ledger, prefix, "council", () => "member-1"), /joined-remote on host 'mini'/);
+});
+
 test("a council uses the admitted SSH hosts, seals each seat there and judges locally after one link is lost", {
 	skip: process.platform === "win32",
 }, async (t) => {
@@ -222,6 +258,8 @@ test("a council uses the admitted SSH hosts, seals each seat there and judges lo
 	const fleet = createFleetRegistry(() => settings.fleet.hosts);
 	const ctx = dispatchStubContext({ settings, scheduling: { fleet } });
 	const starts: string[] = [];
+	let offline = false;
+	let rejectProject = false;
 	const spawnOn =
 		(host: string): WorkerTransport["spawn"] =>
 		(spec) => {
@@ -235,7 +273,7 @@ test("a council uses the admitted SSH hosts, seals each seat there and judges lo
 			if (judge) {
 				match(briefing, /answer from mini/);
 				match(briefing, /answer from blade/);
-				match(briefing, /SSH link to host 'away' was lost/);
+				match(briefing, offline ? /fleet host 'away' is offline/ : /SSH link to host 'away' was lost/);
 			} else doesNotMatch(briefing, /answer from /);
 			const lost = host === "away";
 			return {
@@ -263,7 +301,7 @@ test("a council uses the admitted SSH hosts, seals each seat there and judges lo
 		}),
 		hostSandbox: () => ({ available: true, backend: "bwrap" as const, reason: null, network: null }),
 		preflightVerdict: (_host: unknown, project: string) => ({
-			ok: project === root,
+			ok: project === root && !rejectProject,
 			current: true,
 			reason: `not preflighted: ${project}`,
 		}),
@@ -281,7 +319,7 @@ test("a council uses the admitted SSH hosts, seals each seat there and judges lo
 		getAgentSpecs: () => ctx.getContract("agents")?.listSpecs() ?? [],
 		getAutonomy: () => "yolo",
 	});
-	const result = await tool.run({
+	const args = {
 		mode: "council",
 		task: "Should we keep target.txt?",
 		cwd: root,
@@ -291,7 +329,8 @@ test("a council uses the admitted SSH hosts, seals each seat there and judges lo
 			{ label: "south", agent: "scout" },
 			{ label: "west", agent: "scout", host: "away" },
 		],
-	});
+	};
+	const result = await tool.run(args);
 	ok(result.kind === "ok", result.kind === "error" ? result.message : "council did not return an answer");
 	match(result.output, /missing seat: SSH link to host 'away' was lost/);
 	match(result.output, /Two agree\./);
@@ -305,6 +344,25 @@ test("a council uses the admitted SSH hosts, seals each seat there and judges lo
 		strictEqual(sealed.settled.host?.id, seat.host?.id);
 		strictEqual(sealed.settled.envelope?.write.mode, "none");
 	}
+
+	starts.length = 0;
+	ok(tool.prepareAdmissionArguments);
+	const approved = tool.prepareAdmissionArguments({ ...args, task: "Compare target.txt again." });
+	offline = true;
+	for (let i = 0; i < 10; i++) fleet.recordChannelFailure("away", "lost SSH link");
+	const reduced = await tool.run(approved);
+	ok(reduced.kind === "ok", reduced.kind === "error" ? reduced.message : "no result");
+	match(reduced.output, /fleet host 'away' is offline/);
+	deepStrictEqual(starts.slice(0, -1).sort(), ["blade", "mini"]);
+	strictEqual(starts.at(-1), "local");
+
+	starts.length = 0;
+	const stale = tool.prepareAdmissionArguments({ ...args, task: "Verify the project before starting." });
+	rejectProject = true;
+	const refused = await tool.run(stale);
+	ok(refused.kind === "error");
+	match(refused.message, /not preflighted/);
+	deepStrictEqual(starts, []);
 });
 
 test("SSH playbook steps use the project preflight and carry their changes through a local code step", {
