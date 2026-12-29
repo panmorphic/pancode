@@ -50,8 +50,7 @@ export function dispatchSchemaCompositionFor(fleet: FleetShape): DispatchSchemaC
 
 const TARGET_FIELDS = ["host", "route"] as const;
 
-// Some grammar-driven models omit per-task pins when offered a union. Carry lists
-// through the attached string schema as JSON, then restore them for canonical validation.
+// Carry lists through the attached string schema as JSON, then restore them for canonical validation.
 function encodeTargetLists(args: Record<string, unknown>): Record<string, unknown> {
 	let encoded: Record<string, unknown> | undefined;
 	for (const key of TARGET_FIELDS) {
@@ -68,7 +67,13 @@ export const COORDINATOR_DISPATCH_ARGUMENTS = {
 	prepare(args: Record<string, unknown>): Record<string, unknown> {
 		const call = encodeTargetLists(args);
 		if (!Array.isArray(call.tasks)) return call;
-		return { ...call, tasks: call.tasks.map((item: unknown) => (isRecord(item) ? encodeTargetLists(item) : item)) };
+		// The permanent schema shows only the object form. Keep accepting the
+		// string shorthand that gateway describe and the canonical tool allow.
+		const tasks = call.tasks.map((item: unknown) => {
+			if (typeof item === "string") return { task: item };
+			return isRecord(item) ? encodeTargetLists(item) : item;
+		});
+		return { ...call, tasks };
 	},
 	restore(args: Record<string, unknown>): Record<string, unknown> {
 		// Fields described on demand, not attached, reach a grammar parser untyped, so it sends them as strings (cf1h-D4).
@@ -92,7 +97,6 @@ const HostTargetSchema = Type.Union([Type.String(), Type.Array(Type.String(), { 
 
 /** Ordinary delegation on the permanent surface. Advanced composition is described on demand. */
 export function coordinatorDispatchParameters() {
-	const targets = { host: Type.Optional(Type.String()), route: Type.Optional(Type.String()) };
 	const intent = Type.Object({
 		// No description: intent renders twice here and every request resends it.
 		// An absolute outside read root and the Scout's outside cwd are taught on demand by the admission
@@ -103,7 +107,8 @@ export function coordinatorDispatchParameters() {
 		verification: Type.Optional(DispatchVerificationSchema),
 	});
 	return Type.Object({
-		...targets,
+		host: Type.Optional(Type.String()),
+		route: Type.Optional(Type.String()),
 		list: Type.Optional(Type.Boolean({ description: "List recipes and tools." })),
 		agent: Type.Optional(Type.String({ description: "Recipe id from Agents/list." })),
 		task: Type.Optional(
@@ -132,16 +137,14 @@ export function coordinatorDispatchParameters() {
 		// Last for the same reason: a batch stays reachable after any option a model opens with.
 		tasks: Type.Optional(
 			Type.Array(
-				Type.Union([
-					Type.String(),
-					Type.Object({
-						...targets,
-						agent: Type.Optional(Type.String()),
-						task: Type.String(),
-						briefing: Type.Optional(Type.String()),
-						intent: Type.Optional(intent),
-					}),
-				]),
+				Type.Object({
+					host: Type.Optional(Type.String({ description: "Worker machine for this task, e.g. mini or local." })),
+					route: Type.Optional(Type.String({ description: "Model for this task: connection/model." })),
+					agent: Type.Optional(Type.String()),
+					task: Type.String(),
+					briefing: Type.Optional(Type.String()),
+					intent: Type.Optional(intent),
+				}),
 			),
 		),
 	});
@@ -279,17 +282,12 @@ let offSchema: { call: ReadonlyMap<string, TSchema>; task: ReadonlyMap<string, T
 function offSchemaFields(): { call: ReadonlyMap<string, TSchema>; task: ReadonlyMap<string, TSchema> } {
 	if (offSchema !== undefined) return offSchema;
 	const canonical = buildDispatchParameters().properties;
-	const attached: Record<string, TSchema> = coordinatorDispatchParameters().properties;
-	const taskFields = (tasks: TSchema | undefined): Record<string, TSchema> => {
-		const variants = (tasks as { items?: { anyOf?: { properties?: Record<string, TSchema> }[] } } | undefined)?.items
-			?.anyOf;
-		return variants?.find((variant) => isRecord(variant.properties))?.properties ?? {};
-	};
+	const attached = coordinatorDispatchParameters().properties;
 	const hidden = (all: Record<string, TSchema>, shown: Record<string, TSchema>) =>
 		new Map(Object.entries(all).filter(([key]) => !Object.hasOwn(shown, key)));
 	offSchema = {
 		call: hidden(canonical, attached),
-		task: hidden(taskFields(canonical.tasks), taskFields(attached.tasks)),
+		task: hidden(canonical.tasks.items.anyOf[1].properties, attached.tasks.items.properties),
 	};
 	return offSchema;
 }
