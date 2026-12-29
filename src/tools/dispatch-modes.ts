@@ -137,6 +137,9 @@ async function recordBatchWorktreeSubmissions(
 	for (const run of runs) {
 		const worktree = run.receipt.worktree;
 		if (worktree === undefined) continue;
+		// A canceled worker may never have returned its work. Its idle branch is already discarded;
+		// resolving the name now could even submit a replacement branch instead of the worker's commit.
+		if (run.receipt.outcome === "canceled" && worktree.commit === undefined) continue;
 		const attempt = view.attempts.find((entry) => entry.run === run.receipt.runId);
 		const end = attempt?.end;
 		if (attempt === undefined || end === undefined) continue;
