@@ -216,6 +216,67 @@ function inactiveReason(entry: InstalledExtension): string | undefined {
 	return undefined;
 }
 
+type RetirementCause = "listing-unavailable" | "removed" | "muted" | "disabled" | "untrusted" | "changed";
+type RetirementSpec = { code: RetirementCause; cause: string; remedy: string };
+const LISTING_UNAVAILABLE: RetirementSpec = {
+	code: "listing-unavailable",
+	cause: "the extension listing was unavailable",
+	remedy: "check installation access and run /reload",
+};
+function hookUnavailableMessage(cause: string, remedy: string): string {
+	return `runtime is not running because ${cause}; ask the operator to ${remedy}`;
+}
+function retirementSpec(
+	running: InstalledExtension,
+	list: ReadonlyArray<InstalledExtension>,
+	listingUnavailable: boolean,
+): RetirementSpec {
+	const sameScope = list.find((item) => item.id === running.id && item.scope === running.scope);
+	const rootInvalid = list.some((item) => item.id === `invalid-${running.scope}-extension-root` && !item.valid);
+	if (listingUnavailable || (!sameScope && rootInvalid)) return LISTING_UNAVAILABLE;
+	if (!sameScope)
+		return { code: "removed", cause: "the package was removed or is no longer listed", remedy: "run /reload" };
+	if (sameScope.muted)
+		return { code: "muted", cause: "it was muted", remedy: `run /extensions unmute ${running.id} or /reload` };
+	if (!sameScope.enabled) return { code: "disabled", cause: "the extension was disabled", remedy: "run /reload" };
+	const changed =
+		sameScope.observedContentDigest !== undefined &&
+		sameScope.observedContentDigest !== running.provenance?.contentDigest;
+	if (!sameScope.valid)
+		return {
+			code: "changed",
+			cause: changed ? "the package changed on disk" : "the package failed verification",
+			remedy: "inspect /extensions and run /reload",
+		};
+	if (
+		sameScope.trustBlocked &&
+		sameScope.compatible &&
+		sameScope.runtimeV2 !== undefined &&
+		!sameScope.consentPending &&
+		!sameScope.overriddenBy
+	)
+		return {
+			code: "untrusted",
+			cause: changed ? "the project package changed and is now untrusted" : "the project package is untrusted",
+			remedy: "run /trust and /reload (or /reload to unload it)",
+		};
+	return { code: "changed", cause: "the installed package changed", remedy: "run /reload" };
+}
+function diagnoseRetirement(
+	running: InstalledExtension,
+	list: ReadonlyArray<InstalledExtension>,
+	listingUnavailable: boolean,
+) {
+	const { code, cause, remedy } = retirementSpec(running, list, listingUnavailable);
+	const tail = code === "muted" ? remedy : `its hooks fail closed until you ${remedy}`;
+	return {
+		code,
+		failure: `${cause}; ${remedy}`,
+		diagnostic: `extension '${running.id}' was stopped because ${cause}; ${tail}.`,
+		hookMessage: hookUnavailableMessage(cause, remedy),
+	};
+}
+
 /** A package that only answers commands has nothing to do until the operator asks. */
 function startsOnDemand(entry: ApiV2Extension): boolean {
 	const declared = entry.runtimeV2;
@@ -300,6 +361,8 @@ export class OperatorExtensionRuntimeV2 {
 	private inventory: InstalledExtension[] = [];
 	private workspaceEntry: InstalledExtension | undefined;
 	private failures = new Map<string, string>();
+	/** Exact fail-closed hook messages recorded when `reconcile` retires a runtime; O(1) lookup per hook call with no I/O. */
+	private retirementHookMessages = new Map<string, string>();
 	private queues = new Map<ExtensionRuntimeProcessV2, ObservationQueue>();
 	/** Observations that arrived while a session change awaited its generation; the generation hears them after session_open. */
 	private held: ExtensionObservationV2[] = [];
@@ -408,8 +471,13 @@ export class OperatorExtensionRuntimeV2 {
 		return `operator runtime limit is ${RUNTIME_V2_LIMITS.processes}; disable another runtime and reload`;
 	}
 	/** `after` holds the disposal until it settles; the process is out of the generation at once. */
-	private retire(process: ExtensionRuntimeProcessV2, reason: string, after?: Promise<void>): void {
-		this.activity(process.extension, "runtime_retire", reason, { generation: this.generation });
+	private retire(
+		process: ExtensionRuntimeProcessV2,
+		reason: string,
+		after?: Promise<void>,
+		details?: Record<string, unknown>,
+	): void {
+		this.activity(process.extension, "runtime_retire", reason, { generation: this.generation, ...details });
 		this.disarm(process);
 		this.queues.delete(process);
 		const task = after ? after.then(() => process.dispose(reason)) : process.dispose(reason);
@@ -535,6 +603,7 @@ export class OperatorExtensionRuntimeV2 {
 		// before it is disposed, as on a reload. The send leaves before the fence
 		// clears the generation; nothing reaches the old runtimes after it.
 		this.retireAll("session-change", this.closeSession("session-change"));
+		this.retirementHookMessages.clear();
 		// What waited for the generation this change replaces belongs to a session no runtime served.
 		this.held = [];
 		// The reload that follows decides whether the workspace survives; a leaf switch keeps it.
@@ -573,6 +642,7 @@ export class OperatorExtensionRuntimeV2 {
 		let context: string;
 		let adopts = false;
 		let list: InstalledExtension[];
+		let listingUnavailable = false;
 		try {
 			const now = this.context();
 			context = contextKey(now);
@@ -581,6 +651,7 @@ export class OperatorExtensionRuntimeV2 {
 		} catch {
 			context = "unavailable";
 			list = [];
+			listingUnavailable = true;
 		}
 		const previous = this.inventory;
 		this.inventory = list;
@@ -591,6 +662,10 @@ export class OperatorExtensionRuntimeV2 {
 		} else if (this.activeContext !== undefined && context !== this.activeContext) {
 			this.invalidateContext();
 			this.activeContext = context;
+			if (listingUnavailable)
+				this.options.onDiagnostic?.(
+					`extension runtimes were stopped because ${LISTING_UNAVAILABLE.cause}; hooks fail closed until you ${LISTING_UNAVAILABLE.remedy}.`,
+				);
 		}
 		const admitted = new Set(list.filter(isApiV2).map(identity));
 		for (const [id, process] of this.processes) {
@@ -609,21 +684,13 @@ export class OperatorExtensionRuntimeV2 {
 				continue;
 			}
 			this.processes.delete(id);
-			const untrusted = list.some((candidate) => candidate.id === id && candidate.trustBlocked === true);
-			this.failures.set(
-				id,
-				untrusted
-					? "installation changed and is now untrusted; run /trust and then /reload"
-					: "installation disabled, removed, replaced, or changed; run /reload after reviewed installation",
-			);
-			this.retire(process, "installation-revoked");
+			const diagnosis = diagnoseRetirement(process.extension, list, listingUnavailable);
+			this.failures.set(id, diagnosis.failure);
+			this.retirementHookMessages.set(id, diagnosis.hookMessage);
+			this.retire(process, "installation-revoked", undefined, { cause: diagnosis.code });
 			if (this.surface.activeWorkspace?.extensionId === id) this.leaveWorkspace();
 			// Keep existing fail-closed hooks armed until the operator explicitly runs /reload (no silent guard removal).
-			this.options.onDiagnostic?.(
-				untrusted
-					? `extension '${id}' was stopped because its installed package changed and is now untrusted; its hooks fail closed until you run /trust and /reload (or /reload to unload it).`
-					: `extension '${id}' was stopped because its installed package changed or was disabled/removed; its hooks fail closed until you run /reload.`,
-			);
+			this.options.onDiagnostic?.(diagnosis.diagnostic);
 			this.changed();
 		}
 		for (const [id, entry] of this.deferred) {
@@ -741,6 +808,7 @@ export class OperatorExtensionRuntimeV2 {
 			this.processes = staged;
 			this.deferred = deferred;
 			this.failures = failures;
+			this.retirementHookMessages.clear();
 			// The picture is rebuilt by the new generation; a workspace stays only while its owner can still hold it.
 			const beforeWorkspace = this.surface.activeWorkspace;
 			this.surface.reset(
@@ -1203,6 +1271,15 @@ export class OperatorExtensionRuntimeV2 {
 		return process.extension as ApiV2Extension;
 	}
 
+	/** Pure in-memory O(1) lookup of why a hook's runtime is not running; never performs I/O or listing scans. */
+	private inactiveHookMessage(extensionId: string): string {
+		const retired = this.retirementHookMessages.get(extensionId);
+		if (retired !== undefined) return retired;
+		if (this.activeContext === "unavailable")
+			return hookUnavailableMessage(LISTING_UNAVAILABLE.cause, LISTING_UNAVAILABLE.remedy);
+		return "runtime is not running; ask the operator to run /reload";
+	}
+
 	/**
 	 * One awaited hook. Its `ui` is applied like an observation's; its effects
 	 * go back to the middleware registration that asked. A runtime that is not
@@ -1218,14 +1295,13 @@ export class OperatorExtensionRuntimeV2 {
 		const process = this.processes.get(extensionId);
 		if (!process || !this.current(process)) {
 			// A retired extension's fail-closed hook never gates ask_user or finish (neither changes files),
-			// so the agent can still ask the operator to run /trust and /reload.
+			// so the agent can still ask the operator to run the applicable recovery command (such as /reload).
 			if (event.point === "before_tool" && (event.tool === "ask_user" || event.tool === "finish")) {
 				return { kind: "ok", effects: [] };
 			}
 			return {
 				kind: "error",
-				message:
-					"runtime is not running (retired or awaiting trust); ask the operator to run /trust (for changed project code) and /reload",
+				message: this.inactiveHookMessage(extensionId),
 			};
 		}
 		const lifetime = this.lifetime;
