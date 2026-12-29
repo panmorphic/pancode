@@ -19,12 +19,12 @@ pancode hub install plugin:hpc --project --dry-run # show the plan only
 pancode hub install plugin:hpc --project           # this project; default is --user
 ```
 
-`pancode hub components` lists every skill, agent, prompt and playbook you can use now, also those that belong to no package, with the command that starts each; `--kind` and `--source` filter. `pancode hub search` filters with `--kind`, `--domain`, `--lineage` and `--provides`. `pancode hub --help` lists the rest. A running session picks a change up after `/reload hub`; an extension needs `/reload`.
+`pancode hub components` lists every skill, agent, prompt and playbook you can use now, also those that belong to no package, with the command that starts each; `--kind` and `--source` filter. `pancode hub search` filters with `--kind`, `--domain`, `--lineage` and `--provides`. The six browse domains are `developer-tools`, `planning-and-teamwork`, `science-and-data`, `documents-and-knowledge`, `papers-and-writing` and `communications`. `pancode hub --help` lists the rest. A running session picks a change up after `/reload hub`; an extension needs `/reload`.
 
 - Packages a package requires are installed first, in the same scope. A missing one is refused with `hub_requirement_missing`, a disabled or broken one with `hub_requirement_inactive`.
 - An installed package is not overwritten without `--force`, which keeps your edited files in a recovery folder. `--force` does not accept content that differs from the catalog's checksum.
 - A local folder with the same name wins over the catalog. A GitHub address is taken only by `hub import`.
-- An install shows one card: the text it brings, and a line each for `program`, `servers`, `network`, `model` and `credentials`. Each line needs your yes; a line without it stays off. `--yes` accepts text only, `--allow <lines>` names lines, and `pancode hub allow <ref> <lines>` turns them on later. If the content of a line later changes, it stays off until you review it again.
+- An install shows one card with the text it brings and only the applicable optional permission lines (`program`, `servers`, `network`, `model`, `credentials`). Text-only skills request no optional capabilities, and bundled Node MCP servers need no extra approval. Every other line needs your yes; a line without it stays off. `--yes` accepts text only, `--allow <lines>` names lines, and `pancode hub allow <ref> <lines>` turns them on later. If the content of a line later changes, it stays off until you review it again.
 - Exit codes: 0 done, 1 failed or refused, 2 wrong usage.
 
 ## Update, disable, remove and repair a package
@@ -121,7 +121,7 @@ Later ones win: the index in this release, the signed index from `https://pancod
 
 No tier is an endorsement. A name stays with its publisher: installing it from another is refused with `hub_publisher_collision`.
 
-The signed index is checked when the last check is more than six hours old; `pancode hub refresh` does it now and `pancode hub status` shows the result. If a check fails, PanCode keeps what it had. `update PanCode for <name> <version>` means the newer package needs a newer PanCode. Set `integrations.hub.index` to `""` to turn the online index off. A package withdrawn for security shows `pack_revoked` and stops loading, also offline: remove it or update. How signing works is in [Hub signing and publication](../architecture/panhub.md).
+Catalog packages pinned to a repository commit fetch from GitHub on install. The signed index is checked when the last check is more than six hours old; `pancode hub refresh` does it now and `pancode hub status` shows the result. If a check fails, PanCode keeps what it had. `update PanCode for <name> <version>` means the newer package needs a newer PanCode. Set `integrations.hub.index` to `""` to turn the online index off. A package withdrawn for security shows `pack_revoked` and stops loading, also offline: remove it or update. How signing works is in [Hub signing and publication](../architecture/panhub.md).
 
 ## Add your own package or index
 

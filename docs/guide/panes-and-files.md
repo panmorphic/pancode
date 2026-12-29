@@ -71,7 +71,7 @@ Panos opens a command or a view hidden with `hidden: true`. A tab that runs a Pa
 | `~` | Show or hide the quick shell |
 | `Alt+I`, `Esc`, `q` | Close the manager |
 
-`Alt+~` shows or hides a quick shell beside your pane, to the right of a wide pane and below a tall one. Hiding it keeps the shell running. `Ctrl+G` then `!` closes it.
+`Alt+~` (`Ctrl+G` then `~`) shows or hides a quick shell beside your pane, to the right of a wide pane and below a tall one. Hiding it keeps the shell running. `Ctrl+G` then `!` closes it.
 
 ## The window folder hook in your shell startup file
 

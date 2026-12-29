@@ -176,7 +176,7 @@ which arrangement it found:
 
 - **Shared storage:** a file written here is readable there. Works for projects without Git and for shared edits.
 - **Independent checkout:** both trees are clean with the same HEAD and root commits. Read-only work runs there;
-  editing work needs `worktree: true` and comes back over SSH
+  editing work runs in a remote worktree and comes back over SSH
   ([Return edits](#return-edits-from-an-independent-checkout)).
 - **Unverified:** dispatch refuses the host with the reason.
 
@@ -522,7 +522,8 @@ In a session the main agent uses `dispatch` with `land` or `discard`, which asks
 
 ### Return edits from an independent checkout
 
-An editing worker on a host with its own checkout needs `worktree: true`. It works on `pancode/task/<runId>` there.
+An editing worker on a host with its own checkout receives a remote worktree (`worktree: true`) automatically. Passing
+`worktree: false` is refused. It works on `pancode/task/<runId>` there.
 PanCode fetches that branch over SSH, checks that it starts at the approved commit, has no merges and touches only
 permitted paths, then runs the declared checks and the usual merge here. The host's own checkout does not change. On any
 failure the branch and worktree stay on the host, and the result names the host, branch and path.
@@ -607,7 +608,8 @@ with `urgent: true`. `action="list", to="@<hostId>"` lists sessions on a registe
 ### Detached work and collecting results
 
 `detach: true` returns ids at once. `Alt+B` detaches a running dispatch; only a dependency plan, a Scout's plan included,
-refuses it. Batches survive a session exit.
+refuses it. Pressing `Esc` while Panos waits on workers returns Panos immediately while the workers keep running. Pressing
+`Esc` again within 3 seconds stops the workers. Batches survive a session exit.
 
 | `monitor` action | Behavior |
 | --- | --- |
@@ -618,7 +620,8 @@ refuses it. Batches survive a session exit.
 
 Neither `wait` nor `collect` cancels on timeout; `monitor(action="cancel")` does. In the terminal and on the web page a
 batch that settles while the session is idle wakes the main agent once with a `background work` turn. Headless `run`
-does not wake.
+does not wake. After a crash, pressing `Enter` on an empty composer continues an interrupted plan, council, competition
+or review without repeating finished workers.
 
 ### Review gate
 
