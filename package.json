@@ -105,6 +105,7 @@
 		"NOTICE",
 		"LICENSE",
 		"THIRD-PARTY-NOTICES.md",
+		"npm-shrinkwrap.json",
 		"damage-control-rules.yaml",
 		"examples/extensions/**"
 	],

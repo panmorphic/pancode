@@ -27,10 +27,11 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { parseAllDocuments } from "yaml";
 import { egressSetupPinProblems, egressSetupPins } from "../build/build-egress-setup.mjs";
 import { sha256File } from "../build/pinned-zig.mjs";
 import { pnpmArgv } from "../ci/pnpm.mjs";
-import { buildBundles, hostTarget, runtime, TARGETS } from "./bundle.mjs";
+import { buildBundles, deployProduction, hostTarget, runtime, TARGETS } from "./bundle.mjs";
 import {
 	fetchPublishedWindows,
 	ingestPantermAssets,
@@ -153,6 +154,35 @@ function readReleaseContext() {
 	return { commit, dirty, pkg };
 }
 
+/**
+ * The lock npm installs the published package by. Without it npm takes the newest release of every dependency's
+ * dependency: versions no release tested, and one the registry listed before it served the file stopped every install.
+ * npm writes the lock from the same layout the bundles carry; pnpm-lock.yaml has the checksums.
+ */
+function npmLock() {
+	const layout = mkdtempSync(join(tmpdir(), "pancode-npm-lock-"));
+	try {
+		deployProduction(layout);
+		execFileSync("npm", ["shrinkwrap", "--offline", "--loglevel=error"], { cwd: layout, stdio: "ignore" });
+		const lock = JSON.parse(readFileSync(join(layout, "npm-shrinkwrap.json"), "utf8"));
+		// The file's first document locks pnpm itself.
+		const { packages } = parseAllDocuments(readFileSync(join(root, "pnpm-lock.yaml"), "utf8"))
+			.at(-1)
+			.toJS();
+		for (const [path, entry] of Object.entries(lock.packages)) {
+			if (path === "") continue;
+			const name = path.slice(path.lastIndexOf("node_modules/") + "node_modules/".length);
+			const integrity = packages[`${name}@${entry.version}`]?.resolution.integrity;
+			if (!integrity) throw new Error(`pnpm-lock.yaml has no checksum for ${name}@${entry.version}`);
+			entry.resolved = `https://registry.npmjs.org/${name}/-/${basename(name)}-${entry.version}.tgz`;
+			entry.integrity = integrity;
+		}
+		return `${JSON.stringify(lock, null, "\t")}\n`;
+	} finally {
+		rmSync(layout, { recursive: true, force: true });
+	}
+}
+
 /** Build a clean dist/, pack the npm tarball, and copy metafile-esm.json into `out`. Returns the pack report. */
 async function packNpm({ out, assets }) {
 	// A clean build, so no chunk a development build retained for a running process ships.
@@ -160,7 +190,15 @@ async function packNpm({ out, assets }) {
 	await run(pnpm, buildArgs);
 	// pnpm and not npm: the same files in 2 s instead of 13. Its manifest leaves out what only this checkout uses,
 	// `packageManager` and `prepublishOnly`.
-	const report = JSON.parse(read(...pnpmArgv(["pack", "--json", "--pack-destination", assets]), PACK_OUTPUT));
+	const lock = join(root, "npm-shrinkwrap.json");
+	let report;
+	try {
+		writeFileSync(lock, npmLock());
+		report = JSON.parse(read(...pnpmArgv(["pack", "--json", "--pack-destination", assets]), PACK_OUTPUT));
+	} finally {
+		rmSync(lock, { force: true });
+	}
+	if (!report.files.some((file) => file.path === "npm-shrinkwrap.json")) throw new Error("the npm tarball has no lock");
 	// Build metadata the Stage 0 budget test reads; it describes the tarball's chunks and is not published.
 	writeFileSync(join(out, "metafile-esm.json"), readFileSync(join(root, "dist", "metafile-esm.json")));
 	return report;
