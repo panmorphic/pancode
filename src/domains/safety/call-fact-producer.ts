@@ -24,12 +24,11 @@ import {
 	type PreExecutionSettlement,
 } from "../../core/call-fact.js";
 import { sha256Hex } from "../../core/hash.js";
+import { isRefusalToolResultError } from "../../core/result-disposition.js";
 import { isTestFilePath } from "../../core/test-paths.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall } from "../../core/tool-surface.js";
 import { isRecord } from "../../core/type-guards.js";
-import { isRefusalToolResultError } from "../../tools/result-disposition.js";
-import { parsePackageJson } from "../../tools/verify/toolchain.js";
 import {
 	type CallClassification,
 	type CheckOutputReader,
@@ -37,6 +36,7 @@ import {
 	echoedCheckExit,
 	settleCheckCall,
 } from "./check-classifier.js";
+import { parsePackageJson } from "./checks/toolchain.js";
 import { type DeclaredVerifierCommand, declaredVerifierCommands, shellAndSegments } from "./declared-checks.js";
 import type { SessionVerifier } from "./finish-contract.js";
 import { executedFiles } from "./finish-executed-files.js";

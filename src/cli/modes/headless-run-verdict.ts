@@ -4,6 +4,7 @@
 import { EXPLORATION_STALLED_EXIT_CODE } from "../../core/exit-codes.js";
 import { headlessRouteFailureText } from "../../core/model-router-routing.js";
 import { relativeWithin } from "../../core/path-containment.js";
+import { toolResultText } from "../../core/result-disposition.js";
 import { SESSION_COST_CEILING_EXIT_CODE, SESSION_COST_CEILING_REASON } from "../../core/session-cost-ceiling.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { runCapStopCode } from "../../core/turn-constraints.js";
@@ -23,7 +24,6 @@ import {
 } from "../../session-control/chat-loop/messages.js";
 import type { ChatLoop, ChatLoopEvent } from "../../session-control/chat-loop.js";
 import { type SealedCompletion, sealCompletion } from "../../tools/finish.js";
-import { toolResultText } from "../../tools/result-disposition.js";
 import { UNSCRIPTED_EXIT_CODE, unscriptedRunMessage } from "../run-answers.js";
 import { boundedOutcomeDetail, type DispatchedRunsSettlement, describeRuns } from "./headless-dispatched-runs.js";
 import { printedAnswer } from "./headless-run-events.js";

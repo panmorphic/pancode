@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { type BuiltinToolName, ToolNames } from "./tool-names.js";
+import { type BuiltinToolName, isBuiltinToolName, type ToolName, ToolNames } from "./tool-names.js";
 
 type ToolPlane = "observe" | "mutate" | "execute" | "orchestrate" | "retrieve" | "interact" | "artifact" | "gateway";
 
@@ -191,4 +191,16 @@ export function builtinActionPolicy(tool: string, args?: unknown): BuiltinAction
 	if (typeof action !== "string" || !Object.hasOwn(actions, action)) return DISPATCH_S;
 	const entry = actions[action];
 	return typeof entry === "function" ? entry(rec) : (entry ?? DISPATCH_S);
+}
+
+/**
+ * Builtin tools a native worker registry never registers on any host. The
+ * harness validator reads this so a recipe naming one is told before dispatch
+ * admission refuses the run. Bash and the network plane are host conditions
+ * rather than recipe errors and stay out.
+ */
+export function isWorkerSurfaceExcludedTool(name: ToolName): boolean {
+	if (!isBuiltinToolName(name)) return false;
+	const { host } = BUILTIN_TOOLS[name];
+	return host !== "every" && host !== "network" && host !== "shell" && host !== "ledger";
 }

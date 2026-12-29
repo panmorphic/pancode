@@ -1,27 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { Type } from "typebox";
+import { RUN_SCRIPT_INTERPRETERS, type RunScriptInterpreter } from "../core/run-records.js";
 import { shellQuote } from "../core/shell-quote.js";
 import { ToolNames } from "../core/tool-names.js";
 import { UNSANDBOXED_REASON_DESCRIPTION } from "../domains/safety/unsandboxed-reason.js";
 import { StringEnum } from "../engine/ai.js";
 import type { ToolSurface } from "./lazy-tool.js";
-
-/** Interpreters run_script will resolve on PATH. Anything else is refused by name. */
-export const RUN_SCRIPT_INTERPRETERS = [
-	"python3",
-	"python",
-	"node",
-	"bash",
-	"sh",
-	"Rscript",
-	"julia",
-	"perl",
-	"ruby",
-	"octave",
-] as const;
-
-export type RunScriptInterpreter = (typeof RUN_SCRIPT_INTERPRETERS)[number];
 
 export const RUN_SCRIPT_CAPS = Object.freeze({
 	argEntries: 64,

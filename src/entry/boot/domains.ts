@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { createAcpElicitationChannel, createAcpInterviewChannel } from "../../acp/host-members.js";
+import type { AskUserHandler } from "../../core/ask-user.js";
 import type { PancodeSettings } from "../../core/config.js";
 import { type LoadResult, loadDomains } from "../../core/domain-loader.js";
 import type { StartupTimer } from "../../core/startup-timer.js";
@@ -39,7 +40,7 @@ import { createTelemetryDomain } from "../../domains/telemetry/module.js";
 import { createWorkspaceSnapshots } from "../../domains/workspace-snapshots/index.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import type { BUILTIN_SLASH_COMMANDS } from "../../session-control/slash-commands.js";
-import type { AskUserHandler } from "../../tools/ask-user.js";
+import { toolPromptHintsForNames } from "../../tools/builtin-tool-catalog.js";
 import type { BootOptions } from "../boot-options.js";
 import { retentionPruners } from "../retention-pruners.js";
 
@@ -193,6 +194,11 @@ export async function loadBootDomains(input: BootDomainsInput) {
 			journalRunEvents: true,
 			bootRecovery: worktreeRecovery,
 			ledgerAfterFrame: interactive,
+			toolPromptHints: toolPromptHintsForNames,
+			recoverPendingGateEvidence: async (deps) => {
+				const { recoverPendingGateEvidence } = await import("../../tools/dispatch-gate-runs.js");
+				await recoverPendingGateEvidence(deps);
+			},
 		},
 		{ deferEngine: options.acp?.deferDispatchEngine === true },
 	);

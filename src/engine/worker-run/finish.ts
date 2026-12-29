@@ -8,6 +8,7 @@
  */
 
 import { classifyCallFailure, type trackCallFetch } from "../../core/call-failure.js";
+import { CODE_NAV_TASK_STEERING, codeNavTaskSteering } from "../../core/profiles.js";
 import { validateResultContract } from "../../domains/agents/result-contract.js";
 import { nodeResultContractFilesystem } from "../../domains/agents/result-contract-filesystem.js";
 import { resultContractReminder, resultContractShape } from "../../domains/agents/result-contract-repair.js";
@@ -18,7 +19,6 @@ import {
 	WORKER_PROVIDER_HTTP_STATUS_MARKER,
 	type WorkerPromptMessage,
 } from "../../lib/worker-wire/spec-contract.js";
-import { CODE_NAV_TASK_STEERING, codeNavTaskSteering } from "../../tools/profiles.js";
 import { isLockedSynthesisFallbackOnly } from "../loop-guard-synthesis.js";
 import type { AgentMessage } from "../types.js";
 import {

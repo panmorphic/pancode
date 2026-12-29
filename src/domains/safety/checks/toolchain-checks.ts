@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import path from "node:path";
-import { readCiRunCommands } from "../../core/ci-commands.js";
-import { SAFE_EXEC_DEFAULT_TIMEOUT_MS } from "../../core/safe-exec.js";
-import { isVerificationScriptName } from "../../core/verification-scripts.js";
+import { readCiRunCommands } from "../../../core/ci-commands.js";
+import { SAFE_EXEC_DEFAULT_TIMEOUT_MS } from "../../../core/safe-exec.js";
+import { isVerificationScriptName } from "../../../core/verification-scripts.js";
 import { type DeclaredCheck, defaultVerifyTimeoutMs } from "./catalog.js";
 import {
 	cargoProposals,

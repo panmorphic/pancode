@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { FileHandle } from "node:fs/promises";
+import { truncateUtf8 } from "../../core/truncate-utf8.js";
 import { splitLinesForCounting, truncateHead, truncateTail } from "../truncate.js";
-import { truncateUtf8 } from "../truncate-utf8.js";
 import { renderTar, renderZip } from "./archive.js";
 import { renderNotebook } from "./notebook.js";
 import { renderPdf } from "./pdf.js";

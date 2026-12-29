@@ -11,8 +11,8 @@
  * in compaction.ts, adapted to PanCode's SessionEntry union.
  */
 
+import { displayToolCall, gatewayChainPlan, isGatewayChain } from "../../../core/gateway-display.js";
 import { userRowLabel } from "../../../core/turn-origin.js";
-import { displayToolCall, gatewayChainPlan, isGatewayChain } from "../../../tools/gateway-display.js";
 import type { MessageEntry, SessionEntry } from "../entries.js";
 import {
 	contentBlocks,

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import type { AskUserQuestion } from "../../../core/ask-user.js";
 import { tierPolicy } from "../../../core/presentation-tier.js";
 import {
 	classifyDecisionPresentation,
@@ -7,7 +9,6 @@ import {
 	decisionFactsForAnswer,
 } from "../../../domains/safety/decision-presentation.js";
 import { wrapTextWithAnsi } from "../../../engine/tui.js";
-import type { AskUserQuestion } from "../../../tools/ask-user.js";
 import { recommendedOptionEscapes } from "../../../tools/ask-user.js";
 import { dotSep, pancodeTheme } from "../../theme/index.js";
 import type { UnattendedCountdown } from "../../unattended-countdown.js";

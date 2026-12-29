@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import type { AskUserHandler } from "../core/ask-user.js";
 import { GLYPH } from "../core/glyphs.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { NoticeLevel } from "../core/views/notice-words.js";
@@ -14,7 +15,6 @@ import {
 import { suggestSessionName } from "../domains/session/names.js";
 import { filterEntriesToActivePath } from "../domains/session/tree/active-path.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
-import type { AskUserHandler } from "../tools/ask-user.js";
 
 interface SessionRenameDeps {
 	session: Pick<SessionContract, "current" | "setName">;

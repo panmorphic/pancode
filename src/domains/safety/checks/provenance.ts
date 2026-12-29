@@ -3,10 +3,10 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
-import { sha256Hex } from "../../core/hash.js";
-import { runCommandVector } from "../../core/safe-exec.js";
-import type { MainSandboxPolicy } from "../../core/sandbox/main-session.js";
-import type { ResourceLimits } from "../../core/sandbox/types.js";
+import { sha256Hex } from "../../../core/hash.js";
+import { runCommandVector } from "../../../core/safe-exec.js";
+import type { MainSandboxPolicy } from "../../../core/sandbox/main-session.js";
+import type { ResourceLimits } from "../../../core/sandbox/types.js";
 import type { JudgedInputRecord, ProvenanceProbeRecord } from "./numeric.js";
 
 /**

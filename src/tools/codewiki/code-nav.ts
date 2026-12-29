@@ -2,9 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readFile } from "node:fs/promises";
 import { join, normalize, resolve } from "node:path";
+import { compileGlobRegex } from "../../core/glob.js";
 import { sha256Hex } from "../../core/hash.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
+import { resolveReadPath } from "../../core/path-utils.js";
 import { ToolNames } from "../../core/tool-names.js";
+import { byteLength, utf8Prefix } from "../../core/truncate-utf8.js";
 import { isRecord } from "../../core/type-guards.js";
 import { loadPancodeNavIndex } from "../../domains/context/codewiki/coordinator.js";
 import { missingGrammarNote } from "../../domains/context/codewiki/fetched-grammars.js";
@@ -26,7 +29,7 @@ import {
 	type WikiSnapshotPage,
 } from "../../domains/context/index.js";
 import type { BuiltinToolSurface } from "../builtin-tool-catalog.js";
-import { compileGlobRegex, emptySearchText } from "../ignore-policy.js";
+import { emptySearchText } from "../ignore-policy.js";
 import {
 	commitObservationReservation,
 	finalizeObservation,
@@ -35,10 +38,8 @@ import {
 	releaseObservation,
 	reserveObservation,
 } from "../observation.js";
-import { resolveReadPath } from "../path-utils.js";
 import { writeToolOffload } from "../result-shaping.js";
 import type { ToolResult } from "../tool-spec.js";
-import { byteLength, utf8Prefix } from "../truncate-utf8.js";
 import {
 	codeNavToolSurface,
 	CODE_NAV_DEFAULT_ENTRY_LIMIT as DEFAULT_ENTRY_LIMIT,

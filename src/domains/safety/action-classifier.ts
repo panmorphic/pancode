@@ -15,6 +15,7 @@ import {
 	resolveOperand,
 } from "../../core/path-canonical.js";
 import { isSameOrDescendant, isStrictDescendant } from "../../core/path-containment.js";
+import { expandPath, normalizeToolPath, runScriptCwd } from "../../core/path-utils.js";
 import { shellQuote } from "../../core/shell-quote.js";
 import {
 	storeBackendKind,
@@ -25,7 +26,6 @@ import {
 } from "../../core/store-paths.js";
 import { type BuiltinToolName, isHarnessExtensionToolName, ToolNames } from "../../core/tool-names.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
-import { expandPath, normalizeToolPath, runScriptCwd } from "../../tools/path-utils.js";
 import type { CommandPathEvent } from "./command-path-walks.js";
 import { extractCommandPathWalks } from "./command-path-walks.js";
 import { readCommand } from "./command-reading.js";

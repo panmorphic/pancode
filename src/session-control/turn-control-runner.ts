@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import { truncateUtf8 } from "../core/truncate-utf8.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
 import { countNoun } from "../core/views/count-words.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
@@ -19,7 +21,6 @@ import { type BackgroundWork, renderBackgroundShellResult } from "../tools/backg
 import { collectRuns } from "../tools/monitor-collect.js";
 import { monitorFleetRoot } from "../tools/monitor-fleet.js";
 import type { ToolInvokeOptions } from "../tools/registry/contract.js";
-import { truncateUtf8 } from "../tools/truncate-utf8.js";
 
 interface TurnControlInput {
 	userTurnId: string;

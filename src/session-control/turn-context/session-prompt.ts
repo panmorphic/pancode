@@ -12,13 +12,13 @@ import { memoryCarried, memorySectionBlocks, memorySectionDelta } from "../../do
 import type { CompiledSessionPrompt, SessionPromptInputs } from "../../domains/prompts/compiler.js";
 import type { ContextWindowSource } from "../../domains/providers/index.js";
 import type { RoutedModel } from "../../domains/providers/types/model-route.js";
+import { declaredCheckIds } from "../../domains/safety/checks/resolve.js";
 import { PROMPT_MANIFEST_VERSION } from "../../domains/session/prompt-manifest.js";
 import { findLastEntry } from "../../domains/session/tree/active-path.js";
 import { engineInitialSystemPrompt, replaceEngineMessages, setEngineSystemPrompt } from "../../engine/agent.js";
 import { providerCheckpointCompatibility } from "../../engine/ai.js";
 import { effectiveYoloConfinement } from "../../lib/autonomy/autonomy.js";
 import { sessionPromptInputs } from "../../tools/session-prompt-inputs.js";
-import { declaredCheckIds } from "../../tools/verify/resolve.js";
 import { HOST_STATUS_NOTICE_KEY, toolNamesFromAgentState } from "../chat-loop/messages.js";
 import { contextOperationAwareness } from "../context-operation-awareness.js";
 import { effectivePosture, postureCheckpoint, readPostureGeneration } from "../posture-policy.js";

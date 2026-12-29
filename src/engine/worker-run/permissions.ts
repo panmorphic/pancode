@@ -11,6 +11,7 @@ import { homedir } from "node:os";
 import { type ToolName, ToolNames } from "../../core/tool-names.js";
 import { OTHER_COMPUTER_RULE_ID } from "../../core/views/approval-words.js";
 import type { ApprovalAuthority } from "../../domains/safety/admission.js";
+import { isTaskGateCall } from "../../domains/safety/checks/task-gates.js";
 import { describeBashCallConsequences } from "../../domains/safety/command-consequence.js";
 import { confirmationRuleOf } from "../../domains/safety/decision-events.js";
 import { grantEffectDescriptor, grantEffectDigest } from "../../domains/safety/grant-effect.js";
@@ -22,7 +23,6 @@ import {
 	WORKER_REFUSAL_LIMIT,
 	type WorkerEscalationConfig,
 } from "../../lib/worker-wire/spec-contract.js";
-import { isTaskGateCall } from "../../tools/verify/task-gates.js";
 import type { WorkerDecisionBinding } from "../../worker/stdin-demux.js";
 import {
 	countHostRefusal,

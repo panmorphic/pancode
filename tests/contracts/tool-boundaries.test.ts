@@ -15,6 +15,7 @@ import {
 	pathBoundaryCovers,
 	writeRootsCover,
 } from "../../src/core/path-boundary.js";
+import { toolResultContextText } from "../../src/core/result-disposition.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { writeWikiMeta } from "../../src/domains/context/wiki/meta.js";
 import { createSafetyPolicyEngine } from "../../src/domains/safety/policy-engine.js";
@@ -22,7 +23,6 @@ import { READONLY_SCOPE, WORKSPACE_SCOPE } from "../../src/domains/safety/scope.
 import { codeNavTool } from "../../src/tools/codewiki/code-nav.js";
 import { codeNavToolSurface } from "../../src/tools/codewiki/code-nav-surface.js";
 import { createRegistry } from "../../src/tools/registry.js";
-import { toolResultContextText } from "../../src/tools/result-disposition.js";
 import type { ToolSpec } from "../../src/tools/tool-spec.js";
 import { webFetchTool, webReadTool } from "../../src/tools/web-fetch.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";

@@ -2,10 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { shellJoin } from "../../../core/shell-quote.js";
 import { ToolNames } from "../../../core/tool-names.js";
-import { resolveProjectVerifierExecutionCwd } from "../../../tools/verify/catalog.js";
-import { declaredCheckRoot, resolveVerifyCall, verifyResolutionArgv } from "../../../tools/verify/resolve.js";
-import { prepareVerifyArguments } from "../../../tools/verify/surface.js";
 import type { Classification, ClassifierCall } from "../action-classifier.js";
+import { resolveProjectVerifierExecutionCwd } from "../checks/catalog.js";
+import { declaredCheckRoot, resolveVerifyCall, verifyResolutionArgv } from "../checks/resolve.js";
+import { prepareVerifyArguments } from "../checks/surface.js";
 import { cwdArg } from "../policy-call-args.js";
 import type { DeferredAsk, SafetyPolicyDecision } from "../policy-engine.js";
 import { formatRejection } from "../rejection-feedback.js";

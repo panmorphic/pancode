@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { AskUserHandler } from "../../tools/ask-user.js";
+import type { AskUserHandler } from "../../core/ask-user.js";
 
 const EGGS = [
 	{

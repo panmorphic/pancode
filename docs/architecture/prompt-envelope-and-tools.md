@@ -42,7 +42,7 @@ The main session's tool contract names the attached tools on a `Direct tools` li
 
 ## Tool profiles for workers
 
-`tool_profile` on `dispatch` narrows a worker below its recipe's tools ([profiles.ts](../../src/tools/profiles.ts)):
+`tool_profile` on `dispatch` narrows a worker below its recipe's tools ([profiles.ts](../../src/core/profiles.ts)):
 
 | Profile | Tools kept |
 | --- | --- |

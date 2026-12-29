@@ -209,7 +209,7 @@ async function playInSession(
 ): Promise<void> {
 	const [{ contestText, playContest }, { createDispatchRunEventRegistry }] = await Promise.all([
 		import("../../cli/contest.js"),
-		import("../../tools/dispatch-run-events.js"),
+		import("../../domains/dispatch/dispatch-run-events.js"),
 	]);
 	const stop = new AbortController();
 	const unsubscribe = ctx.bus.subscribe("shutdown.requested", () => stop.abort());

@@ -2,10 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { resolveJsPackageManager } from "../../core/js-toolchain.js";
-import { isOutOfSight } from "../../core/path-canonical.js";
-import { resolveSafeCwd } from "../../core/safe-exec.js";
-import { declaredVerificationScripts } from "../../core/verification-scripts.js";
+import { resolveJsPackageManager } from "../../../core/js-toolchain.js";
+import { isOutOfSight } from "../../../core/path-canonical.js";
+import { resolveSafeCwd } from "../../../core/safe-exec.js";
+import { declaredVerificationScripts } from "../../../core/verification-scripts.js";
 import {
 	type DeclaredCheck,
 	type DeclaredCheckSource,

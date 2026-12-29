@@ -573,7 +573,7 @@ A playbook's `check` step also runs the test files its earlier steps changed, ea
 
 ### Task gates in a checker worker
 
-A worker with the `verifier` or `debugger` recipe has no shell. Commands in its task become checks it can run as `verify(check="gate-1")`, `gate-2` and so on. Source: [task-gates.ts](../../src/tools/verify/task-gates.ts).
+A worker with the `verifier` or `debugger` recipe has no shell. Commands in its task become checks it can run as `verify(check="gate-1")`, `gate-2` and so on. Source: [task-gates.ts](../../src/domains/safety/checks/task-gates.ts).
 
 - A line `check: <command>` always declares a gate. An inline code span counts when it reads as one plain command. Fenced blocks are not read. At most 8 gates.
 - Not accepted: a leading environment assignment, and programs that change files or Git, reach the network or wrap another command, such as `git`, `rm`, `curl`, `env` or `bash`.
@@ -646,7 +646,7 @@ checks:
 | `inputs`, `seed` | `numeric-compare` and `reproduce`: input files, and `{env, value}` set for every run. A changed input fails the check. |
 | `provenance` | `numeric-compare` and `reproduce`: up to 8 commands whose output is recorded, such as a version query, in the result's `report.provenance`. They never fail the check. |
 | `repeat` | `numeric-compare` and `reproduce`: 1 to 5 runs, all judged; the result's `report.repeat` has the failed runs and the spread. `compare: twice` needs at least 2. |
-| `proof` | `command` only: declares a proof's `status`, `goals` and `inputs` ([proof.ts](../../src/tools/verify/proof.ts)). |
+| `proof` | `command` only: declares a proof's `status`, `goals` and `inputs` ([proof.ts](../../src/domains/safety/checks/proof.ts)). |
 
 A result never proves scientific validity; it says so in `scientificValidity`.
 

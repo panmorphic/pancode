@@ -3,11 +3,11 @@
 import type { ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import { boundedExternalDiagnostic } from "../../core/external-diagnostic.js";
+import { assertToolProfileEnforceable } from "../../core/profiles.js";
 import { codexSubprocessPermissionConfig } from "../../core/runtimes/external-cli-policy.js";
 import { buildSafeToolEnv, resolveSafeCwd } from "../../core/safe-exec.js";
 import { asRecord } from "../../core/type-guards.js";
 import { spawnConfiguredCommand } from "../../core/win32-console.js";
-import { assertToolProfileEnforceable } from "../../tools/profiles.js";
 import { bindExternalUsage } from "../external-call-telemetry.js";
 import { cliWorkOrderPrompt, finiteUsage } from "../external-cli/jsonl-runner.js";
 import {

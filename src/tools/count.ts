@@ -3,9 +3,9 @@
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { Type } from "typebox";
+import { resolveReadPath } from "../core/path-utils.js";
 import { ToolNames } from "../core/tool-names.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
-import { resolveReadPath } from "./path-utils.js";
 import { hookLandingRefusal } from "./tool-landing.js";
 import type { ToolResult } from "./tool-spec.js";
 

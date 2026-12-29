@@ -7,11 +7,11 @@ import { isNonSourcePath, isProsePath } from "../../core/test-paths.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
-import type { DeclaredCheckSourceRef } from "../../tools/verify/catalog.js";
-import { assessQualityPolicy, loadQualityPolicy, type QualityFinding } from "../../tools/verify/quality-policy.js";
-import { noCheckFor } from "../../tools/verify/resolve.js";
 import type { UserTaskAcceptance } from "../user-tasks/acceptance.js";
 import { callVerdict } from "./check-classifier.js";
+import type { DeclaredCheckSourceRef } from "./checks/catalog.js";
+import { assessQualityPolicy, loadQualityPolicy, type QualityFinding } from "./checks/quality-policy.js";
+import { noCheckFor } from "./checks/resolve.js";
 import {
 	acceptanceCheckPassed,
 	type DeclaredVerifierCommand,

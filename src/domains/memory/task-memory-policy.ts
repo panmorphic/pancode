@@ -5,13 +5,13 @@ import { isAbsolute, relative, resolve } from "node:path";
 import type { BackendCompletionTimings } from "../../core/cache-telemetry.js";
 import type { CallFailureRecord } from "../../core/call-failure.js";
 import { DEFAULT_SETTINGS } from "../../core/defaults.js";
+import type { ToolResultDigestProvenance } from "../../core/result-disposition.js";
 import type { BackgroundSurfaceId, MemorySurfaceId } from "../../core/side-surfaces.js";
 import type { Fact } from "../../core/telemetry/fact.js";
 import type { CallMessageObserver } from "../../core/telemetry/producer.js";
 import type { CallUsage, Pricing } from "../../core/telemetry/schemas.js";
 import { errorText, isRecord } from "../../core/type-guards.js";
 import { type MemoryRouteText, memoryRouteJson, redactForMemoryRoute } from "../../lib/secrets/memory-route.js";
-import type { ToolResultDigestProvenance } from "../../tools/result-disposition.js";
 import {
 	buildMemoryInterventionUserPrompt,
 	MEMORY_INTERVENTION_SYSTEM_PROMPT,

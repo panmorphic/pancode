@@ -8,6 +8,7 @@
 import { realpathSync } from "node:fs";
 import { isAbsolute, normalize, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import type { AskUserHandler } from "../core/ask-user.js";
 import { expandHome } from "../core/expand-home.js";
 import { type ThreadConfig, threadConfigIssue } from "../core/thread-config.js";
 import type { SessionMeta } from "../domains/session/contract.js";
@@ -16,7 +17,6 @@ import type { ThreadEdit, ThreadLinks } from "../domains/session/thread-contract
 import { AUTONOMY_LEVELS } from "../lib/autonomy/autonomy.js";
 import { sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
 import { threadTabsAvailable } from "../lib/panterm/thread-tabs.js";
-import type { AskUserHandler } from "../tools/ask-user.js";
 import { askGoalLink, askOne, type GoalEntry, openElsewhereNotice, openGoalMemberTab } from "./goal-actions.js";
 import { collapseHomePath, shortSessionId } from "./theme/labels.js";
 

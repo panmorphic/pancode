@@ -6,26 +6,26 @@ import { sha256Hex } from "../../core/hash.js";
 import { jsToolchainUnavailable, withNodeFallback } from "../../core/js-toolchain.js";
 import type { MainSandboxPolicy } from "../../core/sandbox/main-session.js";
 import { redactCommandOutputSecrets } from "../../lib/secrets/redact.js";
+import type { PlaybookCommand } from "../agents/playbook-commands.js";
 import {
+	collectedNoTests,
 	describeRepeat,
 	extractNumericPayloadText,
+	hashJudgedInputs,
+	JUDGED_CHECK_MAX_OUTPUT_BYTES,
+	judgedFileSha256,
+	judgedInputDrift,
+	judgeNumericTexts,
+	judgePerfTexts,
 	type NumericPayload,
 	parseNumericPayload,
 	payloadSpread,
 	type RepeatRecord,
-} from "../../tools/verify/numeric.js";
-import { hashJudgedInputs, judgedInputDrift, runProvenanceProbes } from "../../tools/verify/provenance.js";
-import { renderReproduceReport } from "../../tools/verify/reproduce.js";
-import { runReproduce } from "../../tools/verify/reproduce-run.js";
-import {
-	collectedNoTests,
-	JUDGED_CHECK_MAX_OUTPUT_BYTES,
-	judgedFileSha256,
-	judgeNumericTexts,
-	judgePerfTexts,
 	readJudgedFile,
-} from "../../tools/verify/scripts.js";
-import type { PlaybookCommand } from "../agents/playbook-commands.js";
+	renderReproduceReport,
+	runProvenanceProbes,
+	runReproduce,
+} from "../safety/index.js";
 import {
 	CODE_STEP_CAPTURE_MAX_BYTES,
 	CODE_STEP_CLEANUP_FAILURES,

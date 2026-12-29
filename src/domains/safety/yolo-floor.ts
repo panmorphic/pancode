@@ -12,7 +12,7 @@ import {
 	MAX_PROJECTED_EDIT_BYTES,
 	prepareEditArguments,
 	projectEditedFileContent,
-} from "../../tools/edit-diff.js";
+} from "../../lib/diff-engine/edit-apply.js";
 import type { ClassifierCall } from "./action-classifier.js";
 import type { CommandStepReading } from "./command-reading.js";
 import { readCommand } from "./command-reading.js";

@@ -12,6 +12,7 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { makeDirectorySync } from "../../core/make-directory.js";
+import { utf8Prefix, utf8Suffix } from "../../core/truncate-utf8.js";
 import { isRecord } from "../../core/type-guards.js";
 import type {
 	DiffBody,
@@ -32,7 +33,6 @@ import type {
 } from "../../core/views/diff-model.js";
 import { pancodeStateDir, stateRootRemoved } from "../../core/xdg.js";
 import { createRedactionTally, redactSecretsDeep, redactSecretsText } from "../../lib/secrets/redact.js";
-import { utf8Prefix, utf8Suffix } from "../../tools/truncate-utf8.js";
 import type { RunFeedOutputEntry, WorkerCommandOutputPreview } from "./run-event-journal.js";
 import { runFeedPath } from "./run-feed.js";
 import { isSafeRunId } from "./run-id.js";

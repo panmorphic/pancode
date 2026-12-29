@@ -12,7 +12,7 @@
  * reference itself is scientifically right is not established by this module.
  */
 
-import { isRecord } from "../../core/type-guards.js";
+import { isRecord } from "../../../core/type-guards.js";
 
 type NumericToleranceKind = "relative" | "absolute" | "ulp";
 

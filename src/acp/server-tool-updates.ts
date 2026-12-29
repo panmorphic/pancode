@@ -11,8 +11,10 @@ import { basename, dirname, resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
 import { callFactRowState, isCallFact } from "../core/call-fact.js";
 import type { CallFailureRecord } from "../core/call-failure.js";
+import { gatewayChainPlan } from "../core/gateway-display.js";
 import { messageCallsForAccounting } from "../core/message-accounting.js";
 import { type ModelRouteRefusal, modelRouteRefusalOf } from "../core/response-model-id.js";
+import { toolResultPresentationText } from "../core/result-disposition.js";
 import type { TurnNoAnswerCause } from "../core/telemetry/enums.js";
 import { isHarnessExtensionToolName, isMcpToolName, ToolNames } from "../core/tool-names.js";
 import { displayImageMimeType, toolResultImages, toolResultShotPaths } from "../core/tool-result-images.js";
@@ -26,6 +28,7 @@ import { UnreadableSessionError } from "../domains/session/index.js";
 import type { AgentMessage } from "../engine/types.js";
 import { clippedArgsCommand } from "../engine/worker-refusals.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
+import { hideEchoedSecrets } from "../lib/diff-engine/keyed-secrets.js";
 import {
 	messageStopCompleted,
 	redactStreamingUrlCredentials,
@@ -40,11 +43,8 @@ import {
 	turnNoAnswerSentence,
 } from "../session-control/chat-loop/messages.js";
 import { CONTEXT_STATUS_NOTICE_KEY } from "../session-control/compaction-lines.js";
-import { hideEchoedSecrets } from "../tools/diff-engine/keyed-secrets.js";
-import { gatewayChainPlan } from "../tools/gateway-display.js";
 import { builtinToolClass, type ToolClass } from "../tools/presentation.js";
 import type { ToolRegistry } from "../tools/registry/contract.js";
-import { toolResultPresentationText } from "../tools/result-disposition.js";
 import { commandResultLines } from "./command-result.js";
 import type { AcpConsentAsk } from "./commands.js";
 import { AcpRequestError, acpErrorMessage } from "./errors.js";

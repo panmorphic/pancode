@@ -15,6 +15,8 @@ import {
 } from "../../core/call-fact.js";
 import { goneProjectFolder } from "../../core/make-directory.js";
 import { judgeByText, resolveOperand } from "../../core/path-canonical.js";
+import { resolveToCwd, runScriptCwd } from "../../core/path-utils.js";
+import type { ToolResultDigest } from "../../core/result-disposition.js";
 import { recordUncontainedShell } from "../../core/sandbox/launch-record.js";
 import { invalidateWorkspaceSecretScans } from "../../core/sandbox/secret-files.js";
 import type { SandboxLaunchWhy } from "../../core/sandbox/types.js";
@@ -36,6 +38,7 @@ import { PROJECT_SETTINGS_CONFIRM_RULE_ID } from "../../domains/safety/routing-s
 import { SAFETY_JUDGE_ALLOW_REASON_CODE } from "../../domains/safety/safety-judge.js";
 import { shellCommandVerdict } from "../../domains/safety/shell-command-verdict.js";
 import { DEFAULT_AUTONOMY_LEVEL } from "../../lib/autonomy/autonomy.js";
+import { type Edit, projectEditedFileContent } from "../../lib/diff-engine/edit-apply.js";
 import { type ApprovalNoteInput, approvalGiver, approvalNote, withApprovalNote } from "../approval-note.js";
 import {
 	carryBackgroundShellRecords,
@@ -43,15 +46,12 @@ import {
 	killedShellRecord,
 	runningShellRecord,
 } from "../background-work.js";
-import { type Edit, projectEditedFileContent } from "../edit-diff.js";
 import {
 	mixedMediaObservationCeiling,
 	OBSERVATION_BUDGET_NOT_EXECUTED,
 	settleObservationCharge,
 	shrinkPendingObservationHold,
 } from "../observation.js";
-import { resolveToCwd, runScriptCwd } from "../path-utils.js";
-import type { ToolResultDigest } from "../result-disposition.js";
 import {
 	isSourceTruncatedResult,
 	resolveResultSizing,

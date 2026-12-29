@@ -50,10 +50,10 @@
  * No frame carries `details.textHunks`, which only an ACP client draws. Every other event passes through byte-identical.
  */
 
+import { withoutTextHunks } from "../core/gateway-display.js";
 import { isRecord } from "../core/type-guards.js";
 import type { AgentEvent } from "../engine/types.js";
 import type { PancodeWorkerEvent } from "../engine/worker-events.js";
-import { withoutTextHunks } from "../tools/gateway-display.js";
 
 /** A message whose content is only its thinking text, without the signature. */
 function withoutContent(source: unknown): unknown {

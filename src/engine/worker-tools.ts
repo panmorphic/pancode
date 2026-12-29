@@ -20,6 +20,7 @@ import type { McpAttestedSkill } from "../domains/hub/skills/mcp-source.js";
 import { sha256Hex } from "../core/hash.js";
 import { canonicalizePath, judgeByText } from "../core/path-canonical.js";
 import { isSameOrDescendant } from "../core/path-containment.js";
+import { resolveMutationTarget } from "../core/path-utils.js";
 import { writeBoundariesNameDist } from "../core/sandbox/worker-policy.js";
 import {
 	workerReadOnlyTargetViolation,
@@ -56,7 +57,6 @@ import { envelopeSurfaceNames, wireParameterSchema } from "../tools/agent-tools.
 import { assertRegisteredBuiltinTools, registerCoreTools } from "../tools/core-bootstrap.js";
 import type { McpCapabilitySource } from "../tools/gateway/index.js";
 import { registerHarnessExtensionTools } from "../tools/harness-extensions.js";
-import { resolveMutationTarget } from "../tools/path-utils.js";
 import type { RegistryDeps, ToolRegistry } from "../tools/registry/contract.js";
 import { createRegistry } from "../tools/registry.js";
 

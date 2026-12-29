@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { sandboxAvailability } from "../../core/sandbox/availability.js";
-import { mainShellContained } from "../../core/sandbox/main-session.js";
-import { workerSandboxConfinesWrites } from "../../core/sandbox/worker-process.js";
-import { shellLikeArgv } from "../../core/shell-argv.js";
+import { sandboxAvailability } from "../../../core/sandbox/availability.js";
+import { mainShellContained } from "../../../core/sandbox/main-session.js";
+import { workerSandboxConfinesWrites } from "../../../core/sandbox/worker-process.js";
+import { shellLikeArgv } from "../../../core/shell-argv.js";
 import { type DeclaredCheck, defaultVerifyTimeoutMs } from "./catalog.js";
 import { matchTaskGateCall } from "./resolve.js";
 

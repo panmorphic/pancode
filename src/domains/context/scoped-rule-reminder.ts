@@ -10,11 +10,11 @@
  */
 
 import { isAbsolute, posix, relative, resolve } from "node:path";
+import { compileGlobRegex, normalizeGlobInput } from "../../core/glob.js";
 import { canonicalizeExistingPath, canonicalizeRawPath } from "../../core/path-canonical.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
+import { expandPath } from "../../core/path-utils.js";
 import { ToolNames } from "../../core/tool-names.js";
-import { compileGlobRegex, normalizeGlobInput } from "../../tools/ignore-policy.js";
-import { expandPath } from "../../tools/path-utils.js";
 import type { MiddlewareEffect, MiddlewareHookInput, MiddlewareHookRegistration } from "../middleware/index.js";
 
 export const SCOPED_RULE_REMINDER_REGISTRATION_ID = "observer.scoped-rules";

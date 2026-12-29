@@ -21,11 +21,11 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
+import { compileGlobRegex, normalizeGlobInput } from "../../core/glob.js";
 import { sha256Hex } from "../../core/hash.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
 import { yamlErrorSummary } from "../../core/settings-issues.js";
 import { isRecord } from "../../core/type-guards.js";
-import { compileGlobRegex, normalizeGlobInput } from "../../tools/ignore-policy.js";
 import { ceilChars } from "../session/context-accounting.js";
 import { realpathInside } from "./contained-path.js";
 

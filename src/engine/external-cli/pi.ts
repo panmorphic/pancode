@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import path from "node:path";
+import { assertToolProfileEnforceable } from "../../core/profiles.js";
 import { piCliMode } from "../../core/runtimes/external-cli-policy.js";
 import { buildSafeToolEnv, resolveSafeCwd, runCommandVector } from "../../core/safe-exec.js";
 import { asRecord } from "../../core/type-guards.js";
 import { findExecutableOnPath } from "../../lib/programs/resolve.js";
-import { assertToolProfileEnforceable } from "../../tools/profiles.js";
 import { type AgentMessage, zeroUsage } from "../types.js";
 import type { WorkerEventEmit, WorkerRunHandle, WorkerRunInput, WorkerRunResult } from "../worker-run-types.js";
 import type { JsonlCliConnector, JsonlCliDependencies, JsonlCliState } from "./jsonl-runner.js";

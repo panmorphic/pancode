@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import type { AskUserHandler, AskUserQuestion } from "../core/ask-user.js";
 import type { PancodeSettings } from "../core/config.js";
 import { sandboxAvailability } from "../core/sandbox/availability.js";
 import { yoloContainmentNotes } from "../core/sandbox/main-session.js";
 import type { ConfigChangeSource } from "../core/telemetry/live-events.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
-import type { AskUserHandler, AskUserQuestion } from "../tools/ask-user.js";
 import type { AutonomyRaise } from "./keyboard-owner.js";
 
 /**

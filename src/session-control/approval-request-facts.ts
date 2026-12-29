@@ -20,6 +20,8 @@ import {
 import type { ClassifierCall } from "../domains/safety/action-classifier.js";
 import { askAxis } from "../domains/safety/approval-axis.js";
 import { describeMainCallConsequences, mainCallExposure, mainCallReach } from "../domains/safety/call-consequence.js";
+import { resolveVerifyCall, verifyResolutionArgv } from "../domains/safety/checks/resolve.js";
+import { prepareVerifyArguments } from "../domains/safety/checks/surface.js";
 import { fitConsequenceLine } from "../domains/safety/command-consequence.js";
 import type { SafetyDecision } from "../domains/safety/contract.js";
 import { escapeScopeOptionConsequence, escapeScopeOptionLabel } from "../domains/safety/escape-scope.js";
@@ -31,14 +33,12 @@ import type { SessionEntry } from "../domains/session/entries.js";
 import { isOperatorTypedUserPayload, operatorTypedText } from "../domains/session/listing-scan.js";
 import { filterEntriesToActivePath } from "../domains/session/tree/active-path.js";
 import { describeCallTarget, sanitizeCallTargetText } from "../lib/call-target/call-target.js";
+import type { Edit } from "../lib/diff-engine/edit-apply.js";
 import { redactCommandOutputSecrets } from "../lib/secrets/redact.js";
 import { redactSecretString } from "../lib/secrets/redaction.js";
 import { askUserExposure } from "../tools/ask-user.js";
-import type { Edit } from "../tools/edit-diff.js";
 import { readCellOperations } from "../tools/notebook-edit.js";
 import type { PermissionRequiredMeta } from "../tools/registry/contract.js";
-import { resolveVerifyCall, verifyResolutionArgv } from "../tools/verify/resolve.js";
-import { prepareVerifyArguments } from "../tools/verify/surface.js";
 import type { ApprovalRequestView, MutationFacts } from "./approval-request-view.js";
 
 /**

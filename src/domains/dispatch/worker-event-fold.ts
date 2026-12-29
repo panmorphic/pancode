@@ -19,7 +19,7 @@ import { effectiveToolCall, gatewayChainReceipts } from "../../core/tool-surface
 import { isRecord } from "../../core/type-guards.js";
 import type { ToolRoundRecord } from "../../engine/types.js";
 import { INTERNAL_HELPER_RESULT_TOOL } from "../../engine/worker-tools.js";
-import { createToolCallFacts } from "../../tools/agent-tools.js";
+import { createToolCallFacts } from "../safety/index.js";
 import { type RunEffectsRecorder, recordToolExecutionEffects } from "../safety/run-effects.js";
 import { callSettlementFromMessage } from "../telemetry/call-facts.js";
 import { TOOL_GUARD_REASON_CODE } from "./failure-headline.js";

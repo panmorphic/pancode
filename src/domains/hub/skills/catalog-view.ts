@@ -3,7 +3,7 @@
 import { type PrecomputedRanking, rankByPrecomputedScore } from "../../../core/precomputed-rank.js";
 import { neutralizeFraming } from "../../../core/reminder-framing.js";
 import { SKILL_SUGGESTION_ANCHOR } from "../../../core/skill-activation.js";
-import { byteLength } from "../../../tools/truncate-utf8.js";
+import { byteLength } from "../../../core/truncate-utf8.js";
 import { type LexicalMatchMode, lexicalMatches, normalize } from "./lexical-match.js";
 import type { Skill, SkillMcpOrigin } from "./loader.js";
 import type { MarketplaceSkill } from "./marketplace.js";

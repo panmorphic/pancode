@@ -18,7 +18,6 @@ import type { PendingSkillRequest } from "../../core/skill-activation.js";
 import type { TurnConstraints } from "../../core/turn-constraints.js";
 import { templateTurnConstraints } from "../../core/turn-constraints.js";
 import type { ImageContent } from "../../engine/types.js";
-import { expandInlineFileReferencesAsync } from "../../tools/file-references.js";
 import { pluginResourceComponents } from "../agents/index.js";
 import type { HubContract } from "./contract.js";
 
@@ -210,6 +209,17 @@ interface SubmitExpansionOptions {
 	/** Names an attachment, by its short path, as its slow extraction starts. */
 	onExtract?: (shortPath: string) => void;
 	mcp?: McpSubmitReader;
+	/** `@path` inline file reference expander handed in from the tool layer. */
+	expandFiles?: (
+		input: string,
+		options?: {
+			cwd?: string;
+			missing?: "error" | "leave";
+			includeImages?: boolean;
+			signal?: AbortSignal;
+			onExtract?: (filePath: string) => void;
+		},
+	) => Promise<FileExpansion>;
 }
 
 /**
@@ -351,7 +361,12 @@ async function expandMcpMentions(
 	return { ...files, text: expanded, images, notes };
 }
 
-type FileExpansion = Awaited<ReturnType<typeof expandInlineFileReferencesAsync>>;
+type FileExpansion = {
+	text: string;
+	images: ImageContent[];
+	diagnostics: Array<{ type: "warning" | "error" | "info"; message: string; path?: string }>;
+	referencedPaths: string[];
+};
 
 /**
  * A plugin template's turn names the resources its plugin declares, so the
@@ -376,15 +391,17 @@ export function expandSubmitReferences(
 	cwd: string,
 	options: SubmitExpansionOptions = {},
 ): Promise<FileExpansion & { notes: string[] }> {
-	const { signal, onExtract, mcp } = options;
+	const { signal, onExtract, mcp, expandFiles } = options;
 	return expandMcpMentions(text, mcp, signal, (masked) =>
-		expandInlineFileReferencesAsync(masked, {
-			cwd,
-			includeImages: true,
-			missing: "leave",
-			...(signal ? { signal } : {}),
-			...(onExtract ? { onExtract: (filePath: string) => onExtract(shortAttachmentPath(filePath, cwd)) } : {}),
-		}),
+		expandFiles
+			? expandFiles(masked, {
+					cwd,
+					includeImages: true,
+					missing: "leave",
+					...(signal ? { signal } : {}),
+					...(onExtract ? { onExtract: (filePath: string) => onExtract(shortAttachmentPath(filePath, cwd)) } : {}),
+				})
+			: Promise.resolve({ text: masked, images: [], diagnostics: [], referencedPaths: [] }),
 	);
 }
 

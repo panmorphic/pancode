@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import type { AskUserHandler } from "../core/ask-user.js";
 import { type TurnAuthoredCheckSummary, turnAuthoredChecks } from "../core/call-fact.js";
 import type { SandboxAvailability } from "../core/sandbox/types.js";
 import type { CommsRoundOutcome, CommsRoundRequest } from "../domains/attach/index.js";
 import type { AutonomyBoundaryAbortReason } from "../domains/safety/index.js";
 import { createConversationEggs } from "../domains/session/easter-eggs.js";
-import type { AskUserHandler } from "../tools/ask-user.js";
 import type { BackgroundWork } from "../tools/background-work.js";
 import type { SealedCompletion } from "../tools/finish.js";
 import type { JobOperations } from "../tools/job-types.js";
@@ -21,6 +22,7 @@ import type { LiveBudgetView } from "../domains/context/budget/live-view.js";
 import type { WorkerContextSnapshot } from "../domains/context/worker/contract.js";
 import type { MemoryInterventionRegistration } from "../domains/memory/intervention/types.js";
 import type { MemoryPromptRequest } from "../domains/memory/prompt-cache.js";
+
 /**
  * The chat loop: one turn's state machine.
  *
@@ -36,6 +38,7 @@ import type { MemoryPromptRequest } from "../domains/memory/prompt-cache.js";
  * modules, which coordinate through one scope and the turn state.
  */
 
+import type { AskUserToolPolicy } from "../core/ask-user.js";
 import type { PancodeSettings } from "../core/config.js";
 import type { ThinkingLevel } from "../core/defaults.js";
 import { type PendingSkillRequest, type SkillSurfaceChange, skillSurfaceNames } from "../core/skill-activation.js";
@@ -71,7 +74,7 @@ import type { TelemetryContract } from "../domains/telemetry/contract.js";
 import { createEngineAgent } from "../engine/agent.js";
 import type { AgentEvent, AgentMessage, ImageContent } from "../engine/types.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
-import type { AskUserToolPolicy, ToolInvokeOptions, ToolRegistry } from "../tools/registry/contract.js";
+import type { ToolInvokeOptions, ToolRegistry } from "../tools/registry/contract.js";
 import type { VisionSidecar } from "../tools/vision-sidecar.js";
 import type { ApprovalRequestView } from "./approval-request-view.js";
 import { createChatLoopAdmission } from "./chat-loop/admission.js";

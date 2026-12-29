@@ -15,11 +15,11 @@ import {
 } from "../../core/views/approval-words.js";
 import type { AutonomyExposure, AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import { autonomyAskRejection, DEFAULT_AUTONOMY_LEVEL, mapAutonomy } from "../../lib/autonomy/autonomy.js";
-import { resolveVerifyCall } from "../../tools/verify/resolve.js";
-import { prepareVerifyArguments } from "../../tools/verify/surface.js";
-import { isTaskGateCall } from "../../tools/verify/task-gates.js";
 import { type ActionClass, type ClassifierCall, CONTROL_CANCEL_REASON } from "./action-classifier.js";
 import { autonomyCallInputs } from "./autonomy-inputs.js";
+import { resolveVerifyCall } from "./checks/resolve.js";
+import { prepareVerifyArguments } from "./checks/surface.js";
+import { isTaskGateCall } from "./checks/task-gates.js";
 import {
 	GIT_CONTROL_FILE_RULE_ID,
 	gitControlFileReason,

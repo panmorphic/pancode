@@ -322,7 +322,7 @@ async function readReferencedFile(
 			// PDF bytes are not text context; share read's bounded page extraction (#438).
 			const [{ pdfTextHeader, renderPdf }, { truncateUtf8 }] = await Promise.all([
 				import("./read-documents/pdf.js"),
-				import("./truncate-utf8.js"),
+				import("../core/truncate-utf8.js"),
 			]);
 			options.onExtract?.(filePath);
 			const rendered = await renderPdf(filePath, {

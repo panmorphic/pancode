@@ -3,9 +3,9 @@
 import { lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { parseDocument } from "yaml";
-import { sha256Hex } from "../../core/hash.js";
-import { pancodeProjectRoot } from "../../core/project-root.js";
-import { asRecord } from "../../core/type-guards.js";
+import { sha256Hex } from "../../../core/hash.js";
+import { pancodeProjectRoot } from "../../../core/project-root.js";
+import { asRecord } from "../../../core/type-guards.js";
 
 export const QUALITY_POLICY_PATH = ".pancode/quality.yaml";
 export const MAX_FILE_BYTES = 4 * 1024 * 1024;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { citeCallFact, delegatedCallFactOf, recordDelegatedCallFact } from "../../../core/call-fact.js";
+import { toolResultContextText } from "../../../core/result-disposition.js";
 import { withToolTelemetryContext } from "../../../core/telemetry/context.js";
 import { telemetryHub } from "../../../core/telemetry/hub.js";
 import { isBuiltinToolName, isMcpToolName, type ToolName, ToolNames } from "../../../core/tool-names.js";
@@ -13,7 +14,6 @@ import { usesOffSchemaFields } from "../../dispatch-schema.js";
 import { prepareToolArgs } from "../../registry/call-prep.js";
 import type { ToolInvokeOptions, ToolRegistry } from "../../registry/contract.js";
 import { nestedBlockedResult, nestedExecutedResult, resolvedResultSizing } from "../../registry/nested-calls.js";
-import { toolResultContextText } from "../../result-disposition.js";
 import { carryDispositionProjection, isScopedResultBudgetSpec } from "../../result-shaping.js";
 import type { ToolResult, ToolSpec } from "../../tool-spec.js";
 import { gatewayExamples } from "../guidance.js";

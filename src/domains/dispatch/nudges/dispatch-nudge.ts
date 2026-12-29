@@ -2,12 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { canonicalizeRawPath, judgeByText } from "../../../core/path-canonical.js";
 import { relativeWithin } from "../../../core/path-containment.js";
+import { expandPath } from "../../../core/path-utils.js";
 import { dispatchTargetsScout, isReadOnlyCall } from "../../../core/read-only-calls.js";
 import { renderCalls } from "../../../core/telemetry/render.js";
 import { ToolNames } from "../../../core/tool-names.js";
 import { turnCanCallTool } from "../../../core/turn-constraints.js";
 import { runRecordEnded, runRecordWord } from "../../../core/views/run-lifecycle.js";
-import { expandPath } from "../../../tools/path-utils.js";
 import {
 	type MiddlewareEffect,
 	type MiddlewareHookEvaluationContext,

@@ -2,9 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { AcpDelegationRunHandle, AcpDelegationRunInput } from "../../acp/adapter.js";
+import type { AskUserHandler } from "../../core/ask-user.js";
 import type { RunToolBudgetEnvelope } from "../../core/run-budget-envelope.js";
 import type { SandboxAvailability } from "../../core/sandbox/types.js";
 import type { DispatchRunIdentity } from "../../core/telemetry/live-events.js";
+import type { ToolName } from "../../core/tool-names.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import type {
 	WorkerExtensionHook,
@@ -13,7 +15,6 @@ import type {
 	WorkerHookRun,
 } from "../../lib/worker-wire/protocol.js";
 import type { WorkerBudget, WorkerPromptMessage, WorkerScopedRule } from "../../lib/worker-wire/spec-contract.js";
-import type { AskUserHandler } from "../../tools/ask-user.js";
 import type { WorkerDecisionBinding } from "../../worker/stdin-demux.js";
 import type { AgentRecipe } from "../agents/recipe.js";
 import type { AgentAudience, AgentCapabilityClass } from "../agents/spec.js";
@@ -31,7 +32,7 @@ import type { AttemptLedgerSeat } from "./attempt-ledger.js";
 import type { WorktreeBootRecovery } from "./boot-recovery.js";
 import type { CapabilityMismatch } from "./capability-match.js";
 import type { ResolvedConnection } from "./connection-resolution.js";
-import type { DispatchPreparationOptions, DispatchRequest } from "./contract.js";
+import type { DispatchContract, DispatchPreparationOptions, DispatchRequest } from "./contract.js";
 import type { WorkerEnvelope } from "./envelope.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
 import type { RetryDecision } from "./failure-classification.js";
@@ -277,6 +278,15 @@ export interface DispatchBundleOptions {
 	bootRecovery?: WorktreeBootRecovery;
 	/** A TUI paints before its run ledger is read; absent, start() reads the ledger and rejects when it does not read. */
 	ledgerAfterFrame?: boolean;
+	/** Role-aware prompt hints for admitted worker tools, handed in from the tool layer. */
+	toolPromptHints?: (
+		names: ReadonlyArray<ToolName>,
+		role: "worker" | "bound-worker",
+	) => ReadonlyArray<{ tool: string; hint: string; forWorkers?: boolean }>;
+	/** Pending gate evidence recovery handed in from the tool layer so startup keeps it lazy. */
+	recoverPendingGateEvidence?: (deps: {
+		dispatch: Pick<DispatchContract, "getRun" | "owner" | "protectedArtifactState">;
+	}) => Promise<void>;
 }
 
 /** A half-open route this dispatch was admitted to probe, keyed by its run id. */

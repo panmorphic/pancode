@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import type { AskUserAnswer, AskUserQuestion } from "../../../core/ask-user.js";
 import { getKeybindings, type TUI } from "../../../engine/tui.js";
-import type { AskUserAnswer, AskUserQuestion } from "../../../tools/ask-user.js";
 import { islandButtons } from "../../decision-island.js";
 import { type EscapeLayers, escapeHintEntry } from "../../escape-layers.js";
 import { formatKeyLabel } from "../../keybinding-manager.js";

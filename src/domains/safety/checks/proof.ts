@@ -4,8 +4,8 @@ import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { Value } from "typebox/value";
-import { sha256Hex } from "../../core/hash.js";
-import { type DeclaredProof, DeclaredProofSchema, type ObservedProof } from "../../core/hoare.js";
+import { sha256Hex } from "../../../core/hash.js";
+import { type DeclaredProof, DeclaredProofSchema, type ObservedProof } from "../../../core/hoare.js";
 
 const CATALOG = ".pancode/verifiers.yaml";
 const FILE_BYTES = 1024 * 1024;

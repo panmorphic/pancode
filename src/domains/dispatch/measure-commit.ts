@@ -31,21 +31,27 @@ import type { PancodeSettings } from "../../core/config.js";
 import { sha256Hex } from "../../core/hash.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
+import { toPosixPath } from "../../core/path-utils.js";
 import { processAlive } from "../../core/process-identity.js";
 import { hostVerificationSandbox } from "../../core/sandbox/host-verification-sandbox.js";
 import type { MainSandboxPolicy } from "../../core/sandbox/main-session.js";
 import { TEST_FILE_NAME } from "../../core/test-paths.js";
-import type { ResolvedVerificationCheck } from "../../domains/dispatch/contract.js";
-import { runHostVerification } from "../../domains/dispatch/host-verification.js";
-import type { RunHostVerification } from "../../domains/dispatch/types.js";
-import { candidateVerification } from "../../domains/dispatch/worktree/compete-worktrees.js";
-import { shareWorktreeDependencies } from "../../domains/dispatch/worktree/task-worktree-dependencies.js";
-import { protectedPathsChangedBetween } from "../../domains/dispatch/worktree/worktree-branch-diff.js";
-import { git, gitAsync, isCanonicalWorktreePathInside } from "../../domains/dispatch/worktree/worktree-git.js";
-import { diskWorktreeParent } from "../../domains/dispatch/worktree/worktree-root.js";
-import { toPosixPath } from "../path-utils.js";
-import { type DeclaredCheck, pathsNamedByCheck, resolveProjectVerifierExecutionCwd } from "./catalog.js";
-import { type MeasureDeclaredCheckOutcome, measureDeclaredCheck, validateMeasureMetric } from "./measure.js";
+import {
+	type DeclaredCheck,
+	type MeasureDeclaredCheckOutcome,
+	measureDeclaredCheck,
+	pathsNamedByCheck,
+	resolveProjectVerifierExecutionCwd,
+	validateMeasureMetric,
+} from "../safety/index.js";
+import type { ResolvedVerificationCheck } from "./contract.js";
+import { runHostVerification } from "./host-verification.js";
+import type { RunHostVerification } from "./types.js";
+import { candidateVerification } from "./worktree/compete-worktrees.js";
+import { shareWorktreeDependencies } from "./worktree/task-worktree-dependencies.js";
+import { protectedPathsChangedBetween } from "./worktree/worktree-branch-diff.js";
+import { git, gitAsync, isCanonicalWorktreePathInside } from "./worktree/worktree-git.js";
+import { diskWorktreeParent } from "./worktree/worktree-root.js";
 
 /** Matched against a lowercased segment; an `i` flag would add Unicode case folding (`ſ` matching `s`). */
 const SCORER_TOOLING_DIR_RE =

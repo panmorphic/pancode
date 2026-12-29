@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { accessSync, constants } from "node:fs";
 import { isAbsolute, sep } from "node:path";
-import { expandHomeLiteral } from "../core/expand-home.js";
-import { canonicalizeRawPath } from "../core/path-canonical.js";
+import { expandHomeLiteral } from "./expand-home.js";
+import { canonicalizeRawPath } from "./path-canonical.js";
 
 /**
  * Render a path with forward slashes for a tool's observation.

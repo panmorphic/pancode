@@ -5,6 +5,7 @@
 
 import { canonicalizeRawPath } from "../core/path-canonical.js";
 import { isSameOrDescendant } from "../core/path-containment.js";
+import { isToolProfileName, TOOL_PROFILE_NAMES } from "../core/profiles.js";
 import { parseRouteTable, type RouteLayer } from "../core/routes.js";
 import { cloneDispatchBudgetRequest } from "../core/run-budget-envelope.js";
 import { validateTagName } from "../core/store-paths.js";
@@ -28,7 +29,6 @@ import { parseRoutingIntent } from "../domains/dispatch/routing-intent.js";
 import { repositorySpanRefusal, scoutReadWorkspace } from "../domains/dispatch/scout-workspace.js";
 import { DISPATCH_BRIEFING_MAX_BYTES } from "../domains/dispatch/validation.js";
 import type { DispatchCouncilSettings } from "./dispatch-types.js";
-import { isToolProfileName, TOOL_PROFILE_NAMES } from "./profiles.js";
 
 /** Caller-only notices follow the parsed task through partial admission, not into the worker spec. */
 export const dispatchPathRepairs = new WeakMap<DispatchRequest, string[]>();

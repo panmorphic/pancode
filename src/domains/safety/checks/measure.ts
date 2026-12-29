@@ -5,13 +5,13 @@
  * extracts one finite numeric metric from its stdout (falling back to measured duration for `perf-budget` `wall_ms`),
  * and returns a content-addressed sha256 receipt of the run. Consumed by `services.verify.measure` and `compete`.
  */
-import { sha256Hex } from "../../core/hash.js";
-import { runCommandVector } from "../../core/safe-exec.js";
-import type { MainSandboxPolicy } from "../../core/sandbox/main-session.js";
+import { sha256Hex } from "../../../core/hash.js";
+import { runCommandVector } from "../../../core/safe-exec.js";
+import type { MainSandboxPolicy } from "../../../core/sandbox/main-session.js";
 import { type DeclaredCheck, resolveProjectVerifierExecutionCwd } from "./catalog.js";
+import { JUDGED_CHECK_MAX_OUTPUT_BYTES } from "./judge.js";
 import { extractNumericPayloadText, parseNumericPayload } from "./numeric.js";
 import { declaredCheckRoot, resolveVerifyCall } from "./resolve.js";
-import { JUDGED_CHECK_MAX_OUTPUT_BYTES } from "./scripts.js";
 
 interface MeasureDeclaredCheckOptions {
 	cwd: string;

@@ -10,11 +10,11 @@ import {
 	type PathWalkMemo,
 } from "../../core/path-canonical.js";
 import { isSameOrDescendant, isSameOrDescendantResolved } from "../../core/path-containment.js";
+import { expandPath, readPathVariants } from "../../core/path-utils.js";
 import { storeReadRoots } from "../../core/store-paths.js";
 import { telemetryRunsDirectory } from "../../core/telemetry/paths.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { pancodeConfigDir, pancodeStateDir } from "../../core/xdg.js";
-import { expandPath, readPathVariants } from "../../tools/path-utils.js";
 import { existsSync } from "./judged-files.js";
 
 /**

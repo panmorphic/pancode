@@ -2,25 +2,25 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { builtinActionPolicy } from "../../core/builtin-tools.js";
 import { delegatedCallFactOf, recordDelegatedCallFact } from "../../core/call-fact.js";
+import { withoutTextHunks } from "../../core/gateway-display.js";
 import {
 	carriesToolResultNote,
 	recordedToolResultNotes,
 	TOOL_RESULT_HOST_NOTES_KEY,
 } from "../../core/reminder-framing.js";
+import { boundedToolResultExcerpt, toolResultContextText } from "../../core/result-disposition.js";
 import { skillActivationFromToolDetails } from "../../core/skill-activation.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { CHAIN_OUTPUT_TRUNCATED_MARKER } from "../../core/tool-surface.js";
+import { byteLength, truncateUtf8 } from "../../core/truncate-utf8.js";
 import { isRecord } from "../../core/type-guards.js";
-import { withoutTextHunks } from "../gateway-display.js";
 import {
 	registerChainObservationSteps,
 	settleObservationCharge,
 	shrinkPendingObservationHold,
 } from "../observation.js";
 import type { ToolInvokeOptions } from "../registry/contract.js";
-import { boundedToolResultExcerpt, toolResultContextText } from "../result-disposition.js";
 import type { ToolResult, ToolSpec } from "../tool-spec.js";
-import { byteLength, truncateUtf8 } from "../truncate-utf8.js";
 import { nulledNestedFieldHint } from "./misplaced-fields.js";
 
 const CHAIN_MAX_STEPS = 16;

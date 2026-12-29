@@ -12,7 +12,12 @@
 import * as Diff from "diff";
 import type { DiffDocument, DiffSummary, DiffTableCellChange, DiffTableRow } from "../../core/views/diff-model.js";
 import { capDiffLine, DIFF_TRUNCATION_MARKER } from "../../core/views/diff-rows.js";
-import { computeWordSpans, createSpanBudget, redactLinePreserving, type SpanBudget } from "./budget.js";
+import {
+	computeWordSpans,
+	createSpanBudget,
+	redactLinePreserving,
+	type SpanBudget,
+} from "../../lib/diff-engine/budget.js";
 
 const MAX_TABLE_ROWS = 2_000;
 const MAX_TABLE_COLS = 100;

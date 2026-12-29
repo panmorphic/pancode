@@ -22,6 +22,7 @@ import type { FrameClock, FrameClockTimerHandle } from "../core/frame-clock.js";
 import type { HubActivity } from "../core/hub-activity.js";
 import { EXTENSION_ACTIVITY, PLUGIN_RESOURCE_USE, packageActivityText } from "../core/hub-activity.js";
 import { isHubIdentity } from "../core/hub-identity.js";
+import { toolResultPresentationText } from "../core/result-disposition.js";
 import { isSkillSurfaceChange, SKILL_SURFACE_ENTRY } from "../core/skill-activation.js";
 import { parseQueuedMembers } from "../core/views/steering-format.js";
 import { foldWorkingSet } from "../domains/context/working-set/fold.js";
@@ -68,7 +69,6 @@ import {
 	truncateReplayText,
 } from "../session-control/session-replay-messages.js";
 import { readWorkerRunResultFactsForReplay } from "../session-control/worker-run-results.js";
-import { toolResultPresentationText } from "../tools/result-disposition.js";
 import { readAwaySummary, renderAwayBlock } from "./away-summary.js";
 import { budgetAlertNotice } from "./bus-notices.js";
 import type { ChatPanel, ReplayedRunFacts } from "./chat-panel.js";

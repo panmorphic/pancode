@@ -31,6 +31,7 @@
  */
 
 import { HOST_VERIFICATION_EVENT, type VerificationSlotState } from "../../core/host-verification.js";
+import { truncateUtf8 } from "../../core/truncate-utf8.js";
 import { isRecord } from "../../core/type-guards.js";
 import { durableAssistantTextFromEvent, WORKER_OUTPUT_MAX_BYTES } from "../../core/worker-output.js";
 import type { CallActionDescriptor } from "../../lib/call-target/call-target.js";
@@ -43,7 +44,6 @@ import {
 	holdUnresolvedUserinfo,
 	messageStopCompleted,
 } from "../../lib/secrets/redaction.js";
-import { truncateUtf8 } from "../../tools/truncate-utf8.js";
 
 /**
  * Lines of worker prose kept while a run is live. The tail is what a streaming

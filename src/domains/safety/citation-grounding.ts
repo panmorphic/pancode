@@ -26,9 +26,9 @@
  * invisible to the hook.
  */
 
+import { resolveReadPath } from "../../core/path-utils.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { turnCanCallTool } from "../../core/turn-constraints.js";
-import { resolveReadPath } from "../../tools/path-utils.js";
 import type { MiddlewareEffect, MiddlewareHookInput, MiddlewareHookRegistration } from "../middleware/index.js";
 import { CITATION_CHECK_PREFIX } from "./citation-check-prefix.js";
 import { mutationPathsForTool } from "./finish-mutations.js";

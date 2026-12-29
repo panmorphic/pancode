@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
+import type { AskUserToolPolicy } from "../../core/ask-user.js";
 import { detectPancodeRepo, PANCODE_SELF_DEVELOPMENT_SKILLS } from "../../core/pancode-repo.js";
 import { isPlanOnlyRequest } from "../../core/plan-request.js";
 import { hostFramedTexts, neutralizeFraming, undeliveredBlock } from "../../core/reminder-framing.js";
+import { toolResultContextText } from "../../core/result-disposition.js";
 import { mainRoute } from "../../core/route-layers.js";
 import type { PendingSkillToolPolicy, SkillActivation } from "../../core/skill-activation.js";
 import { skillActivationFromToolDetails, withModelSkillActivation } from "../../core/skill-activation.js";
@@ -26,8 +28,6 @@ import type { ImageContent } from "../../engine/types.js";
 import { modelMayActivateSkills } from "../../lib/autonomy/autonomy.js";
 import { resolveSessionTools } from "../../tools/agent-tools.js";
 import { scopedCapabilityShapes } from "../../tools/gateway/scope-shapes.js";
-import type { AskUserToolPolicy } from "../../tools/registry/contract.js";
-import { toolResultContextText } from "../../tools/result-disposition.js";
 import { visionObservationText } from "../../tools/vision-sidecar.js";
 import type { ChatSubmitOptions } from "../chat-loop.js";
 import type { TurnControlResult } from "../turn-control-runner.js";

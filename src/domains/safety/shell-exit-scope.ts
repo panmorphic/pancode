@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { heredocBodies, heredocIsData, withoutBodies } from "../core/shell-scan.js";
-import { shellStatusMasked } from "../domains/safety/check-command-shape.js";
-import { joinLineContinuations } from "../domains/safety/protected-artifacts.js";
+import { heredocBodies, heredocIsData, withoutBodies } from "../../core/shell-scan.js";
+import { shellStatusMasked } from "./check-command-shape.js";
+import { joinLineContinuations } from "./protected-artifacts.js";
 
 /**
  * Whether a bash command's exit status speaks for the whole command. The bash

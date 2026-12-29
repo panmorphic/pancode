@@ -5,13 +5,13 @@ import type { TSchema } from "typebox";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import type { FleetSettings } from "../core/defaults.js";
+import { TOOL_PROFILE_NAMES } from "../core/profiles.js";
 import { isRecord } from "../core/type-guards.js";
 import { RESULT_SUMMARY_MAX_BYTES_CEILING } from "../domains/agents/result-contract-allowance.js";
 import { WORKER_CONTEXT_SPLICE_TOKENS } from "../domains/context/worker/contract.js";
 import { BATCH_RESULT_BYTES } from "../domains/dispatch/handback.js";
 import { DISPATCH_BRIEFING_MAX_BYTES } from "../domains/dispatch/validation.js";
 import { StringEnum } from "../engine/ai.js";
-import { TOOL_PROFILE_NAMES } from "./profiles.js";
 
 /**
  * Which optional blocks of the `dispatch` argument schema a session advertises.

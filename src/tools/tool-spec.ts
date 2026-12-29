@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { TSchema } from "typebox";
 import { normalizePromptHint } from "../core/prompt-hint.js";
+import type { ToolResultDisposition } from "../core/result-disposition.js";
 import type { ToolName } from "../core/tool-names.js";
 import type { ToolPlacement } from "../core/tool-surface.js";
 import type { ToolCallLanding } from "../domains/middleware/types.js";
@@ -10,7 +11,6 @@ import type { ImageContent, ToolExecutionMode } from "../engine/types.js";
 import type { DispatchPlanView } from "./dispatch-plan.js";
 import type { ToolPresentationPolicy } from "./presentation.js";
 import type { HostEffectCall, OutboundFile, ToolInvokeOptions } from "./registry/contract.js";
-import type { ToolResultDisposition } from "./result-disposition.js";
 
 type ToolSourceScope = "core" | "domain";
 

@@ -18,7 +18,7 @@ import {
 	redactLinePreserving,
 	redactMultilinePemBlocks,
 	type SpanBudget,
-} from "./budget.js";
+} from "../../lib/diff-engine/budget.js";
 import { diffCodeLines } from "./code.js";
 import { diffMarkdownTable } from "./table.js";
 

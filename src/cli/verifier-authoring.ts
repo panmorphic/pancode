@@ -9,10 +9,9 @@ import { compareCodepoints } from "../core/ordering.js";
 import { pancodeProjectRoot } from "../core/project-root.js";
 import { resolveSafeCwd, SAFE_EXEC_DEFAULT_TIMEOUT_MS } from "../core/safe-exec.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
+import { shellLikeArgv } from "../core/shell-argv.js";
 import type { DeclaredCheckKind } from "../core/telemetry/session-vocabulary.js";
 import { parseTomlDocument, tomlTableAt } from "../core/toml.js";
-import { loadValidationContract, VALIDATION_CONTRACT_MARKDOWN_PATH } from "../domains/safety/validation-contract.js";
-import type { ToolResult } from "../tools/tool-spec.js";
 import {
 	BROWSER_CATALOG_FIELDS,
 	type DeclaredBrowserCheck,
@@ -24,25 +23,31 @@ import {
 	PROJECT_VERIFIER_CATALOG_VERSION,
 	parseProjectVerifierCatalogText,
 	workspaceRelative,
-} from "../tools/verify/catalog.js";
-import { verifyTool } from "../tools/verify/index.js";
-import { type NumericTolerance, normalizeNumericTolerance } from "../tools/verify/numeric.js";
-import { type DeclaredReproduce, REPRODUCE_CATALOG_FIELDS, reproduceCatalogFields } from "../tools/verify/reproduce.js";
-import { discoverDeclaredChecksAtRoot, discoverDeclaredProjectEntriesAtRoot } from "../tools/verify/scripts.js";
+} from "../domains/safety/checks/catalog.js";
+import { discoverDeclaredChecksAtRoot } from "../domains/safety/checks/discovery.js";
+import { type NumericTolerance, normalizeNumericTolerance } from "../domains/safety/checks/numeric.js";
+import {
+	type DeclaredReproduce,
+	REPRODUCE_CATALOG_FIELDS,
+	reproduceCatalogFields,
+} from "../domains/safety/checks/reproduce.js";
 import {
 	cargoProposals,
 	cmakeProposals,
+	discoverDeclaredProjectEntriesAtRoot,
 	goProposals,
 	pythonInterpreter,
 	pythonLauncher,
 	pythonProposals,
 	type RawProposal,
 	regularFileText,
-	shellLikeArgv,
 	slug,
 	type VerifierProvenance,
 	type VerifierSignalKind,
-} from "../tools/verify/toolchain.js";
+} from "../domains/safety/checks/toolchain.js";
+import { loadValidationContract, VALIDATION_CONTRACT_MARKDOWN_PATH } from "../domains/safety/validation-contract.js";
+import type { ToolResult } from "../tools/tool-spec.js";
+import { verifyTool } from "../tools/verify/index.js";
 
 export interface AuthoringCheck {
 	id: string;

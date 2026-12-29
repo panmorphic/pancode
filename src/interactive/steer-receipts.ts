@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import { toolResultText } from "../core/result-disposition.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import { wrapTextWithAnsi } from "../engine/tui.js";
-import { toolResultText } from "../tools/result-disposition.js";
 import type { RunningDispatchRef } from "./editor-steer.js";
 import { GLYPH, pancodeTheme } from "./theme/index.js";
 

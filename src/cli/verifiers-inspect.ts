@@ -24,8 +24,11 @@
 
 import { pancodeProjectRoot } from "../core/project-root.js";
 import { isProjectVerifierCheckId } from "../core/verification-scripts.js";
-import { loadProjectVerifierCatalog, PROJECT_VERIFIER_CATALOG_RELATIVE_PATH } from "../tools/verify/catalog.js";
-import type { VerifierProposalAuthority, VerifierSignalKind } from "../tools/verify/toolchain.js";
+import {
+	loadProjectVerifierCatalog,
+	PROJECT_VERIFIER_CATALOG_RELATIVE_PATH,
+} from "../domains/safety/checks/catalog.js";
+import type { VerifierProposalAuthority, VerifierSignalKind } from "../domains/safety/checks/toolchain.js";
 import { type AuthoringCheck, discoverVerifierAuthoring } from "./verifier-authoring.js";
 
 /** Wire bound on the emitted check list, independent of the catalog's own 128-check cap. */

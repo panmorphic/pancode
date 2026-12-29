@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { basename } from "node:path";
 import { Type } from "typebox";
+import type { AskUserHandler, AskUserQuestion, AskUserResult } from "../core/ask-user.js";
 import { ToolNames } from "../core/tool-names.js";
 import { errorText, isRecord } from "../core/type-guards.js";
 import type { SessionMeta } from "../domains/session/contract.js";
@@ -22,7 +23,6 @@ import {
 	UserTasksStoreError,
 } from "../domains/user-tasks/store.js";
 import { StringEnum } from "../engine/ai.js";
-import type { AskUserHandler, AskUserQuestion, AskUserResult } from "./ask-user.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import {
 	LIMITATION_REASON_TEXT,
