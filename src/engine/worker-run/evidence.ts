@@ -7,14 +7,26 @@
  * observations, and the thrash note that tells a stalled run to write or report.
  */
 
-import { type CallFact, citeCallFact, preExecutionSettlementOf } from "../../core/call-fact.js";
+import {
+	type CallFact,
+	callFactsIn,
+	citeCallFact,
+	nextRevisionFromCallFacts,
+	preExecutionSettlementOf,
+} from "../../core/call-fact.js";
 import { observedToolCallOrigin, telemetryContext, withToolTelemetryContext } from "../../core/telemetry/context.js";
 import { telemetryHub } from "../../core/telemetry/hub.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall, gatewayChainReceipts } from "../../core/tool-surface.js";
 import { isRecord } from "../../core/type-guards.js";
-import { groundClaimedValidations } from "../../domains/dispatch/validation-grounding.js";
+import {
+	groundClaimedValidations,
+	missingFailedChecks,
+	validationClaimCommand,
+} from "../../domains/dispatch/validation-grounding.js";
 import { contractDeclaresTaskGates, extractTaskGates } from "../../domains/safety/checks/task-gates.js";
+import { readCommand } from "../../domains/safety/command-reading.js";
+import { checkIdentity } from "../../domains/safety/protected-artifacts.js";
 import {
 	createRunEffectsRecorder,
 	type RunEffectsRecorder,
@@ -35,17 +47,34 @@ import { createThrashOutcome } from "../worker-thrash-outcome.js";
 import { INTERNAL_HELPER_RESULT_TOOL } from "../worker-tools.js";
 import type { WorkerRunScope } from "./scope.js";
 
+/** An unsettled chain is diagnostic only. Never promote the status printed by a later step to a pass. */
+function hiddenChecks(facts: readonly CallFact[]): Map<string, string> {
+	const revision = nextRevisionFromCallFacts(facts);
+	const commands = new Map<string, string>();
+	for (const fact of callFactsIn(facts)) {
+		if (fact.delivery !== "ran" || fact.revision !== revision || !fact.check || fact.check.settled) continue;
+		const { name } = fact.check;
+		const [first, next] = readCommand(name).checkSteps;
+		if (!first || !next || ![";", "|", "|&", "||"].includes(first.joinedBy ?? "")) continue;
+		const command = name.slice(first.tokens[0]?.start, first.tokens.at(-1)?.end);
+		commands.set(checkIdentity(command), command);
+	}
+	return commands;
+}
+
 /** Use the grader's claim matcher before the worker leaves. The host still grades the answer it actually gets. */
 export function workerCheckRepair(
 	input: WorkerRunInput,
 	output: string | null,
 	effects: RunEffectsRecorder,
+	settledFacts: readonly CallFact[] = [],
 ): string | null {
 	const kind = input.resultContract?.kind;
 	if (!kind || output === null) return null;
 	const fresh = effects.checkFreshness();
 	const currentChecks = effects.currentCheckCalls();
 	const grounding = groundClaimedValidations({
+		cwd: input.cwd ?? process.cwd(),
 		contractKind: kind,
 		output,
 		executedCommands: fresh.verificationCommands,
@@ -55,18 +84,24 @@ export function workerCheckRepair(
 		readOnly: input.readOnly === true,
 		...(contractDeclaresTaskGates(kind) ? { taskGates: extractTaskGates(input.task).gates } : {}),
 	});
-	if (!grounding?.ungrounded.length) return null;
+	const omitted = kind === "mutation-report" ? missingFailedChecks(output, currentChecks) : [];
+	if (!grounding?.ungrounded.length && !omitted.length) return null;
 	const quote = (name: string) => JSON.stringify(name.slice(0, 256));
-	const facts = grounding.ungrounded.map((name) => {
-		const failure = grounding.refuted?.find((entry) => entry.name === name);
-		return failure
-			? `Check ${quote(failure.check)} ran here and failed; your report lists ${quote(name)} as passed.`
-			: `Your report lists ${quote(name)} as passed, but this run has no matching check on the final tree.`;
+	const hidden = hiddenChecks(settledFacts);
+	const facts = (grounding?.ungrounded ?? []).map((name) => {
+		const failure = grounding?.refuted?.find((entry) => entry.name === name);
+		if (failure)
+			return `Check ${quote(failure.check)} ran here and failed; your report lists ${quote(name)} as passed. Correct the entry.`;
+		const command = hidden.get(checkIdentity(validationClaimCommand(name, input.cwd ?? process.cwd())));
+		if (command)
+			return `${JSON.stringify(command)} ran, but a command after it hid its exit code, so it does not count. Run it once more on its own, without "; echo" or a pipe, then submit the report.`;
+		return `Your report lists ${quote(name)} as passed, but this run has no matching check on the final tree. Run it if allowed, otherwise remove the claim or report it as not run.`;
 	});
-	return [
-		...facts,
-		"Correct failed entries or fix the cause and rerun. Run missing checks now if your admitted tools allow it, otherwise remove the claims or report them as not run. Then submit the corrected report.",
-	].join(" ");
+	for (const name of omitted)
+		facts.push(
+			`Check ${quote(name)} ran and failed. Include it in validations with "passed":false and "baseline":false. It is fine to report failures outside your scope; do not edit those files.`,
+		);
+	return facts.join(" ");
 }
 
 export function createWorkerEvidence(scope: WorkerRunScope) {

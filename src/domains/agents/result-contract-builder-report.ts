@@ -159,7 +159,7 @@ function stripTrailingParenthetical(value: string): string {
 	return value;
 }
 
-function stripTrailingValidationProse(name: string): string {
+export function stripTrailingValidationProse(name: string): string {
 	let current = name.trim();
 	for (;;) {
 		// The parenthetical goes first: a phase inside it, `(full suite, after change)`, would leave it half open.

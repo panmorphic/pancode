@@ -20,6 +20,7 @@ import { after, afterEach, before, beforeEach, describe, it, test } from "node:t
 import { fileURLToPath } from "node:url";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { DomainContext, DomainContractMap, DomainName } from "../../src/core/domain-loader.js";
+import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import type { ForeignApprovalChangedPayload } from "../../src/core/telemetry/live-events.js";
 import { ToolNames } from "../../src/core/tool-names.js";
@@ -47,6 +48,7 @@ import {
 import { writeGrantAnswerRecord } from "../../src/domains/dispatch/run-directory-records.js";
 import { scoutReadWorkspace } from "../../src/domains/dispatch/scout-workspace.js";
 import { newRunId, readFleetRun } from "../../src/domains/dispatch/state.js";
+import { groundClaimedValidations } from "../../src/domains/dispatch/validation-grounding.js";
 import { spawnWorkerProcess } from "../../src/domains/dispatch/worker-spawn.js";
 import { taskWorktreeManifestsChanged } from "../../src/domains/dispatch/worktree/task-worktree-dependencies.js";
 import { evaluateWriteRootGrant } from "../../src/domains/dispatch/write-root-requests.js";
@@ -1727,6 +1729,230 @@ describe("worker result contract enforcement", () => {
 		}),
 	};
 	const verifyTest = [{ name: "verify", arguments: JSON.stringify({ check: "test" }) }];
+
+	test("an unchanged validation claim spends one return, then reaches host grading as submitted", async () => {
+		const unsupported = submit({
+			completion: { state: "done", limitations: [], unverified: [] },
+			validations: [{ name: "npm test", passed: true, evidence: "claimed exit 0" }],
+		});
+		const { bodies, events } = await runBuilder([read, [unsupported], [unsupported], { text: "unexpected extra round" }]);
+		strictEqual(bodies.length, 3);
+		match(lastToolText(bodies[2]), /no matching check/);
+		strictEqual(events.filter((event) => event.type === "pancode_helper_result_rejected").length, 1);
+		const accepted = events.find((event) => event.type === "pancode_helper_result");
+		deepStrictEqual(accepted?.payload.data, JSON.parse(unsupported.arguments));
+	});
+
+	const focused = "node --test test/total.test.mjs";
+	const totalReport = {
+		completion: { state: "done", limitations: [], unverified: [] },
+		mutatedPaths: ["src/total.mjs"],
+		validations: [
+			{ name: `${focused} (red baseline before fix)`, passed: false, baseline: true, evidence: "exit 1: 10 !== 14" },
+			{ name: `${focused} (after fix)`, passed: true, evidence: "exit 0: tests 1, pass 1, fail 0" },
+		],
+		observations: ["Full `npm test` still exits 1 due to out-of-scope failures in median/parse/format."],
+		commitMessage: "Fix total to multiply price by count per item",
+		summary: "Fixed src/total.mjs only. Full `npm test` still exits 1 on out-of-scope failures.",
+		declaredChecks: ["test"],
+	};
+
+	test("a focused pass and the red whole suite stay separate through handoff and host settlement", {
+		timeout: 60_000,
+	}, async (t) => {
+		if (sandboxAvailability().backend !== "bwrap") return t.skip("requires sandboxed base replay");
+		const env = await isolatePancodeEnv("pancode-focused-check-");
+		t.after(() => env.restore());
+		const cwd = join(env.dir, "repo");
+		mkdirSync(join(cwd, "test"), { recursive: true });
+		mkdirSync(join(cwd, "src"));
+		writeFileSync(join(cwd, "package.json"), JSON.stringify({ scripts: { test: "node --test" } }));
+		const path = "src/total.mjs";
+		const source = "export const total = items => items.reduce((sum,item) => sum + item.price + item.count, 0);\n";
+		writeFileSync(join(cwd, path), source);
+		writeFileSync(
+			join(cwd, "test/total.test.mjs"),
+			[
+				"import test from 'node:test';",
+				"import assert from 'node:assert/strict';",
+				"import { total } from '../src/total.mjs';",
+				"test('total', () => assert.equal(total([{price:4,count:3},{price:1,count:2}]), 14));",
+			].join("\n"),
+		);
+		for (const name of ["median", "parse", "format"]) {
+			writeFileSync(
+				join(cwd, `test/${name}.test.mjs`),
+				`import test from 'node:test'; test('${name}', () => { throw Error('old failure') });`,
+			);
+		}
+		const git = (...args: string[]) =>
+			execFileSync("git", ["-C", cwd, "-c", "user.name=test", "-c", "user.email=test@example.invalid", ...args]);
+		git("init", "-q");
+		git("add", ".");
+		git("commit", "-qm", "four failing tests");
+		const bodies: Body[] = [];
+		const runFocused = [{ name: "bash", arguments: JSON.stringify({ command: focused }) }];
+		const model = await startScriptedModel(
+			[
+				[{ name: "read", arguments: JSON.stringify({ path }) }],
+				runFocused,
+				[{ name: "write", arguments: JSON.stringify({ path, content: source.replace("price +", "price *") }) }],
+				verifyTest,
+				[{ name: "bash", arguments: JSON.stringify({ command: `cd . && ${focused} | tail -8; echo "EXIT=$?"` }) }],
+				[submit(totalReport)],
+				runFocused,
+				[
+					submit({
+						...totalReport,
+						declaredChecks: [],
+						validations: [
+							...totalReport.validations,
+							{ name: "test", passed: false, baseline: false, evidence: "exit 1: format, median, parse" },
+						],
+					}),
+				],
+				{ text: "unexpected extra round" },
+			],
+			(body) => bodies.push(body as Body),
+		);
+		t.after(() => model.close());
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		settings.fleet.retry.maxRetries = 0;
+		settings.connections = [{ ...model.input.connection, defaultModel: "fixture" }];
+		settings.routes.agents = "fixture/fixture";
+		const entry = fileURLToPath(new URL("../../dist/worker/entry.js", import.meta.url));
+		const bundle = makeDispatchBundle(dispatchStubContext({ settings, runtime: litellm }), {
+			// The nested node --test must execute its files rather than detect the parent runner and skip them.
+			spawnWorker: (spec, options) =>
+				spawnWorkerProcess(process.execPath, [entry], spec, {
+					...options,
+					env: { ...process.env, NODE_TEST_CONTEXT: undefined },
+				}),
+		});
+		await bundle.extension.start();
+		t.after(async () => {
+			await bundle.extension.stop?.();
+		});
+		const handle = await bundle.contract.dispatch({
+			agentId: "coder",
+			task: "Fix src/total.mjs only.",
+			cwd,
+			worktree: true,
+			executionRole: "builder",
+			requestOrigin: "internal",
+			resultContractOverride: { kind: "mutation-report" },
+		});
+		const receipt = await handle.finalPromise;
+		strictEqual(receipt.outcome, "succeeded", receipt.outcomeDetail ?? "");
+		strictEqual(receipt.worktree?.applied, true);
+		strictEqual(receipt.validationGrounding?.grounded, 1);
+		strictEqual(bodies.length, 8);
+		const repair = lastToolText(bodies[6]).replaceAll('\\"', '"');
+		match(repair, /"node --test test\/total\.test\.mjs".*hid its exit code.*on its own/u);
+		match(repair, /"test".*failed.*"passed":false/u);
+		doesNotMatch(repair, /your report lists .* as passed/u);
+		match(receipt.outcomeDetail ?? "", /already failing before the change/u);
+	});
+
+	test("only an unqualified check answers for the suite, regardless of report notation", () => {
+		const names = [
+			"test",
+			"test (declared check)",
+			"`npm test`",
+			"npm run test",
+			"npm test (4 passing)",
+			"npm test: 4/4 pass",
+			"cd . && npm test",
+			"verify check=test",
+		];
+		const file = "test/total.test.mjs";
+		const selected = `npm run test -- ${file}`;
+		const report = (labels: string[]) =>
+			JSON.stringify({
+				validations: labels.map((name) => ({ name, passed: true, evidence: "exit 0" })),
+			});
+		for (const narrow of [true, false]) {
+			const command = narrow ? selected : "npm run test";
+			const result = groundClaimedValidations({
+				cwd: process.cwd(),
+				contractKind: "mutation-report",
+				output: report([...names, `verify test (${selected})`, `verify: ${selected}`, "git diff --check"]),
+				executedCommands: new Set(["npm test", "tool:verify", "git diff"]),
+				executedCheckingCalls: 2,
+				verifyRuns: [{ check: "test", command }],
+				currentChecks: [
+					{
+						id: "check",
+						tool: "verify",
+						passed: true,
+						declared: [],
+						keys: ["test", command],
+						args: { check: "test", ...(narrow ? { args: [file] } : {}) },
+					},
+				],
+			});
+			strictEqual(result?.grounded, narrow ? 3 : names.length + 1, JSON.stringify(result));
+		}
+		const result = groundClaimedValidations({
+			contractKind: "mutation-report",
+			output: report(["node --test: 4/4 pass"]),
+			executedCommands: new Set(["node --test"]),
+			executedCheckingCalls: 1,
+			currentChecks: [focused, "node --test"].map((command) => ({
+				id: command,
+				tool: "bash",
+				args: { command },
+				passed: command === focused,
+				keys: [command],
+				declared: [],
+			})),
+		});
+		deepStrictEqual(result?.refuted, [{ name: "node --test: 4/4 pass", check: "node --test" }]);
+		strictEqual(
+			groundClaimedValidations({
+				contractKind: "review-verdict",
+				output: report(["read test/total.test.mjs — expectation for total"]),
+				executedCommands: new Set(),
+				executedCheckingCalls: 0,
+				currentChecks: [
+					{ id: "v", tool: "verify", args: { check: "test" }, keys: ["test", "npm run test"], passed: false, declared: [] },
+				],
+			}),
+			null,
+		);
+	});
+
+	test("a check claim keeps its file, filter and workspace arguments in both directions", () => {
+		for (const [whole, narrow] of [
+			["node --test", focused],
+			["pytest", "pytest -k total"],
+			["npm test", "npm test -- test/total.test.mjs"],
+			["npm test", "npm --workspace app test"],
+		] as const) {
+			for (const [passed, failed] of [
+				[whole, narrow],
+				[narrow, whole],
+			] as const) {
+				const claims = [passed, failed].map((name) => ({ name: `${name} (after fix)`, passed: true, evidence: "exit 0" }));
+				const result = groundClaimedValidations({
+					contractKind: "mutation-report",
+					output: JSON.stringify({ validations: claims }),
+					executedCommands: new Set([whole]),
+					executedCheckingCalls: 2,
+					currentChecks: [passed, failed].map((command) => ({
+						id: command,
+						passed: command === passed,
+						tool: "bash",
+						args: { command },
+						keys: [command],
+						declared: [],
+					})),
+				});
+				strictEqual(result?.grounded, 1, `${passed} vs ${failed}`);
+				deepStrictEqual(result?.refuted, [{ name: `${failed} (after fix)`, check: failed }]);
+			}
+		}
+	});
 
 	test("Claude SDK check repairs leave the verify bridge open and share the one result return", {
 		timeout: 30_000,
