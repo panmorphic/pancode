@@ -304,6 +304,7 @@ function isDiffDocument(value: unknown): value is DiffDocument {
 		isRecord(value) &&
 		value.version === 1 &&
 		typeof value.kind === "string" &&
+		(value.language === undefined || typeof value.language === "string") &&
 		isRecord(value.summary) &&
 		typeof value.summary.addedLines === "number" &&
 		typeof value.summary.removedLines === "number" &&
