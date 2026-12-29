@@ -973,13 +973,10 @@ describe("dispatch admission boundary", () => {
 							...(intent !== undefined ? { intent } : {}),
 							getAgentSpec: (id) => agents.getSpec(id),
 							roleFacts: agentRoleFactsResolver((id) => agents.getSpec(id)),
-							resolveRoute: fleetRouteResolver(
-								(request) => {
-									previewed.push(request);
-									return null as never;
-								},
-								agentRoleFactsResolver((id) => agents.getSpec(id)),
-							),
+							resolveRoute: fleetRouteResolver((request) => {
+								previewed.push(request);
+								return null as never;
+							}),
 							load: () => ({ playbook: book, commands: null }),
 						}),
 				};
@@ -1004,6 +1001,7 @@ describe("dispatch admission boundary", () => {
 				const preview = await call({ preview: true });
 				ok(preview.kind === "ok" && preview.result.kind === "ok", JSON.stringify(preview));
 				match(preview.result.output, /survey/u);
+				strictEqual(previewed[0]?.cwd, root);
 				deepStrictEqual([asks.length, launched.length], [0, 0]);
 				for (const blankTask of ["", "   "]) {
 					const withBlank = await call({ preview: true }, { task: blankTask });

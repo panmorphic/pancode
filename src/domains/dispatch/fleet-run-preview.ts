@@ -43,7 +43,6 @@ import {
 	gateAuthorContractKind,
 	requestRunRole,
 	withAttemptRole,
-	withRunRole,
 } from "./execution-role.js";
 import type { ExecutionStepResult } from "./execution-scheduler.js";
 import { hasConcurrentAgentSteps } from "./execution-scheduler.js";
@@ -144,6 +143,8 @@ export interface FleetRunPreviewInput {
 	resolveRoute?: (step: {
 		stepId: string;
 		agentId: string;
+		cwd: string;
+		executionRole: DispatchRequest["executionRole"];
 		/** The compiled step task; a route preview validates the request it would send, and an empty task is refused. */
 		task: string;
 		scope: "readonly" | "workspace";
@@ -268,6 +269,8 @@ export function compileFleetRunPreview(input: FleetRunPreviewInput): FleetRunPre
 				const route = input.resolveRoute({
 					stepId: step.id,
 					agentId: step.agentId,
+					cwd: input.workspaceRoot,
+					executionRole: step.executionRole,
 					task: step.task,
 					scope: step.scope,
 					...fleetStepIntent(step.writes, intent),
@@ -450,25 +453,23 @@ export function compileFleetRunPreview(input: FleetRunPreviewInput): FleetRunPre
  */
 export function fleetRouteResolver(
 	preview: DispatchContract["preview"],
-	roleFacts: AgentRoleFactsResolver,
 	foregroundUsage: () => Readonly<Record<string, number>> = foregroundStreamUsage,
 	turnConstraints?: TurnConstraints,
 ): NonNullable<FleetRunPreviewInput["resolveRoute"]> {
 	return (step) => {
-		const request: DispatchRequest = withRunRole(
-			{
-				agentId: step.agentId,
-				task: step.task,
-				// The origin fleet run dispatches each step under, so the audience gate a run applies refuses here too.
-				requestOrigin: "user",
-				...(step.intent !== undefined ? { intent: step.intent } : {}),
-				...(step.ledger !== undefined ? { ledger: step.ledger } : {}),
-				...(turnConstraints !== undefined ? { turnConstraints } : {}),
-				...(step.scope === "readonly" ? { readOnly: true as const } : {}),
-				...(step.route !== undefined ? { route: step.route } : {}),
-			},
-			roleFacts,
-		);
+		const request: DispatchRequest = {
+			agentId: step.agentId,
+			executionRole: step.executionRole,
+			cwd: step.cwd,
+			task: step.task,
+			// The origin fleet run dispatches each step under, so the audience gate a run applies refuses here too.
+			requestOrigin: "user",
+			...(step.intent !== undefined ? { intent: step.intent } : {}),
+			...(step.ledger !== undefined ? { ledger: step.ledger } : {}),
+			...(turnConstraints !== undefined ? { turnConstraints } : {}),
+			...(step.scope === "readonly" ? { readOnly: true } : {}),
+			...(step.route !== undefined ? { route: step.route } : {}),
+		};
 		const resolution = preview?.(request);
 		if (!resolution) return null;
 		const foregroundHeld = resolution.endpoint === undefined ? 0 : (foregroundUsage()[resolution.endpoint.key] ?? 0);
