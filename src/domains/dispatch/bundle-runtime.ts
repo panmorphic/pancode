@@ -5,6 +5,7 @@ import { performance } from "node:perf_hooks";
 import { startAcpDelegationRun } from "../../acp/adapter.js";
 import type { DomainContext } from "../../core/domain-loader.js";
 import type { OwnerIdentity } from "../../core/process-identity.js";
+import { formatRouteTarget } from "../../core/routes.js";
 import type { AgentsContract } from "../agents/contract.js";
 import type { MiddlewareContract } from "../middleware/contract.js";
 import type { PromptsContract } from "../prompts/contract.js";
@@ -35,6 +36,7 @@ import type { createRunTable } from "./bundle-runs.js";
 import { DEFAULT_HEARTBEAT_INTERVAL_MS, DEFAULT_RESILIENCE_COOLDOWN_MS } from "./bundle-support.js";
 import type { DispatchBundleOptions, ProbeClaim } from "./bundle-types.js";
 import { type ConnectionBreakerBlock, createConnectionBreaker } from "./connection-breaker.js";
+import { resolveDispatchRoute } from "./connection-resolution.js";
 import type { DispatchRequest } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
@@ -97,22 +99,24 @@ export function createDispatchCore(context: DomainContext, options: DispatchBund
 	const projectContext = context.getContract("context");
 	const spawnWorker = options?.spawnWorker ?? spawnNativeWorker;
 	const fleetRegistry = scheduling.fleet;
-	const resolveHost =
-		options?.resolveHost ??
-		createFleetPlacementResolver({
-			getSettings: getEffectiveSettings,
-			getSessionId: options?.getSessionId,
-			getAgentLatency: (id) => agents.get(id)?.latencyClass ?? "balanced",
-			fleet: fleetRegistry,
-		});
-	const previewHost =
-		options?.previewHost ??
-		createFleetPlacementPreviewResolver({
-			getSettings: getEffectiveSettings,
-			getSessionId: options?.getSessionId,
-			getAgentLatency: (id) => agents.get(id)?.latencyClass ?? "balanced",
-			fleet: fleetRegistry,
-		});
+	const getAgentLatency = (id: string) => agents.get(id)?.latencyClass ?? "balanced";
+	const placementDeps = {
+		getSettings: getEffectiveSettings,
+		getSessionId: options?.getSessionId,
+		getAgentLatency,
+		fleet: fleetRegistry,
+		routeConnections(req: DispatchRequest) {
+			const { resolution, evaluated } = resolveDispatchRoute(
+				req,
+				getAgentLatency(req.agentId),
+				getEffectiveSettings(),
+				providers,
+			);
+			return resolution.targets.flatMap((target) => evaluated.get(formatRouteTarget(target))?.connection ?? []);
+		},
+	};
+	const resolveHost = options?.resolveHost ?? createFleetPlacementResolver(placementDeps);
+	const previewHost = options?.previewHost ?? createFleetPlacementPreviewResolver(placementDeps);
 	const startAcpRun = options?.startAcpDelegationRun ?? startAcpDelegationRun;
 	const collectReproducibility = options?.collectReproducibility ?? collectReproducibilityMetadata;
 	const heartbeatSpec = options?.heartbeatSpec ?? DEFAULT_HEARTBEAT_SPEC;

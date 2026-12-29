@@ -44,7 +44,7 @@ export function describeFleetToolInstall(plan: FleetToolInstallPlan): string {
 			`Install the remote PanCode client's pinned ${plan.tool === "copilot-sdk" ? "GitHub Copilot SDK" : "Claude SDK"} component on ${plan.host.id} (${plan.host.host}).`,
 			"Remote PanCode must match this client's release; it installs the exact SDK version it pins with the host's npm.",
 			"Uses the host user's PanCode data/components directory and private cache temporary directory; no sudo or services.",
-			"Workers on this host that use the matching runtime need it; setup omits it.",
+			"Workers on this host that use the matching runtime need it; setup installs it when this project's worker routes do.",
 			plan.command,
 		].join("\n");
 	return [

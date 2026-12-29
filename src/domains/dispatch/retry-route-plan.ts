@@ -93,6 +93,7 @@ function resolveConnectionIdentity(
 	const connection = resolveDispatchConnection(req, recipe, settings, providers, {
 		...(samplesFor !== undefined ? { measured: { hostId, samplesFor } } : {}),
 		...(live !== undefined ? { live } : {}),
+		host: hostId,
 	});
 	return {
 		connectionId: connection.connection.id,
@@ -139,6 +140,7 @@ export function nextChainTarget(
 	const { resolution, evaluated } = resolveDispatchRoute(req, recipe.latencyClass, settings, providers, {
 		ignoreSinglePin,
 		...(samplesFor !== undefined ? { measured: { hostId: host, samplesFor } } : {}),
+		host,
 	});
 	if (resolution.status !== "routed" || resolution.targets.length === 0) return null;
 	const head = resolution.steps.find((step) => step.skipped === null);

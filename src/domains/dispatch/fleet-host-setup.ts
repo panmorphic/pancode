@@ -17,6 +17,12 @@ import {
 	packFleetClient,
 	prepareFleetHostInstall,
 } from "./fleet-host-install.js";
+import {
+	HOST_RUNTIMES,
+	probeFleetHostRuntimes,
+	workerRouteComponents,
+	workerRouteReadiness,
+} from "./fleet-host-runtimes.js";
 import { fleetHost, removeFleetHost, testFleetHost } from "./fleet-hosts.js";
 import {
 	type FleetPreflightRecord,
@@ -24,12 +30,13 @@ import {
 	runFleetHostPreflight,
 	setupManagesEntry,
 } from "./fleet-preflight.js";
+import { executeFleetToolInstall, prepareFleetToolInstall } from "./fleet-tool-install.js";
 
 type FleetHostSetupOutcome = "ready" | "previewed" | "needs-attention" | "unreachable";
 
 interface FleetHostSetupOptions {
 	projectRoot?: string;
-	/** Execute the install and checkout the probe calls for; without it setup previews them and stops. */
+	/** Execute the installs and checkout the probe calls for; without it setup previews them and stops. */
 	yes: boolean;
 	/** Ask after displaying the prepared changes, while the reviewed artifacts are still held. */
 	confirm?: () => Promise<boolean>;
@@ -80,9 +87,10 @@ function copyIdDestination(host: FleetHostSettings): string {
 }
 
 /**
- * Probe, install when the host lacks this exact build, create the project's checkout when the host has none at this
- * path or bring it to this branch and commit when it is behind, then record the preflight that admits it. Rerunning after every rebuild is the intended use, so a host that
- * already runs this build is only re-recorded.
+ * Probe, install this exact build and the runtime components the project's worker routes need when the host lacks them,
+ * create the project's checkout when the host has none at this path or bring it to this branch and commit when it is
+ * behind, then record the preflight that admits it. Rerunning after every rebuild is the intended use, so a host that
+ * already has all of it is only re-recorded.
  */
 export async function setupFleetHost(id: string, options: FleetHostSetupOptions): Promise<FleetHostSetupResult> {
 	const projectRoot = resolve(options.projectRoot ?? process.cwd());
@@ -115,7 +123,8 @@ export async function setupFleetHost(id: string, options: FleetHostSetupOptions)
 		return { outcome: "unreachable", record: probe, recorded: false };
 	}
 	// Installing on a machine another host holds would only end in a failed check.
-	const claim = options.batch?.claim ?? fleetMachineClaims(effectiveSettings(undefined, projectRoot).fleet.hosts);
+	const settings = effectiveSettings(undefined, projectRoot);
+	const claim = options.batch?.claim ?? fleetMachineClaims(settings.fleet.hosts);
 	const conflict = claim(id, probe.machine);
 	if (conflict !== null) {
 		const { twin } = conflict;
@@ -146,6 +155,17 @@ export async function setupFleetHost(id: string, options: FleetHostSetupOptions)
 			.map((line) => `  ${line}`)
 			.join("\n");
 	if (needsInstall || !probe.checks.pathParity) write(`  ${probe.detail ?? "the host does not run this build"}`);
+	// Another release on the host answers for its own pins, so what this one lacks is only known once it is installed.
+	const runtimes = await probeFleetHostRuntimes(host, settings, options.sshBinary);
+	const needed = new Set(workerRouteComponents(settings));
+	const components = runtimes.flatMap(({ id, installed }) =>
+		needed.has(id) && (installed === "false" || (needsInstall && installed === "unknown")) ? [id] : [],
+	);
+	const componentLine = (id: (typeof components)[number]) => {
+		const { name, version, size } = HOST_RUNTIMES[id];
+		const known = runtimes.find((entry) => entry.id === id)?.installed === "false";
+		return `Install the ${name} ${version} on ${host.id}${known ? "" : " if it is missing"} (${size}); this project's worker routes need it.`;
+	};
 	const install = needsInstall ? await (options.batch?.prepare(host) ?? prepareFleetHostInstall(host)) : null;
 	let checkout: Awaited<ReturnType<typeof prepareFleetHostCheckout>> | null = null;
 	let sync: Awaited<ReturnType<typeof prepareFleetHostSync>> = null;
@@ -160,18 +180,27 @@ export async function setupFleetHost(id: string, options: FleetHostSetupOptions)
 			sync = await prepareFleetHostSync(host, projectRoot);
 			if (sync !== null) write(indent("refusal" in sync ? sync.refusal : describeFleetHostSync(sync)));
 		}
+		for (const id of components) write(`  ${componentLine(id)}`);
 		const plannedCheckout = checkout !== null && !("refusal" in checkout) ? checkout : null;
 		const plannedSync = sync !== null && !("refusal" in sync) ? sync : null;
-		if (install === null && plannedCheckout === null && plannedSync === null) {
+		if (install === null && components.length === 0 && plannedCheckout === null && plannedSync === null) {
 			// Nothing to change on the host; the recorded check below says what still stands in the way.
 		} else if (!options.yes && !(await options.confirm?.())) {
 			const steps = [
-				...(install !== null ? ["install"] : []),
+				...(install !== null ? ["install PanCode"] : []),
+				...components.map((id) => `install the ${HOST_RUNTIMES[id].name}`),
 				...(plannedCheckout !== null ? ["create the checkout"] : []),
 				...(plannedSync !== null
 					? [plannedSync.fromBranch === plannedSync.branch ? "fast-forward the checkout" : "switch the checkout's branch"]
 					: []),
 			];
+			// Setup installs components but never signs in, so the preview already names what it will leave open.
+			const open = workerRouteReadiness(
+				host,
+				runtimes.map((runtime) => ({ ...runtime, installed: "true" })),
+				settings,
+			).reason;
+			if (open !== null) write(`  Setup does not sign in to a runtime. Until you do, this host ${open}.`);
 			write(`  Run 'pancode fleet hosts setup ${id} --yes' to ${steps.join(" and ")}, then record.`);
 			const headline = (text: string): string => text.split("\n")[0] ?? text;
 			return {
@@ -180,6 +209,7 @@ export async function setupFleetHost(id: string, options: FleetHostSetupOptions)
 				recorded: false,
 				steps: [
 					...(install !== null ? [headline(describeFleetHostInstall(install))] : []),
+					...components.map(componentLine),
 					...(plannedCheckout !== null ? [headline(describeFleetHostCheckout(plannedCheckout))] : []),
 					...(plannedSync !== null ? [headline(describeFleetHostSync(plannedSync))] : []),
 				],
@@ -188,6 +218,20 @@ export async function setupFleetHost(id: string, options: FleetHostSetupOptions)
 		if (install !== null) {
 			await executeFleetHostInstall(install);
 			write("  Installed and version-verified.");
+		}
+		if (components.length > 0) {
+			const current =
+				install === null ? runtimes : await probeFleetHostRuntimes(fleetHost(id), settings, options.sshBinary);
+			for (const { id: component, installed } of current) {
+				if (!needed.has(component) || installed !== "false") continue;
+				// A failed component leaves the host short of these routes only; the recorded check below says so.
+				try {
+					await executeFleetToolInstall(prepareFleetToolInstall(id, component));
+					write(`  Installed the ${HOST_RUNTIMES[component].name} ${HOST_RUNTIMES[component].version}.`);
+				} catch (error) {
+					write(`  ${error instanceof Error ? error.message : String(error)}`);
+				}
+			}
 		}
 		if (plannedCheckout !== null) {
 			// A refused or failed clone is this host's finding; the recorded check below still runs.
@@ -214,5 +258,6 @@ export async function setupFleetHost(id: string, options: FleetHostSetupOptions)
 		if (sync !== null && !("refusal" in sync)) sync.cleanup();
 	}
 	const record = await testFleetHost(id, projectRoot, { record: true, ...ssh });
-	return { outcome: record.ok ? "ready" : "needs-attention", record, recorded: true };
+	const ready = record.ok && workerRouteReadiness(fleetHost(id, projectRoot), record.runtimes, settings).runs === "all";
+	return { outcome: ready ? "ready" : "needs-attention", record, recorded: true };
 }

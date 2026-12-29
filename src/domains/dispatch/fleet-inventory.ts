@@ -3,8 +3,9 @@
 import type { PancodeSettings } from "../../core/config.js";
 import { agentsRoute } from "../../core/route-layers.js";
 import type { SchedulingContract } from "../scheduling/contract.js";
+import { fleetProjectReadiness } from "./fleet-host-runtimes.js";
 import { sessionFleetHost } from "./fleet-placement-preference.js";
-import { fleetHostSandboxSummary, fleetPreflightVerdict, readFleetPreflightRecords } from "./fleet-preflight.js";
+import { fleetHostSandboxSummary, readFleetPreflightRecords } from "./fleet-preflight.js";
 
 function short(value: string): string {
 	return [...value]
@@ -51,11 +52,11 @@ export function renderFleetObservations(
 	];
 	for (const host of hosts.slice(0, 8)) {
 		const record = records.find((item) => item.hostId === host.id && item.projectRoot === cwd);
-		const verdict = fleetPreflightVerdict(host, cwd, records);
+		const verdict = fleetProjectReadiness(host, cwd, settings, records);
 		const snapshot = scheduling?.fleet?.channelState(host.id);
 		const resources = record?.resources;
 		rows.push(
-			`${short(host.id)}: readiness=${snapshot?.state === "offline" ? "offline" : verdict.ok ? "ready for this project" : record ? "needs attention" : "not checked"}; checkedAt=${short(record?.checkedAt ?? "never")}; observed CPU=${resources?.cpuCount ?? "unknown"}, RAM bytes=${resources?.totalMemoryBytes ?? "unknown"}, GPUs=${resources?.gpuCount ?? "unknown"}, VRAM bytes=${resources?.vramBytes ?? "unknown"}; OS ${short(fleetHostSandboxSummary(record?.sandbox ?? null))}; project=${record?.project?.kind ?? "unverified"}.`,
+			`${short(host.id)}: readiness=${snapshot?.state === "offline" ? "offline" : verdict.ready ? "ready for this project" : record ? "needs attention" : "not checked"}${verdict.ok && verdict.reason !== null ? ` (${verdict.reason})` : ""}; checkedAt=${short(record?.checkedAt ?? "never")}; observed CPU=${resources?.cpuCount ?? "unknown"}, RAM bytes=${resources?.totalMemoryBytes ?? "unknown"}, GPUs=${resources?.gpuCount ?? "unknown"}, VRAM bytes=${resources?.vramBytes ?? "unknown"}; OS ${short(fleetHostSandboxSummary(record?.sandbox ?? null))}; project=${record?.project?.kind ?? "unverified"}.`,
 		);
 		for (const connection of (record?.connections ?? []).slice(0, 2))
 			rows.push(

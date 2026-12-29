@@ -67,6 +67,7 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 			const connection = resolveDispatchConnection(req, recipe, settings, providers, {
 				measured: { hostId: placement.host.id, samplesFor: reads.snapshot.samplesFor },
 				live: rt.route.liveContextFor(req, settings, placement.host.id, reads),
+				host: placement.host.id,
 			});
 			return placedInWorktree(
 				writeModeInput({

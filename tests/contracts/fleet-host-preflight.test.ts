@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { runFleetHosts } from "../../src/cli/fleet-hosts.js";
+import { readSettings, updateSettings } from "../../src/core/config.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { sha256Hex } from "../../src/core/hash.js";
 import { readPancodeVersion } from "../../src/core/package-root.js";
@@ -40,7 +41,7 @@ import { compileExecutionPlan } from "../../src/domains/dispatch/execution-plan.
 import { prepareFleetChangeReturn } from "../../src/domains/dispatch/fleet-change-return.js";
 import { executeFleetHostSync, prepareFleetHostSync } from "../../src/domains/dispatch/fleet-host-checkout.js";
 import { hostUnavailableReason, lostHostReason } from "../../src/domains/dispatch/fleet-host-failure.js";
-import { addFleetHost } from "../../src/domains/dispatch/fleet-hosts.js";
+import { addFleetHost, inspectFleetHosts } from "../../src/domains/dispatch/fleet-hosts.js";
 import { readFleetPreflightRecords, runFleetHostPreflight } from "../../src/domains/dispatch/fleet-preflight.js";
 import {
 	assertFleetProjectAuthority,
@@ -68,6 +69,7 @@ import {
 	recoverTaskWorktrees,
 } from "../../src/domains/dispatch/worktree/task-worktree-claims.js";
 import { claimPathFor } from "../../src/domains/dispatch/worktree/task-worktree-ownership.js";
+import { COPILOT_SDK_VERSION } from "../../src/domains/install/copilot-sdk-install.js";
 import { runDoctorFleetChecks } from "../../src/domains/install/doctor/fleet.js";
 import { createFleetRegistry } from "../../src/domains/scheduling/cluster.js";
 import { readVerifiedRun } from "../../src/domains/telemetry/index.js";
@@ -1146,6 +1148,52 @@ test("setup --all records a ready host while a peer is away; doctor keeps the ex
 	const records = readFleetPreflightRecords();
 	strictEqual(records.find((r) => r.hostId === "ready")?.ok, true);
 	match(records.find((r) => r.hostId === "away")?.detail ?? "", /same machine as host 'ready'/);
+});
+
+test("a host without the sign-in or component its worker routes need is not ready, and no worker goes there", {
+	skip: process.platform === "win32",
+}, async (t) => {
+	const dir = await hostSweepFixture(t);
+	updateSettings((settings) => {
+		settings.connections = [
+			{ id: "seat", runtime: "copilot-sdk", defaultModel: "m" },
+			{ id: "http", runtime: "openai-compat", url: "http://127.0.0.1:9", defaultModel: "m" },
+		];
+		settings.routes = { main: "http/m", agents: "seat/m", scout: "http/m" };
+	});
+	const check = async (installed: boolean, state: string, source: string) => {
+		const answers = [
+			`*programs*) echo '${JSON.stringify({ version: COPILOT_SDK_VERSION, installed })}' ;;`,
+			`*auth*) echo '${JSON.stringify({ credentials: [{ state, source }] })}' ;;`,
+		];
+		writeFileSync(join(dir, "pancode"), `#!/bin/sh\ncase "$*" in\n${answers.join("\n")}\nesac\n`, { mode: 0o700 });
+		const exit = await runFleetHosts(["test", "ready", "--record"]);
+		const settings = readSettings();
+		const item = inspectFleetHosts(process.cwd(), {}).find((entry) => entry.host.id === "ready");
+		const place = (connection: string) =>
+			createFleetPlacementPreviewResolver({
+				getSettings: () => settings,
+				fleet: createFleetRegistry(() => settings.fleet.hosts),
+				routeConnections: () => settings.connections.filter((entry) => entry.id === connection),
+			})({ agentId: "coder", executionRole: "builder", task: "x", host: "ready" }).host.id;
+		return { exit, readiness: item?.readiness, reason: item?.reason ?? "", place };
+	};
+	const signedOut = await check(true, "absent", "not signed in; run `copilot login`");
+	strictEqual(signedOut.exit, 1);
+	strictEqual(signedOut.readiness, "needs attention");
+	match(
+		signedOut.reason,
+		/only this project's workers on http\. seat: .*'ssh -t ready\.invalid (copilot|gh auth) login'/,
+	);
+	throws(() => signedOut.place("seat"), /cannot run a worker on seat/);
+	strictEqual(signedOut.place("http"), "ready");
+	const missing = await check(false, "absent", "SDK component not installed");
+	match(missing.reason, /not installed there; run 'pancode fleet hosts setup ready --yes'/);
+	throws(() => missing.place("seat"), /not installed there/);
+	const ready = await check(true, "present", "signed in");
+	strictEqual(ready.exit, 0);
+	strictEqual(ready.readiness, "ready for this project");
+	strictEqual(ready.place("seat"), "ready");
 });
 
 test("a single doctor sweep admits two aliases that exchanged machines", {

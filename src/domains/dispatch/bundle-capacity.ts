@@ -21,7 +21,7 @@ import { createHostLeaseUsageReader, endpointCapacityUsage, readEndpointAdvisory
 import type { DispatchContract, DispatchRequest } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
-import { fleetPreflightVerdict } from "./fleet-preflight.js";
+import { fleetProjectReadiness } from "./fleet-host-runtimes.js";
 import { acquireLaunch, type LaunchAcquisition } from "./launch-acquisition.js";
 import {
 	createDispatchReservation,
@@ -89,7 +89,10 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 			onError: (error) => reportDispatchDiagnostic("read capacity lease usage", error),
 		}),
 	);
-	scheduling.fleet?.bindPreflightVerdict(fleetPreflightVerdict);
+	scheduling.fleet?.bindPreflightVerdict((host, projectRoot) => {
+		const { ready, reason } = fleetProjectReadiness(host, projectRoot, getEffectiveSettings());
+		return { ok: ready, reason };
+	});
 
 	/**
 	 * Every endpoint the configured fleet can reach.

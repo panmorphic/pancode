@@ -2,7 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readSettings } from "../core/config.js";
 import type { FleetHostSettings } from "../core/defaults.js";
+import { effectiveSettings } from "../core/settings-layers.js";
 import { remoteJobsByHost } from "../domains/dispatch/delivery-status.js";
+import { workerRouteReadiness } from "../domains/dispatch/fleet-host-runtimes.js";
 import {
 	addFleetHost,
 	FILES_LEFT_ON_HOST,
@@ -43,7 +45,8 @@ Opening it shows its projects and sessions. Sending a worker keeps your session 
 
   setup <id> [--host <SSH alias or address> and add flags] [--yes]
   setup --all [--yes]                   add the host when --host is given, install this exact build
-                                        when the host lacks it, create the project checkout or
+                                        and the runtime components this project's worker routes
+                                        need when the host lacks them, create the project checkout or
                                         bring it to this branch and commit when it is behind
                                         (preview without --yes), and record the check; rerun
                                         after every rebuild or land
@@ -61,7 +64,8 @@ Opening it shows its projects and sessions. Sending a worker keeps your session 
   ${hostSub(HOSTS.test)}         probe without remote writes; --record updates local eligibility
 
 Only workers need a passing check for this project: the same build and path,
-with shared files or a matching clean checkout. Setup previews what is missing.
+with shared files or a matching clean checkout, and a host that runs its worker
+routes. Setup previews what is missing and names a sign-in for you to do there.
 Opening the GUI needs a compatible build, not a copy of your project.
 `;
 
@@ -91,9 +95,17 @@ function hostFromFlags(id: string, sshHost: string, flags: HostFlags): FleetHost
 	};
 }
 
+/** The checks passed and the host runs every worker route of this project, else what it does not run and why. */
+function routesNotRun(record: FleetPreflightRecord): string | null {
+	return record.ok
+		? workerRouteReadiness(fleetHost(record.hostId), record.runtimes, effectiveSettings(undefined, process.cwd())).reason
+		: null;
+}
+
 function writeRecord(record: FleetPreflightRecord, recorded: boolean): void {
+	const notRun = routesNotRun(record);
 	process.stdout.write(
-		`${record.hostId}: ${record.ok ? "checks passed" : "needs attention"}${recorded ? " (recorded)" : " (observation only)"}\n`,
+		`${record.hostId}: ${record.ok && notRun === null ? "checks passed" : "needs attention"}${recorded ? " (recorded)" : " (observation only)"}\n`,
 	);
 	if (record.project)
 		process.stdout.write(
@@ -101,6 +113,7 @@ function writeRecord(record: FleetPreflightRecord, recorded: boolean): void {
 		);
 	if (record.sandbox !== null) process.stdout.write(`  ${fleetHostSandboxSummary(record.sandbox)}\n`);
 	if (record.detail) process.stdout.write(`  ${record.detail}\n`);
+	if (notRun) process.stdout.write(`  ${notRun}\n`);
 	if (record.note) process.stdout.write(`  note: ${record.note}\n`);
 	for (const fact of record.connections)
 		process.stdout.write(
@@ -332,13 +345,16 @@ export async function runFleetHosts(args: ReadonlyArray<string>): Promise<number
 			if (typeof command === "number") return command;
 			const { json, record: recorded = false } = command.flags;
 			const record = await testFleetHost(command.positional[0], process.cwd(), { record: recorded });
-			if (json) process.stdout.write(`${JSON.stringify(record, null, 2)}\n`);
+			const notRun = routesNotRun(record);
+			const ready = record.ok && notRun === null;
+			if (json)
+				process.stdout.write(`${JSON.stringify({ ...record, ok: ready, detail: record.detail ?? notRun }, null, 2)}\n`);
 			else {
 				writeRecord(record, recorded);
 				if (record.ok && !recorded)
 					process.stdout.write(`Record this check with: pancode fleet hosts test ${record.hostId} --record\n`);
 			}
-			return record.ok ? 0 : 1;
+			return ready ? 0 : 1;
 		}
 		throw new HostsUsageError(`unknown host command '${sub ?? ""}'`);
 	} catch (error) {

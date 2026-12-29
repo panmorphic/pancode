@@ -12,13 +12,9 @@ import { registerBuiltinRuntimes } from "../providers/runtimes/builtins.js";
 import type { FleetHostStateRecord } from "../telemetry/index.js";
 import { loadLocalFleetHostStateRecords } from "../telemetry/index.js";
 import { capacityLeaseUsage } from "./capacity-lease.js";
+import { fleetProjectReadiness, probeFleetHostRuntimes, workerRouteReadiness } from "./fleet-host-runtimes.js";
 import type { FleetPreflightConnection, FleetPreflightRecord, FleetPreflightRunOptions } from "./fleet-preflight.js";
-import {
-	assessFleetPreflight,
-	fleetPreflightVerdict,
-	readFleetPreflightRecords,
-	runFleetHostPreflight,
-} from "./fleet-preflight.js";
+import { assessFleetPreflight, readFleetPreflightRecords, runFleetHostPreflight } from "./fleet-preflight.js";
 import { verifyFleetProject } from "./fleet-project-verification.js";
 
 export type FleetHostReadiness = "not checked" | "ready for this project" | "needs attention" | "offline";
@@ -26,7 +22,7 @@ export type FleetHostReadiness = "not checked" | "ready for this project" | "nee
 export interface FleetHostInspection {
 	host: FleetHostSettings;
 	readiness: FleetHostReadiness;
-	/** Whether the recorded check admits this host for this project; null when it is missing, old or about another build. */
+	/** Whether the host is admitted and runs some worker route of this project; null when its check is missing, old or about another build. */
 	eligible: boolean | null;
 	/** When the host was classified offline after the last check that reached it, else null. */
 	offlineAt: string | null;
@@ -71,9 +67,10 @@ export function inspectFleetHosts(
 	const records = readFleetPreflightRecords();
 	const stateEvents = readHostStateEvents();
 	const resolvedProject = resolve(projectRoot);
-	return effectiveSettings(undefined, projectRoot).fleet.hosts.map((host) => {
+	const settings = effectiveSettings(undefined, projectRoot);
+	return settings.fleet.hosts.map((host) => {
 		const record = records.find((item) => item.hostId === host.id && item.projectRoot === resolvedProject) ?? null;
-		const verdict = fleetPreflightVerdict(host, resolvedProject, records);
+		const verdict = fleetProjectReadiness(host, resolvedProject, settings, records);
 		const age = record ? Date.now() - Date.parse(record.checkedAt) : null;
 		const activeWorkers = leaseHosts[host.id] ?? 0;
 		let latestState: FleetHostStateRecord | null = null;
@@ -92,7 +89,7 @@ export function inspectFleetHosts(
 		const readiness: FleetHostReadiness =
 			offlineState !== null
 				? "offline"
-				: verdict.ok
+				: verdict.ready
 					? "ready for this project"
 					: record === null
 						? "not checked"
@@ -110,7 +107,7 @@ export function inspectFleetHosts(
 			activeWorkers,
 			lastSeenAt: laterIso(record?.ok ? record.checkedAt : null, latestOnlineAt),
 			readiness,
-			eligible: verdict.current ? verdict.ok : null,
+			eligible: verdict.current ? verdict.ok && verdict.runs !== "none" : null,
 			offlineAt: offlineState?.t ?? null,
 		};
 	});
@@ -231,7 +228,10 @@ export async function testFleetHosts(
 				connections: options.connections ?? (await connectionsFor(id)),
 			});
 			if (result.ok) {
-				result.project = await verifyFleetProject(host, root, !!options.record, false, options.sshBinary);
+				[result.project, result.runtimes] = await Promise.all([
+					verifyFleetProject(host, root, !!options.record, false, options.sshBinary),
+					probeFleetHostRuntimes(host, settings, options.sshBinary),
+				]);
 				if (result.project.kind === "unverified") {
 					result.ok = false;
 					result.detail = result.project.reason;
@@ -240,15 +240,18 @@ export async function testFleetHosts(
 			return result;
 		}),
 	);
+	/** For a record that passed, the worker routes that host does not run and why; null when it runs them all. */
+	const routesNotRun = (record: FleetPreflightRecord) =>
+		record.ok ? workerRouteReadiness(requireHost(record.hostId, hosts), record.runtimes, settings).reason : null;
 	if (options.record) {
 		try {
-			return { records, recorded: true, ...assessFleetPreflight(records, hosts, true) };
+			return { records, routesNotRun, recorded: true, ...assessFleetPreflight(records, hosts, true) };
 		} catch (error) {
 			// Doctor still reports observations when --fix cannot persist eligibility.
 			if (options.record !== "best-effort") throw error;
 		}
 	}
-	return { records, recorded: false, ...assessFleetPreflight(records, hosts, false) };
+	return { records, routesNotRun, recorded: false, ...assessFleetPreflight(records, hosts, false) };
 }
 
 export async function testFleetHost(

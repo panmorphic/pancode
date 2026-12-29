@@ -233,6 +233,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 			resolveDispatchConnection(req, recipe, settings, providers, {
 				...(includeMeasured ? { measured: { hostId: placement.host.id, samplesFor: snapshot.samplesFor } } : {}),
 				live: liveOverride,
+				host: placement.host.id,
 			});
 		// The route the listing serves is the one resolution would pick now, else the named connection.
 		const listingConnectionId = (): string | null => {
