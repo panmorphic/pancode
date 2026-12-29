@@ -5,7 +5,13 @@ import { dirname, join } from "node:path";
 import { gitCommitAttributionEnabled, landCommitAttribution } from "../../../core/git-commit-attribution.js";
 import { withoutRepositoryEnv } from "../../../core/internal-git.js";
 import type { LandingReceipt } from "../../../core/telemetry/run-schemas.js";
-import { captureWikiLandingAfter, captureWikiLandingBefore, scheduleWikiLandingOffer } from "../../context/index.js";
+import {
+	captureWikiLandingAfter,
+	captureWikiLandingBefore,
+	scheduleWikiLandingOffer,
+	type WikiLandingCapture,
+	type WikiLandingExpected,
+} from "../../context/index.js";
 import { WORKTREE_DESTINATION_BUSY } from "./task-worktree-reasons.js";
 import { hostCommitIdentity, nullDelimitedPaths } from "./worktree-commit.js";
 import { git, gitBytes, gitErrorOutput, gitFailureReason } from "./worktree-git.js";
@@ -28,9 +34,7 @@ function onDisk(path: string): boolean {
  * which every later landing refuses over. Call this before the merge. The step it returns puts exactly those files
  * back and answers "", or a clause naming the ones it could not.
  */
-export function undoHalfMerge(root: string, target: string): () => string {
-	const top = git(root, ["rev-parse", "--show-toplevel"]);
-	const head = git(top, ["rev-parse", "HEAD"]);
+function undoHalfMerge(top: string, head: string, target: string): () => string {
 	const changed = (range: string): string[] =>
 		nullDelimitedPaths(
 			gitBytes(top, ["diff", "--name-only", "--no-renames", "-z", range], { maxBuffer: 64 * 1024 * 1024 }),
@@ -88,6 +92,10 @@ export function landingReceipt(
 	}
 }
 
+type MergeResult =
+	| { ok: true; landing?: LandingReceipt; wikiLanding?: WikiLandingCapture }
+	| { ok: false; reason: string; code?: typeof WORKTREE_DESTINATION_BUSY };
+
 export function mergeWorktreeBranch(
 	root: string,
 	branch: string,
@@ -96,55 +104,112 @@ export function mergeWorktreeBranch(
 	message?: string,
 	/** Recipe id of the agent that materially authored the merged branch, when known. */
 	agentId?: string,
-): { ok: true; landing?: LandingReceipt } | { ok: false; reason: string; code?: typeof WORKTREE_DESTINATION_BUSY } {
-	let mergeAttempted = false;
-	let targetCommit: string | undefined;
-	let mergeHeadPath: string | undefined;
-	let undo: (() => string) | undefined;
-	// Conflict-path reporting parses Git diagnostics, so merge subprocesses need a stable locale.
+	destination?: string,
+): MergeResult {
 	const { authorship, message: attributed } = landCommitAttribution(
 		root,
 		message ?? `Merge branch '${branch}'`,
 		agentId === undefined ? {} : { agentId },
 	);
-	const mergeEnv = { ...withoutRepositoryEnv(), ...authorship?.env, LC_ALL: "C", LANGUAGE: "" };
 	const mergeMessage = gitCommitAttributionEnabled() ? attributed : message;
+	return landWorktreeCommit(root, branch, {
+		kind: "merge",
+		config: hostCommitIdentity(root, identity),
+		env: authorship?.env ?? {},
+		message: mergeMessage,
+		destination,
+	});
+}
+
+type LandingOperation =
+	| {
+			kind: "merge";
+			config: string[];
+			env: NodeJS.ProcessEnv;
+			message: string | undefined;
+			destination: string | undefined;
+	  }
+	| {
+			kind: "planned";
+			destination: string;
+			destinationHead: string;
+			source: string;
+			expected: WikiLandingExpected;
+			deferWikiOffer: boolean;
+			alreadyLanded: boolean;
+	  };
+
+/** One checkout mutation for a task, competition winner or precomputed fleet landing. */
+export function landWorktreeCommit(root: string, target: string, operation: LandingOperation): MergeResult {
+	let mergeAttempted = false;
+	let targetCommit: string | undefined;
+	let mergeHeadPath: string | undefined;
+	let undo: (() => string) | undefined;
+	// Conflict-path reporting parses Git diagnostics, so merge subprocesses need a stable locale.
+	const planned = operation.kind === "planned";
+	const mergeEnv = { ...withoutRepositoryEnv(), ...(planned ? {} : operation.env), LC_ALL: "C", LANGUAGE: "" };
 	try {
-		targetCommit = git(root, ["rev-parse", "--verify", "--end-of-options", `${branch}^{commit}`]);
-		const gitDir = git(root, ["rev-parse", "--absolute-git-dir"]);
+		const [gitDir, top, commit, extra] = git(root, [
+			"rev-parse",
+			"--absolute-git-dir",
+			"--show-toplevel",
+			"--verify",
+			"--end-of-options",
+			`${target}^{commit}`,
+		]).split(/\r?\n/u);
+		if (!gitDir || !top || !commit || extra !== undefined) throw new Error("ambiguous landing checkout");
+		targetCommit = commit;
 		mergeHeadPath = join(gitDir, "MERGE_HEAD");
 		// A task must not interrupt the operator's partially completed Git operation.
-		const operation = gitOperationInProgress(gitDir);
-		if (operation !== null) {
+		const busy = gitOperationInProgress(gitDir);
+		if (busy !== null) {
 			return {
 				ok: false,
 				code: WORKTREE_DESTINATION_BUSY,
-				reason: `Cannot merge: a ${operation} is already in progress in the destination checkout.`,
+				reason: `Cannot merge: a ${busy} is already in progress in the destination checkout.`,
 			};
 		}
 		const landingBefore = captureWikiLandingBefore(root);
 		// The wiki capture is null on a detached HEAD, which a merge still moves.
-		const headBefore = landingBefore?.before ?? git(root, ["rev-parse", "HEAD"]);
-		undo = undoHalfMerge(root, targetCommit);
+		const [headBefore, ref] = landingBefore
+			? [landingBefore.before, landingBefore.ref]
+			: git(root, ["rev-parse", "HEAD", "--symbolic-full-name", "HEAD"]).split(/\r?\n/u);
+		if (!headBefore || !ref) throw new Error("unreadable landing destination");
+		const destination = ref === "HEAD" ? "detached HEAD" : ref.replace(/^refs\/heads\//u, "");
+		if (
+			(operation.destination !== undefined && destination !== operation.destination) ||
+			(planned && headBefore !== operation.destinationHead)
+		)
+			return { ok: false, reason: `${operation.destination} moved since it was planned; plan again` };
+		// A no-op can still release the task branch, so it needs the same destination guard.
+		if (planned && operation.alreadyLanded) {
+			const landing = landingReceipt(root, operation.source, headBefore, headBefore);
+			return { ok: true, ...(landing !== undefined ? { landing } : {}) };
+		}
+		undo = undoHalfMerge(top, headBefore, targetCommit);
 		mergeAttempted = true;
 		git(
 			root,
 			[
-				...hostCommitIdentity(root, identity),
+				...(planned ? [] : operation.config),
 				"merge",
 				// An autostash merges over the operator's WIP, exits 0 and leaves the restore conflicted; refuse instead.
 				"--no-autostash",
 				"--no-overwrite-ignore",
+				"--no-squash",
+				"--commit",
 				"--no-edit",
 				"--no-verify",
-				...(mergeMessage !== undefined ? ["-m", mergeMessage] : []),
-				branch,
+				...(planned ? ["--ff-only", "--quiet"] : operation.message !== undefined ? ["-m", operation.message] : []),
+				targetCommit,
 			],
 			{ env: mergeEnv },
 		);
-		scheduleWikiLandingOffer(captureWikiLandingAfter(root, landingBefore, { kind: "ff-or-merge", target: targetCommit }));
-		const landing = landingReceipt(root, targetCommit, headBefore, "HEAD");
-		return { ok: true, ...(landing !== undefined ? { landing } : {}) };
+		const expected: WikiLandingExpected = planned ? operation.expected : { kind: "ff-or-merge", target: targetCommit };
+		const wikiLanding = captureWikiLandingAfter(root, landingBefore, expected);
+		if (!planned || !operation.deferWikiOffer) scheduleWikiLandingOffer(wikiLanding);
+		const landing = landingReceipt(root, planned ? operation.source : targetCommit, headBefore, "HEAD");
+		return { ok: true, ...(landing !== undefined ? { landing } : {}), ...(wikiLanding ? { wikiLanding } : {}) };
 	} catch (error) {
 		const stdout = gitErrorOutput(error, "stdout");
 		const conflictLines = stdout.split(/\r?\n/).filter((line) => line.startsWith("CONFLICT "));
@@ -156,7 +221,7 @@ export function mergeWorktreeBranch(
 		if (mergeAttempted && targetCommit !== undefined && mergeHeadPath !== undefined) {
 			try {
 				if (existsSync(mergeHeadPath)) {
-					if (status === 128) {
+					if (planned || status === 128) {
 						return {
 							ok: false,
 							code: WORKTREE_DESTINATION_BUSY,
@@ -179,7 +244,7 @@ export function mergeWorktreeBranch(
 		const left = mergeLeftInProgress ? "" : (undo?.() ?? "");
 		const reason = reportsConflict
 			? `Merge conflict: ${conflictLines.join(" ")}`
-			: gitFailureReason(error, "Git could not merge the branch.");
+			: gitFailureReason(error, error instanceof Error ? error.message : "Git could not merge the branch.");
 		return {
 			ok: false,
 			reason: `${reason}${mergeLeftInProgress ? ` ; this task merge was left in progress; run git merge --abort in ${root}` : left.length > 0 ? `; ${left}` : ""}`,

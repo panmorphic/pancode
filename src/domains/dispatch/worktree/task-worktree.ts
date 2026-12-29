@@ -608,6 +608,7 @@ export async function applyTaskWorktree(input: {
 		COMMIT_IDENTITY,
 		`Merge branch '${worktree.branch}'`,
 		input.agentId,
+		destinationBranch,
 	);
 	if (!merged.ok) {
 		return {
