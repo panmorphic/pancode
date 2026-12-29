@@ -11,17 +11,33 @@
  */
 
 import { setTimeout as delay } from "node:timers/promises";
+import { validateResultContract } from "../../domains/agents/result-contract.js";
+import { nodeResultContractFilesystem } from "../../domains/agents/result-contract-filesystem.js";
 import {
 	classifyRecoveryFailure,
 	failureRetryAfterMs,
 	isRetryableRecoveryFailure,
 	RATE_LIMIT_WAIT_BUDGET_MS,
 	recoveryRetryDelayMs,
+	repetitionRetryLimit,
 	statedRetryWaitMs,
 } from "../../domains/session/retry.js";
 import type { AgentEvent } from "../types.js";
 import { continueFailedRound } from "../unrecorded-tool-call.js";
 import type { WorkerRunScope } from "./scope.js";
+
+export function hasTerminalArtifact({ input, contractCwd }: WorkerRunScope): boolean {
+	return (
+		input.resultContract?.kind === "architect-plan" &&
+		validateResultContract({
+			contract: input.resultContract,
+			output: null,
+			cwd: contractCwd,
+			networkAllowed: true,
+			filesystem: nodeResultContractFilesystem(),
+		}).conformance === "pass"
+	);
+}
 
 /** Whether the worker was stopped, bounded or sealed: nothing it ends on then is retried. */
 const stopped = (scope: WorkerRunScope): boolean =>
@@ -36,11 +52,12 @@ const stopped = (scope: WorkerRunScope): boolean =>
  * when it is not sent again. The wait is the backoff, or the provider's stated wait when that is longer; a stated wait
  * past the chain's wait budget ends the run on its failure, as the chat ladder's does.
  */
-function retryableWorkerFailure(scope: WorkerRunScope): { message: string; delayMs: number } | null {
+function retryableWorkerFailure(scope: WorkerRunScope) {
 	const retry = scope.workerSettings.chat.retry;
-	if (!retry.enabled || scope.recoveryAttempts >= retry.maxRetries || stopped(scope)) return null;
+	if (!retry.enabled || stopped(scope)) return null;
 	const tail = scope.agent.state.messages.at(-1);
-	if (tail?.role !== "assistant" || tail.stopReason !== "error" || !tail.errorMessage) return null;
+	if (tail?.role !== "assistant" || (tail.stopReason !== "error" && tail.stopReason !== "aborted") || !tail.errorMessage)
+		return null;
 	const failure = classifyRecoveryFailure({
 		message: tail.errorMessage,
 		runtimeId: scope.input.runtime.id,
@@ -48,20 +65,30 @@ function retryableWorkerFailure(scope: WorkerRunScope): { message: string; delay
 		status: scope.callTracking?.httpStatus(),
 	});
 	if (!isRetryableRecoveryFailure(failure)) return null;
-	const statedMs = scope.callTracking?.retryAfterMs() ?? statedRetryWaitMs(tail, failure);
-	const backoffMs = recoveryRetryDelayMs(scope.recoveryAttempts + 1, retry, failure);
+	const repeating = failure.kind === "repetition";
+	if (repeating) {
+		if (
+			scope.repetitionRetries >= repetitionRetryLimit(retry) ||
+			scope.phase.lastRound !== null ||
+			scope.acceptedHelperResult !== null ||
+			hasTerminalArtifact(scope)
+		)
+			return null;
+	} else if (scope.providerRetries >= retry.maxRetries) return null;
+	const statedMs = repeating ? null : (scope.callTracking?.retryAfterMs() ?? statedRetryWaitMs(tail, failure));
+	const backoffMs = recoveryRetryDelayMs(scope.providerRetries + 1, retry, failure);
 	const delayMs = Math.max(backoffMs, statedMs ?? 0);
 	const timeLimits = scope.input.limits?.time;
 	const exceedsDeadline = timeLimits !== undefined && (scope.input.now ?? Date.now)() + delayMs >= timeLimits.deadlineAt;
 	if (scope.recoveryWaitedMs + delayMs > RATE_LIMIT_WAIT_BUDGET_MS || exceedsDeadline) return null;
-	return { message: failure.message, delayMs };
+	return { message: failure.message, delayMs, repeating };
 }
 
 type AgentEnd = Extract<AgentEvent, { type: "agent_end" }>;
 
 /** The agent_end the parent reads: after a retry it carries the whole run, not the last continue's share. */
 function workerRunEnd(scope: WorkerRunScope, event: AgentEnd): AgentEnd {
-	return scope.recoveryAttempts > 0
+	return scope.providerRetries > 0 || scope.repetitionRetries > 0
 		? { type: "agent_end", messages: scope.agent.state.messages.slice(scope.inheritedCount) }
 		: event;
 }
@@ -113,10 +140,11 @@ export async function recoverWorkerRun(scope: WorkerRunScope): Promise<void> {
 	const retry = scope.workerSettings.chat.retry;
 	for (let held = scope.heldRunEnd; held !== null; held = scope.heldRunEnd) {
 		scope.heldRunEnd = null;
-		scope.recoveryAttempts += 1;
+		const attempt = held.repeating ? ++scope.repetitionRetries : ++scope.providerRetries;
+		const limit = held.repeating ? repetitionRetryLimit(retry) : retry.maxRetries;
 		scope.recoveryWaitedMs += held.delayMs;
 		process.stderr.write(
-			`[worker] ${held.message}; sending the request again in ${held.delayMs}ms (${scope.recoveryAttempts}/${retry.maxRetries})\n`,
+			`[worker] ${held.message}; sending the request again in ${held.delayMs}ms (${attempt}/${limit})\n`,
 		);
 		await waitForRetry(scope, held.delayMs);
 		if (stopped(scope)) {

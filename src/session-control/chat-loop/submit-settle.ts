@@ -8,6 +8,7 @@ import { ToolNames } from "../../core/tool-names.js";
 import { runCapStopCode } from "../../core/turn-constraints.js";
 import { newTurnEndId, type TurnEnd, type TurnEndTerminal } from "../../core/turn-end.js";
 import { BUDGET_ROLL_REASON } from "../../domains/safety/index.js";
+import { isRepetitionAbort } from "../../domains/session/retry.js";
 import { findLastEntry } from "../../domains/session/tree/active-path.js";
 import { reduceTurnOutcome } from "../../lib/turn-control/index.js";
 import { finalizeAskUserInterviewForHost } from "../../tools/ask-user.js";
@@ -25,6 +26,7 @@ import {
 	detectTerminalFailureFromState,
 	extractText,
 	noticeMessage,
+	pruneFailedAssistantFromContext,
 	sumRunUsage,
 	terminalFailureFromAssistantMessage,
 } from "./messages.js";
@@ -241,6 +243,8 @@ export async function settleSubmittedTurn(
 	const synthesisLockAtSettle = state.synthesisToolLock;
 	const toolBudgetLockAtSettle = state.toolBudgetLock;
 	const terminalFailureAtSettle = detectTerminalFailureFromState(agentRuntime.agent);
+	// Keep the guard's terminal evidence, but never send the cut reply as an interruption on the next turn.
+	if (isRepetitionAbort(terminalFailureAtSettle?.message)) pruneFailedAssistantFromContext(agentRuntime.agent);
 	// A continuation writes its outcome too: the streak that gates the next
 	// turn's direction workflow resets on a turn that used a tool, and a
 	// continuation is exactly where an answered interview does. Without its
@@ -485,7 +489,7 @@ export async function settleSubmittedTurn(
 				!guardStopped &&
 				!state.synthesisToolLock &&
 				(!state.toolBudgetLock || stepStop !== null) &&
-				detectTerminalFailureFromState(agentRuntime.agent) === null,
+				terminalFailureAtSettle === null,
 			{ sessionId: deps.session?.current()?.id ?? null, leafTurnId: state.lastTurnId },
 			userTurnId,
 		);
@@ -511,7 +515,7 @@ export async function settleSubmittedTurn(
 						stepRun,
 						capSpent,
 						settledCleanly,
-						canceled ? "cancel" : detectTerminalFailureFromState(agentRuntime.agent) !== null ? "failure" : null,
+						canceled ? "cancel" : terminalFailureAtSettle !== null ? "failure" : null,
 					)
 				: null;
 		const named = state.lastStepPipeline?.template

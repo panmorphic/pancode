@@ -16,7 +16,6 @@ import { createMailDelivery } from "../mail-delivery.js";
 import { createMessagePath } from "../message-path.js";
 import { createOperatorMemory } from "../operator-memory.js";
 import { resolveFitOutputReserve } from "../output-reserve.js";
-import { repetitionRecoveryForecast, repetitionRecoveryStage } from "../repetition-detector.js";
 import { hasBoundSystemOneEngine, triageSettingsView } from "../steering-triage.js";
 import { compactCommandHint } from "../surface-hints.js";
 import { createTurnMiddleware } from "../turn-middleware.js";
@@ -37,6 +36,7 @@ import {
 	toolSignatureFromState,
 } from "./messages.js";
 import type { ChatLoopBase } from "./scope.js";
+import { retryRepeatedText } from "./submit-run.js";
 
 /** The chat loop's module composition: builds the turn modules over the shared state and returns them. */
 export function createChatLoopComposition(loop: ChatLoopBase, state: ChatLoopCompositionState) {
@@ -298,6 +298,8 @@ export function createChatLoopComposition(loop: ChatLoopBase, state: ChatLoopCom
 		context,
 		retrySettings,
 		applyRouteMove: (runtime) => applyRouteMove(runtime),
+		retryRepeatedText: (runtime, stopped, reason, stage) =>
+			retryRepeatedText({ context, recordRecovery }, runtime, stopped, reason, stage),
 		markPersistedUserEcho: (text, prompt) => queues.markPersistedUserEcho(text, prompt),
 		emitRetryStatus: (status) => {
 			if (status.phase === "retrying") state.turnRetryAttempts += 1;
@@ -412,17 +414,9 @@ export function createChatLoopComposition(loop: ChatLoopBase, state: ChatLoopCom
 			explainInterruptedAssistant(event.message, state.activeInterruptReason);
 			if (event.message.role === "assistant") {
 				attemptRetryForecast = state.runtime ? recovery.forecastRetry(state.runtime, event.message) : null;
-				// A reply the repetition check stopped, when a recovery follows, closes an attempt and not the turn (bt-48-1).
-				const repetitionStage =
-					attemptRetryForecast === null &&
-					!isAutonomyCapBlocked() &&
-					(event.message as { stopReason?: unknown }).stopReason === "aborted"
-						? repetitionRecoveryStage(state)
-						: null;
-				if (repetitionStage !== null) attemptRetryForecast = repetitionRecoveryForecast(repetitionStage);
 				// A thinking-only output-limit stop whose one recovery follows closes an attempt too, so the footer does not
 				// read "Output limit" before the recovered turn's own outcome (f-repeat).
-				else if (
+				if (
 					attemptRetryForecast === null &&
 					!isAutonomyCapBlocked() &&
 					state.activeInterruptReason === null &&

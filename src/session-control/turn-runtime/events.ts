@@ -172,7 +172,7 @@ function assessStreamGrowth(
 	streamed: string,
 	thinking: boolean,
 ): void {
-	const { deps, state } = scope.rt;
+	const { state } = scope.rt;
 	if (state.repetitionAbortReason !== null || state.activeInterruptReason !== null) return;
 	const drafting = check(streamed, thinking);
 	if (drafting === null) return;
@@ -187,7 +187,6 @@ function assessStreamGrowth(
 	const stop = drafting.kind === "repeating" ? repetitionAbortReason(drafting) : overrun;
 	if (stop === null) return;
 	state.repetitionAbortReason = stop;
-	deps.emitNotice(stop, "warning");
 	scope.localRuntime.agent.abort();
 }
 
@@ -579,7 +578,6 @@ export function createAgentEventHandler(scope: AgentBuildScope, calls: CallTelem
 				const flood = assessToolCallFlood(assistantEvent.partial, completeBlocks);
 				if (flood.kind === "flooding") {
 					state.repetitionAbortReason = toolCallFloodAbortReason(flood);
-					deps.emitNotice(state.repetitionAbortReason, "warning");
 					scope.localRuntime.agent.abort();
 				}
 			}

@@ -9,6 +9,7 @@ import { after, afterEach, before, beforeEach, describe, it, type TestContext } 
 import { decodeHTML } from "entities";
 import { marked, type Tokens } from "marked";
 import { Type } from "typebox";
+import { runHeadlessMainAgent } from "../../src/cli/modes/print.js";
 import { codexAccountScope } from "../../src/core/codex-account.js";
 import { DEFAULT_SETTINGS, DEFAULT_WORKING_SET_SETTINGS } from "../../src/core/defaults.js";
 import type { DomainContext } from "../../src/core/domain-loader.js";
@@ -123,6 +124,7 @@ import {
 	tapEngineApi,
 	wireElements,
 } from "../harness/context-capture.js";
+import { captureAsyncStdout } from "../harness/lifecycle-home.js";
 import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
@@ -782,19 +784,156 @@ describe("context fold witnesses", () => {
 			}
 		});
 
-		it("a worker can lose the connection again after its retry ran a tool without replaying it", {
-			timeout: 30_000,
-		}, async (t) => {
-			const config = process.env.PANCODE_CONFIG_DIR;
-			ok(config);
-			mkdirSync(config, { recursive: true });
-			writeFileSync(path.join(config, "settings.yaml"), "version: 2\nchat:\n  retry:\n    baseDelayMs: 1\n");
-			writeFileSync("intro.md", "Only once.\n");
-			const server = await captureServer(t, (_request, index) => {
-				if (index === 0 || index === 2) return { drop: true };
-				if (index === 1) return { calls: [{ id: "c1", name: READ, arguments: { path: "intro.md" } }] };
-				return { text: "Read once." };
+		// Let the real argument detector see a minute of decoding without sleeping for a minute.
+		function cyclingCall(t: TestContext) {
+			let clock = performance.now();
+			t.mock.method(performance, "now", () => clock);
+			let resume: (() => void) | undefined;
+			const cycle = "cyclic-argument";
+			async function* stream() {
+				const first = new Promise<void>((resolve) => {
+					resume = resolve;
+				});
+				yield {
+					role: "assistant",
+					content: "CUT-RESPONSE",
+					tool_calls: [
+						{ index: 0, id: "discard", type: "function", function: { name: READ, arguments: '{"path":"discard"}' } },
+						{ index: 1, id: "loop", type: "function", function: { name: "dispatch", arguments: `{"task":"${cycle}` } },
+					],
+				};
+				await first;
+				clock += 64_000;
+				yield { tool_calls: [{ index: 1, function: { arguments: cycle.repeat(1_100) } }] };
+				yield { tool_calls: [{ index: 1, function: { arguments: '"}' } }] };
+			}
+			return {
+				stream,
+				observe(event: { type: string; assistantMessageEvent?: unknown }) {
+					const update = event.assistantMessageEvent as { type?: string; delta?: string } | undefined;
+					if (update?.type === "toolcall_delta" && update.delta?.includes(cycle)) resume?.();
+				},
+			};
+		}
+
+		for (const [cuts, title] of [
+			[1, "headless retries a cycling dispatch once without replaying either tool in the cut response"],
+			[3, "headless stops on the third cycling dispatch with the original generation error"],
+		] as const) {
+			it(title, { timeout: 20_000 }, async (t) => {
+				const cycle = cyclingCall(t);
+				const server = await captureServer(t, (_request, index) => {
+					if (index === 0) return { calls: [{ id: "before", name: READ, arguments: { path: "first" } }] };
+					if (index <= cuts) return { toolDeltas: cycle.stream() };
+					if (index === 2) return { calls: [{ id: "good", name: "dispatch", arguments: { task: "inspect" } }] };
+					return { text: "Complete." };
+				});
+				const dispatched: unknown[] = [];
+				const harness = chatHarness({
+					server,
+					tools: [
+						{
+							name: "dispatch",
+							description: "Delegate a task",
+							parameters: Type.Object({ task: Type.String() }),
+							baseActionClass: "dispatch",
+							run: async (args) => {
+								dispatched.push(args);
+								return { kind: "ok", output: "done" };
+							},
+						},
+					],
+				});
+				let stderr = "";
+				t.mock.method(process.stderr, "write", (chunk: string) => {
+					stderr += chunk;
+					return true;
+				});
+				try {
+					harness.session.create({ cwd: process.cwd() });
+					harness.loop.onEvent(cycle.observe);
+					const { value, stdout } = await captureAsyncStdout(() =>
+						runHeadlessMainAgent(harness.loop, {
+							prompt: "Read first, then delegate the inspection.",
+							mode: "text",
+							readEntries: () => harness.session.readEntries(),
+							shutdown: { onDrain() {}, getExitCode: () => 0, isShuttingDown: () => false },
+						}),
+					);
+					strictEqual(value, cuts === 1 ? 0 : 1, stderr);
+					strictEqual(server.requests.length, 4);
+					deepStrictEqual(server.requests[2]?.body.messages, server.requests[1]?.body.messages);
+					doesNotMatch(JSON.stringify(server.requests.slice(2)), /cyclic-argument|CUT-RESPONSE|discard/u);
+					deepStrictEqual(dispatched, cuts === 1 ? [{ task: "inspect" }] : []);
+					deepStrictEqual(
+						harness.events.flatMap((event) => (event.type === "tool_execution_start" ? [event.toolCallId] : [])),
+						cuts === 1 ? ["before", "good"] : ["before"],
+					);
+					strictEqual(stderr.match(/provider retry \d\/2 running/gu)?.length, Math.min(2, cuts), stderr);
+					if (cuts === 1) {
+						match(stdout, /Complete\./u);
+						doesNotMatch(stdout + stderr, /CUT-RESPONSE|Tool argument generation stopped/u);
+					} else {
+						match(stderr, /Tool argument generation stopped: arguments repeated a 15-character cycle/u);
+						await harness.submit("Ask something else.");
+						doesNotMatch(JSON.stringify(server.requests.at(-1)), /cyclic-argument|CUT-RESPONSE|discard/u);
+					}
+				} finally {
+					await harness.close();
+				}
 			});
+		}
+
+		it("repetition retries are shared by prose and arguments across successful tool rounds", {
+			timeout: 20_000,
+		}, async (t) => {
+			const cycle = cyclingCall(t);
+			const loop = "The same sentence keeps coming back to the start again and again. ".repeat(90);
+			const server = await captureServer(t, (_request, index) => {
+				if (index === 0 || index === 4) return { text: loop };
+				if (index === 2) return { toolDeltas: cycle.stream() };
+				if (index === 1 || index === 3)
+					return { calls: [{ id: `read-${index}`, name: READ, arguments: { path: `file-${index}` } }] };
+				return { text: "next answer" };
+			});
+			const harness = chatHarness({ server });
+			try {
+				harness.session.create({ cwd: process.cwd() });
+				harness.loop.onEvent(cycle.observe);
+				await harness.submit("Read two different files.");
+				strictEqual(server.requests.length, 5);
+				deepStrictEqual(
+					harness.events.flatMap((e) =>
+						e.type === "retry_status" && e.status.phase === "retrying" ? [e.status.attempt] : [],
+					),
+					[1, 2],
+				);
+				doesNotMatch(JSON.stringify(server.requests), /CUT-RESPONSE|cyclic-argument|keeps coming back/u);
+			} finally {
+				await harness.close();
+			}
+		});
+
+		it("a cancel on the cut response wins over the announced retry", { timeout: 20_000 }, async (t) => {
+			const cycle = cyclingCall(t);
+			const server = await captureServer(t, () => ({ toolDeltas: cycle.stream() }));
+			const harness = chatHarness({ server });
+			try {
+				harness.session.create({ cwd: process.cwd() });
+				harness.loop.onEvent((event) => {
+					cycle.observe(event);
+					if (event.type === "retry_status" && event.status.phase === "scheduled") harness.loop.cancel();
+				});
+				await harness.submit("Delegate the inspection.");
+				strictEqual(server.requests.length, 1);
+				ok(harness.events.some((event) => event.type === "retry_status" && event.status.phase === "cancelled"));
+				ok(!harness.events.some((event) => event.type === "tool_execution_start"));
+			} finally {
+				await harness.close();
+			}
+		});
+
+		async function runScout(server: CaptureServer, observe?: ReturnType<typeof cyclingCall>["observe"]) {
 			const events: string[] = [];
 			const worker = startWorkerRun(
 				{
@@ -810,9 +949,47 @@ describe("context fold witnesses", () => {
 					noSkills: true,
 					cwd: process.cwd(),
 				},
-				(event) => events.push(event.type),
+				(event) => {
+					events.push(event.type);
+					observe?.(event);
+				},
 			);
-			const result = await worker.promise;
+			return { result: await worker.promise, events };
+		}
+
+		it("a native worker retries cycling arguments and empty looping prose without replaying the cut batch", {
+			timeout: 20_000,
+		}, async (t) => {
+			const cycle = cyclingCall(t);
+			const server = await captureServer(t, (_request, index) => {
+				if (index === 0) return { toolDeltas: cycle.stream() };
+				if (index === 1) return { text: "The same sentence keeps coming back to the start again and again. ".repeat(90) };
+				return { text: "Only this answer." };
+			});
+			const { result, events } = await runScout(server, cycle.observe);
+			strictEqual(result.exitCode, 0);
+			strictEqual(server.requests.length, 3);
+			for (const request of server.requests.slice(1))
+				deepStrictEqual(request.body.messages, server.requests[0]?.body.messages);
+			strictEqual(events.filter((type) => type === "agent_end").length, 1);
+			ok(!events.includes("tool_execution_start"));
+			match(JSON.stringify(result.messages.at(-1)), /Only this answer/u);
+		});
+
+		it("a worker can lose the connection again after its retry ran a tool without replaying it", {
+			timeout: 30_000,
+		}, async (t) => {
+			const config = process.env.PANCODE_CONFIG_DIR;
+			ok(config);
+			mkdirSync(config, { recursive: true });
+			writeFileSync(path.join(config, "settings.yaml"), "version: 2\nchat:\n  retry:\n    baseDelayMs: 1\n");
+			writeFileSync("intro.md", "Only once.\n");
+			const server = await captureServer(t, (_request, index) => {
+				if (index === 0 || index === 2) return { drop: true };
+				if (index === 1) return { calls: [{ id: "c1", name: READ, arguments: { path: "intro.md" } }] };
+				return { text: "Read once." };
+			});
+			const { result, events } = await runScout(server);
 			strictEqual(result.exitCode, 0);
 			strictEqual(server.requests.length, 4);
 			const [, , dropped, retried] = server.requests;
