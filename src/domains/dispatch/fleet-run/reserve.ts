@@ -1,28 +1,28 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { DispatchPlanTaskResolution, DispatchRequest } from "../contract.js";
-import { type ExecutionPlan, executionPlanWaves } from "../execution-plan.js";
+import { type ExecutionPlan, type ExecutionPlanAgentStep, executionPlanWaves } from "../execution-plan.js";
 import { withRunRole } from "../execution-role.js";
-import type { ExecutionPlanAdmission } from "../execution-scheduler.js";
 import { fleetStepIntent } from "../fleet-step-run.js";
-import { type FleetRunScope, NO_WORKER_RESERVATION, stepRequestOrigin } from "./scope.js";
+import { type FleetRunScope, stepRequestOrigin } from "./scope.js";
 
-export function reserveFleetMembers(
+export function withFleetProposals(
 	fleet: Pick<
 		FleetRunScope,
-		"reserved" | "workspaceRoot" | "input" | "decisionRefs" | "fleetRootId" | "agents" | "dispatch" | "proposalMembers"
+		"workspaceRoot" | "input" | "decisionRefs" | "fleetRootId" | "agents" | "dispatch" | "proposalMembers"
 	>,
 	reservedPlan: ExecutionPlan,
-	admissions: ReadonlyArray<ExecutionPlanAdmission>,
-): { ownerId: string } {
-	const { reserved, workspaceRoot, input, decisionRefs, fleetRootId, agents, dispatch, proposalMembers } = fleet;
-	// A fleet of deterministic steps admits no worker and holds no
-	// capacity. The reservation authority refuses an empty reservation,
-	// correctly: there is nothing to reserve, so nothing is asked of it.
-	if (admissions.length === 0) return reserved(NO_WORKER_RESERVATION);
+	steps: ReadonlyArray<ExecutionPlanAgentStep>,
+	workers: ReadonlyArray<{ memberId: string; resolution: DispatchPlanTaskResolution }>,
+) {
+	if (!steps.some((step) => step.plan?.proposals)) return { members: workers, waves: reservedPlan.waves };
+	const { workspaceRoot, input, decisionRefs, fleetRootId, agents, dispatch, proposalMembers } = fleet;
 	const tasks: Array<{ memberId: string; resolution: DispatchPlanTaskResolution }> = [];
 	const memberIds = new Set(reservedPlan.steps.map((step) => step.id));
-	for (const { step } of admissions) {
+	const byId = new Map(steps.map((step) => [step.id, step]));
+	for (const worker of workers) {
+		const step = byId.get(worker.memberId);
+		if (!step) throw new Error(`fleet has no step '${worker.memberId}'`);
 		const members: Array<{ memberId: string; request: DispatchRequest }> = [];
 		if (step.plan?.proposals === true) {
 			for (const [index, agentId] of step.plan.roster.entries()) {
@@ -53,17 +53,7 @@ export function reserveFleetMembers(
 			}
 		}
 		proposalMembers.set(step.id, members);
-		tasks.push({
-			memberId: step.id,
-			resolution: dispatch.preview?.({
-				agentId: step.agentId,
-				executionRole: step.executionRole,
-				task: step.task,
-				...fleetStepIntent(step.writes, input.intent),
-				...(decisionRefs.length > 0 ? { decisionRefs } : {}),
-				...(step.route !== undefined ? { route: step.route } : {}),
-			}) as DispatchPlanTaskResolution,
-		});
+		tasks.push(worker);
 	}
 	const resolutions = new Map(tasks.map((task) => [task.memberId, task.resolution]));
 	const concurrency = Math.min(reservedPlan.maxWorkers, dispatch.maxWorkers?.() ?? reservedPlan.maxWorkers);
@@ -81,10 +71,5 @@ export function reserveFleetMembers(
 					);
 		return [...proposalWaves, wave];
 	});
-	const reservation = dispatch.reservations?.prepare({
-		topology: "parallel",
-		tasks: tasks.map((task) => ({ ...task, wave: waves.findIndex((wave) => wave.includes(task.memberId)) })),
-	});
-	if (!reservation) throw new Error("fleet whole-plan reservation is unavailable");
-	return reserved(reservation.ownerId);
+	return { members: tasks, waves };
 }

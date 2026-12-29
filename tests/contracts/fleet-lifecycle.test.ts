@@ -1,12 +1,134 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
-import { isolateDispatchState, makeDispatchBundle, restoreDispatchState } from "../harness/dispatch.js";
+import { compileExecutionPlan } from "../../src/domains/dispatch/execution-plan.js";
+import { executeFleetRun } from "../../src/domains/dispatch/fleet-run.js";
+import { newRunId } from "../../src/domains/dispatch/state.js";
+import {
+	isolateDispatchState,
+	makeDispatchBundle,
+	observedReadEvents,
+	restoreDispatchState,
+} from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
+import { isolatePancodeEnvForTest } from "../harness/scratch-env.js";
 
 describe("fleet lifecycle boundary", () => {
+	it("reserves each preflighted route once and starts dependents before unrelated playbook peers settle", async (t) => {
+		const home = await isolatePancodeEnvForTest(t);
+		const workspaceRoot = join(home.dir, "project");
+		mkdirSync(workspaceRoot, { recursive: true });
+		const root = newRunId();
+		const ctx = dispatchStubContext();
+		const agents = ctx.getContract("agents");
+		ok(agents);
+		const bundle = makeDispatchBundle(ctx, {
+			spawnWorker: () => ({
+				pid: null,
+				promise: Promise.resolve({ exitCode: 0, signal: null }),
+				heartbeatAt: { current: Date.now(), monotonic: 0 },
+				events: (async function* () {
+					yield* observedReadEvents();
+					yield {
+						type: "message_end",
+						message: {
+							role: "assistant",
+							stopReason: "stop",
+							content: JSON.stringify({
+								summary: "Read fixture.txt. No changes required.",
+								completion: { state: "done", limitations: [], unverified: [] },
+							}),
+						},
+					};
+				})(),
+				abort() {},
+			}),
+		});
+		const plan = compileExecutionPlan({
+			topology: "fleet",
+			rootTask: "inspect",
+			maxWorkers: 2,
+			onFailure: "continue",
+			steps: ["slow", "fast", "next"].map((id) => ({
+				id,
+				task: id,
+				agentId: "coder",
+				executionRole: "explorer",
+				scope: "readonly",
+				expectedResultContract: "mutation-report",
+				requestedAuthority: "read-only",
+				approvedAuthority: "read-only",
+				dependencies: id === "next" ? ["fast"] : [],
+			})),
+		});
+		const previews: string[] = [];
+		const events: string[] = [];
+		let release!: () => void;
+		const slow = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		await bundle.extension.start();
+		let fallback: ReturnType<typeof setTimeout> | undefined;
+		try {
+			const outcome = await executeFleetRun({
+				plan,
+				workspaceRoot,
+				fleetRootId: root,
+				playbookName: "inspect",
+				commands: null,
+				attributionEnabled: false,
+				agents,
+				dispatch: {
+					...bundle.contract,
+					preview(request) {
+						strictEqual(request.cwd, workspaceRoot);
+						strictEqual(request.readOnly, true);
+						strictEqual(request.lineage?.rootRunId, root);
+						previews.push(request.task);
+						const resolution = bundle.contract.preview?.(request);
+						ok(resolution);
+						return resolution;
+					},
+					async dispatch(request, observer, preparation) {
+						strictEqual(request.reservation?.memberId, request.task);
+						if (request.task === "next")
+							deepStrictEqual(
+								request.predecessorHandoffs?.map((entry) => entry.stepId),
+								["fast"],
+							);
+						const handle = await bundle.contract.dispatch(request, observer, preparation);
+						if (request.task !== "slow") return handle;
+						return { ...handle, finalPromise: Promise.all([handle.finalPromise, slow]).then(([receipt]) => receipt) };
+					},
+				},
+				onStepDispatched({ stepId }) {
+					events.push(`start ${stepId}`);
+					if (stepId === "next") release();
+				},
+				onStepSettled({ stepId, succeeded }) {
+					events.push(`end ${stepId}`);
+					if (stepId === "fast" && !succeeded) release();
+				},
+				onStarted() {
+					// A wave barrier would deadlock the test. Release the peer so the ordering assertion can fail.
+					fallback = setTimeout(release, 15_000);
+				},
+			});
+			ok(outcome.cleanRun, JSON.stringify([...outcome.result.results]));
+			deepStrictEqual(previews.sort(), ["fast", "next", "slow"]);
+			ok(events.indexOf("end fast") < events.indexOf("start next"));
+			ok(events.indexOf("start next") < events.indexOf("end slow"));
+		} finally {
+			clearTimeout(fallback);
+			release();
+			await bundle.extension.stop?.();
+		}
+	});
+
 	it("walks a 2-target route chain on connection failure and records routeMove, while a 1-target route does not fail over", async () => {
 		const runChainCase = async (route: string | string[]) => {
 			await isolateDispatchState();

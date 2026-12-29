@@ -31,7 +31,7 @@ import type { BodyOf } from "../lib/worker-wire/agentives.js";
 import {
 	type BackgroundSwitch,
 	type DispatchPlanLaunchInput,
-	launchDispatchPlan,
+	startToolPlan,
 	waitDispatchPlan,
 } from "./dispatch-detach.js";
 import { isPipelineStepFailure, pipelineFailureReason } from "./dispatch-gate-runs.js";
@@ -277,7 +277,7 @@ export async function runForegroundPlan(
 	const batch = mode === "parallel" && (requests.length > 1 || envelope !== undefined || select !== undefined);
 	const started = performance.now();
 	let summary: DispatchEnvelopeSummary | undefined;
-	const launch = launchDispatchPlan(input, false, async (ref) => {
+	const launch = startToolPlan(input, false, async (ref) => {
 		if (!batch) return undefined;
 		const runs = launch.runs();
 		await recordBatchWorktreeSubmissions(ref, runs, select, signal, input.deadlineAt);

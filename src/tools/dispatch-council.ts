@@ -363,7 +363,7 @@ export async function runCouncil(input: CouncilInput): Promise<ToolResult> {
 	};
 	if (input.detach) return detach.runDetached(launchInput);
 	const configured: agentives.ContestIsolation = deps.getSandboxIsolation?.() ?? "unenforced";
-	const launch = detach.launchDispatchPlan(launchInput, false);
+	const launch = detach.startToolPlan(launchInput, false);
 	const result = await detach.waitDispatchPlan(deps, launch, input);
 	input.signal?.throwIfAborted();
 	if (launch.expired()) throw new Error(`council dispatch timed out after ${input.timeoutMs}ms`);
