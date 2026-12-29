@@ -37,7 +37,7 @@ import {
 } from "../domains/evidence/trust-status.js";
 import { toolBaseActionClass } from "../domains/safety/action-classifier.js";
 import { telemetryObjectRef } from "../domains/telemetry/objects.js";
-import { readRunRecord } from "../domains/telemetry/run-record.js";
+import type { SettledRunRecord } from "../domains/telemetry/run-record.js";
 
 /**
  * A finished run as worker evidence reads it: the facts its run.settled records, the result object it delivered and
@@ -714,21 +714,23 @@ export function workerTextNonEvidenceNotices(
 }
 
 /** The producing process's view of a run it just settled: the same facts and result object its run.settled holds. */
-export function finishedRun(result: RunResultDraft | RunResult): FinishedRun {
+export function finishedRun(result: RunResultDraft | RunResult, record: SettledRunRecord | null): FinishedRun {
 	const settlement = settleFinishedRun(result, {
 		terminal: { terminalReason: result.terminalReason ?? "worker_failed" },
 		processExitCode: result.exitCode,
 		frameType: null,
 		usage: undefined,
 	});
-	const record = "digest" in result ? readRunRecord(pancodeStateDir(), result.runId) : null;
 	return {
 		runId: result.runId,
 		digest: "digest" in result ? result.digest : null,
 		facts: settlement.facts,
 		delivered: settlement.result,
 		assessment:
-			record?.seal?.status === "verified" && record.settled?.digest === ("digest" in result ? result.digest : null)
+			record?.seal?.status === "verified" &&
+			record.row.runId === result.runId &&
+			"digest" in result &&
+			record.settled.digest === result.digest
 				? record.assessment
 				: null,
 	};
@@ -747,6 +749,6 @@ export const PRODUCER_INTEGRITY: RunIntegrity = { state: "verified", by: "produc
 
 /** Where the run's result object lives in its run scope: a worker given the path reads the full captured answer. */
 export function runResultPath(result: RunResultDraft): string {
-	const ref = telemetryObjectRef("run-result", finishedRun(result).delivered);
+	const ref = telemetryObjectRef("run-result", finishedRun(result, null).delivered);
 	return join(telemetryObjectsDirectory(telemetryRunDirectory(pancodeStateDir(), result.runId)), `${ref.id}.json`);
 }
