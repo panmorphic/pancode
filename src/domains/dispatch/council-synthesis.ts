@@ -223,10 +223,12 @@ export function councilScopeIntent(base: DispatchRequest): DispatchIntent {
 	return empty.intent;
 }
 
-function councilJsonField(text: string, key: "verdict" | "text"): string | undefined {
-	const p = parseJsonObjectPayload(text);
-	const v = p.ok && typeof p.value[key] === "string" ? p.value[key].trim() : "";
-	return v || undefined;
+export function councilAnswerFields(raw: string) {
+	const parsed = raw.includes("{") ? parseJsonObjectPayload(raw) : undefined;
+	const value = parsed?.ok ? parsed.value : undefined;
+	const verdict = typeof value?.verdict === "string" ? value.verdict.trim() : "";
+	const text = typeof value?.text === "string" ? value.text.trim() : "";
+	return { text: text || raw, verdict, structured: !!(text && verdict) };
 }
 
 interface CouncilSeat {
@@ -234,7 +236,14 @@ interface CouncilSeat {
 	round: number;
 	down: string | undefined;
 	answer:
-		| { runId: string; text: string; failure: string | null; detail: string | null | undefined; path: string | null }
+		| {
+				runId: string;
+				raw: string;
+				fields: ReturnType<typeof councilAnswerFields>;
+				failure: string | null;
+				detail: string | null | undefined;
+				path: () => string | null;
+		  }
 		| undefined;
 }
 
@@ -261,14 +270,16 @@ export function buildCouncilSeatBriefing(
 				: `${ev.failure}: ${c.length > 300 ? `${c.slice(0, 299).join("")}…` : c.join("")}`;
 			parts.push({ kind: "evidence", lead: `${lead} Reason: `, body: cause });
 		} else {
-			const notice: BriefingNotice = ev.path
-				? (o, t) =>
-						`\n[pancode: ${o} of ${t} bytes omitted from this excerpt; read output.text in ${ev.path} for the whole answer]\n`
-				: clipNotice;
+			const notice: BriefingNotice = (o, t) => {
+				const path = ev.path();
+				return path
+					? `\n[pancode: ${o} of ${t} bytes omitted from this excerpt; read output.text in ${path} for the whole answer]\n`
+					: clipNotice(o, t);
+			};
 			parts.push({
 				kind: "evidence",
 				lead: `[${label}] `,
-				body: judge ? (councilJsonField(ev.text, "text") ?? ev.text) : ev.text,
+				body: judge ? ev.fields.text : ev.raw,
 				notice,
 			});
 		}
@@ -286,13 +297,13 @@ export function buildCouncilReport(
 ): CouncilReport {
 	const members: CouncilReport["members"] = seats.map(({ label, round, answer, down }) => {
 		if (!answer) return { label, round, runId: notRunId, answer: "", failed: { reason: down ?? "seat not run" } };
-		const raw = councilJsonField(answer.text, "verdict");
+		const { text, verdict } = answer.fields;
 		return {
 			label,
 			runId: answer.runId,
 			round,
-			answer: councilJsonField(answer.text, "text") ?? answer.text,
-			...(raw ? { verdict: verdictKey(raw) } : {}),
+			answer: text,
+			...(verdict && !answer.failure ? { verdict: verdictKey(verdict) } : {}),
 			...(answer.failure ? { failed: { reason: answer.failure } } : {}),
 		};
 	});
@@ -308,14 +319,12 @@ export function buildCouncilReport(
 			verdict: !top ? "no_verdict_field" : top[1] > ok.length / 2 ? top[0] : "no_majority",
 			tally,
 		};
-	} else if (kind === "judge" && judge) {
-		const raw = councilJsonField(judge.text, "verdict");
-		synthesis = {
-			kind: "judge",
-			text: councilJsonField(judge.text, "text") ?? judge.text,
-			...(raw ? { verdict: verdictKey(raw) } : {}),
-			judgeRunId: judge.runId,
-		};
+	} else if (kind === "judge") {
+		if (!judge) synthesis = { kind, text: "judge did not run" };
+		else if (judge.failure || !judge.fields.structured)
+			synthesis = { kind, judgeRunId: judge.runId, text: `judge failed: ${judge.failure ?? "missing verdict or text"}` };
+		else
+			synthesis = { kind, judgeRunId: judge.runId, text: judge.fields.text, verdict: verdictKey(judge.fields.verdict) };
 	}
 	return { members, synthesis, ...(timedOut.size ? { partial: { timedOut: [...timedOut].sort() } } : {}) };
 }
@@ -323,26 +332,30 @@ export function buildCouncilReport(
 export function formatCouncilSections(
 	report: CouncilReport,
 	routes: ReadonlyMap<string, { connectionId?: string; wireModelId?: string }>,
-	isolation: "enforced" | "unenforced",
-	timedOut: ReadonlySet<string>,
-	synthesisFailed: boolean,
-): { sections: string[]; failed: boolean } {
+	synthesisFailure: string | undefined,
+) {
 	const last = report.members.filter((m) => m.round === report.members.at(-1)?.round);
+	const timedOut = new Set(report.partial?.timedOut);
 	const sections = last.map((m) => {
-		if (isCouncilSeatNotRun(m))
-			return `[${m.label}] ${COUNCIL_SEAT_NOT_RUN_WORDS}: ${(m.failed?.reason ?? "").replace(/^seat not run:?\s*/u, "")}`;
+		if (isCouncilSeatNotRun(m)) {
+			const reason = (m.failed?.reason ?? "").replace(/^seat not run:?\s*/u, "");
+			return `[${m.label}] ${reason ? `${COUNCIL_SEAT_NOT_RUN_WORDS}: ${reason}` : "seat not run"}`;
+		}
 		const r = routes.get(m.runId);
-		return !r && m.failed
-			? `[${m.label}] ${m.failed.reason}`
-			: `[${m.label}] ${r?.connectionId ?? "unknown"}/${r?.wireModelId ?? "unknown"}\n${m.answer}`;
+		const route = r ? ` ${r.connectionId}/${r.wireModelId}` : "";
+		return `[${m.label}]${route}\n${m.failed ? `failed: ${m.failed.reason}` : m.answer}`;
 	});
-	sections.push(`[synthesis] ${report.synthesis.kind}\n${report.synthesis.text ?? report.synthesis.verdict ?? "none"}`);
-	if (isolation === "unenforced") sections.push("isolation: unenforced (sandbox off or unavailable)");
+	const { kind, text, verdict } = report.synthesis;
+	const failedJudge = kind === "judge" && !verdict;
+	const synthesis = failedJudge ? text : (synthesisFailure ?? [verdict, text].filter(Boolean).join("\n"));
+	sections.push(`[synthesis] ${kind}${synthesis ? `\n${synthesis}` : ""}`);
 	const finals = last.filter((m) => !isCouncilSeatNotRun(m));
+	const answered = finals.filter((m) => !m.failed).length;
 	if (timedOut.size)
-		sections.unshift(
-			`[partial] council returned without ${[...timedOut].join(", ")}: member deadline passed; ${finals.filter((m) => !m.failed).length} of ${finals.length} members answered`,
-		);
-	const answered = finals.some((m) => !m.failed);
-	return { sections, failed: finals.some((m) => m.failed && !(answered && timedOut.has(m.label))) || synthesisFailed };
+		sections.unshift(`[partial] council returned without ${[...timedOut].join(", ")}: member deadline passed`);
+	const failed =
+		!answered || failedJudge || !!synthesisFailure || finals.some((m) => m.failed && !timedOut.has(m.label));
+	const status = failed ? "failed" : answered < last.length ? "partial" : "completed";
+	const summary = `${status}: ${answered} of ${last.length} members answered`;
+	return { sections, failed, summary };
 }
