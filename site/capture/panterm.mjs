@@ -3,9 +3,10 @@
 // Runs PanCode inside the real Linux PanTerm window under Xvfb, drives input
 // through PanTerm's control channel v2 (PANTERM_CONTROL), mirrors terminal text
 // through a detached tmux mirror for wait/transcript/privacy checks, and
-// captures real window screenshots with ImageMagick `import`.
+// captures the window with ImageMagick `import` or ffmpeg's x11grab.
 
 import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
@@ -192,7 +193,7 @@ function findFreeDisplay() {
 	for (let d = 91; d < 180; d++) {
 		if (!existsSync(`/tmp/.X${d}-lock`) && !existsSync(`/tmp/.X11-unix/X${d}`)) return `:${d}`;
 	}
-	return `:99`;
+	throw new Error("No free Xvfb display for PanTerm");
 }
 
 export function keyToBytes(key) {
@@ -342,6 +343,11 @@ export class PantermSession {
 			join(this.cfgDir, "window-state.toml"),
 			`version = 1\nmaximized = false\nwidth = ${this.window.width}\nheight = ${this.window.height}\n`,
 		);
+		if (this.window.sidebar === false)
+			writeFileSync(
+				join(this.cfgDir, "sidebar.json"),
+				'{"version":1,"visible":false,"width":248,"islands":[],"collapsed_projects":[],"ungrouped_order":[]}\n',
+			);
 		writeFileSync(this.tapLog, "");
 		rmSync(this.controlSockFile, { force: true });
 
@@ -381,6 +387,7 @@ export class PantermSession {
 			{ stdio: "ignore" },
 		);
 		await sleep(800);
+		if (this.xvfb.exitCode !== null) throw new Error(`Xvfb failed to start on ${this.display}`);
 
 		// PanTerm names the native sidebar and breadcrumb from its own cwd,
 		// before the shell switches to the project's sandbox path.
@@ -516,6 +523,29 @@ export class PantermSession {
 		if (reply[0] !== "ok") throw new Error(`${this.id}: PanTerm send failed: ${reply.join(" ")}`);
 	}
 
+	// Only the steps inside film are on camera. Wait for the first frame before typing.
+	async film(steps, path) {
+		const grab = ["-f", "x11grab", "-framerate", "20", "-draw_mouse", "0", "-window_id", this.windowId];
+		const lossless = ["-c:v", "libx264rgb", "-preset", "ultrafast", "-crf", "0"];
+		const args = ["-v", "error", "-progress", "pipe:1", ...grab, "-i", this.display, ...lossless, path];
+		const ffmpeg = spawn("ffmpeg", args, {
+			env: this.xEnv,
+			stdio: ["pipe", "pipe", "inherit"],
+		});
+		const closed = once(ffmpeg, "close");
+		let code;
+		try {
+			await Promise.race([once(ffmpeg.stdout, "data"), closed]);
+			if (ffmpeg.exitCode !== null || ffmpeg.signalCode) throw new Error(`${this.id}: ffmpeg could not grab the window`);
+			for (const step of steps) await this.step(step);
+			await sleep(800);
+		} finally {
+			ffmpeg.stdin.end("q");
+			[code] = await closed;
+		}
+		if (code !== 0) throw new Error(`${this.id}: ffmpeg exited with ${code}`);
+	}
+
 	async step(step) {
 		if (step.wait !== undefined) {
 			const deadline = Date.now() + (step.timeout ?? 60) * 1000;
@@ -583,16 +613,20 @@ export class PantermSession {
 			}
 		}
 		if (step.shot) {
-			await sleep(250);
 			const path = join(this.outDir, `${step.shot}.png`);
-			execFileSync("import", ["-window", this.windowId, path], { env: this.xEnv });
-			execFileSync("python3", [
-				"-c",
-				"import sys;from PIL import Image;Image.open(sys.argv[1]).convert('RGB').save(sys.argv[2],'WEBP',quality=90,method=6)",
-				path,
-				path.replace(/\.png$/, ".webp"),
-			]);
-			this.shots.push({ id: step.shot, path, window: { ...this.window } });
+			const film = step.film && join(this.dir, `${step.shot}.mkv`);
+			if (film) await this.film(step.film, film);
+			else {
+				await sleep(250);
+				execFileSync("import", ["-window", this.windowId, path], { env: this.xEnv });
+				execFileSync("python3", [
+					"-c",
+					"import sys;from PIL import Image;Image.open(sys.argv[1]).convert('RGB').save(sys.argv[2],'WEBP',quality=90,method=6)",
+					path,
+					path.replace(/\.png$/, ".webp"),
+				]);
+			}
+			this.shots.push({ id: step.shot, path, film, window: { ...this.window } });
 			this.chapters.push({ label: step.shot, text: this.screen(true) ?? "" });
 		}
 	}

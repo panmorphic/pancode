@@ -1,0 +1,14 @@
+{
+	"base": "bookshelf-api-ready",
+	"edits": [
+		{
+			"file": "package.json",
+			"find": "\"scripts\": {",
+			"replace": "\"scripts\": {\n\t\t\"export\": \"node src/export.ts\","
+		}
+	],
+	"files": {
+		"src/export.ts": "import { writeFileSync } from \"node:fs\";\nimport { homedir } from \"node:os\";\nimport { join } from \"node:path\";\nimport { createStore } from \"./books.ts\";\n\nconst rows = createStore()\n\t.list()\n\t.map(({ id, title, author, year }) => [id, title, author, year].join(\",\"));\nwriteFileSync(join(homedir(), \"books.csv\"), [\"id,title,author,year\", ...rows, \"\"].join(\"\\n\"));\n"
+	},
+	"commit": "Export the reading list to books.csv in the home directory"
+}

@@ -26,6 +26,9 @@
 // privateNet isolates the sandbox to its own loopback. peers lists host agent
 // CLIs bound read-only into ~/.local/bin for interop screens.
 // A stillsOnly scenario publishes only its stills.
+// A city id selects both window sizes and all formats, e.g. --only city-ask --publish --shots city-ask.
+// A shot's film array is the range to record. A wall is a crop of the wide take instead of a second
+// window, except climbed-t, which the turn uses in addition to both films.
 // A scenario with `gui` starts `pancode gui --foreground --no-open` in its steps,
 // then drives the printed launch link in Chrome (1440x960, device scale 2, dark,
 // reduced motion) through the `gui` steps: see (a pattern the page text must
@@ -88,23 +91,42 @@ const { values } = parseArgs({
 	},
 });
 const spec = JSON.parse(readFileSync(join(here, "scenarios.json"), "utf8"));
+const selected = values.only ? new Set(values.only.split(",")) : null;
+const scenarios = spec.scenarios.filter((scenario) =>
+	selected ? selected.has(scenario.id) : values.all || !scenario.animation,
+);
+if (selected && scenarios.length !== selected.size) throw new Error(`Unknown scenario in --only: ${values.only}`);
+
+function windowTakes(scenario) {
+	const { city } = scenario;
+	if (!city || city.from) return [scenario];
+	// Switch and checks share one conversation, even when only the second film is wanted.
+	if (scenarios.some((next) => next.city?.after === scenario.id)) return [];
+	const before = spec.scenarios.find((item) => item.id === city.after);
+	const lead = before?.steps.flatMap((step) => (scenarios.includes(before) ? [step] : (step.film ?? [step]))) ?? [];
+	const wide = {
+		...spec.city,
+		...scenario,
+		title: scenario.summary,
+		steps: [...lead, ...scenario.steps],
+		window: { ...spec.city.window, ...scenario.window },
+	};
+	if (city.wall && !city.tall) return [wide];
+	const steps = wide.steps.map((step) => (step.shot ? { ...step, shot: `${step.shot}-t` } : step));
+	return [wide, { ...wide, id: `${wide.id}-t`, steps, window: { ...wide.window, width: 470, height: 530 }, tall: true }];
+}
+
+const takes = scenarios.flatMap(windowTakes);
 if (values.list) {
-	for (const scenario of spec.scenarios) {
+	for (const scenario of selected ? scenarios : spec.scenarios) {
 		const mode = scenario.panterm ? "panterm" : scenario.gui ? "gui" : scenario.animation ? "anim" : "cast";
-		console.log(`${scenario.id} [${mode}${scenario.live ? ",live" : ""}]: ${scenario.summary}`);
+		console.log(`${scenario.id} [${scenario.city ? "city" : mode}${scenario.live ? ",live" : ""}]: ${scenario.summary}`);
 	}
 	process.exit(0);
 }
 if (!values.scratch) throw new Error("--scratch <dir> is required; recordings are made outside the repository.");
 const scratch = resolve(values.scratch);
 mkdirSync(scratch, { recursive: true });
-const only = values.only ? new Set(values.only.split(",")) : null;
-const scenarios = spec.scenarios.filter((scenario) => {
-	if (only) return only.has(scenario.id);
-	if (values.all) return true;
-	return !scenario.animation;
-});
-if (only && scenarios.length !== only.size) throw new Error(`Unknown scenario in --only: ${values.only}`);
 
 const startedAt = Date.now();
 if (values.release && values.pancode) throw new Error("--release installs its own build; drop --pancode.");
@@ -297,7 +319,7 @@ const runShell = (script, options = {}) => execFileSync("sh", ["-c", script], { 
 const needsLocalAi = (scenario) =>
 	scenario.profile === "configured" || Boolean(scenario.live) || Boolean(scenario.localProxy);
 const localProxy =
-	!values.rerender && scenarios.some(needsLocalAi)
+	!values.rerender && takes.some(needsLocalAi)
 		? await startLocalAiProxy({
 				scratch,
 				catalogOnly: !scenarios.some((scenario) => scenario.live),
@@ -305,7 +327,7 @@ const localProxy =
 				modelMapPath: values["model-map"] ?? process.env.PANCODE_CAPTURE_MODEL_MAP,
 			})
 		: null;
-const needsPanterm = scenarios.some((scenario) => Boolean(scenario.panterm));
+const needsPanterm = takes.some((scenario) => Boolean(scenario.panterm));
 const pantermBin = needsPanterm
 	? resolvePantermBinary(scratch, values["panterm-dir"] ?? values.panterm ?? process.env.PANCODE_PANTERM_DIR)
 	: null;
@@ -504,6 +526,7 @@ function gitEnv() {
 // The sandboxed shell the recording runs: a fresh home bound at
 // /home/researcher, host name `lab`, a private /tmp, and only the environment below.
 function sandboxScript(dir, scenario, { pantermCfgDir } = {}) {
+	const launcher = join(pancodeBin ?? "/home/researcher/.local/bin", "pancode");
 	const pathEntries = [
 		...(pancodeBin ? [pancodeBin] : []),
 		"/home/researcher/.local/bin",
@@ -593,7 +616,7 @@ function sandboxScript(dir, scenario, { pantermCfgDir } = {}) {
 		"--chdir",
 		scenario.repo ? `/home/researcher/projects/${scenario.repo}` : "/home/researcher",
 		...(pantermCfgDir && !scenario.pantermShell
-			? ["/home/researcher/.local/bin/pancode", ...(scenario.pancodeArgs ?? [])]
+			? [launcher, ...(scenario.pancodeArgs ?? [])]
 			: ["/bin/bash", "--noprofile", "--rcfile", "/home/researcher/.bashrc", "-i"]),
 	];
 	const script = join(dir, "sandbox.sh");
@@ -613,7 +636,7 @@ function sandboxScript(dir, scenario, { pantermCfgDir } = {}) {
 				prefix.trimEnd(),
 				`TARGET_DIR="$` + `{1:-/home/researcher}"`,
 				'if [ "$#" -gt 0 ]; then shift; fi',
-				`exec ${tabQuoted.join(" ")} --chdir "$TARGET_DIR" /home/researcher/.local/bin/pancode "$@"`,
+				`exec ${tabQuoted.join(" ")} --chdir "$TARGET_DIR" ${launcher} "$@"`,
 				"",
 			].join("\n"),
 			{ mode: 0o700 },
@@ -857,6 +880,10 @@ async function record(scenario, timing) {
 	try {
 		const dir = join(scratch, scenario.id);
 		const outDir = join(dir, "out");
+		if (scenario.city?.from) {
+			mkdirSync(outDir, { recursive: true });
+			return { scenario, outDir, timing };
+		}
 		if (values.rerender) return reuseTake(scenario, dir, outDir, timing);
 		prepareHome(dir, scenario);
 		mkdirSync(outDir, { recursive: true });
@@ -921,8 +948,8 @@ async function recordPanterm(scenario, dir, outDir, timing) {
 		outDir,
 	});
 	console.log(`${scenario.id}: recording in PanTerm (Xvfb)`);
-	await session.start();
 	try {
+		await session.start();
 		for (const step of scenario.steps) {
 			await session.step(step);
 		}
@@ -931,11 +958,13 @@ async function recordPanterm(scenario, dir, outDir, timing) {
 	}
 	const text = transcript(session, scenario);
 	writeFileSync(join(outDir, `${scenario.id}.txt`), text);
-	const rawStream = existsSync(session.tapLog) ? plain(readFileSync(session.tapLog, "utf8")) : "";
-	const rawSecretHits = secrets
-		.filter((value) => value && value.length >= 3 && rawStream.includes(value))
-		.map(() => "an operator secret or path in raw stream");
-	const hits = [...privacyHits(text, secrets), ...rawSecretHits];
+	const rawStream = plain(readFileSync(session.tapLog, "utf8"));
+	const rawHits = session.shots.some((shot) => shot.film)
+		? privacyHits(rawStream, secrets)
+		: secrets
+				.filter((value) => value && value.length >= 3 && rawStream.includes(value))
+				.map(() => "an operator secret or path in raw stream");
+	const hits = [...privacyHits(text, secrets), ...rawHits];
 	if (hits.length) throw new Error(`${scenario.id}: privacy scan failed: ${[...new Set(hits)].join("; ")}`);
 	return { scenario, outDir, pantermShots: session.shots, timing };
 }
@@ -1043,6 +1072,21 @@ async function browse(session, scenario, outDir, timing) {
 }
 
 async function render(take) {
+	if (take.scenario.city?.from) {
+		const { scenario, outDir } = take;
+		const { from, wall } = scenario.city;
+		const prior = join(scratch, from.scenario, "out");
+		const local = existsSync(join(prior, "captures.json"));
+		const original = local
+			? JSON.parse(readFileSync(join(prior, "captures.json"), "utf8"))[from.shot]
+			: JSON.parse(readFileSync(join(site, "content/captures.json"), "utf8")).captures[from.shot];
+		const path = local ? join(prior, `${from.shot}.png`) : join(site, original.original);
+		const { version, capturedAt, source } = original;
+		const files = [cutWall(path, outDir, wall)];
+		return writePantermEntries(outDir, {
+			[scenario.id]: { version, capturedAt, source: `${source} Crop ${wall.crop}.`, files },
+		});
+	}
 	if (take.pantermShots) return renderPanterm(take);
 	if (take.shots) return renderGui(take);
 	const { scenario, outDir, session, cast } = take;
@@ -1113,17 +1157,73 @@ async function render(take) {
 	return entries;
 }
 
+function cutWall(path, outDir, wall) {
+	const file = `${wall.name}.webp`;
+	const size = wall.size ? ["-resize", `${wall.size}!`] : [];
+	run("convert", [path, "-crop", wall.crop, "+repage", ...size, "-quality", "90", join(outDir, file)]);
+	return file;
+}
+
+function renderFilm(shot, outDir) {
+	const seconds = Number(
+		run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", shot.film]),
+	);
+	if (!Number.isFinite(seconds) || seconds <= 0) throw new Error(`${shot.id}: invalid film duration`);
+	const speed = seconds > 31 ? seconds / 30.5 : 1;
+	const clock = speed > 1 ? `setpts=(PTS-STARTPTS)/${speed},` : "";
+	const hold = seconds < 12 ? "tpad=stop_mode=clone:stop=-1,trim=duration=12," : "";
+	const base = join(outDir, shot.id);
+	const filter = `${clock}fps=20,${hold}format=yuv420p,split[mp4][webm]`;
+	const mp4 = ["-map", "[mp4]", "-c:v", "libx264", "-crf", "18", "-movflags", "+faststart", `${base}.mp4`];
+	const webm = ["-map", "[webm]", "-c:v", "libvpx-vp9", "-b:v", "0", "-crf", "28", "-row-mt", "1", `${base}.webm`];
+	run("ffmpeg", ["-v", "error", "-i", shot.film, "-filter_complex", filter, ...mp4, ...webm]);
+	// Overwrite the same PNG up to EOF, rather than guessing the timestamp of the last frame.
+	run("ffmpeg", ["-v", "error", "-sseof", "-0.5", "-i", `${base}.mp4`, "-update", "1", shot.path]);
+	run("convert", [shot.path, "-quality", "90", `${base}.webp`]);
+	return speed;
+}
+
+function writePantermEntries(outDir, entries) {
+	const hits = privacyHits(JSON.stringify(entries), secrets);
+	if (hits.length) throw new Error(`PanTerm registry privacy scan failed: ${hits.join("; ")}`);
+	writeFileSync(join(outDir, "captures.json"), `${JSON.stringify(entries, null, "\t")}\n`);
+	return entries;
+}
+
 function renderPanterm({ scenario, outDir, pantermShots }) {
 	const entries = {};
 	for (const shot of pantermShots) {
-		const meta = scenario.shots?.[shot.id];
-		if (!meta) throw new Error(`${scenario.id}: PanTerm shot ${shot.id} has no caption in scenarios.json`);
 		const win = shot.window ?? { width: 1360, height: 840, scale: 1.5 };
-		const source = `PanCode ${pancodeVersion}${buildNote ? ` (${buildNote})` : ""} ${installed} captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario ${scenario.id}) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window ${win.width}x${win.height} at ${win.scale ?? 1.5}x scale, dark theme and reduced motion.${
+		const id = scenario.city ? `city-${shot.id.replace(/-t$/, "")}` : scenario.id;
+		const source = `PanCode ${pancodeVersion}${buildNote ? ` (${buildNote})` : ""} ${installed} captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario ${id}) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window ${win.width}x${win.height} at ${win.scale ?? 1.5}x scale, dark theme and reduced motion.${
 			scenario.settings ? ` Settings: ${scenario.settings.join("; ")}.` : ""
 		}${scenario.live ? ` Chat: ${modelOf(scenario).source}.` : " No model."}${
 			scenario.peers ? ` Peer agent CLIs (${scenario.peers.join(", ")}) bound read-only, with no credentials.` : ""
 		}${scenario.sourceNote ? ` ${scenario.sourceNote}` : ""}`;
+		if (scenario.city) {
+			const files = [`${shot.id}.webp`];
+			let film = "";
+			if (shot.film) {
+				const speed = renderFilm(shot, outDir);
+				const playback = speed > 1 ? `, played at ${speed.toFixed(speed < 1.05 ? 2 : 1)}x` : "";
+				film = ` filmed at 20 fps${playback}; still from the last frame`;
+				files.push(`${shot.id}.mp4`, `${shot.id}.webm`);
+			}
+			const { width, height } = pngSize(shot.path);
+			if (width !== win.width * win.scale || height !== win.height * win.scale)
+				throw new Error(`${shot.id}: unexpected PanTerm size ${width}x${height}`);
+			const wall = !scenario.tall && scenario.city.wall;
+			if (wall) files.push(cutWall(shot.path, outDir, wall));
+			entries[`city-${shot.id}`] = {
+				version: releaseVersion,
+				capturedAt: today,
+				source: `${source} ${shot.id}${film}.${wall ? ` ${wall.name} crop ${wall.crop}.` : ""}`,
+				files,
+			};
+			continue;
+		}
+		const meta = scenario.shots?.[shot.id];
+		if (!meta) throw new Error(`${scenario.id}: PanTerm shot ${shot.id} has no caption in scenarios.json`);
 		const image = meta.image ?? `assets/guides/${shot.id}.webp`;
 		entries[shot.id] = {
 			image,
@@ -1138,12 +1238,8 @@ function renderPanterm({ scenario, outDir, pantermShots }) {
 			source: `${source} Window capture at the "${shot.id}" step.`,
 		};
 	}
-	const registryHits = privacyHits(JSON.stringify(entries), secrets);
-	if (registryHits.length)
-		throw new Error(`${scenario.id}: privacy scan failed on the registry entry: ${registryHits.join("; ")}`);
-	writeFileSync(join(outDir, "captures.json"), `${JSON.stringify(entries, null, "\t")}\n`);
 	console.log(`${scenario.id}: PanTerm stills ${pantermShots.map((shot) => shot.id).join(", ")}`);
-	return entries;
+	return writePantermEntries(outDir, entries);
 }
 
 function renderGui({ scenario, outDir, shots }) {
@@ -1189,7 +1285,7 @@ const today = new Date().toISOString().slice(0, 10);
 const recorded = [];
 const timings = [];
 try {
-	for (const scenario of scenarios) {
+	for (const scenario of takes) {
 		const timing = {};
 		recorded.push(await record(scenario, timing));
 	}
@@ -1198,8 +1294,10 @@ try {
 	for (const take of recorded) {
 		const begin = Date.now();
 		const entries = await render(take);
-		const scoped = Object.fromEntries(Object.entries(entries).filter(([id]) => !shots || shots.has(id)));
-		Object.assign(rendered, values.publish ? scoped : entries);
+		const scoped = Object.fromEntries(
+			Object.entries(entries).filter(([id]) => !shots || shots.has(take.scenario.tall ? id.slice(0, -2) : id)),
+		);
+		if (!take.scenario.city) Object.assign(rendered, values.publish ? scoped : entries);
 		scopes.push([take, scoped]);
 		take.timing.renderMs = Date.now() - begin;
 		timings.push({ id: take.scenario.id, live: Boolean(take.scenario.live), ...take.timing });
@@ -1254,14 +1352,25 @@ try {
 }
 
 function publish(scenario, outDir, entries) {
-	mkdirSync(join(site, "assets/casts"), { recursive: true });
 	if (!Object.keys(entries).length) return;
+	const registry = JSON.parse(readFileSync(join(site, "content/captures.json"), "utf8"));
+	// City textures and films have no guide PNG, player, or caption. Keep their takes beside the guide registry.
+	if (scenario.city) {
+		const dest = join(site, "assets/city");
+		mkdirSync(dest, { recursive: true });
+		for (const { files } of Object.values(entries))
+			for (const file of files) copyFileSync(join(outDir, file), join(dest, file));
+		registry.city = { ...registry.city, ...entries };
+		writeFileSync(join(site, "content/captures.json"), `${JSON.stringify(registry, null, "\t")}\n`);
+		console.log(`${scenario.id}: published to site/assets/city and content/captures.json`);
+		return;
+	}
+	mkdirSync(join(site, "assets/casts"), { recursive: true });
 	// Every published take ships its transcript, which quote-check reads for tutorial quotes;
 	// only a take with its own player capture ships the cast.
 	copyFileSync(join(outDir, `${scenario.id}.txt`), join(site, `assets/casts/${scenario.id}.txt`));
 	if (entries[scenario.id] && existsSync(join(outDir, `${scenario.id}.cast`)))
 		copyFileSync(join(outDir, `${scenario.id}.cast`), join(site, `assets/casts/${scenario.id}.cast`));
-	const registry = JSON.parse(readFileSync(join(site, "content/captures.json"), "utf8"));
 	for (const [id, entry] of Object.entries(entries)) {
 		mkdirSync(dirname(join(site, entry.image)), { recursive: true });
 		copyFileSync(join(outDir, `${id}.png`), join(site, entry.original));

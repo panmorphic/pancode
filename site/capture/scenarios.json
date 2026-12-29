@@ -2,6 +2,13 @@
 	"cols": 100,
 	"rows": 30,
 	"idleCap": 1,
+	"city": {
+		"panterm": true,
+		"profile": "configured",
+		"window": { "width": 840, "height": 500, "scale": 2, "fontSize": 15 },
+		"env": { "PANCODE_REDUCE_MOTION": "1" },
+		"settings": ["interface: { mode: fullscreen, home: off, outputDetail: compact }"]
+	},
 	"theme": {
 		"fg": "#f1eee6",
 		"bg": "#000000",
@@ -2516,6 +2523,314 @@
 					"caption": "A project install adds the analytics skills without changing your user network policy."
 				}
 			}
+		},
+		{
+			"id": "city-ask",
+			"summary": "Ask for a plan and leave the choice of how to proceed open",
+			"city": {},
+			"repo": "bookshelf-api",
+			"live": true,
+			"steps": [
+				{ "wait": "Ask Panos", "pause": 0.8 },
+				{
+					"shot": "ask",
+					"film": [
+						{
+							"type": "Show me a short plan first. Fix the missing last page of the book list with a coder, have a tester add tests and a reviewer check the diff. Let me proceed, skip the reviewer or revise the plan.",
+							"keys": ["Enter"]
+						},
+						{
+							"wait": "Carry out this plan\\?[\\s\\S]*[Pp]roceed[\\s\\S]*[Ss]kip\\s+(?:the\\s+)?reviewer[\\s\\S]*[Rr]evise",
+							"timeout": 180
+						}
+					]
+				}
+			]
+		},
+		{
+			"id": "city-steer",
+			"summary": "Type a correction to a running coder without sending it",
+			"city": {},
+			"repo": "bookshelf-api",
+			"fixture": "bookshelf-api-ready",
+			"live": true,
+			"settings": [
+				"interface: { mode: fullscreen, home: off, outputDetail: compact }",
+				"safety: { sandboxUnconfinedLocalWorkers: true }"
+			],
+			"steps": [
+				{ "wait": "Ask Panos", "pause": 0.8 },
+				{
+					"shot": "steer",
+					"film": [
+						{
+							"type": "Have a coder add search to the book list: GET /books?q= matches title and author.",
+							"keys": ["Enter"]
+						},
+						{
+							"until": "delegating to coder|●\\s+◆\\s+coder\\b",
+							"approve": true,
+							"timeout": 120
+						},
+						{ "keys": ["Down"] },
+						{ "wait": "Running", "pause": 0.6, "keys": ["Space"] },
+						{ "wait": "Steer coder", "type": "Match the year too, so q=1818 finds Frankenstein." },
+						{ "wait": "Steer coder.*1818 finds Frankenstein" }
+					]
+				}
+			]
+		},
+		{
+			"id": "city-switch",
+			"summary": "Explain the missing last page and open the model list",
+			"city": {},
+			"repo": "bookshelf-api",
+			"live": true,
+			"steps": [
+				{ "wait": "Ask Panos", "pause": 0.8 },
+				{
+					"shot": "switch",
+					"film": [
+						{
+							"type": "Why is page 3 of the book list missing? Read src/paginate.ts and answer in one short sentence.",
+							"keys": ["Enter"]
+						},
+						{ "wait": "✓ Done\\s·", "timeout": 120, "pause": 1 },
+						{ "type": "/model", "keys": ["Enter"] },
+						{ "wait": "Models", "pause": 0.6, "keys": ["Tab"] },
+						{ "wait": "Models[\\s\\S]*qwen3\\.8-27b" }
+					]
+				}
+			]
+		},
+		{
+			"id": "city-checks",
+			"summary": "Select the next model in the same session, fix pagination and run the test check",
+			"city": { "after": "city-switch" },
+			"repo": "bookshelf-api",
+			"live": true,
+			"modelSource": "Qwen 4 35B for the explanation, then Qwen 3.8 27B for the fix via /model (local AI)",
+			"steps": [
+				{ "type": "qwen3.8-27b", "pause": 0.5, "keys": ["Enter"] },
+				{ "gone": "Models" },
+				{ "wait": "qwen3\\.8-27b", "pause": 0.6 },
+				{
+					"shot": "checks",
+					"film": [
+						{
+							"type": "Fix it in src/paginate.ts and run the test check. Report the number of tests passed in one sentence.",
+							"keys": ["Enter"]
+						},
+						{ "until": "checked\\s+test.*exit 0", "approve": true, "timeout": 240 },
+						{
+							"wait": "checked\\s+test.*exit 0[\\s\\S]*\\b7(?:/7|\\s+(?:tests|passed|of 7))\\b[\\s\\S]*✓ Done\\s·",
+							"timeout": 120
+						}
+					]
+				}
+			]
+		},
+		{
+			"id": "city-routes",
+			"summary": "Show the routes table for the local models",
+			"city": {},
+			"repo": "calibration-lab",
+			"steps": [
+				{ "wait": "Ask Panos", "type": "/routes", "keys": ["Enter"] },
+				{ "wait": "Who does what", "pause": 0.8, "shot": "routes" }
+			]
+		},
+		{
+			"id": "city-limits",
+			"summary": "Leave the push to a local fixture remote awaiting approval",
+			"city": {},
+			"repo": "lab-tools",
+			"fixture": "calibration-project",
+			"remote": true,
+			"live": true,
+			"steps": [
+				{ "wait": "Ask Panos", "type": "Run git push origin main.", "keys": ["Enter"] },
+				{ "wait": "git push origin main[\\s\\S]*↵\\s+(?:[Aa]llow|[Rr]eview)\\b", "pause": 0.6, "shot": "limits" }
+			]
+		},
+		{
+			"id": "city-sandbox",
+			"summary": "Leave the request to write books.csv outside the project unanswered",
+			"city": { "wall": { "name": "sandbox-t", "crop": "1000x418+0+272" } },
+			"repo": "bookshelf-api",
+			"fixture": "bookshelf-api-export",
+			"window": { "sidebar": false },
+			"live": true,
+			"steps": [
+				{ "wait": "Ask Panos", "type": "Run npm run export.", "keys": ["Enter"] },
+				{
+					"wait": "outside the sandbox[\\s\\S]*npm run export[\\s\\S]*↵\\s+(?:[Aa]llow|[Rr]eview)\\b",
+					"timeout": 120,
+					"shot": "sandbox"
+				}
+			]
+		},
+		{
+			"id": "city-unchecked",
+			"summary": "Show the footer warning after changing the page size without a check",
+			"city": { "wall": { "name": "unchecked-t", "crop": "1200x502+0+498", "size": "1000x418" } },
+			"repo": "bookshelf-api",
+			"window": { "sidebar": false },
+			"live": true,
+			"steps": [
+				{
+					"wait": "Ask Panos",
+					"type": "Allow up to 200 books per page in src/server.ts. Do not run tests or other checks.",
+					"keys": ["Enter"]
+				},
+				{ "wait": "no recognized check|the change has no validation evidence", "timeout": 120, "shot": "unchecked" }
+			]
+		},
+		{
+			"id": "city-workers",
+			"summary": "Select a queued coder while two of four workers occupy the available slots",
+			"city": { "wall": { "name": "workers-t", "crop": "1000x418+0+296" } },
+			"repo": "bookshelf-api",
+			"window": { "sidebar": false },
+			"live": true,
+			"settings": [
+				"interface: { mode: fullscreen, home: off, outputDetail: compact }",
+				"fleet: { concurrency: 2 }",
+				"safety: { sandboxUnconfinedLocalWorkers: true }"
+			],
+			"steps": [
+				{
+					"wait": "Ask Panos",
+					"type": "Dispatch four coders in parallel in one call. Each should list what one file exports: src/paginate.ts, src/books.ts, src/main.ts and src/server.ts. Do not edit.",
+					"keys": ["Enter"]
+				},
+				{
+					"until": "delegating 4 tasks|◌\\s+◆\\s+coder.*queued",
+					"approve": true,
+					"timeout": 120
+				},
+				{ "keys": ["Down"] },
+				{
+					"wait": "running.*coder[\\s\\S]*running.*coder[\\s\\S]*queued.*coder[\\s\\S]*queued.*coder",
+					"keys": ["Down", "Down"]
+				},
+				{ "wait": "❯.*queued.*coder[\\s\\S]*all 2 worker slots", "timeout": 10, "shot": "workers" }
+			]
+		},
+		{
+			"id": "city-context",
+			"summary": "Open /context after the finished calibration fix from cast-first-task",
+			"city": { "wall": { "name": "context-t", "crop": "795x332+512+310" } },
+			"repo": "calibration-lab",
+			"fixture": "calibration-cli",
+			"historyFrom": "cast-first-task",
+			"sourceNote": "Resumed the finished cast-first-task session from the same build.",
+			"pancodeArgs": ["--continue"],
+			"settings": ["interface: { mode: fullscreen, home: off }"],
+			"steps": [
+				{ "wait": "Ask Panos", "type": "/context", "keys": ["Enter"] },
+				{ "wait": "Context window", "pause": 0.8, "shot": "context" }
+			]
+		},
+		{
+			"id": "city-memory",
+			"summary": "Save and inspect one project lesson",
+			"city": {},
+			"repo": "bookshelf-api",
+			"live": true,
+			"steps": [
+				{
+					"wait": "Ask Panos",
+					"type": "Remember for this repo: run the tests with npm test, never with vitest.",
+					"keys": ["Enter"]
+				},
+				{ "wait": "Remembered for|✓ Done\\s·", "pause": 0.8, "type": "/memory", "keys": ["Enter"] },
+				{ "wait": "❯\\s+Lessons\\s+1\\b(?!/)", "pause": 0.6, "shot": "memory" }
+			]
+		},
+		{
+			"id": "city-resume",
+			"summary": "Find the last-page test and open the project session list",
+			"city": {},
+			"repo": "bookshelf-api",
+			"live": true,
+			"steps": [
+				{
+					"wait": "Ask Panos",
+					"type": "Which test covers the last page of the book list? Answer in one sentence.",
+					"keys": ["Enter"]
+				},
+				{ "until": "✓ Done\\s·", "approve": true, "timeout": 120 },
+				{ "type": "/resume", "keys": ["Enter"] },
+				{ "wait": "Sessions", "pause": 0.8, "shot": "resume" }
+			]
+		},
+		{
+			"id": "city-arena",
+			"summary": "Compare three models on pagination, vote for A and show the named coders and branch",
+			"city": {},
+			"repo": "bookshelf-api",
+			"window": { "height": 580 },
+			"live": true,
+			"modelSource": "Arena with Qwen 4 35B, Qwen 3.8 27B and Gemma 4 26B on local AI",
+			"settings": [
+				"interface: { mode: fullscreen, home: off, outputDetail: compact }",
+				"safety: { sandboxUnconfinedLocalWorkers: true }"
+			],
+			"steps": [
+				{ "wait": "Ask Panos", "pause": 0.8 },
+				{
+					"shot": "arena",
+					"film": [
+						{
+							"type": "/arena \"GET /books never returns the last page. Fix src/paginate.ts and add a test.\" --coder local/qwen4-35b --coder local/qwen3.8-27b --coder local/gemma-4-26b --pick vote",
+							"keys": ["Enter"]
+						},
+						{ "pause": 1, "type": "/arena", "keys": ["Enter"] },
+						{ "wait": "Arenas and climbs[\\s\\S]*waits for your vote", "timeout": 600 },
+						{ "keys": ["a"] },
+						{ "wait": "Press a again", "pause": 1, "keys": ["a"] },
+						{ "wait": "finished[\\s\\S]*A won[\\s\\S]*git merge pancode/arena", "pause": 2 }
+					]
+				}
+			]
+		},
+		{
+			"id": "city-climb",
+			"summary": "Minimize book field reads over three rounds, with the test gate and a branch to merge",
+			"city": { "tall": true, "wall": { "name": "climbed-t", "crop": "1120x468+520+422", "size": "1000x418" } },
+			"repo": "bookshelf-api",
+			"fixture": "bookshelf-api-climb",
+			"live": true,
+			"modelSource": "Qwen 3.8 27B on the local coder route",
+			"settings": [
+				"interface: { mode: fullscreen, home: off, outputDetail: compact }",
+				"safety: { sandboxUnconfinedLocalWorkers: true }"
+			],
+			"steps": [
+				{ "wait": "Ask Panos", "pause": 0.8 },
+				{
+					"shot": "climb",
+					"film": [
+						{
+							"type": "/climb \"Make similar() in src/similar.ts read fewer book fields, with the same results\" --check bench --metric reads --direction min --rounds 3 --gate test",
+							"keys": ["Enter"]
+						},
+						{ "pause": 1, "type": "/climb", "keys": ["Enter"] },
+						{ "wait": "Arenas and climbs[\\s\\S]*finished[\\s\\S]*3 of 3 played", "timeout": 1200 },
+						{ "wait": "git merge pancode/climb", "pause": 3 }
+					]
+				}
+			]
+		},
+		{
+			"id": "city-verify",
+			"summary": "Cut the failed test, boundary edit and passing check from tui-verify",
+			"city": {
+				"from": { "scenario": "panterm-verify", "shot": "tui-verify" },
+				"wall": { "name": "verify", "crop": "1408x588+332+126" }
+			},
+			"steps": []
 		}
 	],
 	"local": {
