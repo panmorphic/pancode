@@ -2,7 +2,7 @@ In a long conversation, a model writes a summary and the old messages leave the 
 
 ## What PanCode does not leave to the summary
 
-This page describes PanCode 0.9.18, read from its source. A model writes the summary, so it can forget or misremember. PanCode adds a few things beside it that no model wrote:
+This page describes PanCode 0.9.20, read from its source. A model writes the summary, so it can forget or misremember. PanCode adds a few things beside it that no model wrote:
 
 - Your current request, word for word, when the cut would remove it.
 - Sentences in which you asked PanCode to remember something.

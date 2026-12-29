@@ -61,7 +61,7 @@ pancode telemetry share --session <id> --profile content-free --dry-run
 pancode telemetry share --session <id> --profile content-free --out report.tar.gz
 ```
 
-Without `--send`, `share` writes an archive and uploads nothing. `content-free` is the default profile, with structural records and no objects or content. `structural` adds objects that hold structure, such as prompt manifests. Read the dry run before you send anything.
+`share` writes an archive and uploads nothing. Sending is turned off in this version. `content-free` is the default profile, with structural records and no objects or content. `structural` adds objects that hold structure, such as prompt manifests. Read the dry run before you give the archive to anyone.
 :::
 
 ::: capture cli-telemetry-session

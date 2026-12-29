@@ -2,7 +2,7 @@ When Panos reads a file again after an edit, the first copy may be useless. Remo
 
 ## How PanCode decides what leaves
 
-This page describes PanCode 0.9.18, read from its source.
+This page describes PanCode 0.9.20, read from its source.
 
 A session is written to disk as it happens and is never rewritten. What the model sees on the next request is a view of it, the working set. When that view grows too large, old tool results leave it. A one-line marker stays in their place and says how to bring the result back.
 

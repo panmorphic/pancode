@@ -46,7 +46,7 @@ fleet:
         - { label: tester, route: openai-codex/gpt-6-luna, agent: tester }
 ```
 
-The roster is read on the next command, without a restart. `--roster <name>` picks another roster. A member whose connection runs on an SSH fleet host, or on an agent runtime that cannot enforce read-only tools, such as an ACP peer, is refused before you approve anything.
+The roster is read on the next command, without a restart. `--roster <name>` picks another roster. A member can also name a `host`, one of your [fleet hosts](/tutorials/run-workers-on-another-machine.html), to run there. A member on an agent runtime that cannot enforce read-only tools, such as an ACP peer, is refused before you approve anything.
 
 ## Ask the council, with a judge
 
@@ -65,5 +65,5 @@ The answers stay out of your main conversation. `/fleet share <runId>` brings on
 ::: limits
 - Members on one model are not fully independent. They share its habits, so a unanimous vote from one model is weaker evidence than a split across several. Use `--models` or a mixed roster to spread the question.
 - Every member is a model run and counts against your spending limit.
-- Members run on this machine only. A council never writes files or makes a worktree.
+- With `/council` the judge runs on this machine, also when members run elsewhere. A council never writes files or makes a worktree.
 :::

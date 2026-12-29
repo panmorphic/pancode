@@ -1,5 +1,5 @@
 ::: needs
-Start in a project with a working model connection. To try the Board, use a session where Panos has read a dataset or made a chart.
+Start in a project with a working model connection. To try the Board, open it once with **Alt+4** before you ask Panos to read a dataset or make a chart.
 :::
 
 ## Open panels from the empty composer
@@ -61,7 +61,7 @@ The file reference goes into your message only when you complete it. Looking at 
 
 Press **Alt+4** or run `/board`. The Board panel has three views:
 
-- Data lists the datasets the session read, wrote or queried, with their shape and grain.
+- Data lists the datasets the session read, wrote or queried, with their shape and grain. Data and Chart start recording with the turn after you first open the Board in a session.
 - Chart shows the figures the session's turns produced.
 - Experiment compares the project's model runs against their baselines.
 

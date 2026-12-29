@@ -44,7 +44,7 @@ Continue later with `--continue` or `--resume <id>`. Add `--fork` to branch a ne
 
 ### Check missed approvals
 
-In the terminal, an unanswered approval card is denied after `safety.unattendedAfterMs` (5 minutes by default) and the turn continues. An unanswered question closes with no answer and no option picked. Any key stops the countdown. When you return, `/decisions` shows what happened, and the exit summary counts it on an `Unattended` line.
+In the terminal, an unanswered approval card is denied after `safety.unattendedAfterMs` (5 minutes by default) and the turn continues. An unanswered question closes with no answer and no option picked. Any key stops the countdown. When you return, `/decisions` shows what happened, and the exit summary counts it on its `autonomy` line.
 
 ### Schedule turns while idle
 
@@ -54,7 +54,7 @@ In the terminal, an unanswered approval card is denied after `safety.unattendedA
 /loop
 ```
 
-A loop stops after five runs unless you say otherwise. Give it `--count <n>`, `--for 8h`, or `--until-stopped` to run until you cancel it or close the session.
+A loop stops after five runs unless you say otherwise. Give it `--count <n>`, `--for 8h`, or `--until-stopped` to run until you cancel it. Quitting pauses a loop. Open the same session in the same folder and enter `/loop resume <id>` to go on.
 
 A bare `/loop` lists the jobs, and `/loop pause`, `/loop resume` or `/loop cancel` with a job id controls one. With only one loop running, `/loop cancel` alone ends it after its current run, and `--now` aborts that run too. A loop runs only while its conversation is idle and never replays missed runs. The `--command` form polls a program directly, with no shell.
 :::

@@ -29,7 +29,7 @@ Type `/web` in the conversation. If PanCode cannot open a browser, it prints the
 pancode gui --open
 ```
 
-Open the workspace and choose a task. In the **Session** column, expand **Changes** to check the diff. Open **Artifacts** for the tool output. Type `/` in the composer for session commands.
+Open the workspace and choose a task. In the **Session** column, open **Review changes** to check the diff. Open **Session files** for the tool output. Type `/` in the composer for session commands.
 
 ::: capture gui-task
 :::

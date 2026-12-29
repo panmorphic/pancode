@@ -64,7 +64,9 @@ pancode hub install plugin:hpc --dry-run
 ::: capture cli-hub-list-plugin
 :::
 
-Review the bundle before installing it, and add `--project` when it should belong to the workspace. Local bundles use the same review flow and can be checked with `pancode hub validate <path>`; the [PanHub guide](/docs/guide/panhub.html) covers updates, trust and your own packs.
+Review the bundle before installing it, and add `--project` when it should belong to the workspace. In a terminal, the install asks about each thing beyond text, such as servers or the network. What you do not allow stays off until you run `pancode hub allow`.
+
+Local bundles use the same review flow and can be checked with `pancode hub validate <path>`; the [PanHub guide](/docs/guide/panhub.html) covers updates, trust and your own packs.
 
 PanCode refuses to load a package if its files no longer match the installed digest. Use `pancode hub drift hpc` to check the files. To refresh the catalog, run `pancode hub refresh`; `pancode hub status` shows the last verification result.
 
@@ -72,6 +74,6 @@ Use `/skill off` to stop offering an active skill's tools. It does not erase ins
 
 ## Know when you need an extension
 
-PanHub plugins provide portable recipes. [Extensions](/tutorials/write-an-extension-with-declared-capabilities.html) are code that adds runtime tools, hooks, or interface behavior through `pancode extensions`, and load only after you approve the capabilities they declare.
+PanHub plugins provide portable recipes. [Extensions](/tutorials/write-an-extension-with-declared-capabilities.html) are code that adds runtime tools, hooks, or interface behavior through `pancode extensions`, and run only after you allow their program.
 
-Adding tool schemas requires a new session; reloading recipes does not change them. Project extensions follow the same trust rule through `pancode config trust extensions`, and PanCode names any it ignored when a session starts.
+Adding tool schemas requires a new session; reloading recipes does not change them. `pancode config trust plugins` covers project extensions too, and PanCode names any it ignored when a session starts.

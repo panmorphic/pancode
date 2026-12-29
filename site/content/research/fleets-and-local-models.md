@@ -1,4 +1,4 @@
-Several models can try the same change at once, and the best one wins. That costs several runs instead of one. We don't know when it pays, and the answer probably depends on your project. PanCode 0.9.18 has two commands that let you find out there.
+Several models can try the same change at once, and the best one wins. That costs several runs instead of one. We don't know when it pays, and the answer probably depends on your project. PanCode 0.9.20 has two commands that let you find out there.
 
 ## Start with a single local coder
 

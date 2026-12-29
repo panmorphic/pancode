@@ -2,7 +2,7 @@ A colleague sends you the record of an agent's run. Did it happen as it says? A 
 
 ## How the seal works
 
-This page describes PanCode 0.9.18, read from its source.
+This page describes PanCode 0.9.20, read from its source.
 
 A run writes its journal line by line, and each line carries a hash of the one before. When the run ends, PanCode closes the journal with a seal and writes a list of every file with its size and hash. [seal.ts](../../../src/domains/telemetry/seal.ts) does both. The folder then holds all that is needed to check it, on any machine, without PanCode's other files.
 

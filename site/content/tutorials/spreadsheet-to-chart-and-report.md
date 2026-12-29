@@ -17,7 +17,9 @@ cd quarterly-report
 pancode hub install plugin:data-analytics --project
 ```
 
-Installing at project scope writes the pack under `.pancode/plugins/data-analytics` and approves it for this workspace on your first project install. PanCode prints a notice that project packs never edit your user settings, so the pack's `pypi` network egress preset is not added automatically.
+Installing at project scope writes the pack under `.pancode/plugins/data-analytics` and approves it for this workspace on your first project install. When it asks about servers and the network, answer no; this task needs neither.
+
+PanCode prints a notice that project packs never edit your user settings, so the pack's `pypi` network egress preset is not added automatically.
 
 ### Confirm the skills are available
 
@@ -57,6 +59,8 @@ uv sync --frozen
 
 ## Check grain, build the chart and write the report
 
+Press `Alt+4` once to open the Board, then again to return to the chat. A session records datasets and charts only after that.
+
 ::: prompt Reconcile revenue, draw the chart and write the report
 I ran uv sync --frozen. Now run the grain check, reconcile fulfilled revenue (excluding returned orders) against the targets sheet by region and quarter, cross-check the fulfilled total with the built-in data tool, save a clear matplotlib bar chart PNG at out/revenue-vs-targets.png, and write a short plain-English report at out/quarterly-report.md quoting only printed numbers.
 :::
@@ -78,5 +82,5 @@ Inside a live session, `/export --prompts out/prompts.md` writes the same file.
 ::: limits
 - `pancode session prompts` lists files changed by PanCode's own file tools (such as `out/quarterly-report.md`), not files written inside Python scripts run through bash (such as `out/revenue-vs-targets.png`).
 - Installing `plugin:data-analytics --project` does not grant the `pypi` egress preset in user settings; run `uv sync --frozen` in your own terminal or add the preset explicitly when you want sandboxed commands to reach PyPI.
-- If you later want DuckDB SQL or formatted `.xlsx` workbook writing through the pack's optional MCP servers, trust each one twice: `pancode mcp trust duckdb` allows it to start, and `pancode mcp trust duckdb --surface` shows its tools and prints the command that approves them.
+- If you later want DuckDB SQL or formatted `.xlsx` workbook writing through the pack's optional MCP servers, allow them with `pancode hub allow plugin:data-analytics servers --project`. That lets them start. Then `pancode mcp trust duckdb --surface` shows the tools of `duckdb` and prints the command that approves them.
 :::
