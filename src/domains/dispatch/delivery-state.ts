@@ -33,7 +33,6 @@ import {
 	canonicalDeliveryJson,
 	DELIVERY_ID_RE,
 	DELIVERY_TOKEN_RE,
-	type DeliveryLane,
 	parseStrictJsonObject,
 	SHA256_HEX_RE,
 	validateEd25519PublicKeyBase64,
@@ -107,8 +106,6 @@ export interface HomeDeliveryPaths {
 	readonly finalMetaPath: string;
 	readonly applyIntentPath: string;
 	deliveryStageDir(deliveryId: string): string;
-	laneStageDir(deliveryId: string, lane: DeliveryLane): string;
-	recordPath(deliveryId: string, lane: DeliveryLane, seq: number): string;
 	conflictMarkerPath(deliveryId: string): string;
 }
 
@@ -309,15 +306,6 @@ export function homeDeliveryPaths(stateDir: string, runId: string): HomeDelivery
 		deliveryStageDir(deliveryId: string): string {
 			if (!DELIVERY_ID_RE.test(deliveryId)) throw new Error("invalid deliveryId for stage path");
 			return join(stageDir, deliveryId);
-		},
-		laneStageDir(deliveryId: string, lane: DeliveryLane): string {
-			if (!DELIVERY_ID_RE.test(deliveryId)) throw new Error("invalid deliveryId for lane stage path");
-			return join(stageDir, deliveryId, lane);
-		},
-		recordPath(deliveryId: string, lane: DeliveryLane, seq: number): string {
-			if (!DELIVERY_ID_RE.test(deliveryId)) throw new Error("invalid deliveryId for record path");
-			if (!Number.isSafeInteger(seq) || seq < 1) throw new Error("invalid record seq for stage path");
-			return join(stageDir, deliveryId, lane, `${seq}.rec`);
 		},
 		conflictMarkerPath(deliveryId: string): string {
 			if (!DELIVERY_ID_RE.test(deliveryId)) throw new Error("invalid deliveryId for conflict marker path");

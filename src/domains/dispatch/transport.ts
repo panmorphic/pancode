@@ -33,7 +33,6 @@ import {
 	type AttachHandshakeRequest,
 	canonicalDeliveryJson,
 	type DeliveryKeys,
-	type DeliveryRecordWireFrame,
 	type DeliveryStatusResponse,
 	deriveDeliveryKeys,
 	type FinalSpoolMeta,
@@ -62,7 +61,7 @@ import {
 	recordDeliveryControlRequest,
 } from "./delivery-controls.js";
 import { deliverSignedHomeReceipt } from "./delivery-receipt.js";
-import { reconstructContiguousCursors, stageAndVerifyFinalMeta, stageDeliveryRecord } from "./delivery-stage.js";
+import { createDeliveryStager, reconstructContiguousCursors, stageAndVerifyFinalMeta } from "./delivery-stage.js";
 import {
 	acquireDeliveryClaim,
 	type DeliveryClaimHandle,
@@ -90,7 +89,6 @@ import {
 import type { RunLimits } from "./run-limits.js";
 import type { RunHostIdentity } from "./types.js";
 import {
-	type DeliveryRecordStageOutcome,
 	type SpawnedWorker,
 	type SpawnedWorkerDeliveryHandle,
 	type SpawnedWorkerResult,
@@ -816,60 +814,42 @@ function closeDeliveryRecord(
 function createDeliveryRecordStager(
 	ctx: ActiveDeliveryContext,
 	state: DetachableRuntimeState,
-): (frame: DeliveryRecordWireFrame) => DeliveryRecordStageOutcome {
-	return (frame) => {
-		if (frame.deliveryId !== ctx.deliveryId) {
-			return { ok: false, reason: "deliveryId mismatch on incoming wire record" };
-		}
-		if (!verifyDeliveryClaim(ctx.claim)) {
-			return { ok: false, reason: "home delivery claim is no longer held" };
-		}
+): NonNullable<WorkerProcessOptions["onDeliveryRecord"]> {
+	const stage = createDeliveryStager({ ...ctx, ...ctx.deliveryOpts });
+	return async (frame, consume) => {
 		try {
-			const staged = stageDeliveryRecord({
-				stateDir: ctx.stateDir,
-				runId: ctx.runId,
-				deliveryId: ctx.deliveryId,
-				keys: ctx.keys,
-				lane: frame.lane,
-				file: frame.file,
-				envelope: frame.record,
-				...(ctx.deliveryOpts?.io !== undefined ? { io: ctx.deliveryOpts.io } : {}),
-				...(ctx.deliveryOpts?.fault !== undefined ? { fault: ctx.deliveryOpts.fault } : {}),
-			});
+			const staged = await stage(frame);
 			if (staged.status === "conflict") {
 				state.stageConflictReason = staged.reason;
 				closeDeliveryRecord(state, "conflict", "conflict");
-				return { ok: false, reason: staged.reason, conflict: true };
-			}
-			if (staged.status === "staged") {
+				throw new Error(staged.reason);
 			}
 			if (frame.lane === "bulk" && staged.seq === state.bulkSeq + 1) state.bulkSeq = staged.seq;
 			else if (frame.lane === "stderr" && staged.seq === state.controlSeq + 1) state.controlSeq = staged.seq;
 			else if (frame.lane === "inbox" && staged.seq === state.inboxSeq + 1) state.inboxSeq = staged.seq;
 			else if (frame.lane === "work" && staged.seq === state.workSeq + 1) state.workSeq = staged.seq;
 
-			return {
-				ok: true,
-				plaintextLine: staged.plaintext.toString("utf8"),
-				duplicate: staged.status === "duplicate",
-			};
+			if (staged.status === "staged") consume(staged.plaintext.toString("utf8"));
 		} catch (error) {
-			return {
-				ok: false,
-				reason: maskDeliveryDiagnostics(error instanceof Error ? error.message : String(error), ctx.secretsToMask),
-			};
+			const reason = maskDeliveryDiagnostics(error instanceof Error ? error.message : String(error), ctx.secretsToMask);
+			// A failed sync can leave visible bytes. Only a fresh owner may repair and advertise that prefix.
+			if (state.stageConflictReason === null) {
+				state.stageConflictReason = reason;
+				closeDeliveryRecord(state, "incomplete", "stage_failed");
+			}
+			throw new Error(reason);
 		}
 	};
 }
 
-function verifyAndPersistFinalMeta(
+async function verifyAndPersistFinalMeta(
 	ctx: ActiveDeliveryContext,
 	state: DetachableRuntimeState,
 	meta: FinalSpoolMeta,
-): { verified: boolean; conflict: boolean; reason?: string } {
+): Promise<{ verified: boolean; conflict: boolean; reason?: string }> {
 	const current = readHomeDeliveryRecord(ctx.stateDir, ctx.runId);
 	if (current === null) return { verified: false, conflict: false, reason: "delivery.json missing" };
-	const result = stageAndVerifyFinalMeta({
+	const result = await stageAndVerifyFinalMeta({
 		stateDir: ctx.stateDir,
 		runId: ctx.runId,
 		delivery: current,
@@ -888,7 +868,7 @@ function verifyAndPersistFinalMeta(
 	state.verifiedSnapshot = {
 		meta: result.meta,
 		rootDigest: result.rootDigest,
-		workManifest: result.workManifest,
+		work: result.work,
 	};
 	state.bulkSeq = result.reconstructed.bulkSeq;
 	state.controlSeq = result.reconstructed.controlSeq;
@@ -906,9 +886,9 @@ function verifyAndPersistFinalMeta(
 		rootDigest: result.rootDigest,
 		work: {
 			...record.work,
-			state: result.workManifest !== null ? "staged" : "none",
-			unaccountedWork: result.workManifest?.unaccountedWork ?? (record.work.policyRef === null ? false : null),
-			unreturnedCount: result.workManifest?.unreturned.length ?? (record.work.policyRef === null ? 0 : null),
+			state: result.work !== null ? "staged" : "none",
+			unaccountedWork: result.work?.manifest.unaccountedWork ?? (record.work.policyRef === null ? false : null),
+			unreturnedCount: result.work?.manifest.unreturned.length ?? (record.work.policyRef === null ? 0 : null),
 		},
 	}));
 	return { verified: true, conflict: false };
@@ -1115,7 +1095,7 @@ async function runDetachableReconnectLoop(input: {
 	initialResult: SpawnedWorkerResult;
 	baseSpawnOpts: WorkerProcessOptions;
 	onChannelFailure: WorkerProcessOptions["onChannelFailure"];
-	stageIncomingRecord: (frame: DeliveryRecordWireFrame) => DeliveryRecordStageOutcome;
+	stageIncomingRecord: NonNullable<WorkerProcessOptions["onDeliveryRecord"]>;
 	handoffEvents: (iter: AsyncIterable<unknown> | null) => void;
 	nowFn: () => number;
 	monotonicNow: () => number;
@@ -1181,7 +1161,8 @@ async function runDetachableReconnectLoop(input: {
 			if (!reconnecting()) break;
 		}
 
-		const before = reconstructContiguousCursors(ctx.stateDir, ctx.runId, ctx.deliveryId, ctx.keys);
+		const before = await reconstructContiguousCursors(ctx.stateDir, ctx.runId, ctx.deliveryId, ctx.keys);
+		if (!reconnecting()) break;
 		if (before.corrupt !== null) {
 			state.stageConflictReason = `corrupt local stage (${before.corrupt.lane}#${before.corrupt.seq}): ${before.corrupt.reason}`;
 			closeDeliveryRecord(state, "conflict", "conflict");
@@ -1249,7 +1230,7 @@ async function runDetachableReconnectLoop(input: {
 
 		// Read before the stop check: a result that arrived in full stands, whatever was asked since.
 		if (state.observedFinalMeta !== null && state.stageConflictReason === null) {
-			const check = verifyAndPersistFinalMeta(ctx, state, state.observedFinalMeta);
+			const check = await verifyAndPersistFinalMeta(ctx, state, state.observedFinalMeta);
 			if (check.verified && state.verifiedSnapshot !== null) {
 				const { evidenceIncomplete: _ei, channelFailure: _cf, ...kept } = reattached;
 				const combinedStderr = [initialResult.stderrTail, lastAttachErr].filter(Boolean).join("\n");
@@ -1319,7 +1300,7 @@ async function runDetachableReconnectLoop(input: {
 			break;
 		}
 
-		const after = reconstructContiguousCursors(ctx.stateDir, ctx.runId, ctx.deliveryId, ctx.keys);
+		const after = await reconstructContiguousCursors(ctx.stateDir, ctx.runId, ctx.deliveryId, ctx.keys);
 		const madeProgress = after.totalStagedBytes > before.totalStagedBytes;
 		if (madeProgress) {
 			budgetDeadline = null;
@@ -1520,7 +1501,7 @@ function spawnDetachableSshWorker(
 		}
 
 		if (state.observedFinalMeta !== null && state.stageConflictReason === null) {
-			const liveCheck = verifyAndPersistFinalMeta(ctx, state, state.observedFinalMeta);
+			const liveCheck = await verifyAndPersistFinalMeta(ctx, state, state.observedFinalMeta);
 			if (liveCheck.verified && state.verifiedSnapshot !== null) {
 				const { evidenceIncomplete: _ei, ...kept } = result;
 				const remoteEnd = settle({ type: "ended", fate: "finished" });

@@ -27,9 +27,16 @@ import { validateCodeReport } from "../../src/domains/agents/result-contract-cod
 import { normalizeAgentSpec, resolveAgentToolCompatibility } from "../../src/domains/agents/spec.js";
 import { computeSettingsFingerprint } from "../../src/domains/config/settings-fingerprint.js";
 import {
+	createDeliveryStager,
+	reconstructContiguousCursors,
+	recoverStageLog,
+} from "../../src/domains/dispatch/delivery-stage.js";
+import {
+	acquireDeliveryClaim,
 	homeDeliveryPaths,
 	readHomeReceiptPrivateKeyPem,
 	readOwnedRegularFileSync,
+	releaseDeliveryClaim,
 	unwrapHomeToken,
 } from "../../src/domains/dispatch/delivery-state.js";
 import { isDeterministicOutcomeCode } from "../../src/domains/dispatch/failure-classification.js";
@@ -63,6 +70,8 @@ import type { SafetyDecision } from "../../src/domains/safety/contract.js";
 import { workerPermissionCacheKey } from "../../src/engine/worker-escalation.js";
 import {
 	DELIVERY_TTL_MS,
+	deriveDeliveryKeys,
+	encryptDeliveryRecord,
 	generateReceiptKeyPair,
 	SHA256_HEX_RE,
 	signHomeReceipt,
@@ -651,6 +660,54 @@ describe("worker channel facts", () => {
 
 	const DETACH_SPOOL_MOD = fileURLToPath(new URL("../../src/worker/detach-spool.ts", import.meta.url));
 	const TSX_LOADER_PATH = fileURLToPath(import.meta.resolve("tsx"));
+
+	it("publishes one durable batch before acknowledging originals or repeats and fences a failed sync", async (t) => {
+		const env = await isolatePancodeEnv();
+		t.after(() => env.restore());
+		const stateDir = join(env.dir, "state");
+		const runId = "group-commit";
+		const deliveryId = "b".repeat(32);
+		const keys = deriveDeliveryKeys("a".repeat(64), deliveryId);
+		const lock = acquireDeliveryClaim({ stateDir, runId, deliveryId });
+		ok(lock.acquired);
+		t.after(() => releaseDeliveryClaim(lock.claim));
+		const dir = homeDeliveryPaths(stateDir, runId).deliveryStageDir(deliveryId);
+		mkdirSync(dir, { recursive: true, mode: 0o700 });
+		const frame = (seq: number) => ({
+			type: "delivery_record" as const,
+			deliveryId,
+			lane: "bulk" as const,
+			file: "bulk.ndjson" as const,
+			record: encryptDeliveryRecord({ key: keys.bulk, deliveryId, lane: "bulk", seq, plaintext: `line ${seq}` }).envelope,
+		});
+		const input = { stateDir, runId, deliveryId, keys, claim: lock.claim };
+		const trace: string[] = [];
+		const stage = createDeliveryStager({
+			...input,
+			fault(point) {
+				if (point === "stage.publish.durable") trace.push("durable");
+				if (point === "stage.publish.fsync" && trace.length) throw new Error("disk failed");
+			},
+		});
+		const first = frame(1);
+		await Promise.all(
+			[first, first, frame(2)].map(async (record) => {
+				const result = await stage(record);
+				trace.push(`${result.status}:${result.seq}`);
+			}),
+		);
+		deepStrictEqual(trace, ["durable", "staged:1", "duplicate:1", "staged:2"]);
+		await rejects(stage(frame(3)), /disk failed/);
+		await rejects(stage(frame(4)), /disk failed/);
+		await recoverStageLog(input);
+		const prior = await reconstructContiguousCursors(stateDir, runId, deliveryId, keys);
+		strictEqual(prior.bulkSeq, 3);
+		const resume = createDeliveryStager(input, prior);
+		strictEqual((await resume(first)).status, "duplicate");
+		strictEqual((await resume(frame(1))).status, "conflict");
+		mkdirSync(join(dir, "bulk"));
+		await rejects(recoverStageLog(input), /delivery lost.*older build/);
+	});
 
 	const makeNodeShim = (dir: string, name: string, body: string): string => {
 		const script = join(dir, `${name}.mjs`);
