@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { DISPATCH_INTENT_VERIFICATION_CAP } from "./intent.js";
 
 const SHELL_ARGS =
 	/^(?:[ \t]+(?:--?[A-Za-z0-9][\w:./=-]*|"[^"\n]*"|'[^'\n]*'|(?!(?:and|or|then|but|not|if|when|while|before|after|until|pnpm|npm|yarn|bun)(?:[ \t]|$))[A-Za-z0-9_./~][\w:./@~=-]*))*/u;
@@ -65,7 +64,12 @@ function scriptHasShellModifier(text: string, matchStart: number, matchEnd: numb
  * a pipe, or a redirect is skipped: verification seals the declared argv.
  */
 export function operatorNamedChecks(text: string, declared: ReadonlySet<string>): string[] {
-	if (text.length === 0 || declared.size === 0) return [];
+	return declared.size === 0 ? [] : operatorCheckMentions(text).filter((id) => declared.has(id));
+}
+
+/** Parse the turn once before looking up its names in any task's catalog. */
+export function operatorCheckMentions(text: string): string[] {
+	if (text.length === 0) return [];
 	const found: Array<{ index: number; id: string }> = [];
 	const script = /\b(?:pnpm|npm|yarn|bun)\s+(?:run\s+)?([A-Za-z0-9][\w:.-]*)(?![\w:.-])/gu;
 	for (const match of text.matchAll(script)) {
@@ -76,11 +80,7 @@ export function operatorNamedChecks(text: string, declared: ReadonlySet<string>)
 		found.push({ index: match.index, id: match[1] as string });
 	for (const match of text.matchAll(/\bcheck\s*[=:]\s*["']([^"'\s]+)["']/gu))
 		found.push({ index: match.index, id: match[1] as string });
-	const ids: string[] = [];
-	for (const { id } of found.sort((a, b) => a.index - b.index)) {
-		if (declared.has(id) && !ids.includes(id)) ids.push(id);
-	}
-	return ids;
+	return [...new Set(found.sort((a, b) => a.index - b.index).map(({ id }) => id))];
 }
 
 /**
@@ -104,7 +104,7 @@ export function mergeOperatorNamedChecks(rawIntent: unknown, checks: ReadonlyArr
 		),
 	);
 	for (const check of checks) {
-		if (verification.length >= DISPATCH_INTENT_VERIFICATION_CAP) break;
+		// Normalization refuses an over-cap list. Truncating it here would silently drop an operator's check.
 		if (present.has(check)) continue;
 		present.add(check);
 		verification.push({ check });

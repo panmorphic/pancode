@@ -22,6 +22,7 @@ import { ToolNames } from "../../src/core/tool-names.js";
 import { closeCollective, hostLedger, openPeerCollective } from "../../src/domains/agentives/index.js";
 import type { Playbook } from "../../src/domains/agents/playbook.js";
 import type { AgentSpec } from "../../src/domains/agents/spec.js";
+import { captureWorkerContext } from "../../src/domains/context/worker/snapshot.js";
 import {
 	admit,
 	createCapacityAdmissionController,
@@ -343,6 +344,37 @@ async function settledWithin<T>(promise: Promise<T>, turns: number): Promise<boo
 }
 
 describe("dispatch admission boundary", () => {
+	it("seals the operator's checks and fork from one turn and never drops a check above the cap", () => {
+		withTmpDir("dispatch-checks-", (cwd) => {
+			const verification = Array.from({ length: 8 }, (_, i) => ({ check: `test:${i}` }));
+			const scripts = Object.fromEntries(verification.map(({ check }) => [check, "node test.js"]));
+			writeFileSync(join(cwd, "package.json"), JSON.stringify({ scripts: { ...scripts, lint: "eslint ." } }));
+			let captures = 0;
+			const admission = createDispatchAdmissionController({
+				dispatch: {} as DispatchToolDeps["dispatch"],
+				getWorkspaceRoot: () => cwd,
+				getAgentSpecs: () => CAP_SPECS,
+				captureWorkerContext: () =>
+					captureWorkerContext({ sessionId: "parent", leafTurnId: "leaf", cwd }, [
+						{ role: "user", content: `Turn ${++captures}: run npm run lint`, timestamp: 1 },
+					]),
+			});
+			const args = { agent: "coder", task: "Edit the module.", context: { mode: "fork" } };
+			const refused = admission.prepareAdmissionArguments({ ...args, intent: { verification } });
+			match(refusalOf(admission, refused) ?? "", /intent\.verification exceeds the 8-entry cap.*operator/u);
+			const prepared = admission.prepareAdmissionArguments({ ...args, intent: { verification: verification.slice(1) } });
+			const snapshot = admission.state.trustedExecutionSnapshots.get(prepared);
+			ok(snapshot?.kind === "dispatch", refusalOf(admission, prepared));
+			const request = snapshot.requests[0];
+			deepStrictEqual(
+				request?.resolvedVerification?.map(({ check }) => check),
+				[...verification.slice(1).map(({ check }) => check), "lint"],
+			);
+			strictEqual(request?.contextSeed?.messages[0]?.content, "Turn 2: run npm run lint");
+			strictEqual(captures, 2);
+		});
+	});
+
 	it("validates harness origin only with an explicit read-only request and the internal briefing ceiling", () => {
 		const req = { agentId: "scout", task: "Inspect the source", requestOrigin: "harness" };
 		for (const candidate of [req, { ...req, readOnly: false }])
