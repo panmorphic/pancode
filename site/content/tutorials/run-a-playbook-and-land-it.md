@@ -82,7 +82,7 @@ To override a model for one run, add `--route <role=target>` to `pancode fleet r
 pancode playbook new parser-fix --from sdlc
 ```
 
-This copies the built-in playbook to `.pancode/playbooks/parser-fix.md`, where you can change steps, agents, and limits. A resumed run replays a completed prefix of the same plan: `pancode fleet run <name> --resume <runId>`.
+This copies the built-in playbook to `.pancode/playbooks/parser-fix.md`, where you can change steps, agents, and limits. After a failure or a stop, `pancode fleet run <name> --resume <runId>` keeps the finished steps whose changes are still in the files and runs the others.
 
 ::: limits Boundaries
 - Under `fleet run` nobody is attached, so a worker's ordinary ask is denied, not judged.

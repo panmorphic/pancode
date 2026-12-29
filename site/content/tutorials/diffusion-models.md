@@ -40,7 +40,7 @@ Open `/routes` and choose a worker job instead of **Main chat**. You can keep yo
 :::
 
 ::: limits
-- Mercury runs without a thinking level. For `mercury-2.5`, `mercury-2` and `mercury-edit-2`, PanCode pins the provider's fastest reasoning setting, because their default spends the output budget on hidden reasoning and can return an empty answer. `mercury-3` needs no pin.
+- Mercury runs without a thinking level. PanCode pins the provider's fastest reasoning setting for every Mercury chat model, because reasoning above it stays hidden and can use up the output budget.
 - A provider content-filter refusal is shown as a refusal and does not count as a failed connection, so filtered workers do not take the connection out of rotation.
 - Inception is a cloud provider. Input you send leaves your machine, and usage is billed by Inception.
 :::

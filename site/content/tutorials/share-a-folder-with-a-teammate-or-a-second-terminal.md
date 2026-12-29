@@ -76,7 +76,7 @@ The approval is yours, for this folder and these bytes. It is stored in your con
 
 ## Keep overrides local
 
-`.pancode/settings.local.yaml` is a second project layer for overrides of your own. The first time PanCode generates a file in `.pancode/`, it writes an allow-list `.pancode/.gitignore` that keeps `*.local.yaml` and generated files out of Git while authored settings, skills and rules can be committed.
+`.pancode/settings.local.yaml` is a second project layer for overrides of your own. When PanCode first generates project files, such as the code index, it writes an allow-list `.pancode/.gitignore`. That keeps `*.local.yaml` and generated files out of Git while authored settings, skills and rules can be committed. Saving a setting does not write it, so check `git status` before you commit.
 
 Project layers never carry credentials. Keys such as `auth`, `apiKey`, `token`, `secret` and `password` are dropped with a diagnostic, and a project connection that points at a URL is never sent your stored or environment keys. Each person keeps their key in their own settings or credential store.
 

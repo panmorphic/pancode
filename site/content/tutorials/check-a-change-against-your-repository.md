@@ -14,7 +14,7 @@ Run this project's test check through verify. Report its exit status, failures, 
 ::: capture tui-verify-table
 :::
 
-Check the command and working directory. If PanCode asks for approval, the **Effect** row explains what it expects the command to do. A denial is not a test failure.
+Check the command and working directory. If PanCode asks for approval, read the command on the card before you allow it. A denial is not a test failure.
 
 ::: note If the check never starts
 A missing package manager, runtime or declared dependency can leave a check unavailable. Install what the message names and run the check again. In a task worktree the shared Git directory is read-only, so move `git fetch` out of the check.
@@ -67,7 +67,7 @@ Required checks run through `verify` without argument or working-directory overr
 
 ## Read the result where you work
 
-On the web, the Session column's **Artifacts** card lists outputs and session records, **Changes** lists the files a turn changed, and **Evidence** appears once a run has a record. In the terminal, `/views` opens artifacts and run records.
+On the web, the Session column's **Session files** card lists outputs and session records, **Review changes** lists the files a turn changed, and **Evidence** appears once a run has a record. In the terminal, `/views` opens artifacts and run records.
 
 ::: capture tui-view-result
 :::

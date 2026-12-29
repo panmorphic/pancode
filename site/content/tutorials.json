@@ -9,7 +9,7 @@
     "source": "first-session.md",
     "cover": "cast-first-launch",
     "basis": "Recorded session",
-    "versionScope": "0.9.14",
+    "versionScope": "0.9.20",
     "guides": [
       "README.md",
       "guide/show-me-around.md",
@@ -27,7 +27,7 @@
     "source": "choose-model-for-your-project.md",
     "cover": "tui-configure-saved",
     "basis": "Documented workflow",
-    "versionScope": "0.9.14",
+    "versionScope": "0.9.20",
     "guides": [
       "guide/configuration-and-connections.md"
     ],
@@ -43,7 +43,7 @@
     "author": "Anthony Kougkas",
     "cover": "cli-local-runtimes",
     "basis": "Documented workflow",
-    "versionScope": "0.9.14",
+    "versionScope": "0.9.20",
     "interfaces": [
       "Terminal"
     ],
@@ -62,7 +62,7 @@
     "author": "Anthony Kougkas",
     "source": "desktop-and-terminal.md",
     "cover": "gui-task",
-    "versionScope": "0.9.18",
+    "versionScope": "0.9.20",
     "guides": [
       "README.md",
       "guide/panes-and-files.md",
@@ -80,7 +80,7 @@
     "source": "panels-files-and-the-board.md",
     "cover": "tui-worker-list",
     "basis": "Documented workflow",
-    "versionScope": "0.9.14",
+    "versionScope": "0.9.20",
     "interfaces": [
       "Terminal"
     ],
@@ -99,7 +99,7 @@
     "source": "check-a-change-against-your-repository.md",
     "cover": "tui-verify-result",
     "basis": "Documented workflow",
-    "versionScope": "0.9.14",
+    "versionScope": "0.9.20",
     "guides": [
       "guide/tool-usage.md",
       "guide/quality-policy.md"
@@ -116,7 +116,7 @@
     "source": "let-it-work-with-containment-and-rewind.md",
     "cover": "cast-let-it-work",
     "basis": "Recorded session",
-    "versionScope": "0.9.14",
+    "versionScope": "0.9.20",
     "guides": [
       "guide/tool-usage.md",
       "guide/sandbox-and-safety.md"
@@ -133,7 +133,7 @@
     "source": "switch-models-with-route-sets.md",
     "cover": "tui-settings-models",
     "basis": "Documented workflow",
-    "versionScope": "0.9.14",
+    "versionScope": "0.9.20",
     "interfaces": [
       "Terminal"
     ],
@@ -153,7 +153,7 @@
     "source": "keep-long-coding-tasks-on-track.md",
     "cover": "tui-context",
     "basis": "Documented workflow",
-    "versionScope": "0.9.18",
+    "versionScope": "0.9.20",
     "guides": [
       "guide/context-continuity.md",
       "guide/proactive-memory.md"
@@ -169,7 +169,7 @@
     "source": "script-pancode-in-ci.md",
     "cover": "cast-headless-run",
     "basis": "Documented workflow",
-    "versionScope": "0.9.14",
+    "versionScope": "0.9.20",
     "guides": [
       "guide/commands-and-modes.md",
       "guide/exit-codes-and-output.md",
@@ -190,7 +190,7 @@
     "source": "run-it-unattended-within-limits.md",
     "cover": "cast-headless-run",
     "basis": "Recorded session",
-    "versionScope": "0.9.14",
+    "versionScope": "0.9.20",
     "guides": [
       "guide/commands-and-modes.md",
       "guide/tool-usage.md",
@@ -210,7 +210,7 @@
     "source": "see-what-a-session-cost-and-what-a-run-did.md",
     "cover": "tui-usage",
     "basis": "Documented workflow",
-    "versionScope": "0.9.14",
+    "versionScope": "0.9.20",
     "guides": [
       "guide/exit-codes-and-output.md",
       "guide/doctor.md"
@@ -226,7 +226,7 @@
     "source": "add-skills-and-plugins-deliberately.md",
     "cover": "tui-hub-installed",
     "basis": "Documented workflow",
-    "versionScope": "0.9.14",
+    "versionScope": "0.9.20",
     "guides": [
       "guide/panhub.md"
     ]
@@ -241,7 +241,7 @@
     "source": "write-an-extension-with-declared-capabilities.md",
     "cover": "cli-extension-validate",
     "basis": "Documented workflow",
-    "versionScope": "0.9.14",
+    "versionScope": "0.9.20",
     "guides": [
       "guide/panhub.md",
       "guide/harness-extensions.md",
@@ -261,7 +261,7 @@
     "source": "share-a-folder-with-a-teammate-or-a-second-terminal.md",
     "cover": "cli-project-tighten",
     "basis": "Documented workflow",
-    "versionScope": "0.9.14",
+    "versionScope": "0.9.20",
     "interfaces": [
       "Terminal"
     ],
@@ -281,7 +281,7 @@
     "source": "set-up-a-lab-from-one-setup-file.md",
     "cover": "cli-lab-import",
     "basis": "Documented workflow",
-    "versionScope": "0.9.14",
+    "versionScope": "0.9.20",
     "interfaces": [
       "Terminal"
     ],
@@ -300,7 +300,7 @@
     "source": "information-flow-rules.md",
     "cover": "cli-flow-trust",
     "basis": "Documented workflow",
-    "versionScope": "0.9.14",
+    "versionScope": "0.9.20",
     "status": "Advanced, opt-in",
     "interfaces": [
       "Terminal"
@@ -319,7 +319,7 @@
     "source": "report-a-problem-without-leaking-your-machine.md",
     "cover": "cli-report-preview",
     "basis": "Documented workflow",
-    "versionScope": "0.9.14",
+    "versionScope": "0.9.20",
     "interfaces": [
       "Terminal"
     ],
@@ -338,7 +338,7 @@
     "source": "diffusion-models.md",
     "cover": "cli-diffusion-mercury",
     "basis": "Documented workflow, without a live Mercury run",
-    "versionScope": "0.9.14",
+    "versionScope": "0.9.20",
     "status": "Terminal display only",
     "interfaces": [
       "Terminal"
@@ -358,7 +358,7 @@
     "source": "temperature-calibration.md",
     "cover": "tui-view-result",
     "basis": "Recorded session",
-    "versionScope": "0.9.14",
+    "versionScope": "0.9.20",
     "guides": [
       "guide/quality-policy.md"
     ]
@@ -373,7 +373,7 @@
     "author": "Anthony Kougkas",
     "cover": "tui-experiment-contract",
     "basis": "Documented workflow",
-    "versionScope": "0.9.14",
+    "versionScope": "0.9.20",
     "interfaces": [
       "Terminal"
     ],
@@ -392,7 +392,7 @@
     "source": "coordinate-your-coding-agents.md",
     "cover": "tui-interop",
     "basis": "Documented workflow",
-    "versionScope": "0.9.14",
+    "versionScope": "0.9.20",
     "guides": [
       "guide/arena-and-climb.md",
       "guide/fleet-dispatch.md",
@@ -413,7 +413,7 @@
     "source": "ask-several-agents-at-once.md",
     "cover": "tui-poll",
     "basis": "Documented workflow",
-    "versionScope": "0.9.18",
+    "versionScope": "0.9.20",
     "interfaces": [
       "Terminal"
     ],
@@ -433,7 +433,7 @@
     "source": "run-a-playbook-and-land-it.md",
     "cover": "cli-playbook-graph",
     "basis": "Documented workflow",
-    "versionScope": "0.9.14",
+    "versionScope": "0.9.20",
     "guides": [
       "guide/built-in-agents.md",
       "guide/fleet-dispatch.md"
@@ -452,7 +452,7 @@
     "source": "run-workers-on-another-machine.md",
     "cover": "tui-settings-fleet",
     "basis": "Documented workflow",
-    "versionScope": "0.9.14",
+    "versionScope": "0.9.20",
     "guides": [
       "guide/hpc-clusters.md",
       "guide/fleet-dispatch.md"
@@ -470,7 +470,7 @@
     "author": "Anthony Kougkas",
     "source": "run-work-overnight-on-a-remote-host.md",
     "basis": "Documented workflow",
-    "versionScope": "0.9.14",
+    "versionScope": "0.9.20",
     "interfaces": [
       "Terminal"
     ],
@@ -488,7 +488,7 @@
     "source": "semantic-context-and-recordings.md",
     "cover": "cli-recorded-run",
     "basis": "Documented workflow",
-    "versionScope": "0.9.14",
+    "versionScope": "0.9.20",
     "status": "Beta, off by default",
     "interfaces": [
       "Terminal"
@@ -507,7 +507,7 @@
     "source": "keep-results-in-the-project-store.md",
     "cover": "cli-store-stat",
     "basis": "Documented workflow",
-    "versionScope": "0.9.14",
+    "versionScope": "0.9.20",
     "interfaces": [
       "Terminal"
     ],
@@ -527,7 +527,7 @@
     "source": "spreadsheet-to-chart-and-report.md",
     "cover": "cli-data-analytics-setup",
     "basis": "Recorded session",
-    "versionScope": "0.9.14",
+    "versionScope": "0.9.20",
     "interfaces": [
       "Terminal"
     ],

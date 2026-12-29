@@ -82,4 +82,4 @@ pancode fleet hosts setup --all --yes
 
 ## Decide when to release the host
 
-Check `pancode fleet status`. PanCode verifies the saved local record before it tells the host to delete its copy. `safeToStop` applies to this job only. Check other jobs and storage charges before you shut down a rented machine.
+Run `pancode fleet hosts list`. PanCode verifies the saved local record before it tells the host to delete its copy. `This job no longer needs workstation` applies to that one run only. Check other jobs and storage charges before you shut down a rented machine.

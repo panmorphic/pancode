@@ -48,7 +48,7 @@ node --test examples/temperature-calibration/calibration.test.mjs
 
 ## Inspect the recorded result
 
-In the terminal, open `/views` and select the `checked test` row. The preview shows the check, its working directory, the exit status, and the output, so you can compare the answer with what ran. In the web app, **Artifacts** in the Session column lists the same record.
+In the terminal, open `/views` and select the `checked test` row. The preview shows the check, its working directory, the exit status, and the output, so you can compare the answer with what ran. In the web app, **Session files** in the Session column lists the same record.
 
 ::: capture tui-view-result
 :::

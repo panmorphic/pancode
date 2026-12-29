@@ -16,8 +16,8 @@ Use `routes` for individual assignments, `routeSets` for named tables and `route
 | Key | What uses it | When left unset |
 | --- | --- | --- |
 | `main` | The conversation with Panos | Computed default plan |
-| `side` | Side roles: `memory`, `compaction`, `judge`, `triage`, `title`, `vision`, `comms` | `compaction` and `judge` fall back to `main`; others stop |
-| `memory`, `compaction`, `judge`, `triage`, `title`, `vision`, `comms` | That individual side role | Inherits `side`, then its fallback rule |
+| `side` | Side roles: `memory`, `compaction`, `judge`, `triage`, `title`, `suggest`, `vision`, `comms` | `compaction` and `judge` fall back to `main`; others stop |
+| `memory`, `compaction`, `judge`, `triage`, `title`, `suggest`, `vision`, `comms` | That individual side role | Inherits `side`, then its fallback rule |
 | `decide`, `embed` | System One decision models (`consult`) and semantic embeddings | Unrouted; neither inherits `side` |
 | `agents` | Any dispatched agent without a narrower entry | Computed default plan |
 | `agents.fast`, `agents.balanced`, `agents.deep` | Agents matching that latency class | Inherits `agents` |

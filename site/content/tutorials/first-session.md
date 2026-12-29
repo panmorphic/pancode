@@ -23,7 +23,7 @@ cd /path/to/your/project
 pancode
 ```
 
-From the app menu, the PanCode window starts Panos in your home folder instead. Choose **Open a folder** to work in your checkout. `/tour` shows the screen in four short cards.
+From the app menu, the PanCode window starts Panos in your home folder instead. Type `/cwd /path/to/your/project` to move it to your checkout. `/tour` shows the screen in four short cards.
 
 ## 3. Connect a model
 

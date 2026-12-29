@@ -39,7 +39,7 @@ When the host has nothing at the project's path, setup clones your current branc
 
 ```sh
 pancode fleet hosts list
-pancode doctor
+pancode doctor --verbose
 ```
 
 The list shows each host's readiness for this project and the age of its check. `doctor` adds a `fleet host build-box` row with the SSH address, the remote version and the project check. Rerun `pancode fleet hosts setup --all --yes` after you upgrade or rebuild PanCode, and after you land a change.
@@ -61,7 +61,7 @@ In `/settings workers`, choose **Add SSH host** or **Find my machines**. From a 
 
 Setup clones a Git project onto a host that has nothing at its path and fast-forwards a clean host checkout that is behind. PanCode does not map one path to another, install project dependencies or stage datasets.
 
-Prepare those yourself. A recorded check binds the host's connection details, this project and your PanCode build, so changing any of them needs a new recorded check.
+Prepare those yourself. A recorded check counts for one day. It binds the host's connection details, this project and your PanCode build, so changing any of them needs a new recorded check.
 
 ## Run a worker on the host
 
@@ -89,7 +89,7 @@ routes:
 
 ## Return edits from an independent checkout
 
-An editing dispatch to a host with an independent checkout needs `worktree: true`. Ask Panos for an isolated task worktree and name the files the worker may change.
+A worker that edits on a host with an independent checkout gets an isolated task worktree there by itself. Name the files it may change.
 
 PanCode creates a branch on the host at the approved baseline, commits the worker's edits there, and fetches the commit over SSH. It checks the baseline and permitted paths before verification and guarded apply.
 
@@ -99,7 +99,7 @@ A failed transfer or check keeps the host branch for recovery. `pancode fleet la
 
 Alt+2 opens Workers, which shows queued, running and finished work with the host each run used. From another terminal, `pancode fleet status` and `pancode fleet view <runId>` read the same durable records.
 
-If you lose the connection, reopen PanCode before the finished result expires. The host keeps it for up to eight hours. Rebooting the host prevents recovery. Wait for PanCode to verify the local record and report `safeToStop` for this job before releasing the machine.
+If you lose the connection, reopen PanCode before the finished result expires. The host keeps it for up to eight hours. Rebooting the host prevents recovery. Before you release the machine, wait until `pancode fleet hosts list` says `This job no longer needs build-box` for this run.
 
 ## Follow a child session on another host
 
