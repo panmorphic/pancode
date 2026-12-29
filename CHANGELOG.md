@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### PanHub
+
+- PanWrite 1.5.2 is one plugin that works the same in PanCode, Claude Code, Codex and GitHub Copilot CLI. The roles that did not start in 0.9.19 work again. Its PanCode extension is gone: if you installed it, run `pancode hub remove extension:panwrite`. You get this version from PanHub in 0.9.19 already, with `pancode hub update plugin:panwrite`.
+
 ## 0.9.19 - 2026-12-29
 
 ### What's new
