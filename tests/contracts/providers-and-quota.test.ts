@@ -75,6 +75,7 @@ import {
 	createCopilotQuotaProvider,
 	mapCopilotQuotaEntries,
 } from "../../src/domains/quota/copilot-provider.js";
+import { isQuotaExhausted, noteAnthropicStreamQuota, observedAnthropicQuota } from "../../src/domains/quota/index.js";
 import { localQuotaSnapshot } from "../../src/domains/quota/presentation.js";
 import { journalPolledQuota, quotaReadingFromSnapshot } from "../../src/domains/quota/reading.js";
 import { quotaProviderIdForRuntime } from "../../src/domains/quota/registry.js";
@@ -2120,6 +2121,58 @@ describe("quota provider errors", () => {
 	const isolatedEnv = isolateEachTest("pancode-quota-provider-errors-");
 	const NOW = new Date("2026-01-01T00:00:00.000Z");
 	type Provider = "claude-code" | "codex";
+
+	test("Anthropic header denials and warnings apply only to the model family named in the key", () => {
+		const profile = "quota-header-fixture";
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		const connection = { id: "header-family", runtime: "anthropic-max", defaultModel: "claude-opus-4" };
+		settings.connections = [connection];
+		const providers = dispatchStubContext({ settings }).getContract("providers") as ProvidersContract;
+		const runtime = providers.getRuntime(connection.runtime);
+		ok(runtime);
+		const nowMs = NOW.getTime();
+		const auth = {
+			statusForConnection: () => ({
+				providerId: profile,
+				source: "stored-oauth" as const,
+				credentialType: "oauth" as const,
+				available: true,
+				detail: null,
+			}),
+			getStored: () => null,
+		};
+		for (const [status, utilization, expected] of [
+			["rejected", "1", "denied"],
+			["allowed_warning", "0.9", "warning"],
+		] as const) {
+			noteAnthropicStreamQuota(
+				connection.id,
+				{
+					observedAt: NOW.toISOString(),
+					status: status === "rejected" ? 429 : 200,
+					attempts: 1,
+					requestId: null,
+					accountScope: null,
+					retryAfterSeconds: null,
+					messageStart: null,
+					rateLimit: {
+						"7d_opus-utilization": utilization,
+						"7d_opus-reset": String(nowMs / 1000 + 3600),
+						"7d_opus-status": status,
+						"overage-status": "rejected",
+					},
+				},
+				profile,
+			);
+			const live = createLiveQuotaLookup({ providers: { auth }, nowMs });
+			const snapshot = observedAnthropicQuota(connection.id, nowMs, profile)?.snapshot;
+			ok(snapshot);
+			strictEqual(isQuotaExhausted([snapshot], "claude-opus-4", nowMs), expected === "denied");
+			strictEqual(isQuotaExhausted([snapshot], "claude-sonnet-4", nowMs), false);
+			strictEqual(live(connection, runtime, "claude-opus-4")?.state, expected);
+			strictEqual(live(connection, runtime, "claude-sonnet-4")?.state, expected === "denied" ? undefined : "clear");
+		}
+	});
 
 	const PROVIDERS: Record<Provider, (fetch: typeof globalThis.fetch, signedIn: boolean) => QuotaProvider> = {
 		"claude-code": (fetch, signedIn) =>
