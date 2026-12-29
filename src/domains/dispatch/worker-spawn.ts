@@ -538,12 +538,18 @@ function signalWorkerGroups(
 	}
 }
 
-type DeliveryBulkUnwrapResult =
+type DeliveryBulkLineResult =
 	| { kind: "passthrough" }
-	| { kind: "record"; frame: DeliveryRecordWireFrame }
+	| { kind: "pending"; commit: Promise<void> }
 	| { kind: "error"; reason: string };
 
-function tryUnwrapDeliveryBulkLine(trimmed: string): DeliveryBulkUnwrapResult {
+/** Stage all stdout lanes, forwarding only committed bulk records to the event consumer. */
+function tryStageDeliveryBulkLine(
+	trimmed: string,
+	onDeliveryRecord: NonNullable<WorkerProcessOptions["onDeliveryRecord"]>,
+	stampHeartbeat: () => void,
+	processDecodedBulkLine: (text: string, bytes: number) => void,
+): DeliveryBulkLineResult {
 	if (!withinFrameBudget(trimmed, WORKER_DELIVERY_WIRE_FRAME_MAX_BYTES)) {
 		return { kind: "error", reason: `a delivery stdout line exceeded ${WORKER_DELIVERY_WIRE_FRAME_MAX_BYTES} bytes` };
 	}
@@ -566,7 +572,13 @@ function tryUnwrapDeliveryBulkLine(trimmed: string): DeliveryBulkUnwrapResult {
 	if (wireFrame.lane === "stderr") {
 		return { kind: "error", reason: "delivery_record for stderr lane arrived on stdout" };
 	}
-	return { kind: "record", frame: wireFrame };
+	const commit = onDeliveryRecord(wireFrame, (plaintext) => {
+		stampHeartbeat();
+		if (wireFrame.lane !== "bulk") return;
+		const text = plaintext.trim();
+		if (text) processDecodedBulkLine(text, Buffer.byteLength(text, "utf8") + 1);
+	});
+	return { kind: "pending", commit };
 }
 
 /** Unwrap and stage one `@pancode-detach-record/1 ` stderr line before passing to the control lane (#41). */
@@ -833,23 +845,14 @@ function attachWorkerChannel(
 		const trimmed = line.trim();
 		if (trimmed.length === 0) return;
 		if (deliveryWireActive && opts?.onDeliveryRecord !== undefined) {
-			const unwrapped = tryUnwrapDeliveryBulkLine(trimmed);
-			if (unwrapped.kind === "error") {
+			const staged = tryStageDeliveryBulkLine(trimmed, opts.onDeliveryRecord, stampHeartbeat, processDecodedBulkLine);
+			if (staged.kind === "error") {
 				malformedStdoutLines += 1;
-				markEvidenceIncomplete(unwrapped.reason);
+				markEvidenceIncomplete(staged.reason);
 				return;
 			}
-			if (unwrapped.kind === "record") {
-				const { frame } = unwrapped;
-				pendingBulk.track(
-					bytes,
-					opts.onDeliveryRecord(frame, (plaintext) => {
-						stampHeartbeat();
-						if (frame.lane !== "bulk") return;
-						const text = plaintext.trim();
-						if (text) processDecodedBulkLine(text, Buffer.byteLength(text, "utf8") + 1);
-					}),
-				);
+			if (staged.kind === "pending") {
+				pendingBulk.track(bytes, staged.commit);
 				return;
 			}
 		}

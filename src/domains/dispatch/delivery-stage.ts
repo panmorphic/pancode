@@ -23,7 +23,6 @@ import {
 	type DeliveryLane,
 	type DeliveryRecordWireFrame,
 	decryptDeliveryRecord,
-	type EncryptedRecordEnvelope,
 	emptyFileSpan,
 	encodeDeliveryRecordWireFrame,
 	type FileSpan,
@@ -37,7 +36,7 @@ import {
 import {
 	appendDeliveryBatch,
 	groupDeliveryWrites,
-	readDeliveryLog,
+	readDeliveryFile,
 	repairDeliveryTail,
 } from "../../lib/worker-wire/delivery-log.js";
 import {
@@ -56,29 +55,24 @@ import {
 	homeDeliveryPaths,
 	readOwnedRegularFileSync,
 	resolveHomeDeliveryIo,
-	verifyDeliveryClaim,
+	verifyDeliveryBatchClaim,
 	writeAtomicHomeFileSync,
 } from "./delivery-state.js";
 import { createLineReader } from "./worker-channel/line-reader.js";
 
 interface DeliveryStageInput {
-	stateDir: string;
-	runId: string;
-	deliveryId: string;
 	keys: DeliveryKeys;
 	claim: DeliveryClaimHandle;
 	io?: Partial<HomeDeliveryIo>;
 	fault?: DeliveryFaultHook;
 }
 
-export type StageDeliveryRecordResult =
-	| { status: "staged"; seq: number; plaintext: Buffer; rawBytes: Buffer }
-	| { status: "duplicate"; seq: number; plaintext: Buffer; rawBytes: Buffer }
+type StageDeliveryRecordResult =
+	| { status: "staged" | "duplicate"; seq: number; plaintext: Buffer }
 	| { status: "conflict"; seq: number; reason: string };
 
 export interface StagedRecord {
 	seq: number;
-	envelope: EncryptedRecordEnvelope;
 	plaintext: Buffer;
 	rawBytes: Buffer;
 }
@@ -172,22 +166,23 @@ function authenticateRecord(deliveryId: string, keys: DeliveryKeys, frame: Deliv
 		envelope,
 	});
 	if (lane === "work") validateWorkChunkMatchesFile(frame.file, plaintext);
-	return { seq: envelope.seq, envelope, plaintext, rawBytes: Buffer.from(`${canonicalDeliveryJson(envelope)}\n`) };
+	return { seq: envelope.seq, plaintext, rawBytes: Buffer.from(`${canonicalDeliveryJson(envelope)}\n`) };
 }
 
 /** Only the exclusive recovery owner may trim an interrupted append or advertise the surviving prefix. */
-export async function recoverStageLog(input: DeliveryStageInput): Promise<void> {
-	if (!verifyDeliveryClaim(input.claim)) throw new Error("home delivery claim lost during recovery");
-	const dir = homeDeliveryPaths(input.stateDir, input.runId).deliveryStageDir(input.deliveryId);
-	if (DELIVERY_LANES.some((lane) => existsSync(join(dir, lane))))
-		throw new Error("SSH delivery lost: staged by an older build");
+export async function recoverStageLog(claim: DeliveryClaimHandle): Promise<"ready" | "lost"> {
+	if (!(await verifyDeliveryBatchClaim(claim))) throw new Error("home delivery claim lost during recovery");
+	const dir = homeDeliveryPaths(claim.stateDir, claim.runId).deliveryStageDir(claim.deliveryId);
+	if (DELIVERY_LANES.some((lane) => existsSync(join(dir, lane)))) return "lost";
 	const path = join(dir, "records.ndjson");
 	if (existsSync(path)) await repairDeliveryTail(path);
+	return "ready";
 }
 
 /** One writer per claimed delivery. Replays of inbox and work start at 1 even on a suffix attach. */
 export function createDeliveryStager(input: DeliveryStageInput, prior?: ReconstructedStage) {
-	const { stateDir, runId, deliveryId, keys, fault } = input;
+	const { claim, keys, fault } = input;
+	const { stateDir, runId, deliveryId } = claim;
 	const path = join(homeDeliveryPaths(stateDir, runId).deliveryStageDir(deliveryId), "records.ndjson");
 	let offset = prior?.logBytes ?? 0;
 	const digest = (rec: StagedRecord) => sha256Hex(rec.rawBytes);
@@ -198,7 +193,7 @@ export function createDeliveryStager(input: DeliveryStageInput, prior?: Reconstr
 		work: prior ? [...prior.workBundleRecords, ...prior.workFileRecords].map(digest) : [],
 	};
 	const append = groupDeliveryWrites<Buffer>(async (batch) => {
-		if (!verifyDeliveryClaim(input.claim)) throw new Error("home delivery claim is no longer held");
+		if (!(await verifyDeliveryBatchClaim(claim))) throw new Error("home delivery claim is no longer held");
 		fault?.("stage.publish.write", { path, count: batch.length });
 		offset = await appendDeliveryBatch(path, offset, batch, () => fault?.("stage.publish.fsync", { path }));
 		fault?.("stage.publish.durable", { path, count: batch.length });
@@ -215,13 +210,13 @@ export function createDeliveryStager(input: DeliveryStageInput, prior?: Reconstr
 			hashes.push(hash);
 			durable = append(line);
 			await durable;
-			return { status: "staged", seq, plaintext, rawBytes };
+			return { status: "staged", seq, plaintext };
 		}
 		// A duplicate can arrive while the first copy is still waiting on disk.
 		await durable;
 		const existing = hashes[seq - 1];
 		if (existing === hash) {
-			return { status: "duplicate", seq, plaintext, rawBytes };
+			return { status: "duplicate", seq, plaintext };
 		}
 		const reason = `conflicting bytes for staged record (${lane}#${seq})`;
 		writeStageConflictMarker({
@@ -295,7 +290,7 @@ export async function reconstructContiguousCursors(
 				throw new Error("oversized staged delivery record");
 			},
 		);
-		if (existsSync(path)) await readDeliveryLog(path, reader.write);
+		if (existsSync(path)) await readDeliveryFile(path, reader.write);
 		if (reader.truncated()) throw new Error("incomplete delivery log tail");
 	} catch (error) {
 		corrupt = { lane, seq: lanes[lane].length + 1, reason: error instanceof Error ? error.message : String(error) };

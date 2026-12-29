@@ -992,7 +992,7 @@ async function recoverByPinnedAttach(
 		let observedFinalMeta: FinalSpoolMeta | null = null;
 		let stageConflict: string | null = null;
 		let stageFailure: string | null = null;
-		const stage = createDeliveryStager({ ...rt, deliveryId: delivery.deliveryId, ...rt.deliveryOpts }, before);
+		const stage = createDeliveryStager({ claim: rt.claim, keys: rt.keys, ...rt.deliveryOpts }, before);
 
 		const dial: DialAttachSessionInput = {
 			host: rt.pinnedHost,
@@ -1276,7 +1276,15 @@ async function recoverOneDelivery(input: {
 
 		// Tier 4: `stage/meta.json` already exists on disk -> verify coverage & finish locally.
 		try {
-			await recoverStageLog({ ...rt, deliveryId: delivery.deliveryId });
+			if ((await recoverStageLog(claim)) === "lost") {
+				safeUpdateDelivery(rt, (current) => ({ ...current, phase: "incomplete", reasonCode: "legacy_stage_lost" }));
+				return {
+					runId: rt.runId,
+					deliveryId: delivery.deliveryId,
+					status: "incomplete",
+					reason: "SSH delivery lost: staged by an older build; check the remote checkout",
+				};
+			}
 		} catch (error) {
 			const reason = maskDeliveryDiagnostics(error instanceof Error ? error.message : String(error), rt.secretsToMask);
 			safeUpdateDelivery(rt, (current) => ({ ...current, phase: "incomplete", reasonCode: "stage_unavailable" }));

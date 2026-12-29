@@ -815,7 +815,7 @@ function createDeliveryRecordStager(
 	ctx: ActiveDeliveryContext,
 	state: DetachableRuntimeState,
 ): NonNullable<WorkerProcessOptions["onDeliveryRecord"]> {
-	const stage = createDeliveryStager({ ...ctx, ...ctx.deliveryOpts });
+	const stage = createDeliveryStager({ claim: ctx.claim, keys: ctx.keys, ...ctx.deliveryOpts });
 	return async (frame, consume) => {
 		try {
 			const staged = await stage(frame);

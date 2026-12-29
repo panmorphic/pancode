@@ -29,6 +29,7 @@ function hostStillNeededFor(delivery: HomeDeliveryRecord): string | null {
 		case "expired":
 			return "the result expired there before it came back; look in its checkout there";
 		case "incomplete":
+			if (delivery.reasonCode === "legacy_stage_lost") return "delivery lost after an upgrade; check the remote checkout";
 			return delivery.reasonCode === "pre_admit_failed"
 				? "the worker never reported in; check the connection"
 				: "waiting for the rest of the result; PanCode asks again when it next starts";

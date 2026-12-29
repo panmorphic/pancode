@@ -730,14 +730,14 @@ describe("worker channel facts", () => {
 		deepStrictEqual(trace, ["durable", "staged:1", "duplicate:1", "staged:2"]);
 		await rejects(stage(frame(3)), /disk failed/);
 		await rejects(stage(frame(4)), /disk failed/);
-		await recoverStageLog(input);
+		await recoverStageLog(lock.claim);
 		const prior = await reconstructContiguousCursors(stateDir, runId, deliveryId, keys);
 		strictEqual(prior.bulkSeq, 3);
 		const resume = createDeliveryStager(input, prior);
 		strictEqual((await resume(first)).status, "duplicate");
 		strictEqual((await resume(frame(1))).status, "conflict");
 		mkdirSync(join(dir, "bulk"));
-		await rejects(recoverStageLog(input), /delivery lost.*older build/);
+		strictEqual(await recoverStageLog(lock.claim), "lost");
 	});
 
 	const makeNodeShim = (dir: string, name: string, body: string): string => {
