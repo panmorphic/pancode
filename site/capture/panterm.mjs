@@ -10,57 +10,11 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, w
 import { createConnection, createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { tsImport } from "tsx/esm/api";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
-
-// Matches src/core/theme-token-hex.ts and src/lib/panterm/config.ts dark palette.
-const PANCODE_DARK_THEME = `[colors]
-background = "#0e1217"
-foreground = "#e7edf3"
-cursor = "#5dd3ff"
-selection-background = "#233245"
-black = "#171d24"
-light-black = "#6d7d8f"
-white = "#b8c5d3"
-light-white = "#e7edf3"
-red = "#f26b6b"
-light-red = "#f26b6b"
-green = "#42d392"
-light-green = "#42d392"
-yellow = "#f2b857"
-light-yellow = "#f2b857"
-blue = "#5dd3ff"
-light-blue = "#5dd3ff"
-magenta = "#39a8c9"
-light-magenta = "#39a8c9"
-cyan = "#5cc8e0"
-light-cyan = "#8be0f5"
-`;
-
-const PANCODE_LIGHT_THEME = `[colors]
-background = "#f7f5f0"
-foreground = "#182026"
-cursor = "#0077b6"
-selection-background = "#d8e9f3"
-black = "#182026"
-light-black = "#5c6b7a"
-white = "#4a5866"
-light-white = "#182026"
-red = "#c93b3b"
-light-red = "#c93b3b"
-green = "#178052"
-light-green = "#178052"
-yellow = "#9c6b12"
-light-yellow = "#9c6b12"
-blue = "#0077b6"
-light-blue = "#0077b6"
-magenta = "#166c86"
-light-magenta = "#166c86"
-cyan = "#0b7285"
-light-cyan = "#0b7285"
-`;
 
 const KEY_SEQUENCES = {
 	Enter: "\r",
@@ -375,9 +329,7 @@ export class PantermSession {
 
 	async start() {
 		rmSync(this.cfgDir, { recursive: true, force: true });
-		mkdirSync(join(this.cfgDir, "themes"), { recursive: true });
-		writeFileSync(join(this.cfgDir, "themes/pancode-dark.toml"), PANCODE_DARK_THEME);
-		writeFileSync(join(this.cfgDir, "themes/pancode-light.toml"), PANCODE_LIGHT_THEME);
+		mkdirSync(this.cfgDir, { recursive: true });
 		writeFileSync(
 			join(this.cfgDir, "window-state.toml"),
 			`version = 1\nmaximized = false\nwidth = ${this.window.width}\nheight = ${this.window.height}\n`,
@@ -401,57 +353,16 @@ export class PantermSession {
 			{ mode: 0o755 },
 		);
 
-		writeFileSync(
-			join(this.cfgDir, "config.toml"),
-			[
-				'theme = "pancode-dark"',
-				"confirm-before-quit = false",
-				"shell-integration = false",
-				"enable-scroll-bar = false",
-				"grapheme-clustering = true",
-				"hide-mouse-cursor-when-typing = true",
-				"scrollback-history-limit = 10000",
-				"margin = [0]",
-				"line-height = 1.0",
-				"",
-				"[title]",
-				'content = "{{ TITLE }}"',
-				'placeholder = "PanCode"',
-				"",
-				"[shell]",
-				`program = "${shellLauncher}"`,
-				"args = []",
-				"",
-				"[window]",
-				'decorations = "Enabled"',
-				"opacity = 1.0",
-				'colorspace = "srgb"',
-				"",
-				"[navigation]",
-				"hide-if-single = false",
-				'mode = "Tab"',
-				"",
-				"[renderer]",
-				'strategy = "Events"',
-				"disable-unfocused-render = false",
-				"",
-				"[fonts]",
-				'family = "JetBrainsMono Nerd Font Mono"',
-				`size = ${this.window.fontSize ?? 15}`,
-				"hinting = true",
-				'features = ["calt", "liga"]',
-				"use-drawable-chars = true",
-				"",
-				"[cursor]",
-				'shape = "Block"',
-				"blinking = false",
-				"",
-				"[adaptive-theme]",
-				'light = "pancode-light"',
-				'dark = "pancode-dark"',
-				"",
-			].join("\n"),
+		const { pantermConfigFiles } = await tsImport("../../src/lib/panterm/config.ts", import.meta.url);
+		const configFiles = pantermConfigFiles(
+			{ program: shellLauncher, args: [] },
+			{ platform: "linux", appearance: { theme: "auto", fontSize: this.window.fontSize } },
 		);
+		for (const [relativePath, content] of Object.entries(configFiles)) {
+			const dest = join(this.cfgDir, relativePath);
+			mkdirSync(dirname(dest), { recursive: true });
+			writeFileSync(dest, content);
+		}
 
 		// Start Xvfb large enough for scaled PanTerm window.
 		const screenW = Math.max(2560, Math.ceil(this.window.width * (this.window.scale ?? 1.5)) + 160);
