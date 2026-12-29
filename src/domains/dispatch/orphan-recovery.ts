@@ -57,7 +57,7 @@ interface RunRecoverySummary {
 	 * the row follows it; one that does not gets the correcting run.settled the row states. The caller journals and
 	 * seals them (#434).
 	 */
-	unsealed: Array<{ runId: string; settlement: RunSettlement | null }>;
+	unsealed: Array<{ runId: string; settlement: RunSettlement | null; row?: RunEnvelope }>;
 	/** Abandoned SSH rows that recorded a remote worker pid/pgid for startup recovery to reap over SSH. */
 	remoteOrphans: RemoteOrphanTarget[];
 }
@@ -289,6 +289,7 @@ export function recoverAbandonedRuns(ledger: RunRegistry, options: RunRecoveryOp
 			const outcome = runRecordLifecycle(row).outcome as RunOutcome;
 			unsealed.push({
 				runId: row.id,
+				row,
 				settlement: settleUnfinishedRun(row, {
 					terminal: mainAgentTerminalReason(outcome),
 					outcome,
@@ -333,6 +334,7 @@ export function recoverAbandonedRuns(ledger: RunRegistry, options: RunRecoveryOp
 		abandoned += 1;
 		unsealed.push({
 			runId: row.id,
+			row,
 			settlement: settleUnfinishedRun(closedRow ?? row, {
 				terminal: { terminalReason: "stalled" },
 				outcome: "stalled",
