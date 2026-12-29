@@ -579,24 +579,56 @@ function lowestFreeCacheLane(file: CapacityStateFile, key: string, preferred?: n
 	return lane;
 }
 
+interface LaneClaim {
+	leaseId: string;
+	key: string;
+}
+
+const pendingLaneClaims = new Map<string, { claims: LaneClaim[]; lanes: Promise<Array<number | null>> }>();
+
+function assignLeaseCacheLanes(claims: readonly LaneClaim[], nowMs?: number) {
+	return updateCapacityStateAsync((file) => {
+		let changed = reclaim(file, nowMs ?? Date.now());
+		const leases = new Map(file.leases.map((lease) => [lease.leaseId, lease]));
+		const result = claims.map(({ leaseId, key }) => {
+			const lease = leases.get(leaseId);
+			if (!lease) return null;
+			if (lease.cacheLane?.key === key) return lease.cacheLane.lane;
+			lease.cacheLane = { key, lane: lowestFreeCacheLane(file, key) };
+			changed = true;
+			return lease.cacheLane.lane;
+		});
+		return { result, changed };
+	});
+}
+
 /**
  * The prompt cache lane of a worker's lease (FL-17): the lowest lane no live lease or main session of `key` holds on
  * any process sharing this state dir, kept on the lease and released with it. Null when the lease is gone.
+ *
+ * A prefix release wakes all followers together. Publish their lanes before any starts: separate optimistic writes
+ * invalidate each other, leaving each retry behind the previous SSH worker's synchronous delivery writes.
  */
 export function claimLeaseCacheLane(
 	leaseId: string,
 	key: string,
 	options: { nowMs?: number } = {},
 ): Promise<number | null> {
-	return updateCapacityStateAsync((file) => {
-		const reclaimed = reclaim(file, options.nowMs ?? Date.now());
-		const lease = file.leases.find((entry) => entry.leaseId === leaseId);
-		if (lease === undefined) return { result: null, changed: reclaimed };
-		if (lease.cacheLane?.key === key) return { result: lease.cacheLane.lane, changed: reclaimed };
-		delete lease.cacheLane;
-		lease.cacheLane = { key, lane: lowestFreeCacheLane(file, key) };
-		return { result: lease.cacheLane.lane, changed: true };
-	});
+	const store = capacityStatePath();
+	const batchKey = `${store}\0${options.nowMs ?? ""}`;
+	let batch = pendingLaneClaims.get(batchKey);
+	if (!batch) {
+		const claims: LaneClaim[] = [];
+		const lanes = Promise.resolve().then(() => {
+			pendingLaneClaims.delete(batchKey);
+			if (capacityStatePath() !== store) throw new Error("dispatch: capacity store changed before lane claim");
+			return assignLeaseCacheLanes(claims, options.nowMs);
+		});
+		batch = { claims, lanes };
+		pendingLaneClaims.set(batchKey, batch);
+	}
+	const index = batch.claims.push({ leaseId, key }) - 1;
+	return batch.lanes.then((lanes) => lanes[index] ?? null);
 }
 
 interface ClaimMainCacheLaneInput {
