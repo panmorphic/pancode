@@ -19,6 +19,7 @@ import {
 } from "../../src/domains/agentives/index.js";
 import type { DispatchRequest } from "../../src/domains/dispatch/contract.js";
 import { createDispatchRunEventRegistry } from "../../src/domains/dispatch/dispatch-run-events.js";
+import { agentRoleFactsResolver } from "../../src/domains/dispatch/execution-role.js";
 import { fleetEndDocument } from "../../src/domains/dispatch/fleet-end-document.js";
 import { writeFleetResult, writeFleetRootRecord } from "../../src/domains/dispatch/fleet-root-record.js";
 import { BATCH_RESULT_BYTES } from "../../src/domains/dispatch/handback.js";
@@ -44,6 +45,8 @@ import {
 	sweepMailboxes,
 	writeMailRoute,
 } from "../../src/lib/mailbox/store.js";
+import { handleRun } from "../../src/session-control/slash-handlers/run.js";
+import { createBackgroundWork } from "../../src/tools/background-work.js";
 import { registerAllTools } from "../../src/tools/bootstrap.js";
 import { createDispatchTool } from "../../src/tools/dispatch.js";
 import { createMonitorTool } from "../../src/tools/monitor.js";
@@ -437,7 +440,8 @@ describe("monitor and steer tools", () => {
 
 	async function fixture(scratch: IsolatedPancodeEnv, outputText?: string) {
 		const workers: ReturnType<typeof controlledWorker>[] = [];
-		const bundle = makeDispatchBundle(dispatchStubContext(), {
+		const context = dispatchStubContext();
+		const bundle = makeDispatchBundle(context, {
 			getSessionId: () => SESSION_ID,
 			spawnWorker: () => {
 				const worker = controlledWorker(outputText);
@@ -458,6 +462,7 @@ describe("monitor and steer tools", () => {
 		};
 		return {
 			contract: bundle.contract,
+			agents: context.getContract("agents"),
 			workers,
 			request,
 			async call(tool: string, args: Record<string, unknown>): Promise<ToolResult> {
@@ -488,6 +493,74 @@ describe("monitor and steer tools", () => {
 			scratch = await isolatePancodeEnv("pancode-monitor-tool-");
 		});
 		afterEach(() => scratch.restore());
+
+		it("Esc can re-arm after its original dispatch wait and stop handle are gone", async (t) => {
+			const f = await fixture(scratch);
+			const backgroundWork = createBackgroundWork();
+			const tool = createDispatchTool({
+				dispatch: f.contract,
+				backgroundWork,
+				getAgentSpecs: () => f.agents?.listSpecs() ?? [],
+				getAutonomy: () => "yolo",
+			});
+			try {
+				const running = tool.run(
+					{ agent: "scout", task: "Inspect fixture evidence." },
+					{ sessionId: SESSION_ID, toolCallId: "esc-dispatch" },
+				);
+				await t.waitFor(() => strictEqual(f.workers.length, 1), { timeout: 5_000 });
+				strictEqual(backgroundWork.backgroundDispatch("other"), null);
+				// The first arm expires unused. The tool call returns, but the scheduler is still live.
+				ok(backgroundWork.backgroundDispatch(SESSION_ID));
+				okResult(await running);
+				strictEqual(backgroundWork.dispatchCount(), 0);
+				strictEqual(backgroundWork.backgroundDispatch("other"), null);
+				const stop = backgroundWork.backgroundDispatch(SESSION_ID);
+				ok(stop);
+				strictEqual(f.workers[0]?.aborts(), 0);
+				stop();
+				await t.waitFor(() => strictEqual(f.workers[0]?.aborts(), 1));
+				await t.waitFor(() => strictEqual(backgroundWork.backgroundDispatch(SESSION_ID), null));
+			} finally {
+				await f.stop();
+			}
+		});
+
+		it("/run stays stoppable while its independently admitted worker runs, not after settlement", async (t) => {
+			const f = await fixture(scratch);
+			const work = createBackgroundWork();
+			const notices: string[] = [];
+			try {
+				const run = handleRun(
+					"coder",
+					"Inspect fixture evidence.",
+					{
+						dispatch: f.contract,
+						getAgentRoleFacts: agentRoleFactsResolver((agentId) => f.agents?.getSpec(agentId) ?? null),
+						io: { stdout: () => {}, stderr: () => {} },
+						notice: (_level, text) => notices.push(text),
+						beginStoppable(kind) {
+							strictEqual(kind, "worker");
+							const controller = new AbortController();
+							const end = work.trackWorkerStop(SESSION_ID, () => controller.abort());
+							return { signal: controller.signal, end };
+						},
+					},
+					{ readOnly: true },
+				);
+				await t.waitFor(() => ok(f.workers.length || notices.length), { timeout: 5_000 });
+				strictEqual(f.workers.length, 1, notices.join("\n"));
+				const stop = work.backgroundDispatch(SESSION_ID);
+				ok(stop);
+				strictEqual(f.workers[0]?.aborts(), 0);
+				stop();
+				await run;
+				strictEqual(f.workers[0]?.aborts(), 1);
+				strictEqual(work.backgroundDispatch(SESSION_ID), null);
+			} finally {
+				await f.stop();
+			}
+		});
 
 		it("returns each detached worker answer once in one collect and drains the root seal on stop", async (t) => {
 			const context = dispatchStubContext();

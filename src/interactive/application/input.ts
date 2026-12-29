@@ -897,6 +897,7 @@ export function createAppInput(scope: ApplicationScope) {
 		steerSelectedDispatch,
 		openInlineSteer,
 		handleInlineSteerInput,
+		canStopWork,
 		cancelActiveRun,
 		announceEmptyScopedSet,
 		backgroundActiveDispatch,
@@ -1205,19 +1206,26 @@ export function createAppInput(scope: ApplicationScope) {
 		cancelActiveRun,
 		handleEscape: (pressed) => {
 			if (!pressed) return clearStop();
-			if (scope.workerStop && Date.now() - scope.workerStop.at <= APPLICATION_DOUBLE_TAP_MS) {
-				const { stop } = scope.workerStop;
+			if (!canStopWork()) {
+				clearStop();
+				return true;
+			}
+			const sessionId = deps.session?.current()?.id ?? deps.chat.getSessionId();
+			const turnId = deps.chat.activeTurnId();
+			if (scope.workerStop?.sessionId === sessionId && Date.now() - scope.workerStop.at <= APPLICATION_DOUBLE_TAP_MS) {
+				const { stop, turnId: armedTurn } = scope.workerStop;
 				clearStop(true);
 				stop();
-				if (deps.chat.turnPhase().kind !== "idle") cancelActiveRun();
+				// A later turn, including a wake after the original dispatch, never belonged to this gesture.
+				if (turnId !== null && turnId === armedTurn && deps.chat.turnPhase().kind !== "idle") cancelActiveRun();
 				return true;
 			}
 			// A delayed expiry callback must not disarm a new pair of presses.
 			clearStop();
-			const stop = deps.backgroundWork?.backgroundDispatch?.();
+			const stop = deps.backgroundWork?.backgroundDispatch?.(sessionId);
 			if (!stop) return false;
 			const timer = setTimeout(clearStop, APPLICATION_DOUBLE_TAP_MS).unref();
-			scope.workerStop = { at: Date.now(), stop, timer };
+			scope.workerStop = { at: Date.now(), sessionId, turnId, stop, timer };
 			footer.refresh();
 			tui.requestRender();
 			setTimeout(() => detachedBatchWake.poke(), 150).unref();

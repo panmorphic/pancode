@@ -70,7 +70,13 @@ export interface ApplicationScope {
 	 * APPLICATION_DOUBLE_TAP_MS (3 s) window. Owned here for the same reason as the leader flag above.
 	 */
 	shutdownArmed: string | false;
-	workerStop?: { at: number; stop: () => void; timer: ReturnType<typeof setTimeout> };
+	workerStop?: {
+		at: number;
+		sessionId: string | null;
+		turnId: string | null;
+		stop: () => void;
+		timer: ReturnType<typeof setTimeout>;
+	};
 	resumablePlans?: import("../../domains/dispatch/fleet-resume.js").ResumableDispatchPlan[];
 	/** Active local voice state published to footer and Alt+U deck, else null. */
 	voiceState: import("../footer/widgets.js").VoiceChromeState | null;

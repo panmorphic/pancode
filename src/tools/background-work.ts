@@ -26,6 +26,7 @@ interface BackgroundControl {
 	level: BackgroundLevel;
 	/** Operator-facing name of the call, e.g. `bash "pnpm test"` or `dispatch (parallel)`. */
 	label: string;
+	sessionId?: string | null;
 	stop?: () => void;
 	convert(): BackgroundOutcome;
 }
@@ -79,7 +80,10 @@ export interface BackgroundWork {
 	 * the level acted on and what is still in front.
 	 */
 	backgroundNext(): BackgroundOutcome;
-	backgroundDispatch(): (() => void) | null;
+	/** A worker already in the background stays stoppable until its owner releases it at settlement. */
+	trackWorkerStop(sessionId: string | null, stop: () => void): () => void;
+	/** Release attached waits and arm only the workers present in this session on the first Esc. */
+	backgroundDispatch(sessionId: string | null): (() => void) | null;
 	/** Label of the call a press would act on, or null when nothing running can be sent back. */
 	foreground(): string | null;
 	/** How many attached dispatches are registered; the interrupt refusal means only dispatch. */
@@ -311,6 +315,7 @@ export function createBackgroundWork(): BackgroundWork {
 	// Map insertion order is registration order: the newest control in a level is the call the operator just watched
 	// start, so a press takes the last entry rather than asking a UI projection which segment is newest.
 	const controls = new Map<string, BackgroundControl>();
+	const workerStops = new Map<() => void, string | null>();
 	const shells = new Map<string, BackgroundShell>();
 	const aborts = new Map<string, (why: string) => void>();
 	const waiters = new Map<string, Set<() => void>>();
@@ -358,10 +363,23 @@ export function createBackgroundWork(): BackgroundWork {
 			if (next === undefined || next === target) return outcome;
 			return { ok: outcome.ok, message: `${outcome.message}; ${next.label} is still in front` };
 		},
-		backgroundDispatch() {
+		trackWorkerStop(sessionId, stop) {
+			workerStops.set(stop, sessionId);
+			return () => void workerStops.delete(stop);
+		},
+		backgroundDispatch(sessionId) {
 			const stops: Array<() => void> = [];
-			for (const control of controls.values())
-				if (control.level === "dispatch" && control.stop && control.convert().ok) stops.push(control.stop);
+			for (const [stop, owner] of workerStops) {
+				if (owner !== sessionId) continue;
+				// Settlement may win the race between the two keypresses.
+				stops.push(() => {
+					if (workerStops.get(stop) === sessionId) stop();
+				});
+			}
+			for (const control of controls.values()) {
+				if (control.level !== "dispatch" || control.sessionId !== sessionId || !control.stop) continue;
+				if (control.convert().ok) stops.push(control.stop);
+			}
 			if (!stops.length) return null;
 			return () => {
 				for (const stop of stops) stop();

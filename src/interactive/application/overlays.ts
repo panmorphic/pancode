@@ -231,13 +231,17 @@ export function createAppOverlays(scope: ApplicationScope) {
 		tui.requestRender();
 	};
 
-	const cancelActiveRun = (): void => {
+	const canStopWork = (): boolean => {
 		const localGrant = deps.chat.attach?.checkLocalInputGrant();
 		if (localGrant !== undefined && !localGrant.ok) {
 			notify("warning", `Input control is held elsewhere: ${localGrant.reason}`, "control:not-holder");
 			tui.requestRender();
-			return;
+			return false;
 		}
+		return true;
+	};
+	const cancelActiveRun = (): void => {
+		if (!canStopWork()) return;
 		operatorExtensions?.cancel();
 		// The stop holds the queue as separate entries and announces it once the run settles (#447).
 		chatRenderer.flush();
@@ -336,6 +340,7 @@ export function createAppOverlays(scope: ApplicationScope) {
 		steerSelectedDispatch,
 		openInlineSteer,
 		handleInlineSteerInput,
+		canStopWork,
 		cancelActiveRun,
 		startNewSession,
 		pendingNewSession: () => newSessionInFlight,

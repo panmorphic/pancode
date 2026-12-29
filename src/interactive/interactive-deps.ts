@@ -282,7 +282,7 @@ export interface InteractiveDeps {
 		BackgroundWork,
 		"foreground" | "list" | "views" | "subscribe" | "stop" | "startShell" | "settleShell" | "collect"
 	> &
-		Partial<Pick<BackgroundWork, "backgroundDispatch">>;
+		Partial<Pick<BackgroundWork, "backgroundDispatch" | "trackWorkerStop">>;
 	onShutdown: () => Promise<void>;
 }
 

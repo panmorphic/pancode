@@ -568,13 +568,26 @@ export function startToolPlan(
 				},
 			},
 		});
+	let finished = false;
+	let releaseStop: (() => void) | undefined;
+	const stopPlan = () => {
+		if (finished || stop.signal.aborted) return;
+		stop.abort();
+		if (!collective) return;
+		const id = `${collective.ledger}/${collective.collective}`;
+		void dispatch.detached?.markCollected(id, ownerSessionId).catch(() => null);
+	};
 	const done = (fleet ? fleet.ready.then(execute) : execute()).finally(() => {
+		finished = true;
+		releaseStop?.();
 		guard.dispose();
 		turn.detach();
 		for (const group of prefixGroups?.values() ?? []) group.release();
 		return fleet?.close(getTerminationCoordinator().getExitCode() === 129 && !stop.signal.aborted);
 	});
 	const trackDetachedPlan = () => {
+		// Releasing the foreground tool or expiring its double-tap hint does not end this scheduler.
+		if (!finished) releaseStop = deps.backgroundWork?.trackWorkerStop(ownerSessionId, stopPlan);
 		const draining = dispatch.collectives?.trackDetachedPlan(done);
 		// Shutdown ends an operator wait without turning a completed plan into a cancellation.
 		if (draining) decisionSignal = AbortSignal.any([guard.signal, draining]);
@@ -604,12 +617,7 @@ export function startToolPlan(
 		collective: () => collective,
 		unavailable: () => unavailable,
 		expired: guard.isExpired,
-		stop() {
-			stop.abort();
-			if (!collective) return;
-			const id = `${collective.ledger}/${collective.collective}`;
-			void dispatch.detached?.markCollected(id, ownerSessionId).catch(() => null);
-		},
+		stop: stopPlan,
 		background() {
 			if (!background) trackDetachedPlan();
 			background = true;
@@ -757,13 +765,14 @@ const CHECKS_WITHHELD_DETACHED =
 export function registerBackgroundControl(
 	deps: DispatchToolDeps,
 	toolCallId: string | undefined,
-	plan: { label: string; refusal: string | null; fire: () => void; stop?: () => void },
+	plan: { sessionId: string | null; label: string; refusal: string | null; fire: () => void; stop?: () => void },
 ): () => void {
 	const registry = deps.backgroundWork;
 	if (registry === undefined || toolCallId === undefined || toolCallId.length === 0) return () => {};
 	const release = registry.register({
 		toolCallId,
 		level: "dispatch",
+		sessionId: plan.sessionId,
 		label: plan.label,
 		...(plan.refusal === null && plan.stop ? { stop: plan.stop } : {}),
 		convert: () => {
