@@ -21,8 +21,9 @@ const json = flags.includes("--json");
 const ask = !json && !process.env.CI && process.stdin.isTTY === true && process.stdout.isTTY === true;
 // A bundle install makes no network call, and a package can come from GitHub.
 const offline = Boolean(process.env.PANCODE_BUNDLE?.trim());
-const COMMAND_MS = 120_000;
-const deadline = Date.now() + 240_000;
+// Nothing is shown while a query waits, so a GitHub that never answers must not look like an upgrade that hangs.
+const COMMAND_MS = 45_000;
+const deadline = Date.now() + 90_000;
 const report = [];
 let servers;
 
