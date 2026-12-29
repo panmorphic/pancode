@@ -1787,7 +1787,7 @@ index 0000000000000000000000000000000000000000..19ad3205b39b156bdcd803b2b1a9486e
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/chrome.rs b/frontends/rioterm/src/screen/panterm/chrome.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..5206df1e883593ea0d31fb4ed33aad7329e7c5ae
+index 0000000000000000000000000000000000000000..ae2e837e453986f68e2aeccafe279da154001545
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/chrome.rs
 @@ -0,0 +1,435 @@
@@ -2142,7 +2142,7 @@ index 0000000000000000000000000000000000000000..5206df1e883593ea0d31fb4ed33aad73
 +                    mouse_y as f32,
 +                    scale_factor,
 +                    window_width,
-+                    num_tabs,
++                    self.sugarloaf.window_size().height,
 +                    &mut self.context_manager,
 +                )
 +            } else {
@@ -2228,11 +2228,14 @@ index 0000000000000000000000000000000000000000..5206df1e883593ea0d31fb4ed33aad73
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/commands.rs b/frontends/rioterm/src/screen/panterm/commands.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..bb3e3e626415ae6933f29eb45c095860a7984eb3
+index 0000000000000000000000000000000000000000..463eb259fe603caeccb33d70af5894e7095aa992
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/commands.rs
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,195 @@
 +use super::*;
++use crate::renderer::island::{Choice, Chooser, SidebarAction, SidebarDamage};
++use rio_window::event::ElementState;
++use rio_window::keyboard::{KeyCode, ModifiersState};
 +
 +impl Screen<'_> {
 +    pub(in crate::screen) fn move_strip_tab(
@@ -2285,7 +2288,123 @@ index 0000000000000000000000000000000000000000..bb3e3e626415ae6933f29eb45c095860
 +    }
 +
 +    pub fn request_new_tab(&mut self, clipboard: &mut Clipboard) {
-+        self.create_tab(clipboard);
++        if self.renderer.island.is_none() {
++            self.create_tab(clipboard);
++            return;
++        }
++        self.cancel_search(clipboard);
++        self.end_sidebar_capture(false);
++        let pane = self.ctx().current();
++        let target = pane.workspace.target();
++        let host = target.and_then(|t| t.host.clone()).unwrap_or_default();
++        let active = target.map(|t| t.cwd.clone()).unwrap_or_else(|| {
++            let (cwd, _) = crate::panterm_control::pane_process(pane);
++            if cwd.is_empty() {
++                pane.launch_dir.clone().unwrap_or_default()
++            } else {
++                cwd
++            }
++        });
++        let home =
++            if self.context_manager.config.shell.program.as_deref() == Some("wsl.exe") {
++                "~".into()
++            } else {
++                dirs::home_dir()
++                    .map(|p| p.to_string_lossy().into_owned())
++                    .unwrap_or_default()
++            };
++        if let Some(strip) = &mut self.renderer.island {
++            if strip.chooser.take().is_none() {
++                strip.cancel_drag();
++                strip.dismiss_color_picker();
++                strip.sidebar.cancel_edit();
++                strip.menu = None;
++                strip.menu_owner = None;
++                let active = if crate::panterm_control::lists::safe(&active) {
++                    active
++                } else {
++                    String::new()
++                };
++                strip.chooser = Some(Chooser::new(active, host, home));
++            }
++        }
++        self.mark_dirty();
++    }
++
++    pub(super) fn chooser_input(
++        &mut self,
++        event: &WindowEvent,
++        clipboard: &mut Clipboard,
++    ) -> bool {
++        let Some(strip) = self.renderer.island.as_mut() else {
++            return false;
++        };
++        let Some(list) = strip.chooser.as_mut() else {
++            return false;
++        };
++        let scale = self.sugarloaf.scale_factor();
++        let size = self.sugarloaf.window_size();
++        let mut toggle = false;
++        match event {
++            WindowEvent::KeyboardInput { event, .. } => {
++                if event.state == ElementState::Pressed {
++                    strip.captured_key = Some(event.physical_key);
++                    let mods = if cfg!(target_os = "macos") {
++                        ModifiersState::SUPER
++                    } else {
++                        ModifiersState::CONTROL | ModifiersState::SHIFT
++                    };
++                    toggle = !event.repeat
++                        && event.physical_key == KeyCode::KeyT
++                        && self.modifiers.state() == mods;
++                } else if strip.captured_key == Some(event.physical_key) {
++                    strip.captured_key = None;
++                }
++            }
++            WindowEvent::CursorMoved { position, .. } => {
++                self.mouse.x = position.x;
++                self.mouse.y = position.y;
++                self.mouse.raw_y = position.y;
++            }
++            WindowEvent::MouseInput { state, button, .. } => {
++                strip.captured_button =
++                    (*state == ElementState::Pressed).then_some(*button);
++            }
++            _ => {}
++        }
++        let choice = if toggle {
++            Choice::Close
++        } else {
++            list.input(
++                event,
++                (self.mouse.x as f32 / scale, self.mouse.y as f32 / scale),
++                (size.width / scale, size.height / scale),
++            )
++        };
++        if matches!(choice, Choice::Island)
++            && strip.sidebar.width(size.width / scale) == 0.0
++        {
++            list.name_island();
++            self.mark_dirty();
++            return true;
++        }
++        if !matches!(choice, Choice::Stay) {
++            strip.chooser = None;
++        }
++        strip.sidebar.set_damage(SidebarDamage::Overlay);
++        let action = match choice {
++            Choice::Island => Some(SidebarAction::NewIsland),
++            Choice::Local(path) => Some(SidebarAction::NewTab(format!("path:{path}"))),
++            _ => None,
++        };
++        if let Some(action) = action {
++            let _ = strip.sidebar.take_damage();
++            if let Err(err) = self.sidebar_action(action, clipboard) {
++                log::warn!("{err}");
++            }
++        }
++        self.mark_dirty();
++        true
 +    }
 +
 +    pub fn panterm_close_split_or_tab(&mut self, clipboard: &mut Clipboard) {
@@ -2301,7 +2420,8 @@ index 0000000000000000000000000000000000000000..bb3e3e626415ae6933f29eb45c095860
 +        self.cancel_search(clipboard);
 +        if self.ctx().len() == 1 {
 +            // Rio's rule for the last tab: macOS closes the window, others keep it.
-+            self.context_manager.close_current_context(&mut self.sugarloaf);
++            self.context_manager
++                .close_current_context(&mut self.sugarloaf);
 +            return;
 +        }
 +        self.request_strip_close(self.ctx().current_grid().tab_id);
@@ -2309,7 +2429,7 @@ index 0000000000000000000000000000000000000000..bb3e3e626415ae6933f29eb45c095860
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/floating.rs b/frontends/rioterm/src/screen/panterm/floating.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..c39ecffe84cde0f5a1d017bb5fd83ee86bab1317
+index 0000000000000000000000000000000000000000..b1a15ce5eb066c522688a82c59833787d32a6f4e
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/floating.rs
 @@ -0,0 +1,581 @@
@@ -2457,7 +2577,7 @@ index 0000000000000000000000000000000000000000..c39ecffe84cde0f5a1d017bb5fd83ee8
 +                .renderer
 +                .island
 +                .as_ref()
-+                .is_some_and(|i| i.menu.is_some() || i.is_color_picker_open() || i.sidebar.editing())
++                .is_some_and(|i| i.chooser.is_some() || i.menu.is_some() || i.is_color_picker_open() || i.sidebar.editing())
 +    }
 +
 +    pub(super) fn float_input(&mut self, event: &WindowEvent, window: &Window) -> bool {
@@ -2896,10 +3016,10 @@ index 0000000000000000000000000000000000000000..c39ecffe84cde0f5a1d017bb5fd83ee8
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/mod.rs b/frontends/rioterm/src/screen/panterm/mod.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..79176073e6606526c2a61ad451f76e09ad9351b0
+index 0000000000000000000000000000000000000000..4ae9609026358867977feea2cc647394a6da98f9
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/mod.rs
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,113 @@
 +mod chrome;
 +mod commands;
 +mod floating;
@@ -2962,6 +3082,7 @@ index 0000000000000000000000000000000000000000..79176073e6606526c2a61ad451f76e09
 +            island.window_hover = None;
 +            island.window_pressed = None;
 +            island.menu = None;
++            island.chooser = None;
 +            island.menu_owner = None;
 +        }
 +        dragged
@@ -2995,6 +3116,9 @@ index 0000000000000000000000000000000000000000..79176073e6606526c2a61ad451f76e09
 +        window: &Window,
 +        clipboard: &mut Clipboard,
 +    ) -> bool {
++        if self.chooser_input(event, clipboard) {
++            return true;
++        }
 +        if self.float_drag.is_some() {
 +            if self.window_overlay_active() {
 +                self.float_drag = None;

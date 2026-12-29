@@ -4,7 +4,7 @@
  * PanTerm control channel v2 (`apps/panterm/patches/0010-control.patch`): the wire contract and client types.
  *
  * Framing: each frame is a little-endian u32 byte length, then UTF-8 fields that each end in NUL; at most 1 MiB.
- * A connection carries one request and one reply, except streams (`events`, `watch-window`, `watch-window-2`).
+ * A connection carries one request and one reply, except streams (`events`, `watch-window`, `watch-window-2`, `list-source`).
  * A reply is `ok` and its values, or `error` and a message.
  *
  * Surfaces: tabs and the panes inside them. Every id is a decimal string, unique across tabs and panes for the
@@ -57,6 +57,18 @@
  * | `workspace-target, pane`                             | (none) or `cwd, session` or `cwd, session, host` | Saved target for an activated tab's pane; empty `session` is folder-only; third field names a fleet host. |
  * | `workspace-bind, pane, cwd, session`                 | (none)            | Records the pane's current folder and resumable session id. |
  * | `workspace-bind-host, pane, host, cwd, session`      | (none)            | Records the pane's fleet host id, optional remote folder and keep-alive tmux session name. |
+ * | `list-source`                                       | (none), then frames | Offer private lists until disconnect. |
+ * | `list-rows, seq, JSON`                              | (none)            | Replace one question's rows, possibly more than once. |
+ *
+ * Only the newest connected source receives `list-query, seq, kind, place` and `list-action, seq, id`.
+ * `list-cancel, seq` releases a question when its list closes, moves or changes source.
+ * `seq` is a window-process unique decimal. On source change the window asks again with a fresh seq.
+ * `place` is kind-specific JSON. For `new-tab`: {host,path,active,activeHost}, empty for local/root/unknown.
+ * Folder and computer ids name the path and configured host for descent. `:active` opens the active remote folder.
+ * `:setup` is a non-selectable hint; `:island` enters the window's native island editor.
+ * Replies are JSON arrays of PantermListRow, at most 512 rows in a 1 MiB frame. No control characters.
+ * Only a current question accepts replacements. Questions, actions and rows never enter surface snapshots or events.
+ * Replies use separate one-shot connections so the Windows relay never needs a bidirectional stream.
  *
  * Launch environment: `n` is a decimal count and each of the `n` fields after it is `NAME=value`. The pane's program
  * gets PanTerm's own environment with these set on top. A name that is empty, holds `=`, `:`, or `/`, starts with
@@ -131,6 +143,29 @@
  */
 
 import type { SurfaceState } from "../../core/views/surface-state.js";
+
+export interface PantermListRow {
+	readonly id: string;
+	readonly icon: string;
+	readonly title: string;
+	readonly note: string;
+	readonly right: string;
+	readonly state: string;
+	readonly inside: boolean;
+}
+
+export interface PantermListQuery {
+	readonly seq: string;
+	readonly kind: string;
+	readonly place: string;
+	replace(rows: readonly PantermListRow[]): Promise<void>;
+}
+
+export interface PantermListSource {
+	query(question: PantermListQuery): void;
+	action(seq: string, id: string): void;
+	cancel(seq: string): void;
+}
 
 export type PantermSurfaceKind = "tab" | "pane";
 

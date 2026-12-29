@@ -35,6 +35,7 @@ import type {
 	PantermFloatOrder,
 	PantermFloatRect,
 	PantermLayoutNode,
+	PantermListSource,
 	PantermOpenTabRequest,
 	PantermPaneRect,
 	PantermPlaceRequest,
@@ -412,7 +413,7 @@ async function relayFor(
 					// The relay has no cancel verb. EOF releases its event pipe once all
 					// one-shot replies drain; a subsequent subscriber gets a fresh bridge.
 					if (
-						(fields[0] === "events" || fields[0] === "watch-window" || fields[0] === "watch-window-2") &&
+						["events", "watch-window", "watch-window-2", "list-source"].includes(fields[0] ?? "") &&
 						relays.get(key) === transport
 					)
 						relays.delete(key);
@@ -1307,6 +1308,64 @@ interface EventStream {
 }
 
 const eventStreams = new Map<string, EventStream>();
+
+export async function offerPantermLists(
+	source: PantermListSource,
+	signal: AbortSignal,
+	options: PantermControlOptions = {},
+): Promise<void> {
+	const connection = await connectTransport(options);
+	if (!connection.ok || signal.aborted) return;
+	const live = new Set<string>();
+	const close = () => {
+		signal.removeEventListener("abort", close);
+		for (const seq of live) source.cancel(seq);
+		live.clear();
+		request.close();
+	};
+	const request = connection.transport.open(["list-source"], {
+		onEnd: close,
+		onFrame([verb, seq, value, place]) {
+			if (verb === "error") return close();
+			if (verb === "list-cancel" && seq) {
+				live.delete(seq);
+				return source.cancel(seq);
+			}
+			if (!seq || !value || signal.aborted) return;
+			if (verb === "list-action") source.action(seq, value);
+			if (verb !== "list-query" || place === undefined) return;
+			live.add(seq);
+			let sending: Promise<void> | undefined;
+			let latest: string | undefined;
+			source.query({
+				seq,
+				kind: value,
+				place,
+				replace(rows) {
+					if (!live.has(seq) || signal.aborted) return Promise.resolve();
+					let count = Math.min(512, rows.length);
+					let json = JSON.stringify(rows.slice(0, count));
+					while (Buffer.byteLength(json) > MAX_CONTROL_FRAME_BYTES - 64) {
+						count = Math.floor(count / 2);
+						json = JSON.stringify(rows.slice(0, count));
+					}
+					// Coalesce full replacements rather than queueing a frame per host behind a slow relay.
+					latest = json;
+					sending ??= (async () => {
+						while (latest && live.has(seq) && !signal.aborted) {
+							const frame = latest;
+							latest = undefined;
+							await sendPantermControl(["list-rows", seq, frame], options);
+						}
+						sending = undefined;
+					})();
+					return sending;
+				},
+			});
+		},
+	});
+	signal.addEventListener("abort", close, { once: true });
+}
 
 function openEventStream(
 	transport: Transport,

@@ -5,10 +5,10 @@ Subject: [PATCH] panterm: startup, tray handover, geometry, refresh and router h
 
 diff --git a/frontends/rioterm/src/application/panterm.rs b/frontends/rioterm/src/application/panterm.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..78450613d5e5abf4a2111d5960b9b14e7b10ee9b
+index 0000000000000000000000000000000000000000..6e89f9bdee9ec0d07e595d46d182e5d645372819
 --- /dev/null
 +++ b/frontends/rioterm/src/application/panterm.rs
-@@ -0,0 +1,228 @@
+@@ -0,0 +1,244 @@
 +use super::*;
 +use crate::panterm_tab::{TabStatus, PROGRESS_STALE_AFTER};
 +use rio_backend::event::WindowId;
@@ -58,6 +58,18 @@ index 0000000000000000000000000000000000000000..78450613d5e5abf4a2111d5960b9b14e
 +        let Router {
 +            routes, clipboard, ..
 +        } = &mut self.router;
++        #[cfg(windows)]
++        if command == crate::panterm_tray::NEXT_WAITING {
++            use crate::context::panterm::WindowOp;
++            for route in routes.values_mut() {
++                if route.window.screen.window_op(WindowOp::NextWaiting).is_ok() {
++                    crate::panterm_control::reconcile_interactive(route);
++                    reveal(route);
++                    break;
++                }
++            }
++            return;
++        }
 +        if command == crate::panterm_tray::NEW_TAB {
 +            let target_id = routes
 +                .iter()
@@ -166,12 +178,16 @@ index 0000000000000000000000000000000000000000..78450613d5e5abf4a2111d5960b9b14e
 +    ) {
 +        use rio_backend::event::{ProgressReport, ProgressState};
 +        if let Some(route) = self.router.routes.get_mut(&window_id) {
++            let status = TabStatus::from(report.state);
 +            if route
 +                .window
 +                .screen
 +                .context_manager
-+                .set_progress_status(route_id, TabStatus::from(report.state))
++                .set_progress_status(route_id, status)
 +            {
++                if status.needs_attention() {
++                    route.window.request_attention();
++                }
 +                route.request_overlay_redraw();
 +            }
 +            let timer_id = TimerId::new(
@@ -1138,10 +1154,10 @@ index 0000000000000000000000000000000000000000..b6be607cb86798de71bdf7a537f82d0b
 +}
 diff --git a/frontends/rioterm/src/panterm_tray.rs b/frontends/rioterm/src/panterm_tray.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..1ddc2b7e584975229df972e88d2061fd32f0562e
+index 0000000000000000000000000000000000000000..7615ebaf3b88134afa866f9453398e2d176bd287
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_tray.rs
-@@ -0,0 +1,500 @@
+@@ -0,0 +1,531 @@
 +//! Close-to-tray and single-instance forwarding (Windows): closing any window while a tab's
 +//! command still runs hides it, and a notification-area icon (Open, New tab, Quit) or a second
 +//! plain `panterm.exe --config-dir <same dir>` brings windows back. A second start with `-e` or
@@ -1156,6 +1172,8 @@ index 0000000000000000000000000000000000000000..1ddc2b7e584975229df972e88d2061fd
 +pub const QUIT: u8 = 2;
 +#[cfg(windows)]
 +pub const OPEN_WINDOW: u8 = 3;
++#[cfg(windows)]
++pub const NEXT_WAITING: u8 = 4;
 +
 +static START_HIDDEN: AtomicBool = AtomicBool::new(false);
 +static ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -1234,13 +1252,13 @@ index 0000000000000000000000000000000000000000..1ddc2b7e584975229df972e88d2061fd
 +}
 +
 +#[cfg(windows)]
-+pub use imp::{config_hash, hand_over, install, remove, take_forward_launches};
++pub use imp::{config_hash, hand_over, install, remove, set_waiting, take_forward_launches};
 +
 +#[cfg(windows)]
 +mod imp {
 +    use super::{
 +        decode_launch, encode_launch, ForwardLaunch, ACTIVE, MAX_COPYDATA_BYTES, NEW_TAB,
-+        OPEN_WINDOW, QUIT, START_HIDDEN,
++        NEXT_WAITING, OPEN_WINDOW, QUIT, START_HIDDEN,
 +    };
 +    use crate::panic::win32_string;
 +    use rio_backend::config::Config;
@@ -1258,7 +1276,7 @@ index 0000000000000000000000000000000000000000..1ddc2b7e584975229df972e88d2061fd
 +    use windows_sys::Win32::System::Threading::CreateMutexW;
 +    use windows_sys::Win32::UI::Shell::{
 +        Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,
-+        NOTIFYICONDATAW,
++        NIM_MODIFY, NOTIFYICONDATAW,
 +    };
 +    use windows_sys::Win32::UI::WindowsAndMessaging::{
 +        AllowSetForegroundWindow, AppendMenuW, CreatePopupMenu, CreateWindowExW,
@@ -1289,6 +1307,7 @@ index 0000000000000000000000000000000000000000..1ddc2b7e584975229df972e88d2061fd
 +        static PENDING: RefCell<Vec<(Config, bool)>> = const { RefCell::new(Vec::new()) };
 +        static PROXY: RefCell<Option<EventLoopProxy<EventPayload>>> = const { RefCell::new(None) };
 +        static ICON: RefCell<Option<NOTIFYICONDATAW>> = const { RefCell::new(None) };
++        static WAITING: Cell<usize> = const { Cell::new(0) };
 +        static CLASS: RefCell<Option<Vec<u16>>> = const { RefCell::new(None) };
 +        static MUTEX: Cell<HANDLE> = const { Cell::new(std::ptr::null_mut()) };
 +        static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
@@ -1470,6 +1489,29 @@ index 0000000000000000000000000000000000000000..1ddc2b7e584975229df972e88d2061fd
 +        }
 +    }
 +
++    pub fn set_waiting(count: usize) {
++        if WAITING.replace(count) == count {
++            return;
++        }
++        let tip = if count == 0 {
++            "PanCode".to_owned()
++        } else {
++            format!("PanCode, {count} waiting")
++        };
++        let update = ICON.with_borrow_mut(|icon| {
++            let data = icon.as_mut()?;
++            data.szTip.fill(0);
++            for (slot, unit) in data.szTip.iter_mut().zip(tip.encode_utf16()) {
++                *slot = unit;
++            }
++            Some(*data)
++        });
++        if let Some(mut data) = update {
++            data.uFlags = NIF_TIP;
++            unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
++        }
++    }
++
 +    /// Take the icon down on exit, so it does not linger until the pointer passes over it.
 +    pub fn remove() {
 +        let was_active = ACTIVE.swap(false, Ordering::Relaxed);
@@ -1520,6 +1562,11 @@ index 0000000000000000000000000000000000000000..1ddc2b7e584975229df972e88d2061fd
 +            }
 +            for (command, label) in [(SHOW, "Open PanCode"), (NEW_TAB, "New tab")] {
 +                AppendMenuW(menu, MF_STRING, 1 + command as usize, win32_string(label).as_ptr());
++            }
++            let waiting = WAITING.get();
++            if waiting > 0 {
++                let label = win32_string(&format!("Next waiting ({waiting})"));
++                AppendMenuW(menu, MF_STRING, 1 + NEXT_WAITING as usize, label.as_ptr());
 +            }
 +            AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
 +            AppendMenuW(menu, MF_STRING, 1 + QUIT as usize, win32_string("Quit PanCode").as_ptr());
@@ -1644,13 +1691,29 @@ index 0000000000000000000000000000000000000000..1ddc2b7e584975229df972e88d2061fd
 +}
 diff --git a/frontends/rioterm/src/router/panterm.rs b/frontends/rioterm/src/router/panterm.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..07da9e84829c176e014226817515ce5312126b81
+index 0000000000000000000000000000000000000000..c7137d9688a9863d2e95fde3a28d863c82a363a1
 --- /dev/null
 +++ b/frontends/rioterm/src/router/panterm.rs
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,80 @@
 +use super::*;
 +
 +impl RouteWindow<'_> {
++    pub fn request_attention(&mut self) {
++        if self.is_focused && self.winit_window.is_visible() != Some(false) {
++            return;
++        }
++        self.winit_window.request_user_attention(Some(
++            rio_window::window::UserAttentionType::Informational,
++        ));
++        self.attention_pending = true;
++    }
++
++    pub fn clear_attention(&mut self) {
++        if std::mem::take(&mut self.attention_pending) {
++            self.winit_window.request_user_attention(None);
++        }
++    }
++
 +    /// Answer an explicit `CSI ? 7701 h` request on `route_id` immediately, and
 +    /// if the monitor refresh rate also changed since last observation, update
 +    /// `vblank_interval` and notify every other subscribed tab in this window.

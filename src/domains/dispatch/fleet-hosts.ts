@@ -42,7 +42,7 @@ function laterIso(a: string | null, b: string | null): string | null {
 	return Date.parse(b) > Date.parse(a) ? b : a;
 }
 
-function readHostStateEvents(): ReadonlyArray<FleetHostStateRecord> {
+export function readHostStateEvents(): ReadonlyArray<FleetHostStateRecord> {
 	try {
 		return loadLocalFleetHostStateRecords(pancodeStatePath());
 	} catch {

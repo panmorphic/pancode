@@ -194,7 +194,7 @@ export const PANTERM_KEY_ALLOWLIST = {
 		keys: { linux: ["ctrl+shift+t"], win32: ["ctrl+shift+t"], darwin: ["super+t"] },
 	},
 	closeTab: {
-		action: "CloseTab",
+		action: "CloseSplitOrTab",
 		keys: { linux: ["ctrl+shift+w"], win32: ["ctrl+shift+w"], darwin: ["super+w"] },
 	},
 	nextTab: {

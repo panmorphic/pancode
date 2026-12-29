@@ -327,7 +327,7 @@ index c892ae977c6ef6b601d9f48bce405d441ecc0b63..d3c1665a27a1e0586153b13e5bbe596e
              activation_token: None,
              #[cfg(x11_platform)]
 diff --git a/rio-window/src/platform_impl/linux/wayland/window/mod.rs b/rio-window/src/platform_impl/linux/wayland/window/mod.rs
-index 64eab28003374dd75c33555b450cfa4dc6f39861..a0332513e186b4f5e64d971bf9a5225c4aca9eed 100644
+index 64eab28003374dd75c33555b450cfa4dc6f39861..fe2ab58a83aef4d2be8bac10061b3d4b3d684cc1 100644
 --- a/rio-window/src/platform_impl/linux/wayland/window/mod.rs
 +++ b/rio-window/src/platform_impl/linux/wayland/window/mod.rs
 @@ -119,6 +119,7 @@ impl Window {
@@ -359,6 +359,21 @@ index 64eab28003374dd75c33555b450cfa4dc6f39861..a0332513e186b4f5e64d971bf9a5225c
      #[inline]
      pub fn is_decorated(&self) -> bool {
          self.window_state.lock().unwrap().is_decorated()
+@@ -542,12 +557,8 @@ impl Window {
+     }
+
+     pub fn request_user_attention(&self, request_type: Option<UserAttentionType>) {
+-        let xdg_activation = match self.xdg_activation.as_ref() {
+-            Some(xdg_activation) => xdg_activation,
+-            None => {
+-                warn!("`request_user_attention` isn't supported");
+-                return;
+-            }
++        let Some(xdg_activation) = self.xdg_activation.as_ref() else {
++            return;
+         };
+
+         // Urgency is only removed by the compositor and there's no need to raise urgency when it
 diff --git a/rio-window/src/platform_impl/linux/wayland/window/state.rs b/rio-window/src/platform_impl/linux/wayland/window/state.rs
 index 66943f4f0710c3f98e6e8cac3feaa9ec0b5e5b69..8f158e19f2e049f4c9364af9eaab487decec42b4 100644
 --- a/rio-window/src/platform_impl/linux/wayland/window/state.rs
