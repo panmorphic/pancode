@@ -1346,10 +1346,10 @@ index 0000000000000000000000000000000000000000..2dafb5031e4f4b17ccc10c0d1e5eed6e
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/files.rs b/frontends/rioterm/src/renderer/island/panterm/files.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..8f539a9f56d28caf13e7b431001b008facc65950
+index 0000000000000000000000000000000000000000..fc380252a097e18af1602bda2b5fca9ca9d9f67a
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/files.rs
-@@ -0,0 +1,886 @@
+@@ -0,0 +1,894 @@
 +//! The window owns expansion and selection. Each expanded folder owns one
 +//! private question, dropped (and therefore cancelled) when it leaves the tree.
 +use super::{chooser::draw::Canvas, *};
@@ -1575,6 +1575,12 @@ index 0000000000000000000000000000000000000000..8f539a9f56d28caf13e7b431001b008f
 +    fn requery(&mut self) {
 +        for path in self.folders.keys().cloned().collect::<Vec<_>>() {
 +            self.ask(&path);
++        }
++        if let Some(root) = self.folders.get_mut(&self.root) {
++            if !root.question.has_source() {
++                *root = Folder::default();
++                self.rebuild();
++            }
 +        }
 +    }
 +
@@ -2047,7 +2053,7 @@ index 0000000000000000000000000000000000000000..8f539a9f56d28caf13e7b431001b008f
 +            0.0,
 +        );
 +        let cy = top + 18.0;
-+        let meta = self.folders.get(&self.root).map(|f| &f.meta);
++        let root = self.folders.get(&self.root);
 +        if !covered(cy) {
 +            c.label(
 +                if self.state.open || self.state.full {
@@ -2075,7 +2081,7 @@ index 0000000000000000000000000000000000000000..8f539a9f56d28caf13e7b431001b008f
 +                },
 +                true,
 +            );
-+            if let Some(m) = meta {
++            if let Some(m) = root.map(|f| &f.meta) {
 +                let width = w - 138.0;
 +                let name = m
 +                    .title
@@ -2199,7 +2205,9 @@ index 0000000000000000000000000000000000000000..8f539a9f56d28caf13e7b431001b008f
 +        }
 +        if self.lines.is_empty() && self.count(h) > 0 && !covered(body + 12.0) {
 +            c.label(
-+                if meta.is_none_or(|m| m.title.is_empty()) {
++                if root.is_some_and(|f| !f.question.has_source()) {
++                    "Start a session to see files"
++                } else if root.is_none_or(|f| f.pending) {
 +                    "Loading…"
 +                } else if self.filter.is_empty() {
 +                    "Empty folder"
