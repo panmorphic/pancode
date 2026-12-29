@@ -200,8 +200,8 @@
 			"id": "social-link-dark",
 			"template": "site/cards/link.html",
 			"output": "site/assets/social-card.png",
-			"sourceSha256": "39d7079b4aba6e7bef8598575ab7e6193a79f33e20f7e5c6f6a55fe1168b5174",
-			"sha256": "f847e063a3b8b157e069ba514e117df504ea0711732a9085616816e328f59afb",
+			"sourceSha256": "c3aeb7512b85e18edc37600f41436a946bdf6a37bb26e385c1282e67a8661d66",
+			"sha256": "be8ca8ea955f6906d37a3ede404ace8a121130af4ea98ed6325fc5d3a756a797",
 			"sources": [
 				"site/cards/link.html",
 				"site/cards/catalog.mjs",
@@ -231,8 +231,8 @@
 			"id": "social-link-light",
 			"template": "site/cards/link-light.html",
 			"output": "site/assets/social-card-light.png",
-			"sourceSha256": "3d25682b327719324938e97daa403f6051ca839250788baf0cecdcc071fb5ecd",
-			"sha256": "f9aaf4c343a8a0aae10605c4fa1be53f8ee8c26f5c77fb4ebcde53954753ad32",
+			"sourceSha256": "065809f4057e7bf048f2173e435238b1ca801a2f579593adbfc61c31f8e3a16c",
+			"sha256": "787d2f49d55932a2b69287d9f80e7915c375ea547aea18c8ca6bb885302f939d",
 			"sources": [
 				"site/cards/link-light.html",
 				"site/cards/catalog.mjs",
@@ -262,8 +262,8 @@
 			"id": "social-square-dark",
 			"template": "site/cards/square.html",
 			"output": "site/assets/social-square.png",
-			"sourceSha256": "39a62d909913724c4827324477b17a90ea17d329565535061303c18925d054dd",
-			"sha256": "e4934aabd03afd0364cdbaca5e7fd1686513a97d21af8fee79e7005a997db0b7",
+			"sourceSha256": "eef6ce61bfa854bbe47b853b4372b5f27a1f247bcae5b4a1a329724e4f3d8690",
+			"sha256": "8cd3ca7b2a868d74e07f71b2e06ee9de430fcdf8b813e44cd609b7b3e21b814e",
 			"sources": [
 				"site/cards/square.html",
 				"site/cards/catalog.mjs",
@@ -293,8 +293,8 @@
 			"id": "social-square-light",
 			"template": "site/cards/square-light.html",
 			"output": "site/assets/social-square-light.png",
-			"sourceSha256": "ea46acdb0d599b912c25491a2ac51d6bc943a6fb0d312ccbb8dd5985299b4d0c",
-			"sha256": "65a1f644e2c40b385bd165f5d67f7ec0d1f2a953875ed08c05e7b7808e58c524",
+			"sourceSha256": "2d4c9995a815873212411d1315c96e7f71ec70bdbb9f8d8cb9bd09397b9fca62",
+			"sha256": "ab9ff793cd34dee07d7356b61996a7f825c91bbb66110a2f33e8ffab3bffe53d",
 			"sources": [
 				"site/cards/square-light.html",
 				"site/cards/catalog.mjs",
@@ -324,7 +324,7 @@
 			"id": "social-docs-dark",
 			"template": "site/cards/link.html",
 			"output": "site/assets/social-docs.png",
-			"sourceSha256": "d42ba39d1433401633b73596bc1e4f7e5d0975459113a3208ac2707b52a3dcde",
+			"sourceSha256": "3bcbc7aa6fb19a58cf318062db27be5cd94255619defd07f69455a1f26ffc341",
 			"sha256": "0aef64868616a4f558f2faf9c5195dd491ca98c6d00f48f946cf7e88f829e524",
 			"sources": [
 				"site/cards/link.html",
@@ -355,7 +355,7 @@
 			"id": "social-research-dark",
 			"template": "site/cards/link.html",
 			"output": "site/assets/social-research.png",
-			"sourceSha256": "bb9302e452d03dd4fc0a7bad772ebf908b7e28dae857ca61f60fcdc7bd5293c0",
+			"sourceSha256": "9a6c48787e65ca439dcca6e6b673d492240681f83f62fd48a9ec7222694b1518",
 			"sha256": "881abff6093e40d4184e2ff43dcedd21a52ae6a785ec1cb97b386efb8792a9d2",
 			"sources": [
 				"site/cards/link.html",
@@ -386,7 +386,7 @@
 			"id": "social-hub-dark",
 			"template": "site/cards/link.html",
 			"output": "site/assets/social-hub.png",
-			"sourceSha256": "4daf364caf85ec2ab1dbc7ce173db2ec9ff027a06e57ae7a025936bb6d20b9a5",
+			"sourceSha256": "1a3fc4d19b56c9b5e10d7ba9765ee40d95107d691d1ac4cb710e61092a398de3",
 			"sha256": "55a5be67bd5d62609b37ea251eb3a1d2f0974e7b74691e5c90f72bde31caab72",
 			"sources": [
 				"site/cards/link.html",
@@ -417,7 +417,7 @@
 			"id": "social-docs-light",
 			"template": "site/cards/link-light.html",
 			"output": "site/assets/social-docs-light.png",
-			"sourceSha256": "cdcdf6b06abc5e1b49755ceaac5bf93bfb4fd9ea513ced660481e41f1aed12cc",
+			"sourceSha256": "0956316a02a6bca3db71a8ee6d3b6ea9b8188f2ad0a40997eb5580750ae927d6",
 			"sha256": "75464a555432f351b939f44bfe1b6901f6fba4b1ac55ac32f367ef874d1434eb",
 			"sources": [
 				"site/cards/link-light.html",
@@ -448,7 +448,7 @@
 			"id": "social-research-light",
 			"template": "site/cards/link-light.html",
 			"output": "site/assets/social-research-light.png",
-			"sourceSha256": "5b7b468e28a2769f8b4723981225ba34ce80a5d3aaa6cfdc02ac753877a72f5e",
+			"sourceSha256": "c19376741761820e9e37e9312a1827997310409e9d271834a56063d3bfcfb3a0",
 			"sha256": "4b27591dde923e66c4c91a394e3059cab4f511468351348afa962cd9adeb10ec",
 			"sources": [
 				"site/cards/link-light.html",
@@ -479,7 +479,7 @@
 			"id": "social-hub-light",
 			"template": "site/cards/link-light.html",
 			"output": "site/assets/social-hub-light.png",
-			"sourceSha256": "8cbc584849fcb2d6a403f2a44fa82c8fe021106d5750bd406302380246f7687b",
+			"sourceSha256": "76ac611636b51a9d13c1cb6bcd4f0e5222df0c89417358e3b5d051abc79b562c",
 			"sha256": "474c9e01f696db0df0eda78fc2bd9782a4fba86522cca7a7772030610bdbe331",
 			"sources": [
 				"site/cards/link-light.html",
