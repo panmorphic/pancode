@@ -41,7 +41,6 @@ export interface FirstLightWords {
 const inkOf = (hexes: Record<keyof typeof DARK, string>) =>
 	Object.fromEntries(Object.entries(hexes).map(([name, hex]) => [name, hexRgb(hex)])) as Record<keyof typeof DARK, Rgb>;
 const DARK = {
-	ground: "#0c0c0c",
 	left: "#0b6552",
 	leftFar: "#0b1f1b",
 	right: "#1a5189",
@@ -56,7 +55,6 @@ const DARK = {
 	code: "#6db9ff",
 };
 const LIGHT = {
-	ground: "#fafaf7",
 	left: "#a5f0da",
 	leftFar: "#eefaf5",
 	right: "#b3d8fb",
@@ -70,7 +68,7 @@ const LIGHT = {
 	pan: "#007a5e",
 	code: "#0f64ab",
 };
-export type FirstLightInk = ReturnType<typeof inkOf>;
+export type FirstLightInk = ReturnType<typeof inkOf> & { readonly ground: Rgb };
 export const FIRST_LIGHT_INK = { dark: inkOf(DARK), light: inkOf(LIGHT) };
 
 const mix = (a: Rgb, b: Rgb, t: number): Rgb => [

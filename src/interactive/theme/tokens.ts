@@ -3,6 +3,7 @@
 import { terminalBackground, terminalBackgroundColor, terminalColorVersion } from "../../core/terminal-background.js";
 import { type ColorDepth, colorDepth } from "../../core/terminal-preferences.js";
 import {
+	BUILTIN_THEMES,
 	type BuiltinThemeId,
 	effectiveContrastMode,
 	projectThemePalette,
@@ -27,6 +28,7 @@ import {
 	type PancodeToken as NamedColorToken,
 	type PaletteColor,
 	paletteProjection,
+	type Rgb,
 	TERMINAL_PALETTE,
 	type ThemeBackground,
 } from "../../core/theme-token-hex.js";
@@ -66,8 +68,13 @@ export const LOOP_INK = {
 	failing: { fg: "composerRail", state: "error" },
 } as const;
 
+export function chatGround(light: boolean): Rgb {
+	const spec = BUILTIN_THEMES[light ? "pancode-light" : "pancode-dark"];
+	const reported = spec.mode === terminalBackground() ? terminalBackgroundColor() : null;
+	return reported ?? hexRgb(spec.ground.paper);
+}
+
 const stoneTones = (light: boolean) => ({
-	ground: hexRgb(light ? "#fafaf7" : "#0c0c0c"),
 	ink: hexRgb(light ? "#17211f" : "#eef3f1"),
 	mid: hexRgb(light ? "#5f6b68" : "#97a3a0"),
 	amber: hexRgb(light ? "#b4560a" : "#ffa24d"),
