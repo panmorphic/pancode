@@ -125,8 +125,7 @@ function workWakeItem(
 	if (decisions.length)
 		facts.push(`${countNoun(decisions.length, "worker request waits", "worker requests wait")} for Panos's decision`);
 	const results: string[] = [];
-	if (ready.length)
-		results.push("Results are collected into this turn ([Collected] above). Act on them without polling status.");
+	if (ready.length) results.push("Use [Collected] if present; do not poll status.");
 	for (const v of unsaved) results.push(`Warning: ${fleetRootResultNotSavedMessage(v.id, v.resultNotSaved)}`);
 	if (decisions.length)
 		results.push(

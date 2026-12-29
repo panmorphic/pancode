@@ -50,7 +50,7 @@ describe("monitor and steer tools", () => {
 			events: (async function* () {
 				const outcome = await done;
 				// A provenance report carries the observed-evidence obligation (fleet design 4.8): the stub reads before it answers.
-				if (outcome.exitCode === 0) for (const event of observedReadEvents()) yield event;
+				if (outcome.exitCode === 0) for (const event of observedReadEvents("package.json")) yield event;
 				if (outcome.exitCode === 0)
 					yield {
 						type: "message_end",
@@ -136,7 +136,7 @@ describe("monitor and steer tools", () => {
 				spawnWorker: () => {
 					const worker = controlledWorker(
 						JSON.stringify({
-							findings: [{ claim: `finding-${++started}`, path: "fixture.txt", line: 1 }],
+							findings: [{ claim: `finding-${++started}`, path: "package.json", line: 1 }],
 							needsSplit: false,
 							proposedSubtasks: [],
 						}),

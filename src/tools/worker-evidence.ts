@@ -208,7 +208,6 @@ export function compactHelperResultLines(run: FinishedRun, integrity: RunIntegri
 		// The run's own work counters: without them a helper result hides `mutations:no` on an edit task (FX-4).
 		...activityLabels(run, finishedRunTrustStatus(run, integrity)).map((label) => `  ${label}`),
 		...taskWorktreeLines(run),
-		`  Run record available on demand: monitor(action="record", target=${JSON.stringify(run.runId)}).`,
 		...skillLoadLabels(run).map((label) => `  ${label}`),
 	];
 }
@@ -234,7 +233,8 @@ function hasSourceCitation(text: string): boolean {
 function isMutationClassRun(run: FinishedRun, status: CanonicalTrustStatus): boolean {
 	// A read-only agent settles `not_applicable`; recon that changes nothing is
 	// the expected outcome there, not a missing effect.
-	if (status.validationGrounding.state === "not_applicable") return false;
+	if (status.validationGrounding.state === "not_applicable" || run.facts.verification.basis === "read-only-agent")
+		return false;
 	if (run.facts.executionRole === "builder" || run.facts.executionRole === "recovery") return true;
 	return run.facts.quality?.resultContract?.sourceId?.startsWith("agent-result-contract:mutation-report") === true;
 }

@@ -12,7 +12,7 @@ export function runResultWord(run: RunEnvelope | RunResult | null): string {
 	if (!run) return "missing";
 	if (run.outcome === "canceled") return "canceled";
 	if (isPartialWorkOutcomeCode(run.outcomeCode)) return PARTIAL_WORK_SHORT_LABEL;
-	const outcome = "status" in run ? runRecordWord(run) : (run.outcome ?? (run.exitCode === 0 ? "succeeded" : "failed"));
+	const outcome = "status" in run ? runRecordWord(run) : run.outcome;
 	return outcome === "succeeded" && run.exitCode !== 0 ? "failed" : outcome;
 }
 
