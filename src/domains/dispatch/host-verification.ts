@@ -483,8 +483,11 @@ function candidateBrokenPath(
 }
 
 /** A repeated declaration is one check, not another execution or another receipt row. */
-function distinctTaskChecks(request: Pick<DispatchRequest, "resolvedVerification" | "taskWorktree">) {
-	return new Map(taskChecks(request).map((check) => [checkDedupeKey(check), check]));
+function distinctTaskChecks(
+	request: Pick<DispatchRequest, "resolvedVerification" | "taskWorktree">,
+	sandbox?: MainSandboxPolicy,
+) {
+	return new Map(taskChecks(request).map((check) => [checkDedupeKey(check, sandbox), check]));
 }
 
 export async function runHostVerification(input: {
@@ -507,7 +510,7 @@ export async function runHostVerification(input: {
 	const env = input.env ?? process.env;
 	const results: RunHostVerificationCheck[] = [];
 	const brokenPaths: string[] = [];
-	for (const resolvedCheck of distinctTaskChecks(input.request).values()) {
+	for (const resolvedCheck of distinctTaskChecks(input.request, input.shellSandbox).values()) {
 		if (input.signal?.aborted) break;
 		const broken =
 			input.request.candidateWorktree === undefined
@@ -774,7 +777,9 @@ export function createBatchVerificationGate(
 			(member) =>
 				!member.signal?.aborted && member.workerSuccessful && (member.request.resolvedVerification?.length ?? 0) > 0,
 		);
-		const memberChecks = new Map(contributors.map((member) => [member, distinctTaskChecks(member.request)]));
+		const memberChecks = new Map(
+			contributors.map((member) => [member, distinctTaskChecks(member.request, member.shellSandbox)]),
+		);
 		const distinct = new Map<
 			string,
 			{ resolvedCheck: ResolvedCheck; declarers: BatchVerificationParticipant[]; index: number }

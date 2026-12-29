@@ -116,6 +116,43 @@ it("runs repeated declarations once per checkout and records the same tested tre
 	strictEqual(batch[1]?.checks[0]?.evidenceRunId, "first");
 });
 
+it("reuses only the sealed host check, not the memo's copy or a different command with the same id", async () => {
+	const root = project([]);
+	const stateDir = process.env.PANCODE_STATE_DIR;
+	ok(stateDir);
+	const memoPath = join(stateDir, "dispatch-verification-memo.json");
+	const run = async (value: string) => {
+		const { receipt } = await settleStubBuilder({
+			cwd: root,
+			report: { completion: { state: "done", limitations: [], unverified: [] }, mutatedPaths: [], validations: [] },
+			resolvedVerification: [
+				{ check: "unit", argv: [process.execPath, "-p", JSON.stringify(value)], cwd: root, timeoutMs: 5_000 },
+			],
+		});
+		const check = receipt.hostVerification?.checks[0];
+		ok(check);
+		return check;
+	};
+	const first = await run("first");
+	strictEqual(first.exitCode, 0);
+	const read = () => JSON.parse(readFileSync(memoPath, "utf8"));
+	const memo = read();
+	memo.entries[0].check = { ...first, outputTail: "not sealed" };
+	writeFileSync(memoPath, JSON.stringify(memo));
+	const reused = await run("first");
+	strictEqual(reused.memo, true);
+	strictEqual(reused.outputTail, first.outputTail);
+	strictEqual(reused.artifactPath, first.artifactPath);
+
+	const second = await run("second");
+	strictEqual(second.memo, false);
+	memo.entries[0].key = read().entries[0].key;
+	writeFileSync(memoPath, JSON.stringify(memo));
+	const fresh = await run("second");
+	strictEqual(fresh.memo, false);
+	match(fresh.outputTail, /second/u);
+});
+
 it("refuses a dispatch whose host check the direct verify call would not admit, and verifies the task worktree", async () => {
 	// Command strings are policy data only: the refused dispatch never runs them.
 	const root = project([
