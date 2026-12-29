@@ -2867,7 +2867,7 @@
 			"summary": "Cut the failed test, boundary edit and passing check from tui-verify",
 			"city": {
 				"from": { "scenario": "panterm-verify", "shot": "tui-verify" },
-				"wall": { "name": "verify", "crop": "1408x588+332+126" }
+				"wall": { "name": "verify", "crop": "1660x693+372+474", "size": "1408x588" }
 			},
 			"steps": []
 		}
