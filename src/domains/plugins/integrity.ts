@@ -19,10 +19,13 @@ import { isSameOrDescendant } from "../../core/path-containment.js";
 interface PluginContentDigestOptions {
 	/** Root-relative regular files whose exact hashed bytes should be returned. */
 	capture?: ReadonlyArray<string>;
+	/** Compute a second, code-only digest from the same verified bytes on update. */
+	textFile?: (relativePath: string) => boolean;
 }
 
 interface PluginContentDigestResult {
 	digest: string;
+	codeDigest?: string;
 	captured: ReadonlyMap<string, Buffer>;
 }
 
@@ -221,20 +224,19 @@ export function pluginContentDigestWithCapture(
 		throw new Error(`extension root changed while being canonicalized: ${resolvedRoot}`);
 	}
 	const hash = createHash("sha256");
+	const code = options.textFile ? createHash("sha256") : undefined;
 	const requested = new Set((options.capture ?? []).map((entry) => entry.replaceAll(path.sep, "/")));
 	const captured = new Map<string, Buffer>();
 	const visit = (absolutePath: string, relativePath: string, parentCanonicalDir: string): void => {
+		const key = relativePath.replaceAll(path.sep, "/");
 		const stat = lstatSync(absolutePath);
 		if (stat.isSymbolicLink()) {
 			if (relativePath === "") {
 				throw new Error(`extension root changed to a symbolic link while being hashed: ${absolutePath}`);
 			}
-			digestFrame(
-				hash,
-				"link",
-				relativePath,
-				readStableContainedLink(absolutePath, parentCanonicalDir, stat, canonicalRoot),
-			);
+			const link = readStableContainedLink(absolutePath, parentCanonicalDir, stat, canonicalRoot);
+			digestFrame(hash, "link", relativePath, link);
+			if (code) digestFrame(code, "link", relativePath, link);
 			return;
 		}
 		if (stat.isDirectory()) {
@@ -252,16 +254,67 @@ export function pluginContentDigestWithCapture(
 			}
 			const payload = readStableRegularFile(absolutePath, stat);
 			digestFrame(hash, "file", relativePath, payload);
-			const key = relativePath.replaceAll(path.sep, "/");
+			if (code && !options.textFile?.(key)) digestFrame(code, "file", relativePath, payload);
 			if (requested.has(key)) captured.set(key, payload);
 			return;
 		}
 		throw new Error(`unsupported filesystem entry in extension: ${absolutePath}`);
 	};
 	visit(resolvedRoot, "", canonicalRoot);
-	return { digest: hash.digest("hex"), captured };
+	return { digest: hash.digest("hex"), captured, ...(code ? { codeDigest: code.digest("hex") } : {}) };
 }
 
 export function pluginContentDigest(root: string): string {
 	return pluginContentDigestWithCapture(root).digest;
+}
+
+const ROOT_TEXT_FILE = /^(?:README|CHANGELOG|LICENSE|NOTICE)(?:\.(?:md|txt|rst))?$/iu;
+const EXT_MANIFEST_FILE = /^pancode-extension\.(?:yaml|yml|json)$/u;
+
+/**
+ * Digest of an extension's executable files (everything except root doc files,
+ * `docs/*.md`, and the manifest file itself whose runtime fields are hashed
+ * separately). Changing code invalidates approval; editing docs/description alone does not.
+ */
+export function extensionFilesDigest(root: string, expected: string, entrypoint?: string): string {
+	return verifiedCodeDigest(
+		root,
+		expected,
+		(rel) =>
+			rel !== entrypoint?.replace(/^\.\//u, "") &&
+			(ROOT_TEXT_FILE.test(rel) || EXT_MANIFEST_FILE.test(rel) || /^docs\/.*\.md$/iu.test(rel)),
+	);
+}
+
+function verifiedCodeDigest(root: string, expected: string, textFile: (rel: string) => boolean): string {
+	const { digest, codeDigest } = pluginContentDigestWithCapture(root, { textFile });
+	if (digest !== expected || !codeDigest) throw new Error("package changed during review; review a fresh plan");
+	return codeDigest;
+}
+
+/**
+ * Digest of a plugin's MCP declaration and non-text files. Excludes declared text
+ * resource folders (unless an MCP server references them) and root docs, so a
+ * text-only skill/agent/prompt/playbook update keeps unchanged server trust.
+ */
+export function pluginServerFilesDigest(
+	root: string,
+	expected: string,
+	resourceDirs: ReadonlyArray<string>,
+	referencedText: string,
+): string {
+	const textDirs = resourceDirs
+		.map((dir) => dir.replaceAll("\\", "/").replace(/^\.\//u, "").replace(/\/+$/u, ""))
+		.filter(Boolean);
+	return verifiedCodeDigest(
+		root,
+		expected,
+		(rel) =>
+			!referencedText.includes(path.posix.basename(rel)) &&
+			(rel === "plugin.json" ||
+				rel === "mcp.json" ||
+				rel === "SKILL.md" ||
+				ROOT_TEXT_FILE.test(rel) ||
+				(/\.(?:md|mdx|txt|yaml|yml)$/iu.test(rel) && textDirs.some((dir) => rel === dir || rel.startsWith(`${dir}/`)))),
+	);
 }

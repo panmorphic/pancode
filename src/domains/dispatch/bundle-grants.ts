@@ -256,6 +256,7 @@ export function createGrantDesk(rt: DispatchRuntime) {
 		ref: string;
 		cwd: string;
 		signal?: AbortSignal;
+		onLanding?: () => void;
 		agentId?: string;
 	}): Promise<DispatchLandOutcome> => {
 		const refused = (why: string): DispatchLandOutcome => ({
@@ -322,6 +323,9 @@ export function createGrantDesk(rt: DispatchRuntime) {
 			await options?.checkoutSnapshot?.(input.cwd).catch(() => undefined);
 			const remote = taskWorktreeRemote(landing.root, landing.runId);
 			const landAgentId = input.agentId ?? authoringRecipeId(rt.core.agents, runRecord, landing);
+			// Cancellation can win while the card, checkout lock or snapshot is pending, never after merge starts.
+			if (input.signal?.aborted) return { ...refused("canceled before landing"), branch: plan.branch };
+			input.onLanding?.();
 			const result = await executeTaskLand(landing, landAgentId === undefined ? {} : { agentId: landAgentId });
 			recordRunLanding(landing.runId, result.landing);
 			const stayed = await releaseKeptRemoteTaskWorktree(landing.worktree, remote);

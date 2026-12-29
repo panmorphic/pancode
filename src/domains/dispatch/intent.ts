@@ -335,7 +335,10 @@ export function normalizeIntentVerification(
 		return fail("verification_malformed", "intent.verification must be an array");
 	}
 	if (rawVerification.length > DISPATCH_INTENT_VERIFICATION_CAP) {
-		return fail("verification_over_cap", `intent.verification exceeds the ${DISPATCH_INTENT_VERIFICATION_CAP}-entry cap`);
+		return fail(
+			"verification_over_cap",
+			`intent.verification exceeds the ${DISPATCH_INTENT_VERIFICATION_CAP}-entry cap including operator-named checks; remove duplicate or optional checks so all required checks fit.`,
+		);
 	}
 	const verification: DispatchIntentVerification[] = [];
 	for (const [index, entry] of rawVerification.entries()) {

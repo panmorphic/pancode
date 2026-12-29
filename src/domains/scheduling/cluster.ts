@@ -46,7 +46,8 @@ export interface FleetRegistry {
 	hasRemoteHosts(): boolean;
 	/** All hosts, implicit local first, then declaration order. */
 	list(): FleetHostSnapshot[];
-	get(id: string): FleetHostSnapshot | null;
+	/** Channel health only. Placement checks the actual project, not the display snapshot's working directory. */
+	channelState(id: string): Pick<FleetHostSnapshot, "state" | "stateReason">;
 	/** Raw settings entry for a remote host; null for local/unknown ids. */
 	config(id: string): FleetHostSettings | null;
 	/** Record a probe or worker heartbeat for staleness display. */
@@ -133,7 +134,7 @@ export function createFleetRegistry(
 				kind: "local",
 				state: state.state,
 				stateReason: state.stateReason,
-				activeWorkers: activeWorkers?.(LOCAL_HOST_ID) ?? 0,
+				activeWorkers: capacity?.used ?? activeWorkers?.(LOCAL_HOST_ID) ?? 0,
 				maxWorkers: capacity?.limit ?? Number.POSITIVE_INFINITY,
 				capacityBound: capacity?.bound ?? null,
 				labels: [],
@@ -166,10 +167,9 @@ export function createFleetRegistry(
 		list() {
 			return [snapshotFor(LOCAL_HOST_ID, null), ...getHosts().map((host) => snapshotFor(host.id, host))];
 		},
-		get(id) {
-			if (id === LOCAL_HOST_ID) return snapshotFor(LOCAL_HOST_ID, null);
-			const config = findConfig(id);
-			return config ? snapshotFor(id, config) : null;
+		channelState(id) {
+			const { state, stateReason } = stateFor(id);
+			return { state, stateReason };
 		},
 		config(id) {
 			return id === LOCAL_HOST_ID ? null : findConfig(id);

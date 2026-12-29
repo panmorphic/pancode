@@ -2,7 +2,16 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert, { deepStrictEqual, match, ok, rejects, strictEqual, throws } from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import path, { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, it, test } from "node:test";
@@ -32,6 +41,7 @@ import {
 	workerPage,
 } from "../../src/domains/agentives/index.js";
 import type { AgentsContract } from "../../src/domains/agents/contract.js";
+import { parseCouncilReport } from "../../src/domains/agents/index.js";
 import type { DispatchContract, DispatchRequest } from "../../src/domains/dispatch/contract.js";
 import {
 	getDetachedBatch,
@@ -40,6 +50,7 @@ import {
 	markDetachedBatchOwnerTold,
 	registerDetachedBatch,
 } from "../../src/domains/dispatch/detached-batches.js";
+import { createDispatchRunEventRegistry } from "../../src/domains/dispatch/dispatch-run-events.js";
 import {
 	gateDecisionsDirectory,
 	preparePendingGateDecisionRecovery,
@@ -65,6 +76,7 @@ import {
 	spawnWorkerProcess,
 	type WorkerSpec,
 } from "../../src/domains/dispatch/worker-spawn.js";
+import { assertWriteBoundary } from "../../src/domains/dispatch/write-boundary.js";
 import { resolveWriteRootRequest } from "../../src/domains/dispatch/write-root-requests.js";
 import { buildDispatchMemorySection } from "../../src/domains/memory/dispatch-section.js";
 import { memoryStorePath } from "../../src/domains/memory/store.js";
@@ -98,6 +110,7 @@ import { verifyRunRecordReport } from "../../src/session-control/view-artifacts/
 import { registerAllTools } from "../../src/tools/bootstrap.js";
 import { builtin } from "../../src/tools/builtin-tool-catalog.js";
 import type { RegisteredDispatchToolDeps } from "../../src/tools/dispatch-call.js";
+import { runCouncil } from "../../src/tools/dispatch-council.js";
 import { runForegroundPlan } from "../../src/tools/dispatch-modes.js";
 import { describeDispatchPlan } from "../../src/tools/dispatch-plan.js";
 import { loadVerifiedScoutSource } from "../../src/tools/dispatch-scout-admission.js";
@@ -112,8 +125,21 @@ import {
 	restoreDispatchState,
 } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
-import { fixtureEnvelope } from "../harness/receipt.js";
+import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+it("a write boundary permits a missing file but not a dangling link to a missing file", {
+	skip: process.platform === "win32",
+}, async (t) => {
+	const scratch = await isolatePancodeEnv("pancode-worker-boundary-");
+	t.after(() => scratch.restore());
+	const root = join(scratch.dir, "repo");
+	mkdirSync(root);
+	execFileSync("git", ["init", "-q"], { cwd: root });
+	assertWriteBoundary(root, ["new/file"]);
+	symlinkSync(join(scratch.dir, "missing"), join(root, "link"));
+	throws(() => assertWriteBoundary(root, ["link"]), /ENOENT|outside the workspace/u);
+});
 
 describe("dispatch heartbeat and finalization", () => {
 	beforeEach(async () => isolateDispatchState());
@@ -165,6 +191,58 @@ describe("dispatch heartbeat and finalization", () => {
 		requestOrigin: "internal" as const,
 		resultContractOverride: { kind: "provenance-report" as const },
 	};
+
+	it("never accepts a zero exit without verified SSH delivery metadata", async () => {
+		const controlled = controlledWorker();
+		let released = 0;
+		controlled.worker.delivery = {
+			getVerifiedMeta: () => null,
+			releaseClaim: () => {
+				released += 1;
+			},
+		} as NonNullable<SpawnedWorker["delivery"]>;
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		settings.fleet.retry.maxRetries = 0;
+		const bundle = makeDispatchBundle(dispatchStubContext({ settings }), { spawnWorker: () => controlled.worker });
+		await bundle.extension.start();
+		try {
+			const run = await bundle.contract.dispatch(request);
+			controlled.finish();
+			const receipt = await run.finalPromise;
+			strictEqual(receipt.outcome, "failed");
+			match(receipt.outcomeDetail ?? "", /without verified .* final metadata/);
+			strictEqual(bundle.contract.getRun(run.runId)?.status, "failed");
+			strictEqual(released, 1);
+		} finally {
+			controlled.finish();
+			await bundle.extension.stop?.();
+		}
+	});
+
+	it("skips host checks for an unchanged agent scout whose recipe makes it read-only", async () => {
+		const controlled = controlledWorker();
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		settings.fleet.retry.maxRetries = 0;
+		const bundle = makeDispatchBundle(dispatchStubContext({ settings }), { spawnWorker: () => controlled.worker });
+		await bundle.extension.start();
+		try {
+			const cwd = mkdtempSync(join(tmpdir(), "scout-check-"));
+			const run = await bundle.contract.dispatch({
+				...request,
+				requestOrigin: "agent",
+				cwd,
+				resolvedVerification: [{ check: "test", argv: [process.execPath, "-e", "process.exit(1)"], cwd, timeoutMs: 5000 }],
+			});
+			controlled.finish();
+			const receipt = await run.finalPromise;
+			strictEqual(receipt.safety?.readOnly, true);
+			strictEqual(receipt.hostVerification, undefined);
+			strictEqual(receipt.outcome, "succeeded");
+		} finally {
+			controlled.finish();
+			await bundle.extension.stop?.();
+		}
+	});
 
 	it("keeps parallel receipts sealed while heartbeat ticks during contended final persistence", async (t) => {
 		t.mock.timers.enable({ apis: ["setInterval"] });
@@ -701,8 +779,23 @@ describe("dispatch heartbeat and finalization", () => {
 				processExitCode: null,
 			}),
 		);
-		await canceledJournal.close();
 		await ledger.persist();
+		// A finalization failure can leave an already terminal row with the right outcome but stale details.
+		ledger.update(canceled.id, {
+			status: "interrupted",
+			outcome: "canceled",
+			outcomeDetail: "stale",
+			exitCode: 42,
+			endedAt: canceled.startedAt,
+		});
+		const repair = recoverAbandonedRuns(ledger, {
+			journalUnsealed: (id) => id === canceled.id,
+			where: (run) => run.id === canceled.id,
+		});
+		deepStrictEqual(repair.unsealed, [{ runId: canceled.id, settlement: null }]);
+		strictEqual(ledger.get(canceled.id)?.outcomeDetail, "canceled by operator");
+		strictEqual(ledger.get(canceled.id)?.exitCode, null);
+		await canceledJournal.close();
 
 		const bundle = makeDispatchBundle(dispatchStubContext());
 		await bundle.extension.start();
@@ -2283,6 +2376,98 @@ describe("detail ledger resume", () => {
 			await loop.whenSettled();
 			await session.close();
 		}
+	});
+});
+
+function gateFixtureReceipt(id: string) {
+	const draft = fixtureReceiptDraft(fixtureEnvelope(id));
+	ok(draft.routingIntent);
+	return { ...draft, routingIntent: draft.routingIntent, digest: "0".repeat(64) };
+}
+
+test("a retried dispatch summary identifies the terminal attempt and never reuses an earlier answer", async () => {
+	const events = (async function* () {
+		yield { type: "message_end", message: { role: "assistant", content: "Earlier answer" } };
+		yield { type: "attempt_start", runId: "run-retry" };
+	})();
+	const registry = createDispatchRunEventRegistry({ journal: null });
+	const receipt = gateFixtureReceipt("run-retry");
+	const { summary } = await registry.registerSingle(
+		{ runId: "run-original", events, finalPromise: Promise.resolve(receipt) },
+		"scout",
+	).completion;
+	strictEqual(summary.terminalAttemptRunId, receipt.runId);
+	strictEqual(summary.lastAssistantText, "");
+});
+
+describe("council gate results", () => {
+	beforeEach(async () => isolateDispatchState());
+	afterEach(() => restoreDispatchState());
+
+	async function judged(failed?: string) {
+		let sealed = "";
+		const deps = {
+			getAgentSpecs: () => [],
+			runEvents: createDispatchRunEventRegistry({ journal: null }),
+			dispatch: {
+				getRun: () => null,
+				abort: () => {},
+				dispatch: async ({ council, gate, briefing }: DispatchRequest) => {
+					const label = council?.label;
+					if (label === "offline") throw new Error("dispatch: connection 'lab' unavailable: offline");
+					const judge = label === "synthesis";
+					if (judge) {
+						match(briefing ?? "", /\[offline\] failed.*connection 'lab' unavailable/);
+						strictEqual(gate?.subjects?.length, 2);
+					}
+					const content = judge ? '{"verdict":"Keep","text":"Both agree."}' : "Keep.";
+					const runId = `run-${label}`;
+					const result = { ...gateFixtureReceipt(runId), gate, council };
+					return {
+						runId,
+						events: (async function* () {
+							yield { type: "message_end", message: { role: "assistant", content } };
+						})(),
+						finalPromise: Promise.resolve(label === failed ? { ...result, exitCode: 1, outcome: "failed" } : result),
+					};
+				},
+				sealCouncilSynthesis: async ({ text }: { text: string }) => {
+					sealed = text;
+					return gateFixtureReceipt("run-report");
+				},
+			},
+		} as unknown as RegisteredDispatchToolDeps;
+		const result = await runCouncil({
+			deps,
+			base: { agentId: "scout", executionRole: "seat", task: "Keep it?" },
+			council: { members: [{ label: "one" }, { label: "offline" }, { label: "two" }], rounds: 1, synthesis: "judge" },
+			sessionId: null,
+		});
+		const report = parseCouncilReport(sealed);
+		ok(report);
+		return { result, report };
+	}
+
+	it("shows the verdict and explanation beside an unavailable seat without counting it as a failed answer", async () => {
+		const { result, report } = await judged();
+		ok(result.kind === "ok");
+		match(result.output, /\[offline\] seat not run \(connection unavailable\): connection 'lab' unavailable/);
+		match(result.output, /\[synthesis\] judge\nkeep\nBoth agree\./);
+		strictEqual(report.synthesis.judgeRunId, "run-synthesis");
+		strictEqual(report.members[1]?.runId, "not-run");
+	});
+
+	it("does not publish a failed judge's apparent verdict as the decision", async () => {
+		const { result, report } = await judged("synthesis");
+		ok(result.kind === "error");
+		match(result.message, /judge failed: outcome=failed/);
+		strictEqual(report.synthesis.verdict, undefined);
+	});
+
+	it("identifies a failed seat even when its route is known", async () => {
+		const { result } = await judged("two");
+		ok(result.kind === "error");
+		match(result.message, /\[two\].*\nfailed: outcome=failed/);
 	});
 });
 

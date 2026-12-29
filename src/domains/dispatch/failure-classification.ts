@@ -106,8 +106,7 @@ const PROVIDER_MESSAGE_LINE = /^(?:\[worker\] (?:agent ended with stopreason=err
  * number, a test name or a file error elsewhere in the tail cannot read as a
  * provider status.
  */
-function providerMessageText(result: SpawnedWorkerResult | null, providerError?: string | null): string {
-	const tail = (result?.stderrTail ?? "").toLowerCase();
+function providerMessageText(tail: string, providerError: string): string {
 	// A tail with no worker line came from a peer or runtime that writes the provider's answer as is.
 	const lines = !/^\[worker\] /m.test(tail)
 		? tail.length > 0
@@ -117,15 +116,8 @@ function providerMessageText(result: SpawnedWorkerResult | null, providerError?:
 				.split("\n")
 				.map((line) => PROVIDER_MESSAGE_LINE.exec(line)?.[1])
 				.filter((line): line is string => line !== undefined);
-	if (typeof providerError === "string" && providerError.length > 0) lines.push(providerError.toLowerCase());
+	if (providerError.length > 0) lines.push(providerError);
 	return lines.join("\n");
-}
-
-function resultText(result: SpawnedWorkerResult | null, providerError?: string | null): string {
-	return [result?.stderrTail, providerError]
-		.filter((part): part is string => typeof part === "string" && part.length > 0)
-		.join("\n")
-		.toLowerCase();
 }
 
 // The worker words this remedy for its own machine: the client command it names does not reach the host.
@@ -180,26 +172,18 @@ export function isDeterministicOutcomeCode(code: RunOutcomeCode | null | undefin
 	);
 }
 
-/**
- * Whether a deterministic-task class came from the provider's context-overflow
- * verdict rather than an outcome code, a rejected schema, or a rejected worker
- * spec. Only this cause can succeed elsewhere: the same prompt fits a route
- * whose window is larger.
- */
-export function isContextOverflowFailure(
-	failureClass: FailureClass,
+/** Only a deterministic verdict caused by overflow can succeed elsewhere, on a strictly larger window. */
+export function classifyFailure(
+	evidence: RunTerminationEvidence,
 	result: SpawnedWorkerResult | null,
+	outcome: RunOutcome,
 	code: RunOutcomeCode | null | undefined,
 	providerError?: string | null,
-): boolean {
-	if (failureClass !== "deterministic-task") return false;
-	// A run that exhausted its window is the same verdict reached from inside the run: it earns the overflow's one
-	// retry onto a strictly larger window, and nothing else retries it (DESIGN 4.5, fleet M8).
-	if (code === "worker_context_exhausted") return true;
-	if (isDeterministicOutcomeCode(code)) return false;
-	const diagnostic = resultText(result, providerError);
-	if (diagnostic === "" || isResponseSchemaRejection(diagnostic) || WORKERSPEC_REJECTION.test(diagnostic)) return false;
-	return isEngineContextOverflow(diagnostic);
+): { failureClass: FailureClass; contextOverflow: boolean } {
+	const cause = failureCause(evidence, result, outcome, code, providerError);
+	return cause === "context-overflow"
+		? { failureClass: "deterministic-task", contextOverflow: true }
+		: { failureClass: cause, contextOverflow: false };
 }
 
 /**
@@ -209,18 +193,20 @@ export function isContextOverflowFailure(
  * or a content filter on a scout classified as a worker runtime failure. The
  * ACP path already passes the provider message in place of stderr.
  */
-export function classifyFailure(
+function failureCause(
 	evidence: RunTerminationEvidence,
 	result: SpawnedWorkerResult | null,
 	outcome: RunOutcome,
 	code: RunOutcomeCode | null | undefined,
 	providerError?: string | null,
-): FailureClass {
+): FailureClass | "context-overflow" {
 	if (evidence.abortedByOperator || outcome === "canceled") return "operator-cancel";
 	if (evidence.policyDenied !== null || outcome === "denied_by_policy") return "policy";
 	if (evidence.permissionFailure || evidence.exitCode === WORKER_EXIT_PERMISSION_REQUIRED) return "permission";
 	// Ruling 5: an unmet obligation is the model's, even under a deterministic code such as a builder's obligation_unmet.
 	if (evidence.obligationUnmet !== undefined) return "model-quality";
+	// A run that exhausted its window is the same verdict reached from inside the run (DESIGN 4.5, fleet M8).
+	if (code === "worker_context_exhausted") return "context-overflow";
 	if (isDeterministicOutcomeCode(code)) return "deterministic-task";
 	// The peer refused this seat's sign-in, as a 401/403 does: another connection may serve, this one will not (C-16).
 	// Google wants the peer's account verified (403 VALIDATION_REQUIRED): this seat serves nothing until the operator does.
@@ -228,18 +214,23 @@ export function classifyFailure(
 	// #425: an unrepaired result can be retried, but its shape says nothing about endpoint health.
 	if (code === "result_contract_invalid") return "model-quality";
 	if (evidence.qualityGateFailure === true) return "model-quality";
+	if (outcome === "succeeded") return "internal";
+	const tail = (result?.stderrTail ?? "").toLowerCase();
+	const lastError = (providerError ?? "").toLowerCase();
+	const diagnostic = tail && lastError ? `${tail}\n${lastError}` : tail || lastError;
 	// A host whose worker does not read this spec's version runs another
 	// build. The spec is sound and another host may read it, so the attempt
 	// moves off this host; the host itself stays usable for specs it reads.
-	if (WORKER_SPEC_VERSION_SKEW.test(resultText(result, providerError))) return "host-version";
+	if (WORKER_SPEC_VERSION_SKEW.test(diagnostic)) return "host-version";
 	// A typed control-channel failure is host evidence on its own. It is checked
 	// before the diagnostic text so a stderr tail that happens to mention a
 	// connection error cannot reclassify a channel that demonstrably failed.
 	// A lost hook answer is not one: the worker decides the call by the hook's
 	// own policy and the run goes on, so the run's end classifies by its own evidence.
-	if (result?.channelFailure !== undefined && result.channelFailure !== "hook_result") return "host-channel";
+	const channelFailure = result?.channelFailure ?? evidence.channelFailure;
+	if (channelFailure && channelFailure !== "hook_result") return "host-channel";
 	// A worker its host found dead moves to another host whatever its exit code: a full disk there exits 1, not 255.
-	if (result?.foundDead === true) return "host-channel";
+	if (result?.foundDead === true || evidence.foundDead === true) return "host-channel";
 	if (evidence.stallKilled || outcome === "stalled" || outcome === "spawn_failed" || result?.exitCode === 255) {
 		return "host-channel";
 	}
@@ -253,7 +244,6 @@ export function classifyFailure(
 	) {
 		return "internal";
 	}
-	const diagnostic = resultText(result, providerError);
 	// Copilot refused on policy, quota, rate limit or authorization. That is the seat's answer, not endpoint
 	// health: it is surfaced as is and never retried on this or another account or connection.
 	if (isCopilotRefusal(diagnostic)) return "policy";
@@ -304,11 +294,14 @@ export function classifyFailure(
 	// breaker would park a healthy endpoint for runs whose prompts do fit. The
 	// engine's detector carries pi-ai's per-provider patterns, including the
 	// llama.cpp and Ollama "exceeds the available context size" wording.
-	if (diagnostic !== "" && isEngineContextOverflow(diagnostic)) return "deterministic-task";
-	const message = providerMessageText(result, providerError);
+	if (diagnostic !== "" && isEngineContextOverflow(diagnostic)) return "context-overflow";
+	const message = providerMessageText(tail, lastError);
 	// Terminal provider quota or credit exhaustion (such as OpenRouter free-models-per-day) is a route/account limit,
 	// not a transient throttle: stop without retrying or failing over to another connection.
 	if (isProviderQuotaExhausted(message)) return "policy";
+	// The spawner normalizes a signal death to exit 1. Losing the worker, like finding it dead on a remote
+	// host, says nothing about the provider and must not park that connection for unrelated assignments.
+	if (outcome === "failed" && result?.signal) return "host-channel";
 	// The server rejected the request itself. Resending the identical bytes earns
 	// the identical answer: a coder worker sent one 400 three times in 0.6 s while
 	// the main agent sent it once. 408 and 429 stay retryable, and 401/403 keep

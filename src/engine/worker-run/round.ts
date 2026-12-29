@@ -26,7 +26,6 @@ import {
 	flowTransferRefusal,
 	resolveModelDestination,
 } from "../../domains/safety/information-flow.js";
-import { seededWorkerMessages } from "../../lib/worker-wire/context-seed.js";
 import type { EngineAgentOptions } from "../agent.js";
 import type { EngineModel } from "../types.js";
 import { workerContractResponseFormatFor, workerResponseFormatFor } from "../worker-result-contract.js";
@@ -49,6 +48,7 @@ export function createWorkerRound(scope: WorkerRunScope) {
 		cachePreservingFork,
 		observations,
 		seedLineage,
+		inheritedMessages,
 		loopGuardRegistration,
 		helperToolAvailable,
 	} = scope;
@@ -59,7 +59,6 @@ export function createWorkerRound(scope: WorkerRunScope) {
 		input.runtimeResolution?.effectiveThinkingLevel ?? input.thinkingLevel,
 	);
 
-	const inheritedMessages = seededWorkerMessages(input.contextSeed);
 	const contextGuard = createWorkerContextGuard(observations.archive, {
 		aliasFloor: seedLineage.aliasFloor,
 		archivePath: observations.archivePath,
@@ -184,7 +183,6 @@ export function createWorkerRound(scope: WorkerRunScope) {
 		workShare,
 		noteShare,
 		effectiveThinkingLevel,
-		inheritedMessages,
 		contextGuard,
 		workerResponseFormat,
 		contractReminder,

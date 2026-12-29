@@ -21,7 +21,7 @@ export function claimPathFor(root: string, runId: string): string {
 	return join(diskWorktreeParent(root), `${runId}${OWNER_FILE_SUFFIX}`);
 }
 
-export function assertOwnership(worktree: TaskWorktree): void {
+export function assertOwnership(worktree: TaskWorktree): Record<string, unknown> {
 	const parent = worktree.parent ?? diskWorktreeParent(worktree.root);
 	const expected = join(parent, worktree.runId);
 	if (resolve(worktree.path) !== resolve(expected) || !isCanonicalWorktreePathInside(parent, worktree.path)) {
@@ -49,6 +49,7 @@ export function assertOwnership(worktree: TaskWorktree): void {
 	) {
 		throw new Error(`task worktree ${worktree.runId} ownership facts do not match`);
 	}
+	return marker;
 }
 
 function canonicalOrResolved(path: string): string {
@@ -79,33 +80,38 @@ export function checkTaskWorktreeHead(worktree: TaskWorktree): TaskHeadCheck {
 export function* taskWorktreeHeadSteps(worktree: TaskWorktree): GitSteps<TaskHeadCheck> {
 	assertOwnership(worktree);
 	let headCommit: string | null = null;
+	const moved = (actual: string): TaskHeadCheck => ({
+		ok: false,
+		detail: headMovedDetail(worktree, actual, headCommit === worktree.base ? null : headCommit),
+	});
 	try {
-		headCommit = yield [worktree.path, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]];
-	} catch {
-		// An unreadable HEAD is reported as a mismatch below rather than thrown.
-	}
-	const candidate = headCommit !== null && headCommit !== worktree.base ? headCommit : null;
-	const moved = (actual: string): TaskHeadCheck => ({ ok: false, detail: headMovedDetail(worktree, actual, candidate) });
-	try {
-		const top = yield [worktree.path, ["rev-parse", "--show-toplevel"]];
+		// Read the checkout, commit and branch together, never reusing them across a worker or a commit.
+		const facts = yield [
+			worktree.path,
+			[
+				"rev-parse",
+				"--path-format=absolute",
+				"--show-toplevel",
+				"--git-common-dir",
+				"HEAD^{commit}",
+				"--symbolic-full-name",
+				"HEAD",
+			],
+		];
+		const [top, common, commit, symbolic, extra] = facts.split(/\r?\n/u);
+		if (!top || !common || !commit || !/^[0-9a-f]{40,64}$/u.test(commit) || !symbolic || extra !== undefined)
+			return moved("ambiguous git checkout or HEAD");
+		headCommit = commit;
 		if (canonicalOrResolved(top) !== canonicalOrResolved(worktree.path)) return moved(`a working tree rooted at ${top}`);
-		const common = yield [worktree.path, ["rev-parse", "--path-format=absolute", "--git-common-dir"]];
 		const rootCommon = yield [worktree.root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]];
 		if (canonicalOrResolved(common) !== canonicalOrResolved(rootCommon))
 			return moved(`a checkout of another repository (${common})`);
+		if (symbolic === "HEAD") return moved(`detached HEAD at ${commit}`);
+		if (symbolic !== `refs/heads/${worktree.branch}`) return moved(symbolic);
+		return { ok: true, commit };
 	} catch (error) {
 		return moved(`no readable git checkout (${gitFailureReason(error, "Git could not inspect the checkout.")})`);
 	}
-	let symbolic = "";
-	try {
-		symbolic = yield [worktree.path, ["symbolic-ref", "-q", "HEAD"]];
-	} catch {
-		// symbolic-ref exits nonzero on a detached HEAD, reported below.
-	}
-	if (symbolic.length === 0) return moved(`detached HEAD at ${headCommit ?? "unknown"}`);
-	if (symbolic !== `refs/heads/${worktree.branch}`) return moved(symbolic);
-	if (headCommit === null) return moved(`${symbolic} with no commit`);
-	return { ok: true, commit: headCommit };
 }
 
 /**

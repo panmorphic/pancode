@@ -65,6 +65,7 @@ interface PackageIdentities {
 	byId: Map<string, string | null>;
 	/** Each install-state id's recorded content digest, absent when its record has none. */
 	digestById: Map<string, string>;
+	grantsById: Map<string, string>;
 	/** False when a record carries no content digest, so its identity pins no content. */
 	pinned: boolean;
 }
@@ -84,7 +85,8 @@ const HANDBOOK_TRUST_FILES: ReadonlyArray<string> = ["PANCODE.override.md", "PAN
  * Returns null for install state that cannot be parsed.
  */
 function packageIdentities(text: string | null): PackageIdentities | null {
-	if (text === null) return { all: [], enabled: [], byId: new Map(), digestById: new Map(), pinned: true };
+	if (text === null)
+		return { all: [], enabled: [], byId: new Map(), digestById: new Map(), grantsById: new Map(), pinned: true };
 	let raw: unknown;
 	try {
 		raw = JSON.parse(text);
@@ -98,6 +100,7 @@ function packageIdentities(text: string | null): PackageIdentities | null {
 	const enabled: string[] = [];
 	const byId = new Map<string, string | null>();
 	const digestById = new Map<string, string>();
+	const grantsById = new Map<string, string>();
 	let pinned = true;
 	for (const [id, entry] of Object.entries(raw.installed)) {
 		if (!isRecord(entry)) return null;
@@ -114,6 +117,7 @@ function packageIdentities(text: string | null): PackageIdentities | null {
 				id,
 				contentDigest: entry.contentDigest ?? null,
 				envelopeDigest: entry.envelopeDigest ?? null,
+				...(entry.allow !== undefined ? { allow: entry.allow } : {}),
 				source: entry.source ?? null,
 				origin: entry.origin ?? null,
 				trust: entry.trust ?? null,
@@ -123,9 +127,10 @@ function packageIdentities(text: string | null): PackageIdentities | null {
 		all.add(identity);
 		byId.set(id, entry.contentDigest === undefined ? null : identity);
 		if (typeof entry.contentDigest === "string") digestById.set(id, entry.contentDigest);
+		if (entry.allow !== undefined) grantsById.set(id, canonicalJson(entry.allow));
 		if (!disabled.has(id)) enabled.push(identity);
 	}
-	return { all: [...all].sort(), enabled, byId, digestById, pinned };
+	return { all: [...all].sort(), enabled, byId, digestById, grantsById, pinned };
 }
 
 function isRevokedApproval(approval: SurfaceApproval | undefined): approval is RevokedSurfaceApproval {
@@ -720,7 +725,7 @@ function approvedAtCommit(current: SurfaceApproval | undefined, baseline: Projec
 export function approveOperatorProjectInstall(
 	workspaceRoot: string,
 	baseline: ProjectInstallBaseline,
-	written: ReadonlyArray<{ id: string; contentDigest: string }>,
+	written: ReadonlyArray<{ id: string; contentDigest: string; allow?: object }>,
 ): boolean {
 	if (startedUnderPancodeAgent()) return false;
 	try {
@@ -736,7 +741,8 @@ export function approveOperatorProjectInstall(
 			const before = approvedAtCommit(record.surfaces.plugins, baseline);
 			if (before === null) return false;
 			// Records without a content digest pin no content, so only a review approves them.
-			const ours = written.flatMap(({ id, contentDigest }) => {
+			const ours = written.flatMap(({ id, contentDigest, allow }) => {
+				if (packages.grantsById.get(id) !== (allow ? canonicalJson(allow) : undefined)) return [];
 				const identity = packages.byId.get(id);
 				return typeof identity === "string" && packages.digestById.get(id) === contentDigest ? [identity] : [];
 			});

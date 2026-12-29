@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, before, beforeEach, describe, it, test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
@@ -37,6 +37,7 @@ import type { PendingTelemetry } from "../../src/core/telemetry/producer.js";
 import { registerProcessTelemetrySink, registerTelemetrySink } from "../../src/core/telemetry/producer.js";
 import { pancodeConfigDir } from "../../src/core/xdg.js";
 import { ConfigDomainModule } from "../../src/domains/config/module.js";
+import { createLiveQuotaLookup } from "../../src/domains/dispatch/bundle-quota.js";
 import { ensurePancodeState } from "../../src/domains/install/index.js";
 import { FileAuthStorageBackend } from "../../src/domains/providers/auth/backend-file.js";
 import { InMemoryAuthStorageBackend } from "../../src/domains/providers/auth/backend-memory.js";
@@ -78,6 +79,7 @@ import { localQuotaSnapshot } from "../../src/domains/quota/presentation.js";
 import { journalPolledQuota, quotaReadingFromSnapshot } from "../../src/domains/quota/reading.js";
 import { quotaProviderIdForRuntime } from "../../src/domains/quota/registry.js";
 import { createQuotaService } from "../../src/domains/quota/service.js";
+import { quotaSharedStatePath } from "../../src/domains/quota/shared-state.js";
 import { createQuotaSummaryFeed } from "../../src/domains/quota/summary-feed.js";
 import type { QuotaProvider, UsageSnapshot } from "../../src/domains/quota/types.js";
 import type { CustomEntry } from "../../src/domains/session/entries.js";
@@ -125,6 +127,8 @@ import { createTurnRecovery } from "../../src/session-control/turn-recovery.js";
 import type { AgentRuntime } from "../../src/session-control/turn-state.js";
 import { createTurnState } from "../../src/session-control/turn-state.js";
 import { resolveWorkerRuntime } from "../../src/worker/runtime-registry.js";
+import { isolateDispatchState, makeDispatchBundle, restoreDispatchState } from "../harness/dispatch.js";
+import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { jsonResponse, stubFetch } from "../harness/quota-fetch.js";
 import type { IsolatedPancodeEnv } from "../harness/scratch-env.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -2021,6 +2025,95 @@ describe("quota tui", () => {
 		});
 		deepStrictEqual([unsubscribed, hidden, titles.at(-1)], [1, 1, "pancode"]);
 	});
+});
+
+test("live routing and pinned admission bind only the current login's applicable quota windows", async () => {
+	await isolateDispatchState();
+	const now = Date.now();
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	const connection = { id: "fixture", runtime: "openai-codex", defaultModel: "gpt-4o" };
+	settings.connections = [connection];
+	settings.routes.agents = "fixture/gpt-4o";
+	const ctx = dispatchStubContext({ settings });
+	const providers = ctx.getContract("providers") as ProvidersContract;
+	const runtime = providers.getRuntime(connection.runtime);
+	ok(runtime);
+	let scope = "fixture-login";
+	const quotaProviders = (): QuotaProvider[] => [
+		{
+			id: "codex",
+			displayName: "Codex",
+			localCredentialScope: () => scope,
+			credentialScope: async () => scope,
+			detect: async () => true,
+			fetch: async () => assert.fail("admission must not poll"),
+		},
+	];
+	const bundle = makeDispatchBundle(ctx, {
+		quotaProviders,
+		spawnWorker: () => {
+			throw new Error("fixture: admitted");
+		},
+	});
+	await bundle.extension.start();
+	try {
+		const snapshot: UsageSnapshot = {
+			providerId: "codex",
+			displayName: "Codex",
+			status: "ok",
+			fetchedAt: new Date(now).toISOString(),
+			access: "denied",
+			windows: [
+				{
+					key: "first",
+					label: "Weekly",
+					access: "denied",
+					usedPct: 100,
+					scope: "gpt-4o",
+					resetsAt: new Date(now + 60_000).toISOString(),
+				},
+				{
+					key: "second",
+					label: "Weekly",
+					access: "denied",
+					usedPct: 100,
+					scope: "gpt-5",
+					resetsAt: new Date(now + 120_000).toISOString(),
+				},
+			],
+		};
+		const path = quotaSharedStatePath();
+		mkdirSync(dirname(path), { recursive: true });
+		const publish = () =>
+			writeFileSync(
+				path,
+				JSON.stringify({ version: 2, entries: { codex: { snapshot, storedAtMs: now, scope } }, misses: {} }),
+			);
+		publish();
+		const live = createLiveQuotaLookup({ providers, quotaProviders, nowMs: now });
+		const dispatch = (model: string) =>
+			bundle.contract.dispatch({
+				agentId: "scout",
+				task: "Inspect the fixture.",
+				executionRole: "explorer",
+				connection: connection.id,
+				model,
+			});
+		for (const model of ["gpt-4o", "gpt-5"]) {
+			strictEqual(live(connection, runtime, model)?.state, "denied");
+			await rejects(dispatch(model), /provider-quota-denied/);
+		}
+		strictEqual(live(connection, runtime, "gpt-6-luna")?.state, "clear");
+		await rejects(dispatch("gpt-6-luna"), /fixture: admitted/);
+		snapshot.windows = [];
+		publish();
+		await rejects(dispatch("gpt-6-luna"), /provider-quota-denied/);
+		scope = "another-login";
+		await rejects(dispatch("gpt-6-luna"), /fixture: admitted/);
+	} finally {
+		await bundle.extension.stop?.();
+		restoreDispatchState();
+	}
 });
 
 describe("quota provider errors", () => {

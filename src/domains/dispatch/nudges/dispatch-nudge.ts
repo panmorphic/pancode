@@ -7,7 +7,7 @@ import { dispatchTargetsScout, isReadOnlyCall } from "../../../core/read-only-ca
 import { renderCalls } from "../../../core/telemetry/render.js";
 import { ToolNames } from "../../../core/tool-names.js";
 import { turnCanCallTool } from "../../../core/turn-constraints.js";
-import { runRecordEnded, runRecordWord } from "../../../core/views/run-lifecycle.js";
+import { runRecordEnded } from "../../../core/views/run-lifecycle.js";
 import {
 	type MiddlewareEffect,
 	type MiddlewareHookEvaluationContext,
@@ -21,8 +21,8 @@ import { refusedCallsWords } from "../failure-headline.js";
 import { fleetRootResultNotSavedMessage } from "../fleet-root-record.js";
 import type { FleetRunLauncher } from "../fleet-run-launcher.js";
 import { dispatchOwnerOf, dispatchOwnership } from "../ownership.js";
+import { runResultWord } from "../report-words.js";
 import { readRunResultFacts } from "../run-result-facts.js";
-import type { RunOutcome } from "../types.js";
 import { dispatchMutatedParentWorkspace } from "../workspace-mutation.js";
 
 /**
@@ -343,8 +343,7 @@ export function createUnbackedWorkerClaimRegistration(): MiddlewareHookRegistrat
 	};
 }
 
-type DetachedTerminalOutcome = RunOutcome | "missing" | "unknown";
-type DetachedTerminalOutcomeCounts = Partial<Record<DetachedTerminalOutcome, number>>;
+type DetachedTerminalOutcomeCounts = Record<string, number>;
 
 export interface DetachedBatchNudgeView {
 	id: string;
@@ -353,10 +352,6 @@ export interface DetachedBatchNudgeView {
 	terminalOutcomes?: Readonly<DetachedTerminalOutcomeCounts>;
 	/** Present when a fleet root finished, but persisting its durable result failed. */
 	resultNotSaved?: string;
-}
-
-function incrementTerminalOutcome(counts: DetachedTerminalOutcomeCounts, outcome: DetachedTerminalOutcome): void {
-	counts[outcome] = (counts[outcome] ?? 0) + 1;
 }
 
 /**
@@ -407,13 +402,10 @@ export function openDetachedBatchViews(
 			const assignment = dispatch.assignments?.getStored(run.assignmentId) ?? null;
 			if (assignment?.status === "running") continue;
 			const row = dispatch.getRun(assignment?.terminalRunId ?? run.runId);
-			if (row === null) {
-				terminal += 1;
-				incrementTerminalOutcome(terminalOutcomes, "missing");
-			} else if (runRecordEnded(row)) {
-				terminal += 1;
-				incrementTerminalOutcome(terminalOutcomes, row.outcome ?? "unknown");
-			}
+			if (row !== null && !runRecordEnded(row)) continue;
+			terminal += 1;
+			const outcome = runResultWord(row);
+			terminalOutcomes[outcome] = (terminalOutcomes[outcome] ?? 0) + 1;
 		}
 		const livePending = record.pendingTasks && dispatch.collectives?.get(record.id) ? record.pendingTasks : 0;
 		return { id: record.id, total: Math.max(record.runs.length, terminal + livePending), terminal, terminalOutcomes };
@@ -445,7 +437,7 @@ export function finishedDetachedBatchIds(
 	snapshot?: ReadonlyArray<DetachedBatchRecord>,
 ): ReadonlyArray<string> {
 	return [...openDetachedBatchViews(dispatch, undefined, snapshot), ...uncollectedFleetRootViews(fleetRuns)]
-		.filter((view) => view.total > 0 && view.terminal >= view.total)
+		.filter(detachedBatchReady)
 		.map((view) => view.id);
 }
 
@@ -486,9 +478,9 @@ export function batchesCollectedElsewhere(
 		const runs = record.runs.map((run) => {
 			const assignment = dispatch.assignments?.getStored(run.assignmentId) ?? null;
 			const row = dispatch.getRun(assignment?.terminalRunId ?? run.runId);
-			const outcome = row === null ? "ledger row missing" : runRecordWord(row);
-			const runId = row?.id ?? run.runId;
-			const facts = readRunResultFacts(runId);
+			const outcome = row === null ? "ledger row missing" : runResultWord(row);
+			const runId = assignment?.terminalRunId ?? run.runId;
+			const facts = row === null ? null : readRunResultFacts(runId);
 			return {
 				runId,
 				agentId: run.agentId,
@@ -529,7 +521,7 @@ interface CreateDetachedDispatchNudgeRegistrationOptions {
 	endsWithTurn?: boolean;
 }
 
-const isReady = (view: DetachedBatchNudgeView): boolean =>
+export const detachedBatchReady = (view: DetachedBatchNudgeView): boolean =>
 	view.resultNotSaved === undefined && view.total > 0 && view.terminal >= view.total;
 
 function collectCall(id: string, viaGateway = false): string {
@@ -562,7 +554,7 @@ export function createDetachedDispatchNudgeRegistration(
 		} catch {
 			return [];
 		}
-		const settled = views.filter((view) => isReady(view) && !told.has(view.id));
+		const settled = views.filter((view) => detachedBatchReady(view) && !told.has(view.id));
 		for (const view of settled) told.add(view.id);
 		// Stop reading a batch once named, or once gone from the open list (collected, by the model or the turn controller).
 		for (const id of watching) if (told.has(id) || !views.some((view) => view.id === id)) watching.delete(id);
@@ -595,7 +587,7 @@ export function createDetachedDispatchNudgeRegistration(
 				return [];
 			}
 			const unsaved = views.filter((view) => view.resultNotSaved !== undefined);
-			const ready = views.filter(isReady);
+			const ready = views.filter(detachedBatchReady);
 			const running = views.filter((view) => view.resultNotSaved === undefined && view.terminal < view.total);
 			const effects: MiddlewareEffect[] = [];
 			if (unsaved.length > 0) {

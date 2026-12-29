@@ -36,7 +36,7 @@ export function acpFleetControl(input: AcpFleetControlInput): AcpFleetControl {
 				roleFacts,
 				...(budget ? { budget } : {}),
 				...(resume !== undefined ? { resume } : {}),
-				resolveRoute: fleetRouteResolver(dispatch.preview, roleFacts, undefined, chat.toolLimits?.()),
+				resolveRoute: fleetRouteResolver(dispatch.preview, undefined, chat.toolLimits?.()),
 			});
 		},
 		run: async (preview, turnConstraints) => {

@@ -335,13 +335,6 @@ export function readPluginManifest(root: string): PluginCandidate {
 		const bytes = digest.captured.get("plugin.json");
 		if (!bytes) throw new Error("plugin.json must be a regular file at the plugin root");
 		const manifest = parsePluginManifest(bytes.toString("utf8"), resolved);
-		if (existsSync(path.join(resolved, "mcp.json")))
-			diagnostics.push({
-				type: "warning",
-				message:
-					"MCP servers in mcp.json become plugin-scope declarations once the plugin is installed and enabled; none runs until the operator trusts it with pancode mcp trust <id>",
-				path: path.join(resolved, "mcp.json"),
-			});
 		return {
 			path: resolved,
 			manifestPath,

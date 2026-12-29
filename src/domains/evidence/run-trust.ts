@@ -46,12 +46,45 @@ interface RunTrustRead {
 export type GateReview = GateDecisionFacts & { at: string };
 
 /** Gates in decision order: the latest one is the run's review, earlier cycles stay listed as verdicts. */
-export function compareGates(left: GateReview, right: GateReview): number {
+function compareGates(left: GateReview, right: GateReview): number {
 	return (
 		compareCodepoints(left.at, right.at) ||
 		left.cycle - right.cycle ||
 		compareCodepoints(left.decisionId, right.decisionId)
 	);
+}
+
+/**
+ * The producer records a mismatched subject as unauthenticated. After sealing, only a new decision citing this
+ * settlement can replace the recorded review. The last such decision wins; earlier cycles remain in verdicts.
+ */
+export function applyGateReviews(
+	runId: string,
+	digest: string,
+	trust: CanonicalTrustStatus,
+	gates: ReadonlyArray<GateReview>,
+	sealed?: ReadonlyArray<EvidenceVerdict>,
+) {
+	const verdicts = sealed?.map((verdict) => ({ ...verdict })) ?? [];
+	if (!gates.length) return { trust, verdicts };
+	const judged = new Set(verdicts.map((verdict) => verdict.decisionId));
+	// The scope index already returns decision order; callers may also supply a combined list.
+	const ordered = gates.some((gate, i) => i > 0 && compareGates(gates[i - 1] as GateReview, gate) > 0)
+		? [...gates].sort(compareGates)
+		: gates;
+	for (const gate of ordered) {
+		if (judged.has(gate.decisionId)) continue;
+		const subject = gate.subjects.find((entry) => entry.runId === runId);
+		if (!subject || (sealed !== undefined && subject.digest !== digest)) continue;
+		const review = adaptGateDecisionReviewStatus(
+			gate,
+			runId,
+			subject.digest === digest ? { ok: true } : { ok: false, reason: "gate subject run digest mismatched" },
+		);
+		verdicts.push({ decisionId: gate.decisionId, digest: gate.digest, outcome: gate.outcome, review: review.state });
+		trust = composeTrustStatus(trust, { independentReview: review });
+	}
+	return { trust, verdicts };
 }
 
 /**
@@ -88,7 +121,6 @@ export function readRunTrust(
 	const inspection = inspectRunTrustStatus(record, open);
 	const verified = inspection.integrity.state === "verified";
 	const assessment = verified ? (record?.assessment ?? null) : null;
-	let trust = inspection.status;
 	const content = assessment?.content?.state === "resolved" ? assessment.content.value : null;
 	const messages = new Map((content?.findings ?? []).map((entry) => [entry.id, entry.message]));
 	let findings: RunTrustFinding[] = (assessment?.findings ?? []).map((entry) => ({
@@ -97,23 +129,17 @@ export function readRunTrust(
 		tag: entry.tag,
 		message: messages.get(entry.id) ?? null,
 	}));
-	const verdicts: EvidenceVerdict[] = (assessment?.verdicts ?? []).map((verdict) => ({ ...verdict }));
 	const settled = verified && record !== null ? record.settled : null;
 	if (settled === null || record === null)
-		return { integrity: inspection.integrity, trust, assessment, verdicts, findings };
-	const runId = record.row.runId;
-	const judged = new Set(verdicts.map((verdict) => verdict.decisionId));
-	let reviewed = false;
-	for (const gate of [...gates].sort(compareGates)) {
-		if (judged.has(gate.decisionId)) continue;
-		// A gate cites the run by the digest of its run.settled; a decision about another settlement is not this run's.
-		if (gate.subjects.find((subject) => subject.runId === runId)?.digest !== settled.digest) continue;
-		const review = adaptGateDecisionReviewStatus(gate, runId, { ok: true });
-		verdicts.push({ decisionId: gate.decisionId, digest: gate.digest, outcome: gate.outcome, review: review.state });
-		trust = composeTrustStatus(trust, { independentReview: review });
-		reviewed = true;
-	}
-	if (reviewed && assessment !== null) {
+		return { integrity: inspection.integrity, trust: inspection.status, assessment, verdicts: [], findings };
+	const { trust, verdicts } = applyGateReviews(
+		record.row.runId,
+		settled.digest,
+		inspection.status,
+		gates,
+		assessment?.verdicts ?? [],
+	);
+	if (assessment !== null && verdicts.length > assessment.verdicts.length) {
 		// The sealed finding spoke for the review as it stood at the seal; the later decision replaces it.
 		const prior = findings.find((entry) => entry.tag === "independent-review");
 		findings = findings.filter((entry) => entry.tag !== "independent-review");

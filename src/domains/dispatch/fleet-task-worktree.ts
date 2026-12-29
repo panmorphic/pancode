@@ -176,21 +176,17 @@ export async function keepFleetTaskWorktree(
 ): Promise<FleetKeptWorktree | null> {
 	const { fleetRootId } = run;
 	try {
-		if (!taskWorktreeHoldsWork(worktree, true)) {
-			if (run.resumeRootId !== null) {
-				settleTaskWorktree(worktree);
-				onNotice?.(
-					run.resumeRootId === fleetRootId
+		if (run.resumeRootId === null ? discardIdleTaskWorktree(worktree) : !taskWorktreeHoldsWork(worktree, true)) {
+			if (run.resumeRootId !== null) settleTaskWorktree(worktree);
+			onNotice?.(
+				run.resumeRootId === null
+					? `fleet ${fleetRootId} changed nothing; removed its task worktree`
+					: run.resumeRootId === fleetRootId
 						? `fleet ${fleetRootId} stopped before it changed anything; kept its task worktree ${worktree.path} for fleet run --resume ${fleetRootId}`
 						: `fleet ${fleetRootId} ended before starting; kept task worktree ${worktree.path} for fleet run --resume ${run.resumeRootId}`,
-					"progress",
-				);
-				return null;
-			}
-			if (discardIdleTaskWorktree(worktree)) {
-				onNotice?.(`fleet ${fleetRootId} changed nothing; removed its task worktree`, "progress");
-				return null;
-			}
+				"progress",
+			);
+			return null;
 		}
 		let accounted: TaskWorktreePreview | undefined;
 		let settled: Partial<NonNullable<RunResult["worktree"]>> = {};

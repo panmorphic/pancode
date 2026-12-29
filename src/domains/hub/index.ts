@@ -19,6 +19,7 @@ export {
 	type HubActionRequest,
 	type HubApplyResult,
 	type HubExtensionRefresh,
+	type HubOffEntry,
 	type HubOperation,
 	type HubPlanStep,
 	type HubRefreshHost,
@@ -34,13 +35,7 @@ export {
 	retryHubRefresh,
 	syncHubExtensionBinaries,
 } from "./hub-actions.js";
-export {
-	formatEgressPresetList,
-	type HubEgressApproval,
-	type HubEgressOutcome,
-	type HubEgressPlan,
-	type HubKeptEgressPreset,
-} from "./hub-egress.js";
+export type { HubEgressOutcome, HubEgressPlan, HubKeptEgressPreset } from "./hub-egress.js";
 export {
 	bundledPluginBehindNotice,
 	delistedHubCopyNotice,

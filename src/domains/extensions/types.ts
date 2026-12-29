@@ -70,8 +70,12 @@ export interface InstalledExtension {
 	effective: boolean;
 	/** Set on a project copy in a workspace whose project extensions the operator has not approved. */
 	trustBlocked?: true;
-	/** A dev package whose capability envelope the operator has not approved this session. */
+	/** A dev package whose capability envelope the operator has not approved this session, or an installed copy whose program line is off. */
 	consentPending?: true;
+	/** Installed copy declares `runtime.permissions.net: true` but the operator has not allowed its `network` line. */
+	networkDenied?: true;
+	/** Installed copy declares `runtime.services.model` or `embedding` but the operator has not allowed its `model` line. */
+	modelDenied?: true;
 	/** Unloaded for this session by `/extensions mute`; install state is untouched. */
 	muted?: true;
 	/** For a dev package, the folder the operator develops in; `rootPath` is the private copy. */

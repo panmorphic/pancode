@@ -53,11 +53,7 @@ import { createUnbackedWorkerClaimRegistration } from "../../src/domains/dispatc
 import { createExplorationNudgeRegistrations } from "../../src/domains/dispatch/nudges/scout-nudge.js";
 import { recoverAbandonedRuns } from "../../src/domains/dispatch/orphan-recovery.js";
 import { appendRunFeed, flushRunFeed, readRunFeed, runFeedPath } from "../../src/domains/dispatch/run-feed.js";
-import {
-	openRunTelemetry,
-	sealTerminalRunJournal,
-	settleOrphanedRunJournal,
-} from "../../src/domains/dispatch/run-telemetry.js";
+import { openRunTelemetry, sealTerminalRunJournal } from "../../src/domains/dispatch/run-telemetry.js";
 import { openRunRegistry } from "../../src/domains/dispatch/state.js";
 import { createExtensionRuntimeHookBridge } from "../../src/domains/extensions/runtime-hook-bridge.js";
 import type { CompactResult } from "../../src/domains/memory/compaction/types.js";
@@ -2396,9 +2392,9 @@ describe("session durability boundary", () => {
 		strictEqual(reopened.get(run.id)?.status, "dead");
 		strictEqual(reopened.get(run.id)?.outcome, "stalled");
 		ok(reopened.get(run.id)?.endedAt !== null);
-		const [unsettled] = recovered.unsettled;
+		const [unsettled] = recovered.unsealed;
 		strictEqual(unsettled?.runId, run.id);
-		if (unsettled) await settleOrphanedRunJournal(directory, unsettled.settlement);
+		if (unsettled) await sealTerminalRunJournal(directory, unsettled.settlement);
 		const settled = (await readCallJournal(directory)).records.filter(({ record }) => record.k === "run.settled");
 		strictEqual(settled.length, 1);
 		strictEqual((settled[0]?.record.data as { terminalReason?: string }).terminalReason, "stalled");
@@ -2490,8 +2486,8 @@ describe("session durability boundary", () => {
 		const recovered = recoverAbandonedRuns(reopened);
 		strictEqual(recovered.abandoned, 1);
 		const row = reopened.get(run.id);
-		const [unsettled] = recovered.unsettled;
-		ok(row?.endedAt && unsettled);
+		const [unsettled] = recovered.unsealed;
+		ok(row?.endedAt && unsettled?.settlement);
 		ok(Date.parse(row.endedAt) > Date.parse(run.startedAt), "the end is the journal's last display row");
 		const { usage, totalTokens, apiCalls, pricing, callIds, endedAt } = unsettled.settlement.facts;
 		deepStrictEqual(row.spend, { usage, totalTokens, apiCalls, pricing });
@@ -2503,7 +2499,7 @@ describe("session durability boundary", () => {
 			`priced part ${usd.measured + usd.estimated} (abs tol 1e-9)`,
 		);
 		strictEqual(usd.unknownCount, 1);
-		await settleOrphanedRunJournal(directory, unsettled.settlement);
+		await sealTerminalRunJournal(directory, unsettled.settlement);
 		const journaled = (await readCallJournal(directory)).records.find(({ record }) => record.k === "run.settled");
 		deepStrictEqual((journaled?.record.data as { callIds?: unknown }).callIds, callIds);
 	});

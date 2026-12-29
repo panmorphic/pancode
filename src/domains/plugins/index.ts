@@ -51,9 +51,10 @@ export {
 	readPluginInstallState,
 	reportInvalidInstallRecordsAsRows,
 } from "./install-store.js";
-export { pluginContentDigest, pluginContentDigestWithCapture } from "./integrity.js";
+export { pluginContentDigest, pluginContentDigestWithCapture, pluginServerFilesDigest } from "./integrity.js";
 export {
 	type ExtensionSessionOverlay,
+	extensionProgramDigest,
 	type InstalledExtensionRecord,
 	listExtensionEntries,
 	listExtensionRecords,
@@ -82,8 +83,7 @@ export { validateSkin } from "./skin-schema.js";
 export { type OfferedStarter, offeredStarters } from "./starters.js";
 export {
 	assignExtensionModel,
-	disablePlugin,
-	enablePlugin,
+	changePluginState,
 	installExtension,
 	installPlugin,
 	observePluginCopy,

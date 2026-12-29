@@ -46,6 +46,8 @@ export interface PluginExpectedCopy {
 	trust?: PluginTrust;
 	/** Compared JSON-equal, so identical bytes with a different origin still stale a plan. */
 	origin?: PluginOrigin;
+	allow?: PackageLineApprovals;
+	envelopeDigest?: string;
 }
 export interface PluginExpectedState {
 	copies: PluginExpectedCopy[];
@@ -207,6 +209,8 @@ export interface PluginInstallOptions extends PluginMutationOptions {
 	 * absent means the caller reviewed nothing to bind.
 	 */
 	expectedEnvelopeDigest?: string | null;
+	/** Only the lines the operator explicitly allowed. */
+	approvals?: { program?: boolean; network?: boolean; model?: boolean };
 	/** Keep the durable source so a later update never resolves a discarded staging path. */
 	source?: string;
 	origin?: PluginOrigin;
@@ -218,8 +222,19 @@ export interface PluginInstallOptions extends PluginMutationOptions {
 	requiredBy?: HubRequirementRef[];
 }
 
+/** Per-line approvals recorded from the hub card; absent entries stay off. */
+export interface PackageLineApprovals {
+	/** Approved tree. Only a review comparing runtime declarations and files can rebind it on update. */
+	program?: string;
+	/** Extension `runtime.permissions.net` allowed. */
+	network?: true;
+	/** Extension `runtime.services.model` / `embedding` allowed. */
+	model?: true;
+}
+
 export interface PluginMutationResult {
 	plugin?: InstalledPlugin;
+	allow?: PackageLineApprovals;
 	/** The content digest an install wrote into its record, for approving exactly that record. */
 	contentDigest?: string;
 	removed?: { id: string; scope: PluginScope; path: string };
@@ -235,8 +250,10 @@ export interface PluginInstallRecord {
 	contentDigest: string;
 	trust: PluginTrust;
 	publisher: string;
-	/** Extension only: digest of the capability envelope reviewed at install; absent without an api 2 runtime. */
+	/** Extension only: digest of the approved capability envelope; absent when program is refused or no api 2 runtime exists. */
 	envelopeDigest?: string;
+	/** Per-line capability approvals granted by the operator on the install/allow card. */
+	allow?: PackageLineApprovals;
 	/** Extension only: the operator's choices for the host services the envelope declares. */
 	services?: { model?: import("../extensions/types.js").ExtensionModelAssignment };
 	/** The plugins whose `requires` brought this copy in; descriptive, outside the workspace-trust identity. */

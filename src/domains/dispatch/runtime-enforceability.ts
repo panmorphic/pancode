@@ -12,6 +12,7 @@ import {
 	UnsupportedResponseSchemaError,
 } from "../../core/response-schema.js";
 import { WORKER_RUNTIME_MEDIATES_PANCODE_DISPATCH } from "../../engine/worker-runtime-capabilities.js";
+import { envelopeToolNames } from "../../lib/worker-wire/spec-contract.js";
 import { agentHasTrait, type normalizeAgentSpec, resolveAgentToolCompatibility } from "../agents/spec.js";
 import { type CapabilityFlags, type RuntimeDescriptor, runtimeEnforcement } from "../providers/index.js";
 import { type FlowRestrictionSet, flowHandoffRefusal } from "../safety/information-flow.js";
@@ -19,7 +20,7 @@ import type { ProtectedArtifactState } from "../safety/protected-artifacts.js";
 import { mainGrantsUnavailable, type WorkerPermit } from "../safety/worker-permit.js";
 import type { ResolvedConnection } from "./connection-resolution.js";
 import type { DispatchRequest } from "./contract.js";
-import { envelopeToolNames, type WorkerEnvelope, waivedRequirements } from "./envelope.js";
+import { type WorkerEnvelope, waivedRequirements } from "./envelope.js";
 import type { RunHostIdentity, RunKind } from "./types.js";
 import type { WorkerPermissionMode } from "./worker-dynamic-prompt.js";
 

@@ -29,7 +29,6 @@ import { resolvePancodeDirs } from "../../core/xdg.js";
 import { createRedactionTally, redactSecretsText } from "../../lib/secrets/redact.js";
 import { endpointIdentityHash } from "../../lib/worker-wire/protocol.js";
 import type { FleetProjectVerification } from "./fleet-project-verification.js";
-import { SSH_ANSWER_BOUND_MS } from "./remote-worker-state.js";
 import type { FactState, HostConnectionFact, HostResourceFact } from "./route-facts.js";
 import type { SshHostEndpoint } from "./transport.js";
 import { buildSshArgs } from "./transport.js";
@@ -167,20 +166,57 @@ export function readFleetPreflightRecords(): FleetPreflightRecord[] {
 	}
 }
 
-/**
- * Upsert records keyed by (hostId, projectRoot). `hosts test --record` and `doctor --fix`
- * write: plain doctor stays observation-only, and dispatch admission fails
- * closed on a host that has no stored passing record.
- */
-export function recordFleetPreflight(records: ReadonlyArray<FleetPreflightRecord>): void {
-	withStateFileLockSync(storePath(), () => {
+/** One holder per machine, even across projects. Existing registrations win, then the first passing probe in a batch. */
+export function fleetMachineClaims(
+	hosts: ReadonlyArray<SshHostEndpoint>,
+	previous: ReadonlyArray<FleetPreflightRecord> = readFleetPreflightRecords(),
+) {
+	const registered = new Set(hosts.map((host) => host.id));
+	const holders = new Map<string, string>();
+	for (const record of previous) {
+		if (record.ok && record.machine && registered.has(record.hostId) && !holders.has(record.machine))
+			holders.set(record.machine, record.hostId);
+	}
+	return (id: string, machine: string | null) => {
+		if (!machine) return null;
+		const twin = holders.get(machine);
+		if (twin === undefined || twin === id) {
+			holders.set(machine, id);
+			return null;
+		}
+		return {
+			twin,
+			detail: `host '${id}' is the same machine as host '${twin}', and two entries for one machine double its worker capacity; remove one of them`,
+		};
+	};
+}
+
+/** Check machine ownership against the same snapshot we update: concurrent --record calls must not both win. */
+export function assessFleetPreflight(
+	records: ReadonlyArray<FleetPreflightRecord>,
+	hosts: ReadonlyArray<SshHostEndpoint>,
+	recordResults: boolean,
+) {
+	const assess = () => {
+		const previous = readFleetPreflightRecords();
+		const claim = fleetMachineClaims(hosts, previous);
+		for (const record of records) {
+			if (!record.ok) continue;
+			const conflict = claim(record.hostId, record.machine);
+			if (!conflict) continue;
+			record.ok = false;
+			record.detail = conflict.detail;
+		}
+		if (!recordResults) return { previous, current: previous };
 		const merged = new Map<string, FleetPreflightRecord>();
-		for (const record of [...readFleetPreflightRecords(), ...records]) {
+		for (const record of [...previous, ...records]) {
 			merged.set(`${record.hostId}\0${record.projectRoot}`, record);
 		}
 		const file: FleetPreflightStoreFile = { version: 6, records: [...merged.values()] };
 		safeResourceWrite(storePath(), JSON.stringify(file, null, 2), { mode: 0o600 });
-	});
+		return { previous, current: file.records };
+	};
+	return recordResults ? withStateFileLockSync(storePath(), assess) : assess();
 }
 
 /** A day bounds stale access/runtime evidence while keeping explicit checks practical. */
@@ -229,13 +265,11 @@ export function fleetPreflightVerdict(
 		);
 	if (record.localVersion !== readPancodeVersion())
 		return deny(
-			`host '${host.id}' preflight predates a local pancode upgrade (${record.localVersion} -> ${readPancodeVersion()}); run 'pancode fleet hosts setup ${host.id} --yes'`,
+			`host '${host.id}' preflight predates a local pancode upgrade (${record.localVersion} -> ${readPancodeVersion()}); ${buildRepair(host)}`,
 		);
 	const localBuild = localFleetBuild();
 	if (sameFleetBuild(record.localBuild, localBuild) === false)
-		return deny(
-			`host '${host.id}' preflight predates a local rebuild of ${record.localVersion}; run 'pancode fleet hosts setup ${host.id} --yes'`,
-		);
+		return deny(`host '${host.id}' preflight predates a local rebuild of ${record.localVersion}; ${buildRepair(host)}`);
 	if (record.connectionHash !== fleetConnectionHash(host))
 		return deny(
 			`host '${host.id}' connection or worker entry changed; run 'pancode fleet hosts test ${host.id} --record'`,
@@ -252,9 +286,7 @@ export function fleetPreflightVerdict(
 		hasBuildIdentity(localBuild) &&
 		(record.remoteBuild === null || sameFleetBuild(localBuild, record.remoteBuild) !== true)
 	)
-		return deny(
-			`host '${host.id}' preflight did not verify this build of ${record.localVersion}; run 'pancode fleet hosts setup ${host.id} --yes'`,
-		);
+		return deny(`host '${host.id}' preflight did not verify this build of ${record.localVersion}; ${buildRepair(host)}`);
 	return { ok: true, current: true, reason: null };
 }
 
@@ -337,9 +369,24 @@ const PREFLIGHT_MARKER = "pancode-preflight/1";
  * entry, which has no CLI to ask.
  */
 function pancodeEntryCliBase(host: SshHostEndpoint): string | null {
-	const entry =
-		host.pancodeEntry !== undefined && host.pancodeEntry.trim().length > 0 ? host.pancodeEntry.trim() : "pancode worker";
+	const entry = host.pancodeEntry?.trim() || "pancode worker";
 	return entry.endsWith(" worker") ? entry.slice(0, -" worker".length) : null;
+}
+
+/** Entries setup may replace: the remote PATH default and installs that setup itself made. */
+export function setupManagesEntry(host: SshHostEndpoint): boolean {
+	const cli = pancodeEntryCliBase(host);
+	if (cli === "pancode") return true;
+	if (cli === null || cli.length < 2 || !cli.startsWith("'") || !cli.endsWith("'")) return false;
+	const unquoted = cli.slice(1, -1).replaceAll("'\\''", "'");
+	if (shellQuote(unquoted) !== cli || /\p{Cc}/u.test(unquoted)) return false;
+	return /^\/.*\/workers\/[0-9a-f]{64}\/node_modules\/\.bin\/pancode$/u.test(unquoted);
+}
+
+function buildRepair(host: SshHostEndpoint): string {
+	return setupManagesEntry(host)
+		? `run 'pancode fleet hosts setup ${host.id} --yes'`
+		: `setup does not replace a custom fleet.hosts[].pancodeEntry; point it at this build or remove the entry, then run 'pancode fleet hosts setup ${host.id}'`;
 }
 
 /**
@@ -504,22 +551,14 @@ const fs = require('node:fs');
 })().catch(() => process.exitCode = 1);
 `;
 
-async function probeConnections(
+function connectionFacts(
 	host: SshHostEndpoint,
 	connections: ReadonlyArray<FleetPreflightConnection>,
-	sshBinary: string,
+	lines: ReadonlyArray<string>,
 	checkedAt: string,
-): Promise<HostConnectionFact[]> {
+	durationMs: number,
+): HostConnectionFact[] {
 	if (connections.length === 0) return [];
-	const result = await runCommandVector(
-		sshBinary,
-		buildSshArgs(host, `node -e ${shellQuote(CONNECTION_PROBE_SCRIPT)}`),
-		{
-			input: JSON.stringify(connections),
-			timeoutMs: SSH_ANSWER_BOUND_MS,
-			maxOutputBytes: 128_000,
-		},
-	);
 	let observations: Array<{
 		id: string;
 		reachable: FactState;
@@ -530,9 +569,9 @@ async function probeConnections(
 		httpStatus?: number;
 	}> = [];
 	try {
-		const line = result.stdout.split("\n").find((line) => line.startsWith("pancode-connections="));
+		const line = lineValue(lines, "pancode-connections=");
 		if (line) {
-			const parsed: unknown = JSON.parse(line.slice("pancode-connections=".length));
+			const parsed: unknown = JSON.parse(line);
 			if (Array.isArray(parsed)) observations = parsed.filter((item) => item && typeof item.id === "string");
 		}
 	} catch {
@@ -555,7 +594,7 @@ async function probeConnections(
 			endpointIdentityHash: endpointIdentityHash(connection.url),
 			wireModelId: connection.wireModelId ?? null,
 			probedAt: checkedAt,
-			probeDurationMs: Math.round(result.durationMs),
+			probeDurationMs: Math.round(durationMs),
 		};
 	});
 }
@@ -596,11 +635,20 @@ export async function runFleetHostPreflight(
 		resources: null,
 		sandbox: null,
 	};
-	const result = await runCommandVector(sshBinary, buildSshArgs(host, buildPreflightScript(host, projectRoot)), {
+	const health = buildPreflightScript(host, projectRoot);
+	// Only the connection probe may consume credential-bearing stdin. A missing Node leaves facts unknown,
+	// not an unreachable host, and the health check's cd must not change the probe's working directory.
+	const command = connections.length
+		? `(${health}) </dev/null && { node -e ${shellQuote(CONNECTION_PROBE_SCRIPT)} 2>/dev/null || :; }`
+		: health;
+	const result = await runCommandVector(sshBinary, buildSshArgs(host, command), {
+		...(connections.length ? { input: JSON.stringify(connections) } : {}),
 		timeoutMs,
 		maxOutputBytes: 128_000,
 	});
-	if (result.exitCode !== 0 || !result.stdout.split("\n").some((line) => line.trim() === PREFLIGHT_MARKER)) {
+	const output = result.stdout.split("\n").map((line) => line.trim());
+	const marker = output.indexOf(PREFLIGHT_MARKER);
+	if (result.exitCode !== 0 || marker < 0) {
 		const stderr = redactSecretsText(
 			result.stderr
 				.trim()
@@ -616,8 +664,8 @@ export async function runFleetHostPreflight(
 		return record;
 	}
 	checks.reachable = true;
-	const lines = result.stdout.split("\n").map((line) => line.trim());
-	record.connections = await probeConnections(host, connections, sshBinary, checkedAt);
+	const lines = output.slice(marker + 1);
+	record.connections = connectionFacts(host, connections, lines, checkedAt, result.durationMs);
 	record.resources = {
 		hostId: host.id,
 		labels: [...(host.labels ?? [])],
@@ -680,15 +728,12 @@ export async function runFleetHostPreflight(
 		);
 	if (pancodeValue === "unverified-entry")
 		failures.push("custom worker entry needs pancodeVersionCommand printing its exact PanCode version");
-	else if (!checks.pancodePresent)
-		failures.push(
-			`pancode not found on the host's SSH PATH (run 'pancode fleet hosts setup ${host.id} --yes', or set fleet.hosts[].pancodeEntry)`,
-		);
+	else if (!checks.pancodePresent) failures.push(`pancode not found on the host's SSH PATH; ${buildRepair(host)}`);
 	else if (!packageMatch) {
 		failures.push(
-			`PanCode version mismatch (local ${parseSemver(localVersion) ?? localVersion}, remote ${record.remoteVersion ?? "unknown"})`,
+			`PanCode version mismatch (local ${parseSemver(localVersion) ?? localVersion}, remote ${record.remoteVersion ?? "unknown"}); ${buildRepair(host)}`,
 		);
-	} else if (buildMismatch !== null) failures.push(buildMismatch);
+	} else if (buildMismatch !== null) failures.push(`${buildMismatch}; ${buildRepair(host)}`);
 	if (!checks.stateDirWritable) failures.push("remote PanCode state dir is not writable");
 	record.ok = failures.length === 0;
 	record.detail = failures.length > 0 ? failures.join("; ") : null;

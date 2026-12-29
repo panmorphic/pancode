@@ -15,11 +15,13 @@ import {
 	admissionLockRefusal,
 	type CapacityLease,
 	type CapacityLimits,
-	capacityLeaseUsageUnsafe,
+	type CapacityStateFile,
 	capacityStateLockPath,
 	describeEndpointCapacityHolders,
 	type EndpointCapacityHolders,
+	leaseUsage,
 	readCapacityStateUnsafe,
+	readLiveCapacityStateUnsafe,
 	releaseCapacityLease,
 	releaseCapacityLeaseAsync,
 	renameCapacityLeaseAssignment,
@@ -29,10 +31,10 @@ import {
 import { LEASE_HEARTBEAT_MS } from "./lease-clock.js";
 import type { FreshQuotaDenial } from "./quota-denial.js";
 import {
+	consumeReservationMemberUnsafe,
 	ownsActiveReservations,
 	refreshOwnedReservationsUnsafe,
-	refreshReservationsForLeasesUnsafe,
-	transferDispatchReservationToLeaseUnsafe,
+	reservedPlanPeakSlots,
 } from "./reservation-store.js";
 
 /**
@@ -294,11 +296,11 @@ type AdmissionUsage = {
 };
 
 type QueuedAdmission = {
-	endpointKey?: string;
-	operatorStarted?: boolean;
+	input: Parameters<CapacityAdmissionController["admit"]>[0];
 	foregroundChecked: boolean;
 	usage: AdmissionUsage | null;
 	refusal: CapacityRefusal | null;
+	lease?: CapacityLease;
 };
 
 /**
@@ -306,30 +308,30 @@ type QueuedAdmission = {
  * write deletes every lease in `letGo`.
  */
 function acquireAdmittedLeaseUnsafe(
+	state: CapacityStateFile,
 	input: Parameters<CapacityAdmissionController["admit"]>[0],
 	limits: CapacityLimits,
 	nowMs: number,
 	letGo: ReadonlySet<string>,
 ): CapacityLease {
-	return input.reservation
-		? transferDispatchReservationToLeaseUnsafe({
-				ownerId: input.reservation.ownerId,
-				memberId: input.reservation.memberId,
-				assignmentId: input.assignmentId,
-				hostId: input.hostId,
-				...(input.endpointKey !== undefined ? { endpointKey: input.endpointKey } : {}),
-				limits,
-				nowMs,
-				letGo,
-			})
-		: acquireCapacityLeaseUnsafe({
-				assignmentId: input.assignmentId,
-				hostId: input.hostId,
-				...(input.endpointKey !== undefined ? { endpointKey: input.endpointKey } : {}),
-				limits,
-				nowMs,
-				letGo,
-			});
+	const { assignmentId, hostId, endpointKey, reservation } = input;
+	return acquireCapacityLeaseUnsafe(
+		{
+			assignmentId,
+			hostId,
+			...(endpointKey !== undefined ? { endpointKey } : {}),
+			limits,
+			nowMs,
+			letGo,
+			...(reservation
+				? {
+						reservation,
+						onAcquiredUnderLock: (file) => consumeReservationMemberUnsafe(file, reservation, nowMs),
+					}
+				: {}),
+		},
+		state,
+	);
 }
 
 /** A durable lease delete in flight; `dropped` once a grant's write deleted the lease first. */
@@ -371,7 +373,7 @@ function droppedByGrant(
  */
 function refuseForegroundDeadlocks(
 	requests: ReadonlyMap<string, QueuedAdmission>,
-	queue: AdmissionQueue<(limits: CapacityLimits) => CapacityLease>,
+	queue: AdmissionQueue<QueuedAdmission>,
 	usage: AdmissionUsage,
 	limits: CapacityLimits,
 ): void {
@@ -379,12 +381,7 @@ function refuseForegroundDeadlocks(
 		request.usage = usage;
 		if (request.foregroundChecked) continue;
 		request.foregroundChecked = true;
-		const block = foregroundEndpointBlock({
-			...(request.endpointKey !== undefined ? { endpointKey: request.endpointKey } : {}),
-			...(request.operatorStarted === true ? { operatorStarted: true } : {}),
-			limits,
-			usage,
-		});
+		const block = foregroundEndpointBlock({ ...request.input, limits, usage });
 		if (block !== null) queue.fail(requestId, new Error(block));
 	}
 }
@@ -408,24 +405,20 @@ function ownershipFault(lost: ReadonlySet<string>, renewalFault: Error | null): 
 }
 
 /** The lock itself could not be taken; fail the candidates a pass would have tried. */
-function failCandidates(
-	queue: AdmissionQueue<(limits: CapacityLimits) => CapacityLease>,
-	now: () => number,
-	error: unknown,
-): void {
+function failCandidates(queue: AdmissionQueue<QueuedAdmission>, error: unknown): void {
 	// Each candidate used to take the lock in turn and fail the same way, one
 	// acquisition budget apiece; fail the same candidates once. A lock wait that ran out is the typed busy refusal.
 	const refusal = admissionLockRefusal(error);
 	const failure = refusal instanceof Error ? refusal : new Error(String(refusal));
-	queue.admitNext(now(), (request) => {
+	queue.admitAvailable((request) => {
 		queue.fail(request.requestId, failure);
 		return false;
 	});
 }
 
 /** Keep a saturation refusal on the queued request so its row can name the limit it waits for (B4); never admits. */
-function recordCapacityRefusal(queued: QueuedAdmission | undefined, error: CapacityReachedError): false {
-	if (queued !== undefined && error.refusal !== undefined) queued.refusal = error.refusal;
+function recordCapacityRefusal(queued: QueuedAdmission, error: CapacityReachedError): false {
+	if (error.refusal !== undefined) queued.refusal = error.refusal;
 	return false;
 }
 
@@ -504,12 +497,6 @@ export function createCapacityAdmissionController(options: {
 	 * latest snapshot a pass took while it waited, for its timeout message.
 	 */
 	const requests = new Map<string, QueuedAdmission>();
-	/**
-	 * Granted leases awaiting their admit() continuation, by request id: one
-	 * pass can grant several requests (for example, fleet members taking their
-	 * own leases from their root's reservation) before any continuation runs.
-	 */
-	const acquired = new Map<string, CapacityLease>();
 	/** Leases this process still runs work under that the shared store no longer holds. */
 	const lost = new Set<string>();
 	/**
@@ -523,10 +510,9 @@ export function createCapacityAdmissionController(options: {
 	let draining = false;
 	let stopped = false;
 	const stopSignal = new AbortController();
-	const queue = createAdmissionQueue<(limits: CapacityLimits) => CapacityLease>({
+	const queue = createAdmissionQueue<QueuedAdmission>({
 		maxSize: options.maxQueueSize ?? 256,
 		now,
-		...(options.reservedPlanPeak !== undefined ? { reservedPlanPeak: options.reservedPlanPeak } : {}),
 	});
 	const notify = (fn: () => void): void => {
 		try {
@@ -575,34 +561,34 @@ export function createCapacityAdmissionController(options: {
 	 */
 	const admitUnderLock = (limits: CapacityLimits): boolean => {
 		if (draining) return false;
-		refuseForegroundDeadlocks(requests, queue, options.usage?.() ?? capacityLeaseUsageUnsafe({ nowMs: now() }), limits);
+		const state = readLiveCapacityStateUnsafe(now());
+		refuseForegroundDeadlocks(requests, queue, options.usage?.() ?? leaseUsage(state.leases), limits);
 		const fault = ownershipFault(lost, renewalFault);
-		let progressed = false;
-		for (;;) {
-			let admittedLease: CapacityLease | null = null;
-			const admitted = queue.admitNext(now(), (request) => {
+		const letGo = letGoLeases(pendingReleases, releasing);
+		const admitted = queue.admitAvailable(
+			(request) => {
 				if (fault !== null) {
 					queue.fail(request.requestId, fault);
 					return false;
 				}
 				try {
-					admittedLease = request.value(limits);
+					request.value.lease = acquireAdmittedLeaseUnsafe(state, request.value.input, limits, now(), letGo);
+					droppedByGrant(letGo, pendingReleases, releasing);
+					letGo.clear();
 					return true;
 				} catch (error) {
 					// Saturation at any capacity dimension is transient and keeps its
 					// assignment in the one bounded admission queue. Unavailable capacity,
 					// draining, corrupt state, and every other error still fail immediately.
-					if (error instanceof CapacityReachedError) return recordCapacityRefusal(requests.get(request.requestId), error);
+					if (error instanceof CapacityReachedError) return recordCapacityRefusal(request.value, error);
 					queue.fail(request.requestId, error instanceof Error ? error : new Error(String(error)));
 					return false;
 				}
-			});
-			if (!admitted || !admittedLease) break;
-			acquired.set(admitted.requestId, admittedLease);
-			forgetPending(admitted.assignmentId, admitted.requestId);
-			progressed = true;
-		}
-		return progressed;
+			},
+			options.reservedPlanPeak ?? ((planId) => reservedPlanPeakSlots(state, planId)),
+		);
+		for (const request of admitted) forgetPending(request.assignmentId, request.requestId);
+		return admitted.length > 0;
 	};
 	// Every admission attempt takes the cross-process admission lock, so a
 	// request blocked behind someone else's lease backs off instead of hammering
@@ -635,7 +621,7 @@ export function createCapacityAdmissionController(options: {
 				const limits = options.limits();
 				attempt = tryWithStateFileLockSync(capacityStateLockPath(), () => admitUnderLock(limits));
 			} catch (error) {
-				failCandidates(queue, now, error);
+				failCandidates(queue, error);
 				attempt = { held: true, value: false };
 			}
 			if (attempt.held) {
@@ -656,7 +642,7 @@ export function createCapacityAdmissionController(options: {
 						progressed = await transact(() => admitUnderLock(limits));
 					} catch (error) {
 						if (stopSignal.signal.aborted) return;
-						failCandidates(queue, now, error);
+						failCandidates(queue, error);
 					}
 					pumpBackoffMs = progressed ? PUMP_MIN_MS : Math.min(PUMP_MAX_MS, pumpBackoffMs * 2);
 				} while (pumpAgain && !stopped);
@@ -671,8 +657,12 @@ export function createCapacityAdmissionController(options: {
 	};
 	/** Capacity just changed, so retry immediately rather than after a backoff. */
 	const pumpNow = (): void => {
+		if (pumpTimer !== null) {
+			clearTimeout(pumpTimer);
+			pumpTimer = null;
+		}
 		pumpBackoffMs = PUMP_MIN_MS;
-		pump();
+		if (queue.size() > 0) pump();
 	};
 	let heartbeatRun: Promise<void> | null = null;
 	/**
@@ -707,8 +697,7 @@ export function createCapacityAdmissionController(options: {
 		heartbeatRun = transact(() => {
 			const renewedAt = now();
 			const { renewed, missing } = renewCapacityLeasesUnsafe(owned, renewedAt, undefined, (file, renewedLeases) => {
-				refreshReservationsForLeasesUnsafe(file, renewedLeases, renewedAt);
-				refreshOwnedReservationsUnsafe(file, renewedAt);
+				refreshOwnedReservationsUnsafe(file, renewedAt, renewedLeases);
 			});
 			// Applied under the lock: a lease released before this section is gone
 			// from both maps, and one released after it must not be resurrected.
@@ -750,6 +739,14 @@ export function createCapacityAdmissionController(options: {
 	};
 	const heartbeatTimer = setInterval(heartbeat, options.heartbeatMs ?? LEASE_HEARTBEAT_MS);
 	heartbeatTimer.unref();
+	const releaseLocal = (leaseId: string): void => {
+		const assignmentId = leases.get(leaseId)?.assignmentId;
+		leases.delete(leaseId);
+		lost.delete(leaseId);
+		// A renewal fault only concerns leases this process still holds.
+		if (leases.size === 0) renewalFault = null;
+		if (assignmentId !== undefined) queue.releaseSlot(assignmentId);
+	};
 	const controller: CapacityAdmissionController = {
 		async admit(input) {
 			if (draining) throw new Error("dispatch: admission denied: this process is shutting down");
@@ -764,13 +761,13 @@ export function createCapacityAdmissionController(options: {
 				queue.cancel(requestId);
 			};
 			input.signal?.addEventListener("abort", onAbort, { once: true });
-			requests.set(requestId, {
-				...(input.endpointKey !== undefined ? { endpointKey: input.endpointKey } : {}),
-				...(input.operatorStarted === true ? { operatorStarted: true } : {}),
+			const queued: QueuedAdmission = {
+				input,
 				foregroundChecked: false,
 				usage: null,
 				refusal: null,
-			});
+			};
+			requests.set(requestId, queued);
 			try {
 				const outcomePromise = queue.enqueue({
 					requestId,
@@ -780,12 +777,7 @@ export function createCapacityAdmissionController(options: {
 					...(input.deadlineAt === undefined ? {} : { deadlineAt: input.deadlineAt }),
 					planId: input.planId ?? null,
 					planOrder: input.planOrder ?? null,
-					value: (limits) => {
-						const letGo = letGoLeases(pendingReleases, releasing);
-						const lease = acquireAdmittedLeaseUnsafe(input, limits, now(), letGo);
-						droppedByGrant(letGo, pendingReleases, releasing);
-						return lease;
-					},
+					value: queued,
 				});
 				pumpNow();
 				const outcome = await outcomePromise;
@@ -810,9 +802,8 @@ export function createCapacityAdmissionController(options: {
 								}),
 					);
 				}
-				const lease = acquired.get(requestId);
+				const lease = queued.lease;
 				if (!lease) throw new Error("dispatch: admitted request has no capacity lease");
-				acquired.delete(requestId);
 				leases.set(lease.leaseId, lease);
 				if (draining || input.signal?.aborted) {
 					// Granted in the step before drain or caller cancel landed; hand it back
@@ -843,17 +834,11 @@ export function createCapacityAdmissionController(options: {
 			const lease = renameCapacityLeaseAssignment(leaseId, assignmentId);
 			leases.set(leaseId, lease);
 			// The plan slot follows the assignment id the lease now carries.
-			if (previous !== undefined && previous !== assignmentId) queue.complete(previous);
+			if (previous !== undefined && previous !== assignmentId) queue.releaseSlot(previous, assignmentId);
 			return lease;
 		},
 		release(leaseId) {
-			const assignmentId = leases.get(leaseId)?.assignmentId;
-			leases.delete(leaseId);
-			lost.delete(leaseId);
-			// The fault is about leases this process holds; with none left there
-			// is nothing to vouch for.
-			if (leases.size === 0) renewalFault = null;
-			if (assignmentId !== undefined) queue.complete(assignmentId);
+			releaseLocal(leaseId);
 			try {
 				return releaseCapacityLease(leaseId);
 			} catch (error) {
@@ -868,7 +853,7 @@ export function createCapacityAdmissionController(options: {
 		releaseAssignment(assignmentId) {
 			const lease = [...leases.values()].find((entry) => entry.assignmentId === assignmentId);
 			if (!lease) {
-				queue.complete(assignmentId);
+				queue.releaseSlot(assignmentId);
 				return false;
 			}
 			return controller.release(lease.leaseId);
@@ -878,15 +863,12 @@ export function createCapacityAdmissionController(options: {
 			if (!lease) {
 				const inFlight = [...releasing.values()].find((entry) => entry.assignmentId === assignmentId);
 				if (inFlight !== undefined) return inFlight.release;
-				queue.complete(assignmentId);
+				queue.releaseSlot(assignmentId);
 				return Promise.resolve(false);
 			}
 			const { leaseId } = lease;
-			leases.delete(leaseId);
-			lost.delete(leaseId);
-			if (leases.size === 0) renewalFault = null;
 			// The local slot frees now, its plan slot with it; a later grant of the same assignment holds a new one.
-			queue.complete(assignmentId);
+			releaseLocal(leaseId);
 			// When the durable release fails, the shared record waits in pendingReleases for the heartbeat to retry
 			// (#428), unless a grant's write already deleted it.
 			const entry: LandingRelease = { assignmentId, release: Promise.resolve(false), dropped: false };
@@ -899,9 +881,10 @@ export function createCapacityAdmissionController(options: {
 				})
 				.finally(() => {
 					releasing.delete(leaseId);
-					pumpNow();
 				});
 			releasing.set(leaseId, entry);
+			// The grant itself atomically removes this lease. No need to await the delete or the next polling tick.
+			pumpNow();
 			return entry.release;
 		},
 

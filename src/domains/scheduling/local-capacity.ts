@@ -8,9 +8,8 @@
  * (capped by a cgroup CPU quota), available memory, and a cgroup memory limit
  * when one is set, so a job inside a batch allocation or container is not sized
  * from the whole machine. Cgroup headroom counts
- * the working set, not reclaimable page cache. The global pool under
- * `auto` resolves to the upper cap, because SSH hosts carry their own
- * `maxWorkers` and a small orchestrator host must not shrink remote work.
+ * the working set, not reclaimable page cache. Under `auto`, SSH slots
+ * add to the fleet pool, not to the number of workers this host can run.
  *
  * Memory held by PanCode's own running local workers is added back so the limit
  * does not collapse as the fleet it admits starts, and host facts are sampled
@@ -20,6 +19,7 @@
 import { readFileSync } from "node:fs";
 import { availableParallelism, freemem, totalmem } from "node:os";
 import { dirname, join, relative } from "node:path";
+import type { FleetHostSettings } from "../../core/defaults.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 
 /** Which input decided the worker limit. */
@@ -46,10 +46,10 @@ export interface HostCapacityFacts {
 }
 
 /**
- * Upper bound for `auto`, and the global pool under `auto`. Inference is bounded
+ * Upper bound for local workers under `auto`. Inference is bounded
  * separately by per-endpoint slot limits, so this caps process fan-out only.
  */
-const AUTO_MAX_WORKERS = 16;
+const AUTO_MAX_LOCAL_WORKERS = 16;
 
 /**
  * Planning estimate per worker process. Observed worker RSS is 160 to 270 MB,
@@ -71,10 +71,17 @@ const CGROUP_MEMORY_RESERVE_BYTES = 512 * 1024 * 1024;
 /** Minimum spacing between host samples. */
 const HOST_SAMPLE_INTERVAL_MS = 30_000;
 
-/** Global worker pool for a `fleet.concurrency` setting. */
-export function resolveGlobalConcurrency(configured: "auto" | number | undefined): number {
-	if (configured === undefined || configured === "auto") return AUTO_MAX_WORKERS;
+function configuredLimit(configured: number): number {
 	return Math.max(1, Math.floor(configured));
+}
+
+/** Every SSH launch takes a global lease too. Only an explicit fleet-wide limit should make it compete with local work. */
+export function resolveGlobalConcurrency(
+	configured: "auto" | number | undefined,
+	hosts: ReadonlyArray<Pick<FleetHostSettings, "maxWorkers">> = [],
+): number {
+	if (typeof configured === "number") return configuredLimit(configured);
+	return hosts.reduce((total, host) => total + host.maxWorkers, AUTO_MAX_LOCAL_WORKERS);
 }
 
 function workersFor(bytes: number, reserveBytes = OS_MEMORY_RESERVE_BYTES): number {
@@ -92,10 +99,10 @@ export function resolveLocalConcurrency(
 	pancodeHeldBytes = 0,
 ): LocalCapacity {
 	if (configured !== undefined && configured !== "auto")
-		return { limit: resolveGlobalConcurrency(configured), bound: "configured" };
+		return { limit: configuredLimit(configured), bound: "configured" };
 	// Ties report the earlier input, so a host that fits the cap reports the cap.
 	const candidates: LocalCapacity[] = [
-		{ limit: AUTO_MAX_WORKERS, bound: "cap" },
+		{ limit: AUTO_MAX_LOCAL_WORKERS, bound: "cap" },
 		{ limit: Math.max(1, Math.floor(facts.cpus)), bound: "cpu" },
 		{ limit: workersFor(facts.availableMemoryBytes + pancodeHeldBytes), bound: "memory" },
 	];
@@ -275,10 +282,9 @@ export function createLocalCapacitySampler(options: LocalCapacitySamplerOptions)
 	const intervalMs = options.intervalMs ?? HOST_SAMPLE_INTERVAL_MS;
 	let sample: HostSample | null = null;
 
-	function current(): HostSample {
+	function current(activeWorkers: number): HostSample {
 		const atMs = monotonicNow();
 		if (sample !== null && atMs - sample.checkedAtMs < intervalMs) return sample;
-		const activeWorkers = options.activeLocalWorkers();
 		sample = { facts: observe(), activeWorkers, checkedAtMs: atMs };
 		return sample;
 	}
@@ -287,8 +293,8 @@ export function createLocalCapacitySampler(options: LocalCapacitySamplerOptions)
 		resolve(configured) {
 			const used = options.activeLocalWorkers();
 			if (configured !== undefined && configured !== "auto")
-				return { limit: resolveGlobalConcurrency(configured), bound: "configured", used };
-			const { facts, activeWorkers } = current();
+				return { limit: configuredLimit(configured), bound: "configured", used };
+			const { facts, activeWorkers } = current(used);
 			return { ...resolveLocalConcurrency("auto", facts, activeWorkers * WORKER_MEMORY_ESTIMATE_BYTES), used };
 		},
 	};

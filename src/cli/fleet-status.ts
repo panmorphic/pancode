@@ -10,14 +10,13 @@
  * worker and has no ledger row, so this is the only place status sees one running.
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ownerState } from "../core/process-identity.js";
 import type { RunToolBudgetEnvelope } from "../core/run-budget-envelope.js";
 import type { FactSum } from "../core/telemetry/fact.js";
 import { sumFactSums } from "../core/telemetry/pricing.js";
 import { renderCountSum, renderCountSumKnown, renderDurationSum, renderUsdSum } from "../core/telemetry/render.js";
-import { runRecordEnded, runRecordWord } from "../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import type { CapacityDrain } from "../domains/dispatch/capacity-lease.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
@@ -111,24 +110,6 @@ interface StatusSnapshot {
 		usd: Displayed;
 		elapsed: Displayed;
 	};
-}
-
-/**
- * Whether runs.json holds no row by the ledger's own reading (src/domains/dispatch/state.ts readRuns): no file, an
- * empty file, a document that is not an array, or an empty array. A file that does not read or parse answers false,
- * so opening the ledger raises the error it always raised.
- */
-function ledgerHasNoRows(): boolean {
-	const path = join(pancodeStateDir(), "runs.json");
-	try {
-		if (!existsSync(path)) return true;
-		const raw = readFileSync(path, "utf8").trim();
-		if (raw.length === 0) return true;
-		const parsed = JSON.parse(raw) as unknown;
-		return !Array.isArray(parsed) || parsed.length === 0;
-	} catch {
-		return false;
-	}
 }
 
 /** fleetTotals (src/domains/telemetry/read-model-usage.ts) over no runs, from the same sum and render primitives. */
@@ -236,14 +217,16 @@ function rowHeartbeat(row: RunEnvelope): RunningRow["heartbeat"] {
  * domain's loader would load the telemetry domain module and the dispatch extension behind it.
  */
 async function ledgerSnapshot(all: boolean, nowMs: number, stderr: StatusWriter): Promise<StatusSnapshot> {
+	const { readRunLedgerFile, runRowState } = await import("../domains/dispatch/run-rows.js");
+	const entries = readRunLedgerFile();
+	if (entries.length === 0) return emptySnapshot(all, nowMs);
 	const [
 		{ fleetInspectionScope },
-		{ openRunRegistry },
+		{ validatedRunRows },
 		{ readRunCallsJournalSource },
 		{ runTelemetry },
 		{ fleetTotals },
 		{ BLIND_RUNS_NOTE, blindRuns },
-		{ runStateWord },
 	] = await Promise.all([
 		import("./fleet-project-scope.js"),
 		import("../domains/dispatch/state.js"),
@@ -251,18 +234,17 @@ async function ledgerSnapshot(all: boolean, nowMs: number, stderr: StatusWriter)
 		import("../domains/telemetry/read-model-runs.js"),
 		import("../domains/telemetry/read-model-usage.js"),
 		import("../domains/agentives/index.js"),
-		import("../domains/dispatch/fleet-root-record.js"),
 	]);
 	const scope = fleetInspectionScope(all);
 	const stateDir = pancodeStateDir();
 	const now = new Date(nowMs);
-	const rows = openRunRegistry().list().filter(scope.seesRun);
+	const rows = validatedRunRows(entries).filter(scope.seesRun);
 	const blind = blindRuns(() => rows);
 	const told = rows.filter((row) => !blind.has(row.id));
 	if (told.length < rows.length) stderr.write(`pancode fleet: ${BLIND_RUNS_NOTE}\n`);
 	const records = told.map((row) => ({
 		row,
-		state: runStateWord(row),
+		...runRowState(row),
 		telemetry: runTelemetry(row.id, readRunCallsJournalSource(stateDir, row.id), { now }),
 	}));
 	const { capacityDrain } = await import("../domains/dispatch/capacity-lease.js");
@@ -270,13 +252,13 @@ async function ledgerSnapshot(all: boolean, nowMs: number, stderr: StatusWriter)
 		generatedAt: now.toISOString(),
 		admission: admissionStatus(capacityDrain(nowMs)),
 		running: records
-			.filter(({ row, state }) => row.status !== "queued" && !runRecordEnded(row) && state !== "orphaned")
-			.map(({ row, telemetry }) => ({
+			.filter(({ running }) => running)
+			.map(({ row, phase, telemetry }) => ({
 				runId: row.id,
 				agentId: row.agentId,
 				budget: row.budget ?? null,
 				runtimeKind: row.runtimeKind,
-				outcomePhase: runRecordWord(row),
+				outcomePhase: phase,
 				heartbeat: rowHeartbeat(row),
 				lineage: row.lineage ?? { parentRunId: null, rootRunId: row.id, attempt: 0, depth: 0 },
 				startedAt: row.startedAt,
@@ -287,10 +269,10 @@ async function ledgerSnapshot(all: boolean, nowMs: number, stderr: StatusWriter)
 			})),
 		roots: await runningRoots(all),
 		retrying: [],
-		runs: records.map(({ row, state, telemetry }) => ({
+		runs: records.map(({ row, phase, telemetry }) => ({
 			runId: row.id,
 			agentId: row.agentId,
-			state,
+			state: phase,
 			startedAt: row.startedAt,
 			endedAt: row.endedAt,
 			elapsed: telemetry.activity.elapsed,
@@ -395,7 +377,7 @@ export async function runFleetStatus(
 	if (typeof command === "number") return command;
 	const nowMs = Date.now();
 	const all = command.flags.all === true;
-	const snapshot = ledgerHasNoRows() ? await emptySnapshot(all, nowMs) : await ledgerSnapshot(all, nowMs, stderr);
+	const snapshot = await ledgerSnapshot(all, nowMs, stderr);
 	if (command.flags.json) {
 		stdout.write(`${JSON.stringify(snapshot, null, 2)}\n`);
 		return 0;

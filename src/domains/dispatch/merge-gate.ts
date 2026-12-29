@@ -327,7 +327,7 @@ export function taskRequestsTestRemoval(task: string): boolean {
  * names a check the host did not run. A diff that removes existing test cases is held whatever the assurance, because
  * a passing suite says nothing about a test that is gone.
  */
-export function mergeGateVerdict(input: MergeGateInput): MergeGateVerdict | null {
+function withheldReason(input: MergeGateInput): MergeGateVerdict | null {
 	const removedTests = input.removedTests ?? [];
 	if (removedTests.length > 0) {
 		const shown = removedTests.slice(0, 2).map(boundedCheck).join("; ");
@@ -378,9 +378,12 @@ export function mergeGateVerdict(input: MergeGateInput): MergeGateVerdict | null
 	};
 }
 
-/** The receipt detail for a withheld merge, or null when the merge may proceed. */
-export function mergeWithheldDetail(input: MergeGateInput): string | null {
-	const verdict = mergeGateVerdict(input);
+/** The card and the receipt report the same decision, or null when the merge may proceed. */
+export function mergeGateVerdict(input: MergeGateInput) {
+	const verdict = withheldReason(input);
 	if (verdict === null) return null;
-	return `merge withheld: ${verdict.reason}; its work is committed on the preserved branch ${input.branch}, \`pancode fleet land ${input.branch}\` previews the merge and \`pancode fleet land ${input.branch} --yes\` lands it ${verdict.appliesWhen}; ${landCardClause(input.branch)}`;
+	return {
+		...verdict,
+		detail: `merge withheld: ${verdict.reason}; its work is committed on the preserved branch ${input.branch}, \`pancode fleet land ${input.branch}\` previews the merge and \`pancode fleet land ${input.branch} --yes\` lands it ${verdict.appliesWhen}; ${landCardClause(input.branch)}`,
+	};
 }
