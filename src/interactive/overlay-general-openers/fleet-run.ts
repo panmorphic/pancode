@@ -34,7 +34,7 @@ function compileOverlayFleetPreview(
 		roleFacts,
 		...(budget ? { budget } : {}),
 		...(resume !== undefined ? { resume } : {}),
-		resolveRoute: fleetRouteResolver(deps.dispatch.preview, roleFacts, undefined, deps.standingTurnConstraints?.()),
+		resolveRoute: fleetRouteResolver(deps.dispatch.preview, undefined, deps.standingTurnConstraints?.()),
 	});
 }
 

@@ -17,11 +17,13 @@ import { setAutonomousCommitProcess } from "../../src/core/git-commit-attributio
 import { HEADLESS_PERMISSION_DENIED_REASON } from "../../src/core/headless-permission.js";
 import { presentationTier, setPresentationTier } from "../../src/core/presentation-tier.js";
 import { processBirthToken } from "../../src/core/process-identity.js";
+import { storeGrantBoundaries } from "../../src/core/store-paths.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { closeCollective, hostLedger, openPeerCollective } from "../../src/domains/agentives/index.js";
 import type { Playbook } from "../../src/domains/agents/playbook.js";
 import type { AgentSpec } from "../../src/domains/agents/spec.js";
+import { captureWorkerContext } from "../../src/domains/context/worker/snapshot.js";
 import {
 	admit,
 	createCapacityAdmissionController,
@@ -346,6 +348,37 @@ async function settledWithin<T>(promise: Promise<T>, turns: number): Promise<boo
 }
 
 describe("dispatch admission boundary", () => {
+	it("seals the operator's checks and fork from one turn and never drops a check above the cap", () => {
+		withTmpDir("dispatch-checks-", (cwd) => {
+			const verification = Array.from({ length: 8 }, (_, i) => ({ check: `test:${i}` }));
+			const scripts = Object.fromEntries(verification.map(({ check }) => [check, "node test.js"]));
+			writeFileSync(join(cwd, "package.json"), JSON.stringify({ scripts: { ...scripts, lint: "eslint ." } }));
+			let captures = 0;
+			const admission = createDispatchAdmissionController({
+				dispatch: {} as DispatchToolDeps["dispatch"],
+				getWorkspaceRoot: () => cwd,
+				getAgentSpecs: () => CAP_SPECS,
+				captureWorkerContext: () =>
+					captureWorkerContext({ sessionId: "parent", leafTurnId: "leaf", cwd }, [
+						{ role: "user", content: `Turn ${++captures}: run npm run lint`, timestamp: 1 },
+					]),
+			});
+			const args = { agent: "coder", task: "Edit the module.", context: { mode: "fork" } };
+			const refused = admission.prepareAdmissionArguments({ ...args, intent: { verification } });
+			match(refusalOf(admission, refused) ?? "", /intent\.verification exceeds the 8-entry cap.*operator/u);
+			const prepared = admission.prepareAdmissionArguments({ ...args, intent: { verification: verification.slice(1) } });
+			const snapshot = admission.state.trustedExecutionSnapshots.get(prepared);
+			ok(snapshot?.kind === "dispatch", refusalOf(admission, prepared));
+			const request = snapshot.requests[0];
+			deepStrictEqual(
+				request?.resolvedVerification?.map(({ check }) => check),
+				[...verification.slice(1).map(({ check }) => check), "lint"],
+			);
+			strictEqual(request?.contextSeed?.messages[0]?.content, "Turn 2: run npm run lint");
+			strictEqual(captures, 2);
+		});
+	});
+
 	it("validates harness origin only with an explicit read-only request and the internal briefing ceiling", () => {
 		const req = { agentId: "scout", task: "Inspect the source", requestOrigin: "harness" };
 		for (const candidate of [req, { ...req, readOnly: false }])
@@ -816,6 +849,36 @@ describe("dispatch admission boundary", () => {
 		});
 	});
 
+	it("previews dependency writers once in their wave and seals the store-only roots that resolved the conflict", () => {
+		const seen: DispatchRequest[] = [];
+		const preview = (request: DispatchRequest) => {
+			seen.push(request);
+			return { agentId: request.agentId, host: { id: "local", kind: "local" }, connectionId: "stub", wireModelId: "stub" };
+		};
+		const admission = createDispatchAdmissionController({
+			dispatch: {
+				preview,
+				beginPreviewWave: () => ({ preview, placed() {} }),
+				costCeilingUsd: () => 1,
+			} as unknown as DispatchToolDeps["dispatch"],
+			getAgentSpecs: () => [{ ...agent("coder", "workspace-edit"), resultContract: { kind: "mutation-report" } }],
+		});
+		const prepared = admission.prepareAdmissionArguments({
+			agent: "coder",
+			tasks: ["first", "second"].map((id) => ({ id, task: `Write ${id} record`, tags: [id] })),
+		});
+		const snapshot = admission.state.trustedExecutionSnapshots.get(prepared);
+		ok(snapshot?.kind === "dispatch", refusalOf(admission, prepared));
+		strictEqual(seen.length, 2);
+		const expected = ["first", "second"].map((tag) => storeGrantBoundaries(process.cwd(), [tag]).sort());
+		ok(expected.every((roots) => roots.length > 0));
+		for (const tasks of [seen, snapshot.requests, snapshot.planView.tasks])
+			deepStrictEqual(
+				tasks.map((task) => task.intent?.writeRoots),
+				expected,
+			);
+	});
+
 	it("refuses envelope.runs smaller than the parallel task count at admission and admits equal or larger counts", async () => {
 		await withBundle(undefined, undefined, (bundle, ctx) => {
 			const admission = admissionCtrl(bundle, ctx);
@@ -913,13 +976,10 @@ describe("dispatch admission boundary", () => {
 							...(intent !== undefined ? { intent } : {}),
 							getAgentSpec: (id) => agents.getSpec(id),
 							roleFacts: agentRoleFactsResolver((id) => agents.getSpec(id)),
-							resolveRoute: fleetRouteResolver(
-								(request) => {
-									previewed.push(request);
-									return null as never;
-								},
-								agentRoleFactsResolver((id) => agents.getSpec(id)),
-							),
+							resolveRoute: fleetRouteResolver((request) => {
+								previewed.push(request);
+								return null as never;
+							}),
 							load: () => ({ playbook: book, commands: null }),
 						}),
 				};
@@ -944,6 +1004,7 @@ describe("dispatch admission boundary", () => {
 				const preview = await call({ preview: true });
 				ok(preview.kind === "ok" && preview.result.kind === "ok", JSON.stringify(preview));
 				match(preview.result.output, /survey/u);
+				strictEqual(previewed[0]?.cwd, root);
 				deepStrictEqual([asks.length, launched.length], [0, 0]);
 				for (const blankTask of ["", "   "]) {
 					const withBlank = await call({ preview: true }, { task: blankTask });
@@ -1265,6 +1326,9 @@ describe("dispatch admission boundary", () => {
 			const base = { agentId: "debugger", executionRole: "explorer" as const, task: playbookTask, cwd: tmpdir() };
 			throws(() => preview(base), /cannot write to the workspace/u);
 			strictEqual(preview({ ...base, readOnly: true }).agentId, "debugger");
+			const constrained = { ...base, turnConstraints: { readOnly: true as const } };
+			strictEqual(preview(constrained).agentId, "debugger");
+			throws(() => preview({ ...constrained, worktree: true }), /read-only.*without worktree: true/u);
 			const scope = resolveDispatchPathScope({ ...base, readOnly: true });
 			strictEqual(scope.source, "inferred");
 			deepStrictEqual(scope.workingContextPaths, ["src/stats.js"]);

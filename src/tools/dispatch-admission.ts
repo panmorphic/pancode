@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { resolve } from "node:path";
-import { pancodeProjectRoot } from "../core/project-root.js";
 import { ToolNames } from "../core/tool-names.js";
 import { isRecord } from "../core/type-guards.js";
 import { THINKING_LEVELS, type ThinkingLevel } from "../core/views/thinking-levels.js";
@@ -16,13 +15,13 @@ import type {
 import type { ExecutionPlan } from "../domains/dispatch/execution-plan.js";
 import { agentRoleFactsResolver } from "../domains/dispatch/execution-role.js";
 import { normalizeDispatchIntent } from "../domains/dispatch/intent.js";
-import { operatorNamedChecks } from "../domains/dispatch/operator-checks.js";
+import { operatorCheckMentions } from "../domains/dispatch/operator-checks.js";
 import { candidateForecastLines } from "../domains/dispatch/route-policy.js";
 import { defaultRoutingIntent } from "../domains/dispatch/routing-intent.js";
 import type { DispatchFailoverMode } from "../domains/dispatch/validation.js";
-import { gitCheckoutRoot } from "../domains/dispatch/worktree/task-worktree.js";
+import { checkoutRootLookup } from "../domains/dispatch/worktree/task-worktree.js";
 import { judgedFileSha256, readJudgedFile } from "../domains/safety/checks/judge.js";
-import { runnableChecksAtRoot } from "../domains/safety/checks/resolve.js";
+import { declaredCheckRoot, runnableChecksAtRoot } from "../domains/safety/checks/resolve.js";
 import { type NormalizedArgumentScope, prepareNormalizedArguments } from "./dispatch-admission/prepare.js";
 import {
 	type DispatchRejectedTask,
@@ -31,7 +30,7 @@ import {
 	prepareDispatchArguments,
 	timeoutMsArg,
 } from "./dispatch-arguments.js";
-import { type DependencyPlanAdmission, deepFreeze } from "./dispatch-dependency-plan.js";
+import { deepFreeze } from "./dispatch-dependency-plan.js";
 import { derivedGrantsNarrow, dispatchInputChangesOnlyIntent, dispatchRewriteNarrows } from "./dispatch-narrowing.js";
 import { type DispatchPlanView, describeDispatchPlan, type ResolvedDispatchPlanArtifact } from "./dispatch-plan.js";
 import type { DispatchExecutionSnapshot, DispatchSnapshotGateInput, DispatchToolDeps } from "./dispatch-types.js";
@@ -117,6 +116,16 @@ function operatorTurnText(deps: DispatchToolDeps): string {
 	return "";
 }
 
+function dispatchCatalog(workspaceRoot: string, cwd: string | undefined) {
+	const discovery = runnableChecksAtRoot(workspaceRoot, cwd);
+	if (!discovery.ok) return discovery;
+	// The ids verify runs, derived toolchain checks included, so a worker verifies as the main agent does (bt-7).
+	const byId = new Map(discovery.checks.map((check) => [check.id, check]));
+	// A family word verify runs through its one derived owner seals that owner (FL-12).
+	for (const [word, check] of discovery.familyAliases ?? []) byId.set(word, check);
+	return { ok: true as const, byId, checks: discovery.checks };
+}
+
 /**
  * Resolve a call's intent against the checks its workspace declares, sealing each named check as host verification will
  * run it. Shared with contests, whose gates are the same checks.
@@ -125,21 +134,17 @@ export function resolveDispatchIntent(
 	deps: DispatchToolDeps,
 	rawIntent: unknown,
 	where: { sessionWorkspace: string; cwd: string | undefined; externalReadRoot?: string | undefined },
+	catalog = dispatchCatalog,
 ): ReturnType<NonNullable<Parameters<typeof dispatchRequestsFromArgs>[1]["resolveIntent"]>> {
 	const { sessionWorkspace, cwd, externalReadRoot } = where;
-	// One root for discovery and for every sealed path, read once, so the
-	// check the host later runs is the check the catalog declared there (F6).
-	const workspaceRoot = externalReadRoot ?? sessionWorkspace;
 	// External Scouts cannot verify; do not inspect their project catalog before consent (#433).
+	const verification = isRecord(rawIntent) ? rawIntent.verification : undefined;
 	const discovery =
-		externalReadRoot === undefined ? runnableChecksAtRoot(workspaceRoot, cwd) : { ok: true as const, checks: [] };
-	if (!discovery.ok) return { ok: false, message: `verification_catalog_invalid: ${discovery.reason}` };
-	// The ids verify runs, derived toolchain checks included, so a worker verifies as the main agent does (bt-7).
-	const declared = discovery.checks;
-	const byId = new Map(declared.map((check) => [check.id, check]));
-	// A family word verify runs through its one derived owner seals that owner (FL-12).
-	const aliases = "familyAliases" in discovery ? discovery.familyAliases : undefined;
-	for (const [word, check] of aliases ?? []) byId.set(word, check);
+		externalReadRoot === undefined && Array.isArray(verification) && verification.length > 0
+			? catalog(sessionWorkspace, cwd)
+			: undefined;
+	if (discovery && !discovery.ok) return { ok: false, message: `verification_catalog_invalid: ${discovery.reason}` };
+	const byId = discovery?.byId ?? new Map<string, never>();
 	const normalized = normalizeDispatchIntent(rawIntent, byId);
 	if (!normalized.ok)
 		return { ok: false, reason: normalized.reason, message: `${normalized.reason}: ${normalized.message}` };
@@ -167,8 +172,8 @@ export function resolveDispatchIntent(
 		resolvedVerification: normalized.intent.verification.map((entry) => {
 			const check = byId.get(entry.check);
 			if (check === undefined) throw new Error(`resolved verification check '${entry.check}' disappeared`);
-			const checkRoot =
-				check.source.kind === "project-catalog" ? pancodeProjectRoot(workspaceRoot, "verifiers.yaml") : workspaceRoot;
+			// The catalog's source fixes the root; never rediscover a different project while sealing (F6).
+			const checkRoot = declaredCheckRoot(sessionWorkspace, check);
 			return {
 				check: entry.check,
 				argv: [...check.command],
@@ -230,62 +235,66 @@ export function resolveDispatchIntent(
 	};
 }
 
-export function createDispatchAdmissionController(deps: DispatchToolDeps): DispatchAdmissionController {
-	const state: DispatchAdmissionState = {
-		trustedResolvedPlans: new WeakMap<Record<string, unknown>, ResolvedDispatchPlanArtifact>(),
-		trustedReservationOwners: new WeakMap<Record<string, unknown>, string>(),
-		trustedExecutionSnapshots: new WeakMap<Record<string, unknown>, DispatchExecutionSnapshot>(),
-		trustedExecutionPlans: new WeakMap<Record<string, unknown>, ExecutionPlan>(),
-		taskResolutions: new WeakMap<object, DispatchPlanTaskResolution>(),
+/** Live inputs belong to one synchronous preparation, never to a later call or a hook rewrite. */
+function admissionScope(source: DispatchToolDeps, state: DispatchAdmissionState): NormalizedArgumentScope {
+	let specs: ReturnType<DispatchToolDeps["getAgentSpecs"]> | undefined;
+	let parent: ReturnType<NonNullable<DispatchToolDeps["captureWorkerContext"]>> | undefined;
+	const deps: DispatchToolDeps = {
+		...source,
+		getAgentSpecs: () => (specs ??= source.getAgentSpecs()),
+		captureWorkerContext() {
+			if (parent === undefined) {
+				// A failed capture must not pair one turn's check list with a later turn's seed.
+				parent = null;
+				parent = source.captureWorkerContext?.() ?? null;
+			}
+			return parent;
+		},
 	};
-	/**
-	 * A frozen deep copy of the arguments each preparation started from. A
-	 * before_tool hook sees the live arguments through a shallow clone and can
-	 * edit a nested task in place, so the rewrite check reads this copy (WX3).
-	 */
-	const preparedInputs = new WeakMap<Record<string, unknown>, Readonly<Record<string, unknown>>>();
-
-	/** Null when the domain cannot derive them or refuses the request, which refuses a carry. */
-	const derivedGrants = (request: DispatchRequest): DispatchDerivedGrants | null => {
-		try {
-			// Snapshot requests are frozen; preview gets its own copy to read.
-			return deps.dispatch.derivedGrants?.(structuredClone(request)) ?? null;
-		} catch {
-			// A request preview refuses has no grants to compare; the rewrite still re-admits without the approval.
-			return null;
-		}
-	};
-
-	const roleFacts =
-		deps.getAgentRoleFacts ?? agentRoleFactsResolver((id) => deps.getAgentSpecs().find((spec) => spec.id === id) ?? null);
+	const specFor = (id: string) => deps.getAgentSpecs().find((spec) => spec.id === id);
+	const roleFacts = deps.getAgentRoleFacts ?? agentRoleFactsResolver((id) => specFor(id) ?? null);
+	const checkoutRoot = checkoutRootLookup();
 	const parseRequests = (args: Record<string, unknown>, refused: ReadonlyArray<DispatchRejectedTask>) => {
 		// A task cwd cannot supply its own approval boundary; only the host chooses the workspace (#433).
 		const sessionWorkspace = deps.getWorkspaceRoot?.() ?? deps.dispatch.owner?.().cwd ?? process.cwd();
-		const turnText = operatorTurnText(deps);
+		const catalogs = new Map<string | undefined, ReturnType<typeof dispatchCatalog>>();
+		const catalog = (root: string, cwd: string | undefined) => {
+			const cached = catalogs.get(cwd);
+			if (cached !== undefined) return cached;
+			const found = dispatchCatalog(root, cwd);
+			catalogs.set(cwd, found);
+			return found;
+		};
+		let mentions: string[] | undefined;
+		const named = new Map<string | undefined, string[]>();
 		return dispatchRequestsFromArgs(
 			args,
 			{
 				workspaceRoot: sessionWorkspace,
 				operatorNamedChecks(cwd) {
-					if (turnText.length === 0) return [];
-					const discovery = runnableChecksAtRoot(sessionWorkspace, cwd);
+					mentions ??= operatorCheckMentions(operatorTurnText(deps));
+					if (mentions.length === 0) return [];
+					const cached = named.get(cwd);
+					if (cached !== undefined) return cached;
+					const discovery = catalog(sessionWorkspace, cwd);
 					if (!discovery.ok) return [];
-					const declared = discovery.checks;
 					// Sweep checks judge one named run and cannot ride host verification.
-					const ids = new Set(declared.filter((check) => check.runs === undefined).map((check) => check.id));
-					return operatorNamedChecks(turnText, ids);
+					const ids = new Set(discovery.checks.filter((check) => check.runs === undefined).map((check) => check.id));
+					const checks = mentions.filter((id) => ids.has(id));
+					named.set(cwd, checks);
+					return checks;
 				},
-				isReadOnlyScout: (id) => isReadOnlyExplorer(deps.getAgentSpecs().find((spec) => spec.id === id)),
-				isReadOnlyShadow: (id) => isReadOnlyShadow(deps.getAgentSpecs().find((spec) => spec.id === id)),
+				isReadOnlyScout: (id) => isReadOnlyExplorer(specFor(id)),
+				isReadOnlyShadow: (id) => isReadOnlyShadow(specFor(id)),
 				resolveFacts: roleFacts,
-				hasAgent: (id) => deps.getAgentSpecs().some((spec) => spec.id === id),
+				hasAgent: (id) => specFor(id) !== undefined,
 				...(deps.getRouteLayers ? { routeLayers: deps.getRouteLayers() } : {}),
 				auto: {
 					approvedAuthorities: ["read-only", "verification", "artifact-write", "workspace-edit"],
 					authorityBasis: deps.getAutonomy?.() === "yolo" ? "yolo-policy" : "operator-plan-approval",
 				},
 				resolveIntent: (rawIntent, cwd, externalReadRoot) =>
-					resolveDispatchIntent(deps, rawIntent, { sessionWorkspace, cwd, externalReadRoot }),
+					resolveDispatchIntent(deps, rawIntent, { sessionWorkspace, cwd, externalReadRoot }, catalog),
 			},
 			refused,
 		);
@@ -315,9 +324,7 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 				// The snapshot is the view admission reads on the prepared path, so the read-only judgement is made here.
 				...describeDispatchPlan(running, state.trustedResolvedPlans.get(args), fields.rejectedTasks),
 				...(fields.requests.some((request) => request.externalReadRoot !== undefined) &&
-				fields.requests.every((request) =>
-					isReadOnlyExplorer(deps.getAgentSpecs().find((spec) => spec.id === request.agentId)),
-				)
+				fields.requests.every((request) => isReadOnlyExplorer(specFor(request.agentId)))
 					? { planScale: false }
 					: {}),
 			},
@@ -339,8 +346,6 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 	};
 	const preparationFailure = (args: Record<string, unknown>, err: unknown): Record<string, unknown> =>
 		trustExecution(args, { kind: "refused", message: err instanceof Error ? err.message : String(err) });
-	const shapeRejection = (args: Record<string, unknown>, message: string): Record<string, unknown> =>
-		preparationFailure(args, message);
 	const resolveTask = (
 		request: DispatchRequest,
 		role: NonNullable<ResolvedPlanTask["role"]>,
@@ -372,7 +377,7 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 				? {
 						worktree: true as const,
 						apply: request.apply ?? "merge",
-						...worktreeDestination(gitCheckoutRoot(resolve(request.cwd ?? process.cwd()))),
+						...worktreeDestination(checkoutRoot(request.cwd ?? process.cwd())),
 					}
 				: {}),
 			connection: resolution.connectionId,
@@ -475,9 +480,12 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 		state.trustedReservationOwners.set(args, reservation.ownerId);
 	};
 
-	const dependencyPlans: DependencyPlanAdmission = {
+	return {
 		deps,
 		state,
+		checkoutRoot,
+		roleFacts,
+		parseRequests,
 		resolveTask,
 		costCeilingUsd: resolvedCostCeiling,
 		sealReservedPlan,
@@ -485,28 +493,41 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 		trustExecution,
 		dispatchExecutionSnapshot,
 		fail: preparationFailure,
-	};
-	const preparation: NormalizedArgumentScope = {
-		deps,
-		dependencyPlans,
-		roleFacts,
-		parseRequests,
-		shapeRejection,
-		trustExecution,
-		sealPlan,
-		preparationFailure,
-		resolvedCostCeiling,
-		dispatchExecutionSnapshot,
-		resolveTask,
-		sealReservedPlan,
 		get reservedWaveNotice() {
 			return reservedWaveNotice;
 		},
 	};
+}
+
+export function createDispatchAdmissionController(deps: DispatchToolDeps): DispatchAdmissionController {
+	const state: DispatchAdmissionState = {
+		trustedResolvedPlans: new WeakMap(),
+		trustedReservationOwners: new WeakMap(),
+		trustedExecutionSnapshots: new WeakMap(),
+		trustedExecutionPlans: new WeakMap(),
+		taskResolutions: new WeakMap(),
+	};
+	/**
+	 * A frozen deep copy of the arguments each preparation started from. A
+	 * before_tool hook sees the live arguments through a shallow clone and can
+	 * edit a nested task in place, so the rewrite check reads this copy (WX3).
+	 */
+	const preparedInputs = new WeakMap<Record<string, unknown>, Readonly<Record<string, unknown>>>();
+
+	/** Null when the domain cannot derive them or refuses the request, which refuses a carry. */
+	const derivedGrants = (request: DispatchRequest): DispatchDerivedGrants | null => {
+		try {
+			// Snapshot requests are frozen; preview gets its own copy to read.
+			return deps.dispatch.derivedGrants?.(structuredClone(request)) ?? null;
+		} catch {
+			// A request preview refuses has no grants to compare; the rewrite still re-admits without the approval.
+			return null;
+		}
+	};
 	const prepareAdmissionArguments = (rawArgs: Record<string, unknown>): Record<string, unknown> => {
-		const args = { ...prepareDispatchArguments(rawArgs) };
+		const args = prepareDispatchArguments(rawArgs);
 		const input = deepFreeze(structuredClone(args));
-		const prepared = prepareNormalizedArguments(preparation, args);
+		const prepared = prepareNormalizedArguments(admissionScope(deps, state), args);
 		preparedInputs.set(prepared, input);
 		return prepared;
 	};

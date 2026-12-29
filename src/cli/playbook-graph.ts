@@ -40,6 +40,8 @@ function graphRoute(step: ExecutionPlanStep, resolveRoute: PlaybookGraphRouteRes
 		const route = resolveRoute({
 			stepId: step.id,
 			agentId: step.agentId,
+			cwd: process.cwd(),
+			executionRole: step.executionRole,
 			task: step.task,
 			scope: step.scope,
 			...(step.route !== undefined ? { route: step.route } : {}),
@@ -89,10 +91,9 @@ function projectedStep(
  * preview only, so a step its preset slot places reads the connection and model it will call.
  */
 export async function runPlaybookGraphWithRoutes(args: ReadonlyArray<string>): Promise<number> {
-	const [{ bootDispatchHost }, { fleetRouteResolver }, { agentRoleFactsResolver }] = await Promise.all([
+	const [{ bootDispatchHost }, { fleetRouteResolver }] = await Promise.all([
 		import("../entry/boot/dispatch-host.js"),
 		import("../domains/dispatch/fleet-run-preview.js"),
-		import("../domains/dispatch/execution-role.js"),
 	]);
 	// Worker hooks are never started: the graph dispatches no worker, so no extension host runs and no hook is asked.
 	const host = await bootDispatchHost({
@@ -105,12 +106,7 @@ export async function runPlaybookGraphWithRoutes(args: ReadonlyArray<string>): P
 		const { dispatch, loaded } = host;
 		const agents = loaded.getContract("agents");
 		const resolveRoute: PlaybookGraphRouteResolver =
-			dispatch && agents
-				? fleetRouteResolver(
-						dispatch.preview,
-						agentRoleFactsResolver((id) => agents.getSpec(id)),
-					)
-				: () => null;
+			dispatch && agents ? fleetRouteResolver(dispatch.preview) : () => null;
 		return runPlaybookGraph(args, resolveRoute);
 	} finally {
 		await host.stop();
