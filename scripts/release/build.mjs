@@ -163,7 +163,10 @@ function npmLock() {
 	const layout = mkdtempSync(join(tmpdir(), "pancode-npm-lock-"));
 	try {
 		deployProduction(layout);
-		execFileSync("npm", ["shrinkwrap", "--offline", "--loglevel=error"], { cwd: layout, stdio: "ignore" });
+		execFileSync("npm", ["shrinkwrap", "--offline", "--lockfile-version=3", "--loglevel=error"], {
+			cwd: layout,
+			stdio: "ignore",
+		});
 		const lock = JSON.parse(readFileSync(join(layout, "npm-shrinkwrap.json"), "utf8"));
 		// The file's first document locks pnpm itself.
 		const { packages } = parseAllDocuments(readFileSync(join(root, "pnpm-lock.yaml"), "utf8"))
