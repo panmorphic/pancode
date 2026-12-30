@@ -1656,7 +1656,9 @@ describe("dispatch session ownership across sessions", () => {
 				{ ...fixtureEnvelope("checked"), executionRole: "checker" },
 			];
 			writeRunLedger(pancodeStateDir(), 0, () => ({ put: rows, drop: [] }));
-			const ours = openRunRegistry();
+			// This session's recipe allows the agent no checker run either: it sees none and stores a change of its own.
+			const ours = openRunRegistry({ agentRoles: () => ["builder"] });
+			strictEqual(ours.get("checked"), null);
 			// A process has one ledger open, so reading another closes this one and the killed write meets a fresh open.
 			writeFileSync(join(scratch.dir, "runs.db"), "");
 			deepStrictEqual(readRunLedger(scratch.dir), []);
