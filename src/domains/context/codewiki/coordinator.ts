@@ -3,8 +3,7 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { Worker } from "node:worker_threads";
-import { sourceWorkerUrl } from "../../../core/source-worker-url.js";
+import type { Worker } from "node:worker_threads";
 import { withStateFileLock } from "../../../core/state-file-lock.js";
 import type { Fingerprint } from "../fingerprint.js";
 import type { ReadWikiSnapshotOptions, WikiGitState, WikiIntegrityIssue, WikiSnapshot } from "../wiki/reader-types.js";
@@ -12,7 +11,6 @@ import { codemapPath, codewikiArtifactSummary, readCodewiki, writeCodewiki } fro
 import type {
 	CodewikiArtifactRef,
 	CodewikiBuildProgress,
-	CodewikiBuildWorkerData,
 	CodewikiBuildWorkerMessage,
 	CodewikiBuildWorkerOutcome,
 	CodewikiBuildWorkerRequest,
@@ -27,6 +25,7 @@ import type {
 } from "./build-worker-protocol.js";
 import { type NavIndex, unpackNavIndex } from "./nav-index.js";
 import type { Codewiki } from "./schema.js";
+import { startBuildWorker } from "./start-build-worker.js";
 
 // Fixed 120 s codewiki build watchdog; pairs with the 1,024 MB worker V8 heap cap to isolate the host process (#66).
 const BUILD_TIMEOUT_MS = 120_000;
@@ -41,19 +40,6 @@ let inProcessForTesting = false;
 
 export function setCodewikiInProcessForTesting(enabled: boolean): void {
 	inProcessForTesting = enabled;
-}
-
-function buildWorkerUrl(): URL {
-	if (!import.meta.url.endsWith(".ts")) return new URL("./codewiki/build-worker.js", import.meta.url);
-	return sourceWorkerUrl(new URL("./build-worker.ts", import.meta.url));
-}
-
-function startBuildWorker(workerData: CodewikiBuildWorkerData, maxOldGenerationSizeMb = 1024): Worker {
-	// Do not inherit test-runner/application `--import` hooks. In particular,
-	// `--import tsx` would be re-resolved from a hermetic fixture cwd before the
-	// source bootstrap can install its absolute loader.
-	// A runaway read or parse fails the worker, not the host process.
-	return new Worker(buildWorkerUrl(), { workerData, execArgv: [], resourceLimits: { maxOldGenerationSizeMb } });
 }
 
 function artifactRef(current: Codewiki): CodewikiArtifactRef {
