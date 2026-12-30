@@ -115,6 +115,9 @@ function continuationSentences(body: string, rest: readonly string[]): string[] 
 	return kept;
 }
 
+/** A statement whose own sentence also asks for a reply ("... and answer only: noted."), so a model turn must follow. */
+const ASKS_FOR_REPLY = /\b(?:and|then)\s+(?:(?:just|only|please)\s+)?(?:answer|reply|respond|say|tell\s+me)\b/iu;
+
 function statementText(raw: string): string {
 	const trimmed = raw.trim().replace(/^to\s+/iu, "");
 	return trimmed.length === 0 ? trimmed : `${trimmed.charAt(0).toUpperCase()}${trimmed.slice(1)}`;
@@ -136,7 +139,11 @@ export function detectOperatorMemoryIntent(typed: string): OperatorMemoryIntent 
 		if (sentence.endsWith("?")) continue;
 		const forget = FORGET_FORM.exec(sentence);
 		if (forget !== null)
-			return { action: "forget", text: statementText(forget[1] ?? ""), captureOnly: parts.length === 1 };
+			return {
+				action: "forget",
+				text: statementText(forget[1] ?? ""),
+				captureOnly: parts.length === 1 && !ASKS_FOR_REPLY.test(sentence),
+			};
 		const statement = REMEMBER_STATEMENT_FORM.exec(sentence);
 		const remember =
 			REMEMBER_FORM.exec(sentence) ??
@@ -149,7 +156,7 @@ export function detectOperatorMemoryIntent(typed: string): OperatorMemoryIntent 
 		if (body === undefined) continue;
 		const more = continuationSentences(body, parts.slice(index + 1));
 		const whole = [body, ...more].join(" ");
-		const captureOnly = parts.length === 1 + more.length;
+		const captureOnly = parts.length === 1 + more.length && !ASKS_FOR_REPLY.test(whole);
 		return rememberIntent(whole, captureOnly, fromNowOn !== null, [sentence, ...more].join(" "));
 	}
 	return null;
