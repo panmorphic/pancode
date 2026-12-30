@@ -321,7 +321,9 @@ export function openWorkerDetachSpool(opts: OpenWorkerDetachSpoolOptions): Worke
 	let inboxHandler: ((line: string) => void) | null = null;
 
 	const reportSpoolError = (error: unknown): void => {
-		if (spoolFailed) return;
+		// The worker still reads its control channel while it drains after the commit. A frame it answers then, such as
+		// a ledger page's cursor, has no spool left to join, and that is not a failed write.
+		if (spoolFailed || finishedMeta !== null) return;
 		spoolFailed = true;
 		writer.closeWithoutCommit();
 		opts.onSpoolError?.(error, writer.paths.dir);
