@@ -375,15 +375,30 @@ function buildRenderContext(
 	};
 }
 
-function renderGroups(entries: ReadonlyArray<BoardEntry>, context: RenderContext, scope: HeadingScope): string {
+/** What each entry of one board renders to, null for none. A board over its limit is put together again for every entry it drops. */
+type RenderedEntries = Map<BoardEntry, { key: string; heading: string; line: string } | null>;
+
+function renderGroups(
+	entries: ReadonlyArray<BoardEntry>,
+	context: RenderContext,
+	scope: HeadingScope,
+	rendered: RenderedEntries,
+): string {
 	const groups = new Map<string, { heading: string; lines: string[] }>();
 	for (const entry of entries) {
-		const line = renderLine(entry, context);
-		if (line === null) continue;
-		const key = headingKey(entry, scope);
-		const group = groups.get(key) ?? { heading: authorHeading(entry, context.joins, scope), lines: [] };
-		group.lines.push(`  ${line}`);
-		groups.set(key, group);
+		let shown = rendered.get(entry);
+		if (shown === undefined) {
+			const line = renderLine(entry, context);
+			shown =
+				line === null
+					? null
+					: { key: headingKey(entry, scope), heading: authorHeading(entry, context.joins, scope), line: `  ${line}` };
+			rendered.set(entry, shown);
+		}
+		if (shown === null) continue;
+		const group = groups.get(shown.key);
+		if (group === undefined) groups.set(shown.key, { heading: shown.heading, lines: [shown.line] });
+		else group.lines.push(shown.line);
 	}
 	return [...groups.values()].flatMap((group) => [group.heading, ...group.lines]).join("\n");
 }
@@ -518,17 +533,20 @@ export function renderLedgerBoard(entries: ReadonlyArray<BoardEntry>, options: B
 	};
 	const renderContext = buildRenderContext(ordered, classifiedSubmissions, options.roster?.entries);
 	const peers = prepareWorkspacePeers(options.workspacePeers);
+	const rendered: RenderedEntries = new Map();
 	for (;;) {
 		const peerBlocks = peers
 			.filter((peer) => peer.visible.length > 0)
-			.map((peer) => renderGroups(peer.visible, peer.context, { multiCollective: true, peerLedger: peer.ledger }))
+			.map((peer) =>
+				renderGroups(peer.visible, peer.context, { multiCollective: true, peerLedger: peer.ledger }, rendered),
+			)
 			.filter((block) => block.length > 0);
 		const text = [
 			...(named.length > 0 ? [`Seats: ${named.join(", ")}`] : []),
 			...(assignments.length > 0 ? ["Assignments:", ...assignments] : []),
 			...(submissionLine !== null ? [submissionLine] : []),
 			...(visible.length > 0
-				? [renderGroups(visible, renderContext, localHeadingScope)]
+				? [renderGroups(visible, renderContext, localHeadingScope, rendered)]
 				: assignments.length === 0 && submissionLine === null && peerBlocks.length === 0
 					? ["No peer contributions yet."]
 					: []),

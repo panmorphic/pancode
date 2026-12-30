@@ -369,6 +369,19 @@ export function openDispatchPlan(
 	};
 	writeFleetRootRecord({ rootId: id, playbook: plan.rootTask, cwd, session: dispatch.sessionId });
 	const telemetry = openFleetRootTelemetry(id, dispatch.sessionId, telemetryRunDirectory(pancodeStateDir(), id));
+	let flushing: Promise<void> = Promise.resolve();
+	let queued: Promise<void> | null = null;
+	/** Resolves once the record as it is now is on the disk. Writes made during one flush share the next. */
+	const flush = (): Promise<void> => {
+		queued ??= flushing
+			.catch(() => undefined)
+			.then(() => {
+				queued = null;
+				flushing = store.flushFleetRun(id);
+				return flushing;
+			});
+		return queued;
+	};
 	return {
 		root: { id, resumedFrom },
 		ready: telemetry.then(async (writer) => {
@@ -378,15 +391,19 @@ export function openDispatchPlan(
 		}),
 		save(collective: DispatchPlanState["collective"] | null) {
 			if (collective) dispatch.collective = collective;
-			store.writeFleetRun(record);
+			store.writeFleetRun(record, false);
+			// A flush that fails is reported by the step that settles next, which waits for its own.
+			void flush().catch(() => undefined);
 		},
 		settle: async (stepId: string, result: ExecutionStepResult) => {
 			await journalStepVerdict(await telemetry, stepId, result);
 			record.steps.push({ stepId, result });
-			store.writeFleetRun(record);
+			store.writeFleetRun(record, false);
+			await flush();
 		},
 		close: async (keep: boolean) => {
 			await (await telemetry).close();
+			await (queued ?? flushing).catch(() => undefined);
 			if (!keep) store.deleteDispatchPlan(id);
 		},
 	};

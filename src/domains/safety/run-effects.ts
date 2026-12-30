@@ -8,6 +8,7 @@ import { gitExecFileAsync, gitExecFileSync } from "../../core/internal-git-run.j
 import { judgeByText, resolveOperand } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { pancodeProjectRoot, projectLookupDirs } from "../../core/project-root.js";
+import { shareWhilePending } from "../../core/shared-answer.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall, gatewayChainReceipts } from "../../core/tool-surface.js";
 import { asRecord } from "../../core/type-guards.js";
@@ -147,18 +148,14 @@ export function gitRunsConfiguredHelpers(cwd: string, env: NodeJS.ProcessEnv = p
 	}
 }
 
-export async function gitRunsConfiguredHelpersAsync(
-	cwd: string,
-	env: NodeJS.ProcessEnv = process.env,
-): Promise<boolean> {
+export const gitRunsConfiguredHelpersAsync = shareWhilePending(async (cwd) => {
 	try {
-		return parseGitHelpers(
-			(await gitExecFileAsync(GIT_HELPER_ARGV, { cwd, env, encoding: "utf8", timeout: 5000 })).stdout,
-		);
+		const options = { cwd, env: process.env, encoding: "utf8" as const, timeout: 5000 };
+		return parseGitHelpers((await gitExecFileAsync(GIT_HELPER_ARGV, options)).stdout);
 	} catch (err) {
 		return !isNoGitMatch(err);
 	}
-}
+});
 
 /** Where a check's output lands (x4-2): shared by the CallFact producer and workspace progress checks. */
 export function checkOutputReader(

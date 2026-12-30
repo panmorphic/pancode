@@ -76,6 +76,7 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 		publishesProgress: true,
 		ownsProgressBus: (bus) => bus === context.bus,
 		preview: rt.route.previewAdmission,
+		checkRouteHistory: async () => await rt.core.routeObserver.warmHistory?.(() => rt.drain.draining, true),
 		independentWorktreeHost: rt.preview.independentWorktreeHost,
 		beginPreviewWave: rt.route.beginPreviewWave,
 		workerRouteHints: rt.route.workerRouteHints,

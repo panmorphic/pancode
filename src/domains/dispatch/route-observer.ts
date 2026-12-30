@@ -68,8 +68,11 @@ export interface RouteHistorySnapshot {
 export interface RouteObserver {
 	/** Lazy, snapshot-consistent route history view shared across one admission or preview pass. */
 	snapshot(): RouteHistorySnapshot;
-	/** Fold retained route history off the dispatch path; a first dispatch pays only for what is still cold. */
-	warmHistory?(stopped: () => boolean): Promise<void>;
+	/**
+	 * Fold retained route history off the dispatch path; a first dispatch pays only for what is still cold. `awaited`
+	 * for a dispatch that waits for it, which then goes before background work.
+	 */
+	warmHistory?(stopped: () => boolean, awaited?: boolean): Promise<void>;
 	/** Journal the admitted route resolution summary as `route.decided`. */
 	record(summary: RouteResolutionSummary, ctx?: TelemetryContext): void;
 }
@@ -93,6 +96,8 @@ export function createRouteObserver(options: CreateRouteObserverOptions): RouteO
 
 	const snapshot = (): RouteHistorySnapshot => {
 		let current: DurableQualitySources | undefined;
+		// The tasks of a batch mostly share one agent and route, and so one forecast.
+		const forecasts = new Map<string, RouteForecast>();
 		const read = (): DurableQualitySources => {
 			current ??= sourceCache().read();
 			return current;
@@ -102,6 +107,9 @@ export function createRouteObserver(options: CreateRouteObserverOptions): RouteO
 				return sourceCache().samplesFor(key, read());
 			},
 			forecastFor(key, exclusion = null) {
+				const asked = JSON.stringify([key, exclusion]);
+				const known = forecasts.get(asked);
+				if (known !== undefined) return known;
 				const sources = read();
 				const cache = sourceCache();
 				const observations = cache.samplesFor(key, sources);
@@ -111,14 +119,16 @@ export function createRouteObserver(options: CreateRouteObserverOptions): RouteO
 					const attempt = routeAttemptFromEntry(entry, cache.qualityOf(entry, sources));
 					if (attempt !== null) attempts.push(attempt);
 				}
-				return forecastRoute({ observations, attempts, exclusion });
+				const forecast = forecastRoute({ observations, attempts, exclusion });
+				forecasts.set(asked, forecast);
+				return forecast;
 			},
 		};
 	};
 
 	return {
 		snapshot,
-		warmHistory: (stopped) => sourceCache().warm(stopped),
+		warmHistory: (stopped, awaited) => sourceCache().warm(stopped, awaited),
 		record(summary, ctx) {
 			try {
 				telemetryHub().emit("route.decided", summary, ctx);

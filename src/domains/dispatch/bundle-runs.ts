@@ -124,10 +124,7 @@ export function createRunTable(rt: DispatchRuntime) {
 	function ledgerAssignmentsFor(req: DispatchRequest, scope: DispatchPathScope): ReadonlyArray<LedgerAssignment> {
 		if (req.ledger === undefined) return [];
 		const board = { ledger: req.ledger.id, collective: req.ledger.collective };
-		const runs = rt.boot
-			.openRunLedger()
-			.list()
-			.filter((run) => runOnBoard(run, board));
+		const runs = rt.boot.openRunLedger().list({ where: (run) => runOnBoard(run, board) });
 		const assignments = [...projectLedgerAssignments(runs, () => null)];
 		const id = req.runIdHint ?? req.lineage?.rootRunId;
 		if (id !== undefined && !runs.some((run) => run.id === id)) {

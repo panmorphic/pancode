@@ -657,13 +657,16 @@ export interface DispatchContract {
 	 * later placement failure aborts rather than choosing an unapproved host.
 	 */
 	preview?(req: DispatchRequest): DispatchPlanTaskResolution;
+	/** Check the route history in short turns, so a preview right after it does not hold the thread to do that. */
+	checkRouteHistory?(): Promise<void>;
 	/** Placement before the writer-set check, which needs to know which tasks share a checkout. */
 	independentWorktreeHost?(req: DispatchRequest): string | null;
 	/**
 	 * Start a wave-aware preview scope for a simultaneous planning group so later members see earlier tentative
-	 * placements and virtual spend before sealing the plan or reservation.
+	 * placements and virtual spend before sealing the plan or reservation. Only a plan card shows forecasts, and they
+	 * read the whole route history, so a caller without a card asks for none.
 	 */
-	beginPreviewWave?(batchSize: number): DispatchPreviewWave;
+	beginPreviewWave?(batchSize: number, forecasts?: boolean): DispatchPreviewWave;
 	/**
 	 * Pre-dispatch advisory for visible worker recipes whose singleton native route has one slot, is full, or is near
 	 * quota; null when no visible worker route is constrained.

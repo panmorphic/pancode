@@ -361,7 +361,7 @@ export function resultBoard(
 	board: LedgerBoardRef,
 	records: ReadonlyMap<string, SettledRunRecord | null>,
 ): string | null {
-	const runs = dispatch.listRuns().filter((run) => records.has(run.id) && runOnBoard(run, board));
+	const runs = dispatch.listRuns(undefined, (run) => records.has(run.id) && runOnBoard(run, board));
 	return renderAgentLedgerSection(
 		board,
 		projectReceiptFindings(runs, (run) => records.get(run.id) ?? null),
