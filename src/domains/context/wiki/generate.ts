@@ -49,6 +49,7 @@ import {
 } from "./plan.js";
 import {
 	MAX_PAGE_ATTEMPTS,
+	pendingPages,
 	readWikiPlanFile,
 	rejectedAnchors,
 	sanitizeWikiPlan,
@@ -571,6 +572,16 @@ function hasRequiredRealAnchors(plan: WikiPlan, legacyAnchorless: ReadonlySet<st
 	return plan.pages.every(
 		(page) => page.path === "architecture.md" || page.sources.length > 0 || legacyAnchorless.has(page.path),
 	);
+}
+
+/** Pages `--pages` or `--max-pages` kept out of the run, which are not its failure when they stay pending. */
+function pagesLeftOut(
+	plan: WikiPlan,
+	input: Pick<RunWikiGenerateInput, "onlyPages" | "maxPages" | "retryPending">,
+): Set<string> {
+	const owed = pendingPages(plan, input.retryPending).map((page) => page.path);
+	const chosen = owed.filter((path) => !input.onlyPages || input.onlyPages.includes(path)).slice(0, input.maxPages);
+	return new Set(owed.filter((path) => !chosen.includes(path)));
 }
 
 function planShapeSignature(plan: WikiPlan): string {
@@ -1202,8 +1213,9 @@ async function generateLocked(input: RunWikiGenerateInput, cwd: string): Promise
 		sourceTreeHash,
 		sourceGitHead,
 	});
+	const leftOut = pagesLeftOut(approvedPlan ?? resolved.plan, input);
 	milestones.record("written", {
-		ok: totalCount > 0 && writtenCount === totalCount,
+		ok: totalCount > 0 && workedPlan.pages.every((page) => page.status === "written" || leftOut.has(page.path)),
 		count: writtenCount,
 		total: totalCount,
 	});
