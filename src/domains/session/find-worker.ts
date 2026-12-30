@@ -126,7 +126,14 @@ function project(file: Ledger, records: string[], needle: string): ConversationL
 	const lines: ConversationLine[] = [];
 	for (const record of messages) {
 		if (cancelled()) return [];
-		const { kind, turnId, role, payload } = JSON.parse(record);
+		let row: Record<string, unknown>;
+		try {
+			row = JSON.parse(record);
+		} catch {
+			// The writer ends a line a crash cut short and goes on. Resume skips that line, and so does this.
+			continue;
+		}
+		const { kind, turnId, role, payload } = row;
 		if (kind !== "message" || (role !== "user" && role !== "assistant") || typeof turnId !== "string") return [];
 		const text = role === "user" ? operatorTypedText(payload, "lines") : payloadText(payload);
 		if (!text || (needle && !oneLine(text).toLowerCase().includes(needle))) continue;
