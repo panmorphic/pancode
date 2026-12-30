@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Panmorphic
+import { AsyncLocalStorage } from "node:async_hooks";
+
 /** Largest delay Node can schedule without overflowing to an approximately 1 ms timer. */
 export const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
@@ -87,13 +89,16 @@ function nextOwnTurn(): void {
  */
 export function runInOwnTurn<T>(task: () => T | PromiseLike<T>): Promise<T> {
 	return new Promise<T>((resolve, reject) => {
-		ownTurns.push(() => {
-			try {
-				resolve(task());
-			} catch (error) {
-				reject(error);
-			}
-		});
+		ownTurns.push(
+			// The queue drains in the async context of whoever filled it first, and a task belongs to its own caller's.
+			AsyncLocalStorage.bind(() => {
+				try {
+					resolve(task());
+				} catch (error) {
+					reject(error);
+				}
+			}),
+		);
 		if (ownTurnScheduled) return;
 		ownTurnScheduled = true;
 		setImmediate(nextOwnTurn);
