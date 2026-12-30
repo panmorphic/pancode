@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Panmorphic
 import assert, { deepStrictEqual, match, ok, rejects, strictEqual, throws } from "node:assert/strict";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import {
 	existsSync,
 	mkdirSync,
@@ -1646,6 +1646,48 @@ describe("dispatch session ownership across sessions", () => {
 			ok(!ownership.ownsBatch({ sessionId: null }), "a legacy batch without a cwd belongs to no one");
 			ok(ownership.ownsBatch({ sessionId: null, cwd: project }));
 			ok(!ownership.ownsBatch({ sessionId: "t", cwd: project }));
+		});
+
+		it("keeps other sessions' runs when one session persists and another is killed in the middle of a write", async () => {
+			const live = { status: "running", outcome: null, endedAt: null };
+			const rows = [
+				{ ...fixtureEnvelope("ours"), ...live },
+				{ ...fixtureEnvelope("theirs"), ...live },
+				{ ...fixtureEnvelope("checked"), executionRole: "checker" },
+			];
+			writeRunLedger(pancodeStateDir(), 0, () => ({ put: rows, drop: [] }));
+			const ours = openRunRegistry();
+			// A process has one ledger open, so reading another closes this one and the killed write meets a fresh open.
+			writeFileSync(join(scratch.dir, "runs.db"), "");
+			deepStrictEqual(readRunLedger(scratch.dir), []);
+			const sibling = `
+				import { DatabaseSync } from "node:sqlite";
+				import { openRunRegistry } from "${new URL("../../src/domains/dispatch/state.ts", import.meta.url).href}";
+				// This session's recipe allows the agent no checker run, and it has nothing of its own to store.
+				await openRunRegistry({ agentRoles: () => ["builder"] }).persist();
+				const theirs = openRunRegistry();
+				theirs.update("theirs", { status: "completed", endedAt: "2026-06-25T12:00:09.000Z" });
+				await theirs.persist();
+				// More than SQLite caches, so the log holds part of this write when the process dies before its commit.
+				theirs.update("theirs", { status: "dead", task: "x".repeat(8_000_000) });
+				const { exec } = DatabaseSync.prototype;
+				DatabaseSync.prototype.exec = function (sql) {
+					if (sql.includes("COMMIT")) process.kill(process.pid, "SIGKILL");
+					return exec.call(this, sql);
+				};
+				await theirs.persist();`;
+			const args = ["--import", "tsx", "--input-type=module", "-e", sibling];
+			const killed = spawnSync(process.execPath, args, { encoding: "utf8" });
+			strictEqual(killed.signal, "SIGKILL", killed.stderr);
+			// Our copy of their run is the one from before they settled it.
+			ours.update("ours", { status: "stale" });
+			await ours.persist();
+			const stored = (readRunLedger(pancodeStateDir()) ?? []) as ReadonlyArray<RunEnvelope>;
+			deepStrictEqual(Object.fromEntries(stored.map(({ id, status, task }) => [id, [status, task]])), {
+				ours: ["stale", "run the test suite"],
+				theirs: ["completed", "run the test suite"],
+				checked: ["completed", "run the test suite"],
+			});
 		});
 
 		it("lists /views dispatch rows from this session and this project only", async () => {

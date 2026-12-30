@@ -579,14 +579,22 @@ export function closeRunRowNow(runId: string, patch: Partial<RunEnvelope>): void
 }
 
 export function openRunRegistry(opts?: LedgerOptions): RunRegistry {
-	let synced = readRunLedger();
-	let runs: RunEnvelope[] = validatedRunRows(synced ?? [], opts?.agentRoles);
+	let synced: ReturnType<typeof readRunLedger> = null;
+	let runs: RunEnvelope[] = [];
 	// Ids this process has written since the last successful persist. See
 	// mergeRunsById: this is what separates our writes from a sibling's rows we
 	// merely read at open time.
 	const dirty = new Set<string>();
 	// Original birth token per (runId, pid) so restoring a saved worker pid after an operator wait keeps the original token.
 	const capturedPidTokens = new Map<string, Map<number, string | null>>();
+
+	function reload(): void {
+		synced = readRunLedger();
+		runs = validatedRunRows(synced ?? [], opts?.agentRoles);
+		// The mirror was just replaced wholesale, so any unpersisted claim is gone.
+		dirty.clear();
+	}
+	reload();
 
 	function syncFromDisk(): void {
 		let stored: typeof synced;
@@ -723,6 +731,7 @@ export function openRunRegistry(opts?: LedgerOptions): RunRegistry {
 			const deadline = performance.now() + FILE_LOCK_ACQUIRE_TIMEOUT_MS;
 			let merged: RunEnvelope[] = [];
 			let capped: RunEnvelope[] = [];
+			let kept: ReadonlySet<string> = new Set();
 			for (;;) {
 				// An uninstall can land while this waits for a sibling process, and nothing may bring the root back.
 				if (stateRootRemoved()) return;
@@ -730,7 +739,10 @@ export function openRunRegistry(opts?: LedgerOptions): RunRegistry {
 					writeRunLedger(pancodeStateDir(), 0, (rows) => {
 						merged = mergeRunsById(validatedRunRows(rows, opts?.agentRoles), runs, dirty);
 						capped = capRuns(merged, resolveMaxRuns(opts?.maxRuns));
-						const kept = new Set(capped.map((run) => run.id));
+						kept = new Set(capped.map((run) => run.id));
+						// Validation hides rows that are valid to another session, such as a role only its recipe allows. An idle
+						// session leaves those alone; every drain persists.
+						if (dirty.size === 0 && merged.length === capped.length) return { put: [], drop: [] };
 						return {
 							put: capped.filter((run) => dirty.has(run.id)),
 							drop: rows.filter((row) => !kept.has(row.id)).map((row) => row.id),
@@ -749,7 +761,6 @@ export function openRunRegistry(opts?: LedgerOptions): RunRegistry {
 			// Bound display feeds and gate decision artifacts with the ledger. Telemetry journals may still be
 			// referenced by retained sessions and belong to the separate reference-aware telemetry prune policy.
 			if (merged.length > capped.length) {
-				const kept = new Set(capped.map((run) => run.id));
 				removeRunFeeds(
 					stateDir,
 					merged.filter((run) => !kept.has(run.id)).map((run) => run.id),
@@ -760,11 +771,6 @@ export function openRunRegistry(opts?: LedgerOptions): RunRegistry {
 			await flushRunLedger(stateDir);
 		},
 
-		reload(): void {
-			synced = readRunLedger();
-			runs = validatedRunRows(synced ?? [], opts?.agentRoles);
-			// The mirror was just replaced wholesale, so any unpersisted claim is gone.
-			dirty.clear();
-		},
+		reload,
 	};
 }
