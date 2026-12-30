@@ -993,11 +993,12 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 	},
 	"interface.smoothText": {
 		label: "Smooth text",
-		description: "Show replies and thinking at a steady pace in PanTerm instead of in bursts.",
+		description: "Show replies and thinking at a steady pace in the PanCode window instead of in bursts.",
 	},
 	"interface.smoothScroll": {
 		label: "Smooth scroll",
-		description: "Glide between rows when scrolling or following new lines in PanTerm's fullscreen transcript.",
+		description:
+			"Glide between rows when scrolling or following new lines in the PanCode window's fullscreen transcript.",
 	},
 	"interface.desktopNotifications": {
 		label: "Desktop notifications",

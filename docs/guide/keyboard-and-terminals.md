@@ -38,23 +38,27 @@ When a multiplexer runs inside a terminal, what both take adds up. A tmux, scree
 
 ## PanCode window shortcuts
 
-The PanCode window keeps these eleven actions and passes every other key to PanCode ([config.ts](../../src/lib/panterm/config.ts), `PANTERM_KEY_ALLOWLIST`).
+The PanCode window keeps these thirteen actions on Linux, Windows and WSL (twelve on macOS) and passes every other key to PanCode ([config.ts](../../src/lib/panterm/config.ts), `PANTERM_KEY_ALLOWLIST`). Eleven come from the binding allowlist; search and next waiting are caught before bindings, and every other terminal shortcut is unbound or refused by the window's action policy.
 
 | Action | Linux | Windows and WSL | macOS |
 | --- | --- | --- | --- |
 | Copy | `Ctrl+Shift+C` | `Ctrl+Shift+C` | `Cmd+C` |
 | Paste | `Ctrl+Shift+V` | `Ctrl+Shift+V`, `Ctrl+V`, `Shift+Insert` | `Cmd+V` |
 | Show or collapse the sidebar | `Ctrl+Shift+B` | `Ctrl+Shift+B` | `Ctrl+Shift+B` |
-| New tab | `Ctrl+Shift+T` | `Ctrl+Shift+T` | `Cmd+T` |
-| Close tab | `Ctrl+Shift+W` | `Ctrl+Shift+W` | `Cmd+W` |
+| Open or close the [new-tab menu](panes-and-files.md#opening-a-tab-somewhere-else) | `Ctrl+Shift+T` | `Ctrl+Shift+T` | `Cmd+T` (opens a tab in home) |
+| Close active pane, or close tab when it has one pane | `Ctrl+Shift+W` | `Ctrl+Shift+W` | `Cmd+W` |
 | Next tab | `Ctrl+Tab`, `Ctrl+Shift+]` | `Ctrl+Tab`, `Ctrl+Shift+]` | `Ctrl+Tab`, `Cmd+Shift+]` |
 | Previous tab | `Ctrl+Shift+Tab`, `Ctrl+Shift+[` | `Ctrl+Shift+Tab`, `Ctrl+Shift+[` | `Ctrl+Shift+Tab`, `Cmd+Shift+[` |
+| Next waiting tab or pane | `Ctrl+Shift+Alt+N` | `Ctrl+Shift+Alt+N` | `Ctrl+Shift+Option+N` |
+| [Search everything](panes-and-files.md#searching-everything-with-ctrlshiftf-and-find) | `Ctrl+Shift+F`, `Super+Shift+F` | `Ctrl+Shift+F`, `Win+Shift+F` | none (use `/find`) |
 | Font larger | `Ctrl+=`, `Ctrl++` | `Ctrl+=`, `Ctrl++` | `Cmd+=`, `Cmd++` |
 | Font smaller | `Ctrl+-` | `Ctrl+-` | `Cmd+-` |
 | Font reset | `Ctrl+0` | `Ctrl+0` | `Cmd+0` |
 | Fullscreen | `F11` | `F11` | `Ctrl+Cmd+F` |
 
-On macOS, Quit, Hide, Split Right and Split Down have no key; they are in the menus.
+When a pane or tab still runs a command, closing it asks whether to hide (or keep) or end it; on the last tab, macOS closes the window while Linux, Windows and WSL keep it open.
+
+While a window text field is open on Linux, Windows or WSL (search, new-tab menu, rename or **Files** filter), copy and paste (`Ctrl+C`, `Ctrl+V`, `Shift+Insert`) act on that field. On macOS, Quit, Hide, Split Right and Split Down have no key; they are in the menus, and Close Tab in the menu closes the whole tab while `Cmd+W` closes the active pane first.
 
 ## Option as Alt in the PanCode window and the desktop app (macOS)
 

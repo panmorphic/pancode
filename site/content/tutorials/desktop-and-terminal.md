@@ -14,9 +14,15 @@ pancode
 
 Start PanCode from your app menu, Start Menu or `~/Applications/PanCode.app`. The installer includes the window on Linux x64 with glibc 2.28 or newer, WSL 2 x64, Macs with Apple silicon and Windows x64.
 
-Press **Ctrl+Shift+B** for the sidebar. Open a project, then press **Alt+~** to open a shell beside the conversation. Check the diff with `git diff`. Use **Alt+I** to manage tabs and panes. To restore them at startup, set `window.restoreOnLaunch: true` in your user settings.
+The window starts Panos in your home folder. Press **Ctrl+Shift+T** and choose your project in the menu, or type its path. The sidebar (**Ctrl+Shift+B**) lists the new tab under **Projects**. Open **Files** at the bottom of the sidebar and click a file to read it beside the conversation.
+
+Press **Alt+~** to open a shell beside the conversation, and check the diff with `git diff`. Use **Alt+I** to manage tabs and panes. To restore them at startup, set `window.restoreOnLaunch: true` in your user settings.
 
 ::: capture panterm-home panterm-tabs-panes
+:::
+
+::: note Since 0.9.21
+The menu behind **Ctrl+Shift+T**, **Threads** and **Files** in the sidebar, and the search on **Ctrl+Shift+F** came with 0.9.21. A Mac keeps the window of 0.9.20 in that release. There **Cmd+T** opens a tab in your home folder, and `/cwd /path/to/your/project` moves it to your checkout.
 :::
 
 On Windows, including WSL with the Windows app, closing the window hides a running session if the tray icon is active. Choose **Quit PanCode** from the tray to end the sessions. On Linux and macOS, closing the window ends them.

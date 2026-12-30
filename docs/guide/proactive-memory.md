@@ -35,7 +35,7 @@ Type the statement, and it is stored as approved. Only text you type is read, ne
 | `don't forget ...`, `from now on ...` | Remember |
 | `forget that ...`, `forget about ...` | Forget |
 
-The phrase must start a sentence that is not a question. When it is the whole message, no model turn starts; `pancode run` then exits 0 when it was stored and 1 when it was refused.
+The phrase must start a sentence that is not a question. When it is the whole message, no model turn starts, and `pancode run` exits 0 when it was stored and 1 when it was refused. A statement that asks for a reply in the same sentence, as in `remember the port is 8080 and answer only: noted`, is stored and then answered.
 
 The words in the statement pick its scope:
 

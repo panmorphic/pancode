@@ -132,7 +132,9 @@ export function runStatusCell(
 			width >= NARROW_STATUS_WIDTH
 				? failure.words
 				: failure.kind === "refused"
-					? `${row.completion?.refusedCalls ?? 1} ${row.completion?.guardedCalls === row.completion?.refusedCalls ? "guarded" : "refused"}`
+					? row.completion?.cutShort
+						? "cut short"
+						: `${row.completion?.refusedCalls ?? 1} ${row.completion?.guardedCalls === row.completion?.refusedCalls ? "guarded" : "refused"}`
 					: COMPACT_CAVEAT_WORD[failure.kind];
 		return theme.fg(mark.token, `${mark.glyph} ${words}`);
 	}
@@ -602,7 +604,7 @@ function capacityWaitKey(wait: NonNullable<DispatchBoardRow["capacityWait"]>): s
 			: wait.dimension === "endpoint"
 				? wait.endpointKey
 				: "";
-	return `${wait.dimension}:${wait.used}/${wait.limit}:${detail}`;
+	return `${wait.dimension}:${wait.used}/${wait.limit}:${detail}:${wait.dimension === "endpoint" ? "" : (wait.others ?? 0)}`;
 }
 
 export function rowSignature(row: DispatchBoardRow): string {

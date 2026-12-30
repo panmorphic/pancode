@@ -176,6 +176,8 @@
     "headings": [
       "Terminal, window or browser",
       "The window",
+      "The sidebar: projects, threads and files",
+      "Example: find what was said and keep the topic together",
       "Panels in every terminal",
       "Example: work with a file and a result",
       "Watch or answer from a second terminal",
@@ -213,6 +215,7 @@
       "New lines",
       "Settings by terminal",
       "Change a key",
+      "Keys the PanCode window keeps",
       "Other keyboard layouts",
       "Links",
       "Limits"

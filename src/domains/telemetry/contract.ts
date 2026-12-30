@@ -92,7 +92,7 @@ export interface TelemetryRunSummary {
 	reviewFindings?: number;
 	checkerVerdict?: true | string;
 	/** How a settled run finished beside its outcome: the facts every surface reads the same caveat from. */
-	completion?: { toolCalls?: number; refusedCalls?: number; guardedCalls?: number; contract?: string };
+	completion?: { toolCalls?: number; refusedCalls?: number; guardedCalls?: number; cutShort?: true; contract?: string };
 	rerouteCount?: number;
 	failoverHops?: number;
 	contextWindow?: number;
@@ -140,6 +140,7 @@ export interface TelemetryRunReaders {
 		toolCalls?: number;
 		refusedCalls?: number;
 		guardedCalls?: number;
+		cutShort?: true;
 		placement?: { mode: string; branch?: string };
 		taskWorktree?: { branch: string };
 	} | null;

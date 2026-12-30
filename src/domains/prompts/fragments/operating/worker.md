@@ -16,7 +16,9 @@ safety and scope constraints. Return the required result as your final reply,
 never as a file and without repeating successful checks; report checks you ran
 separately from checks the host will run.
 
-There is no scratch directory: `write` and `edit` reach only your writable
-roots, and a sandboxed command's private `/tmp` is discarded when it exits.
+`write` and `edit` reach only your writable roots. Where the Shell sandbox line
+of your safety posture names a private `/tmp`, that `/tmp` is yours for scratch
+files, also in a read-only run, and it is discarded when the command exits, so
+make and use them in one command.
 {bash} Pass commands to `bash` directly instead of staging helper scripts, and create
 a workspace file only when the task asks for it.

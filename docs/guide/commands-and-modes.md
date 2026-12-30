@@ -190,11 +190,12 @@ Each entry has exactly one of `id`, `header` and `match`, and a `choice` (a labe
 
 Type `/` at the start of the composer for the command list, or `/help` for commands and keys. `[ ]` marks what you may leave out. Registry: `src/session-control/slash-commands.ts`. An unknown command never reaches the model: `/stauts is not a command. Closest: /status (runs /usage). /help lists them all.` Start with `\/` to send text that begins with a slash. Commands over ACP are in [ACP](../architecture/acp.md).
 
-### Session commands: /new, /resume, /rename, /fork, /tree, /rewind, /handoff, /export, /quit, /restart
+### Session commands: /new, /find, /resume, /rename, /fork, /tree, /rewind, /handoff, /export, /quit, /restart
 
 | Command | What it does |
 | --- | --- |
 | `/new` | Start a fresh session. A running turn is stopped, and queued messages return to the composer. Alias `/clear`. |
+| `/find [text]` | Search conversations, threads and project file names on this computer. See [Searching everything](panes-and-files.md#searching-everything-with-ctrlshiftf-and-find). |
 | `/resume [id\|prefix\|name]` | Open an earlier session. See [Resuming sessions](#resuming-sessions). |
 | `/rename [name]` | Name the session; without a name PanCode proposes one. |
 | `/fork [name]` | Pick an earlier answer and go on from there in a new session. Files stay as they are. |
@@ -417,6 +418,50 @@ safety:
 ### When a model stalls, loops or answers with nothing
 
 PanCode stops a reply that repeats itself and asks the model again to act or answer, at most twice in a turn; another loop ends the turn. A reply that writes out a tool call as text, or is empty, is asked again up to 3 times in a row. A repeated failing call is blocked with its earlier error. Nothing of this needs a setting.
+
+## Prompt frame: number, copy, rewind and fork
+
+Every message you send stands in a rounded frame, so your own words are easy to find among the replies. The frame numbers the message and gives its time. In fullscreen mode it also carries three links: `copy` takes the text again, `rewind` goes back to the files as they were before that message changed them, and `fork` goes on from that message in a new session. The PanCode window starts in fullscreen mode unless your settings set `interface.mode`.
+
+```text
+╭─ You #1 · 19:34 ───────────────────────────── 12 words · copy · fork ─╮
+│ What does add in calc.mjs return for 2 and 3? Change nothing.         │
+╰───────────────────────────────────────────────────────────────────────╯
+```
+
+The top border of the frame reads:
+
+| Where | Text | Meaning |
+| --- | --- | --- |
+| Left | `You #N · HH:MM` | The number of this prompt in the session, and the local time. |
+| Right | `<W> word(s)` | The words of the prompt, split at whitespace, so a number or a symbol counts as a word. |
+| Right, after the word count | `copy`, `rewind`, `fork` | Links, in fullscreen mode (`interface.mode: fullscreen`) only. Click one with the left button. No `Ctrl` is needed. |
+
+| Link | What a click does |
+| --- | --- |
+| `copy` | Copies the prompt text to the system clipboard and shows `copied ✓` for 1.5 seconds. |
+| `rewind` | Opens `/rewind` with one snapshot already selected: the workspace snapshot from before that turn's first file change. Nothing is restored until you confirm. |
+| `fork` | Opens `/fork` with that prompt's turn already selected. |
+
+Only a prompt that was sent gets a frame. A draft that is pending or was refused has none, and neither have the rows that come from a machine, such as worker results and scheduled jobs. Screen-reader mode shows no frames, and the output of `/export` and `/views` has none.
+
+A narrow terminal keeps the header on one line by dropping parts of it in this order: the word count, then `rewind` and `fork` (`copy` stays), then the time, then `#N`, then everything on the right.
+
+When a link is missing:
+
+| Missing | Why |
+| --- | --- |
+| All three links | The session runs in regular mode (`interface.mode: regular`). The frame still shows `#N`, the time and the word count. |
+| `fork` | The prompt has no reply from the assistant yet. |
+| `rewind` | This session holds no snapshot for that turn. See the list below. |
+| `rewind` and `fork`, with `copy` there | The terminal is too narrow for more than `copy`. |
+
+A turn has no snapshot to rewind to:
+
+- while it still runs, or when it changed no workspace files,
+- when `safety.snapshots` is `off`, outside a Git work tree, or in a read-only session,
+- after pruning: PanCode keeps the newest 50 snapshots of a session, and drops the snapshots of a session that was idle for more than 14 days,
+- on a prompt that a `/fork` inherited from its parent session.
 
 ## Output styles
 

@@ -3,9 +3,9 @@
   "corpus": "public-guides",
   "corpusPolicy": "site/public-docs.json",
   "source": {
-    "version": "0.9.20",
-    "ref": "505c0f051d898f08b40fc2954a9ab7cebe4ffc6e",
-    "commit": "505c0f051d898f08b40fc2954a9ab7cebe4ffc6e",
+    "version": "0.9.21",
+    "ref": "b8288517acd8023cb7df666e03e2fd4d8ee34335",
+    "commit": "b8288517acd8023cb7df666e03e2fd4d8ee34335",
     "mode": "repository"
   },
   "files": [
@@ -13,19 +13,19 @@
       "path": "README.md",
       "source": "README.md",
       "sha256": "d614506b41c8acb9b8cf2796679f82a46fb291eec3d55b679435f66c9cee807b",
-      "sourceSha256": "f11fe07b721840dac1f154f2f68669809e968dcf323c83f6d540ebd1f4d7555c"
+      "sourceSha256": "e94aa91421459934881406931d1b3d97283052ba9bb093665383efa6613ae675"
     },
     {
       "path": "guide/configuration-and-connections.md",
       "source": "docs/guide/configuration-and-connections.md",
       "sha256": "4bc4e50354e748965dc61af39c0aa380316198184d9b626b766a22d2c8a85af8",
-      "sourceSha256": "ab58f0c1f66984247c33172afb0620048b5d492729e2fec84c1216fac17b47c0"
+      "sourceSha256": "42b54e1731336f61a9ceb893ddd8433baa0c88a24c405f6af267428c1aa4a974"
     },
     {
       "path": "guide/show-me-around.md",
       "source": "docs/guide/show-me-around.md",
       "sha256": "60aef80166399e88da335d5fa269df1d058fe883cc15e3ee22afa9370128f229",
-      "sourceSha256": "dfd063dbdb50f7683ee31354494245aa8cb237f6cb3af387799241a6bd992305"
+      "sourceSha256": "a03eb9f5a66298641bf8b2ac058239e2232dde6bdc9470d43e0b45f06d58c938"
     },
     {
       "path": "guide/hpc-clusters.md",
@@ -37,7 +37,7 @@
       "path": "guide/commands-and-modes.md",
       "source": "docs/guide/commands-and-modes.md",
       "sha256": "b9139d49a26597b4e1ebfd24cc1148f09f6b306e427e14272d0a95c73325c4d2",
-      "sourceSha256": "d72951f95e6df3451da694e58ba2a9fd7ac502f91be994766b715497ca2936c9"
+      "sourceSha256": "dd61802a9e15ea282b1bf859f7ef1f347476a96f4b84101c35921a01b711ed66"
     },
     {
       "path": "guide/tool-usage.md",
@@ -61,13 +61,13 @@
       "path": "guide/proactive-memory.md",
       "source": "docs/guide/proactive-memory.md",
       "sha256": "229ff5815434d995e756370cabf54addd5cc21745e4e8539f426230eb5a8e084",
-      "sourceSha256": "14609cf6b17bd86fa8ba14c17e9fb3b808c2f2b4b77abb449179b76e47dbb7d2"
+      "sourceSha256": "f419c7a9bd403e7fe503ffa36b4adc091948fc7983ac54a86375c479b21d550b"
     },
     {
       "path": "guide/panes-and-files.md",
       "source": "docs/guide/panes-and-files.md",
-      "sha256": "ff96c5039504d84d315c9cb96968e543b1857d9ff80fd0840133851ff2a9e4e0",
-      "sourceSha256": "e18cbe87c2145c344ee0bf7eb7e1621cdf5c0271934404befdf87454279f3043"
+      "sha256": "382f854088727b6b0aaa0e671afa6ff36b758b32b22c1b9c6cbc22068aa69663",
+      "sourceSha256": "82123a934828f2734cf88ebb3dc08ea9d83c77f68a147bf6ec1f57835e96c608"
     },
     {
       "path": "guide/gui.md",
@@ -78,8 +78,8 @@
     {
       "path": "guide/keyboard-and-terminals.md",
       "source": "docs/guide/keyboard-and-terminals.md",
-      "sha256": "be22bb48373e29a1dd2e7c801265f0a54d122c771583fc6778347c75490af553",
-      "sourceSha256": "ed358c26f3e53e119b902cf817b75881adeb8d362d7d6183ea09b25cb6f8a3f9"
+      "sha256": "a05cd7ac56011c8ebadb4fb99a402018eafe482e84115c0e954d893c60d368f5",
+      "sourceSha256": "ea5110b0747e315782b4e709a5697b065981385a62b9653f8b923204c57fa4fc"
     },
     {
       "path": "guide/quality-policy.md",
@@ -156,7 +156,7 @@
     {
       "path": "guide/doctor.md",
       "source": "docs/guide/doctor.md",
-      "sha256": "87633b16c92ff7e799565401d31b0165b96f17715e05f1f8451ef150f6020db6",
+      "sha256": "009f5c2bc9af194ea57dadc086c38dab245926af18077101cef1ae9766983685",
       "sourceSha256": "cdfa51c40398df1b29888fb856a35d403828f3ddab22569b5a4f54adb806525d"
     },
     {

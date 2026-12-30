@@ -97,6 +97,7 @@ function historyRow(run: RunEnvelope, status: DispatchBoardStatus, read: RunResu
 						...(facts.toolCalls !== undefined ? { toolCalls: facts.toolCalls } : {}),
 						...(facts.refusedCalls !== undefined ? { refusedCalls: facts.refusedCalls } : {}),
 						...(facts.guardedCalls !== undefined ? { guardedCalls: facts.guardedCalls } : {}),
+						...(facts.cutShort ? { cutShort: true as const } : {}),
 						...(facts.contract !== undefined ? { contract: facts.contract } : {}),
 					},
 				}

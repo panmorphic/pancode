@@ -8,7 +8,9 @@
 
 **Systems software for coding agents across local and cloud models.**
 
-Talk to **Panos** in your terminal, native window, desktop web workspace, or CI. Switch models mid-task without losing session state, dispatch bounded workers on this machine or verified SSH hosts alongside Claude Code, Codex, and OpenCode, and verify work against declared checks while surfacing any unverified changes.
+PanCode is a coding agent for your terminal, and its installer adds a window made for it. Tell **Panos**, its lead agent, what you need. Panos works on the models you choose, local or cloud, and you can switch models in the middle of a task. It gives parts of the work to workers on this machine or on SSH hosts you set up, alongside Claude Code, Codex, and OpenCode. It verifies the work against the checks you declare, and says so when a change was left unverified.
+
+In the PanCode window a sidebar holds your projects, threads and files, sessions sit in tabs and split panes, and one search covers everything you and Panos said. The same PanCode runs in any terminal, in a browser, and headless in CI.
 
 PanCode is [source-available](LICENSE) from Panmorphic.
 
@@ -22,7 +24,7 @@ PanCode is [source-available](LICENSE) from Panmorphic.
 </p>
 
 <p>
-  <a href="#see-it-in-action">See it in action</a> · <a href="#get-started"><strong>Get started</strong></a> · <a href="#how-pancode-works">How it works</a> · <a href="#capabilities">Capabilities</a> · <a href="#arena-and-climb">Arena &amp; Climb</a> · <a href="#panhub">PanHub</a> · <a href="#documentation">Docs</a> · <a href="https://pancode.dev">Website</a>
+  <a href="#see-it-in-action">See it in action</a> · <a href="#get-started"><strong>Get started</strong></a> · <a href="#the-pancode-window">The window</a> · <a href="#how-pancode-works">How it works</a> · <a href="#capabilities">Capabilities</a> · <a href="#arena-and-climb">Arena &amp; Climb</a> · <a href="#panhub">PanHub</a> · <a href="#documentation">Docs</a> · <a href="https://pancode.dev">Website</a>
 </p>
 
 </div>
@@ -31,15 +33,15 @@ PanCode is [source-available](LICENSE) from Panmorphic.
 
 <table>
   <tr>
-    <td width="50%" valign="top"><img src="https://raw.githubusercontent.com/panmorphic/pancode/main/assets/screenshots/tui-boot.webp" alt="PanCode native window showing project sidebar, session header, and composer" width="100%" /><br />
-      <strong>Native window and sidebar.</strong> Open a single-row conversation header with a collapsible project sidebar (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd>) and adaptive footer (<kbd>Alt</kbd>+<kbd>U</kbd>).</td>
-    <td width="50%" valign="top"><img src="https://raw.githubusercontent.com/panmorphic/pancode/main/site/assets/guides/tui-verify-result.webp" alt="Structured diff and declared verification check result in the PanCode terminal" width="100%" /><br />
+    <td width="50%" valign="top"><img src="https://raw.githubusercontent.com/panmorphic/pancode/main/assets/screenshots/tui-boot.webp" alt="The PanCode window at home: a sidebar with Projects, Threads and Files beside the Ask Panos prompt" width="100%" /><br />
+      <strong>The PanCode window.</strong> The sidebar (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd>) lists your tabs under <strong>Projects</strong> or <strong>Threads</strong> and shows the <strong>Files</strong> of the tab you are in. <kbd>Alt</kbd>+<kbd>U</kbd> opens the footer with the tasks, what runs, the model and the context.</td>
+    <td width="50%" valign="top"><img src="https://raw.githubusercontent.com/panmorphic/pancode/main/site/assets/guides/tui-verify-result.webp" alt="The PanCode window after a fix: the diff of the edit and the declared test check that passed, with the project and its tab in the sidebar" width="100%" /><br />
       <strong>Diffs and verified checks.</strong> Review structured edits beside the declared checks PanCode ran through <code>verify</code> and <code>.pancode/quality.yaml</code>.</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><img src="https://raw.githubusercontent.com/panmorphic/pancode/main/site/assets/guides/panterm-routes.webp" alt="Model routing table showing which connection and model handles each role" width="100%" /><br />
+    <td width="50%" valign="top"><img src="https://raw.githubusercontent.com/panmorphic/pancode/main/site/assets/guides/panterm-routes.webp" alt="The /routes table Who does what in the PanCode window: main chat, agent groups and memory, each with its model" width="100%" /><br />
       <strong>Who does what.</strong> Open <code>/routes</code> to map chat, workers, memory, compaction, and the safety judge to local servers, routers, APIs, or subscriptions.</td>
-    <td width="50%" valign="top"><img src="https://raw.githubusercontent.com/panmorphic/pancode/main/site/assets/guides/tui-worker-list.webp" alt="Agents panel showing running workers with live stream and steer controls" width="100%" /><br />
+    <td width="50%" valign="top"><img src="https://raw.githubusercontent.com/panmorphic/pancode/main/site/assets/guides/tui-worker-list.webp" alt="The Agents panel in the PanCode window: a running coder and a message typed to steer it" width="100%" /><br />
       <strong>Live worker steering.</strong> Follow running workers in the Agents panel (<kbd>Alt</kbd>+<kbd>2</kbd> or <code>/fleet</code>), open a worker tab, or steer and cancel live.</td>
   </tr>
 </table>
@@ -49,15 +51,15 @@ PanCode is [source-available](LICENSE) from Panmorphic.
 
 <table>
   <tr>
-    <td width="50%" valign="top"><img src="https://raw.githubusercontent.com/panmorphic/pancode/main/site/assets/guides/panterm-tabs-panes.webp" alt="Split panes and named tabs inside the PanCode window" width="100%" /><br />
+    <td width="50%" valign="top"><img src="https://raw.githubusercontent.com/panmorphic/pancode/main/site/assets/guides/panterm-tabs-panes.webp" alt="Two panes side by side in one tab of the PanCode window, with the tabs of two projects in the sidebar" width="100%" /><br />
       <strong>Tabs, panes, and quick shell.</strong> Organize tabs and splits with <kbd>Alt</kbd>+<kbd>I</kbd> or toggle a quick shell beside your session with <kbd>Alt</kbd>+<kbd>~</kbd>.</td>
     <td width="50%" valign="top"><img src="https://raw.githubusercontent.com/panmorphic/pancode/main/site/assets/gui-task.webp" alt="PanCode desktop web workspace showing sessions, diffs, and sidebar controls" width="100%" /><br />
       <strong>Desktop web workspace.</strong> Launch <code>pancode gui</code> or <code>/web</code> to run the same sessions, approvals, Board, and SSH machine switcher in a browser.</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><img src="https://raw.githubusercontent.com/panmorphic/pancode/main/site/assets/guides/tui-view-result.webp" alt="Views panel displaying a selected test check with its command, operator approval, and test output preview" width="100%" /><br />
+    <td width="50%" valign="top"><img src="https://raw.githubusercontent.com/panmorphic/pancode/main/site/assets/guides/tui-view-result.webp" alt="The Views panel in the PanCode window: a test check selected, with its command, the approval and the test output in the preview" width="100%" /><br />
       <strong>Checks, output, and evidence.</strong> Open <code>/views</code> (<kbd>Alt</kbd>+<kbd>5</kbd>) to inspect check output, redacted transcripts, stored tool output, and sealed worker run records.</td>
-    <td width="50%" valign="top"><img src="https://raw.githubusercontent.com/panmorphic/pancode/main/site/assets/guides/panterm-memory.webp" alt="Memory panel showing a saved repository lesson and its scope" width="100%" /><br />
+    <td width="50%" valign="top"><img src="https://raw.githubusercontent.com/panmorphic/pancode/main/site/assets/guides/panterm-memory.webp" alt="The Memory panel in the PanCode window with one saved lesson for the repository, below the framed request that asked for it" width="100%" /><br />
       <strong>Repository lessons.</strong> Open <code>/memory</code> to review saved repository lessons and their scope, or forget ones that no longer apply.</td>
   </tr>
 </table>
@@ -97,10 +99,10 @@ npm install -g @panmorphic/pancode
 
 After updating an npm installation, run `pancode upgrade --post-install` to refresh installed components and extension permissions.
 
-From source, build the v0.9.20 release:
+From source, build the v0.9.21 release:
 
 ```bash
-git clone --branch v0.9.20 https://github.com/panmorphic/pancode.git
+git clone --branch v0.9.21 https://github.com/panmorphic/pancode.git
 cd pancode
 corepack enable pnpm
 pnpm run install:local
@@ -150,6 +152,25 @@ pancode run --verify "pytest tests/test_solver.py" --fail-on-verify --output-for
 
 > [!TIP]
 > Type `/tour` for a four-card walkthrough, or ask `Show me around PanCode` inside any session to explore features interactively ([Show me around](docs/guide/show-me-around.md)).
+
+## The PanCode window
+
+The window is a terminal made for PanCode. Open **PanCode** from your app launcher, the Start Menu, or `~/Applications/PanCode.app`. It starts Panos in your home folder, and <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> opens a tab in the project you choose. PanCode runs in it as in any other terminal, and the window adds what a terminal does not have:
+
+| You want to | In the window |
+| --- | --- |
+| See every session you have open | The sidebar (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd>) lists your tabs by folder under **Projects**. **Needs you** at its top names the sessions that wait for you or failed. |
+| Keep one topic together across projects | Switch the sidebar to **Threads**. A thread is a topic you name, such as "Rate limiting". Drag a tab onto it, or start a session in it with `+`. |
+| Look at a file while you write | **Files** at the bottom of the sidebar follows the tab you are in. Click a file to read it beside the chat. Right-click it for **Mention in the prompt** or **Open in my editor**. |
+| Find something that was said | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> searches this conversation, open tabs, threads, past conversations and the file names of the project. `/find` does the same in any terminal, without the open tabs. |
+| Start somewhere else | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd>, `+ Tab` at the top or `+ New` in the sidebar offers the folder of this tab, home, a recent project, a path you type, or another computer you have set up. |
+| Work side by side | <kbd>Alt</kbd>+<kbd>~</kbd> opens a quick shell beside the session, and <kbd>Alt</kbd>+<kbd>I</kbd> manages tabs and panes. |
+| Reuse or take back a request | Each of your messages sits in a frame with its number and time. Click `copy`, `rewind` or `fork` on the frame. |
+| Read a long reply | Replies appear at an even pace instead of in bursts, and scrolling glides. |
+
+The installer brings the window to Linux x64 with glibc 2.28 or newer, Windows x64, WSL x64, and Apple Silicon Macs. On a Mac, 0.9.21 keeps the window of 0.9.20. Its sidebar has **Projects** but no **Threads** and no **Files**, it has no window search and no gliding scroll, and <kbd>Cmd</kbd>+<kbd>T</kbd> opens a tab in your home folder at once. `/find`, the frames and the even pace work there.
+
+Guide: [The PanCode window, panes and files](docs/guide/panes-and-files.md) · [Window shortcuts](docs/guide/keyboard-and-terminals.md#pancode-window-shortcuts).
 
 ## How PanCode works
 
@@ -236,12 +257,12 @@ Guide: [Sandbox and safety](docs/guide/sandbox-and-safety.md).
 
 ### Interfaces, window, web workspace, and ACP
 
-Work from your terminal, native window, browser, CI, or ACP editor.
+Work in any terminal, in [the PanCode window](#the-pancode-window), in a browser, in CI, or from an ACP editor.
 
-- Use worker tabs, quick shell (<kbd>Alt</kbd>+<kbd>~</kbd>), or the alpha web workspace (`pancode gui`).
-- Run headless in CI and interoperate with external agents over ACP.
+- Follow a worker in a tab of its own in the window, or open a session in the alpha web workspace (`pancode gui` or `/web`).
+- Run headless in CI with `pancode run`, and interoperate with external agents over ACP.
 
-Guide: [Desktop app](docs/guide/gui.md).
+Guide: [Panes and files](docs/guide/panes-and-files.md) · [Desktop app](docs/guide/gui.md).
 
 ### Context, memory, data analytics, and PanStore
 
