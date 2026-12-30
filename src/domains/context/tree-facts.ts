@@ -135,13 +135,24 @@ export function treeFacts(cwd: string, ciCommands: ReadonlyArray<string> = []): 
 		facts.push({ key: "formatter", value: "prettier", source: prettier });
 	if (biome === undefined && prettier === undefined) {
 		const doc = pyproject();
-		const ruff =
-			["ruff.toml", ".ruff.toml"].find((file) => existsSync(join(cwd, file))) ??
-			(doc !== null && tomlTableAt(doc, ["tool", "ruff"]) !== null ? "pyproject.toml [tool.ruff]" : undefined);
+		const ruffFile = ["ruff.toml", ".ruff.toml"].find((file) => existsSync(join(cwd, file)));
+		const ruffTable =
+			ruffFile !== undefined ? readToml(join(cwd, ruffFile)) : doc !== null ? tomlTableAt(doc, ["tool", "ruff"]) : null;
+		const inCi = (pattern: RegExp): string | undefined =>
+			ciCommands.some((command) => pattern.test(command)) ? "CI" : undefined;
+		const ruffFormat =
+			ruffTable !== null && tomlTableAt(ruffTable, ["format"]) !== null
+				? (ruffFile ?? "pyproject.toml [tool.ruff.format]")
+				: inCi(/\bruff format\b/);
 		const black =
-			doc !== null && tomlTableAt(doc, ["tool", "black"]) !== null ? "pyproject.toml [tool.black]" : undefined;
-		if (ruff !== undefined && black === undefined) facts.push({ key: "formatter", value: "ruff", source: ruff });
-		if (black !== undefined && ruff === undefined) facts.push({ key: "formatter", value: "black", source: black });
+			doc !== null && tomlTableAt(doc, ["tool", "black"]) !== null
+				? "pyproject.toml [tool.black]"
+				: inCi(/(?:^|[;&|] ?|\brun |\buvx |-m )black\s/);
+		// Ruff configured without a format table may only lint: it names no formatter, and beside black it leaves the choice open.
+		if (ruffFormat !== undefined && black === undefined)
+			facts.push({ key: "formatter", value: "ruff", source: ruffFormat });
+		if (black !== undefined && ruffFormat === undefined && ruffTable === null)
+			facts.push({ key: "formatter", value: "black", source: black });
 	}
 	const compilerOptions = readJson(join(cwd, "tsconfig.json"))?.compilerOptions;
 	if (compilerOptions !== null && typeof compilerOptions === "object") {
