@@ -421,23 +421,47 @@ PanCode stops a reply that repeats itself and asks the model again to act or ans
 
 ## Prompt frame: number, copy, rewind and fork
 
-Each committed prompt you send appears in a rounded frame headed `You #N · HH:MM` on the left (your sequential prompt number in this session and the local time) and `<W> word(s)` on the right (whitespace-separated tokens, so numbers and symbols count as words). Pending or refused drafts, machine-originated rows (worker results and scheduled jobs), screen-reader mode and `/export` or `/views` output are not framed.
+Every message you send stands in a rounded frame, so your own words are easy to find among the replies. The frame numbers the message and gives its time. In fullscreen mode it also carries three links: `copy` takes the text again, `rewind` goes back to the files as they were before that message changed them, and `fork` goes on from that message in a new session. The PanCode window starts in fullscreen mode unless your settings set `interface.mode`.
 
-In fullscreen mode (`interface.mode: fullscreen`), clickable links appear at the right of the top border. Left-click one directly (no `Ctrl` needed):
+```text
+╭─ You #1 · 19:34 ───────────────────────────── 12 words · copy · fork ─╮
+│ What does add in calc.mjs return for 2 and 3? Change nothing.         │
+╰───────────────────────────────────────────────────────────────────────╯
+```
 
-| Link | What clicking it does |
+The top border of the frame reads:
+
+| Where | Text | Meaning |
+| --- | --- | --- |
+| Left | `You #N · HH:MM` | The number of this prompt in the session, and the local time. |
+| Right | `<W> word(s)` | The words of the prompt, split at whitespace, so a number or a symbol counts as a word. |
+| Right, after the word count | `copy`, `rewind`, `fork` | Links, in fullscreen mode (`interface.mode: fullscreen`) only. Click one with the left button. No `Ctrl` is needed. |
+
+| Link | What a click does |
 | --- | --- |
-| `copy` | Copies the prompt text to the system clipboard and flashes `copied ✓` for 1.5 seconds. |
-| `rewind` | Opens `/rewind` pre-selected on the workspace snapshot taken before that turn's first file change. |
-| `fork` | Opens `/fork` pre-selected on that prompt's turn. |
+| `copy` | Copies the prompt text to the system clipboard and shows `copied ✓` for 1.5 seconds. |
+| `rewind` | Opens `/rewind` with one snapshot already selected: the workspace snapshot from before that turn's first file change. Nothing is restored until you confirm. |
+| `fork` | Opens `/fork` with that prompt's turn already selected. |
 
-Narrow terminals drop header items in order to stay on one line: word count first, then `rewind` and `fork` (keeping `copy`), then the time, then `#N`, then all right-side metadata.
+Only a prompt that was sent gets a frame. A draft that is pending or was refused has none, and neither have the rows that come from a machine, such as worker results and scheduled jobs. Screen-reader mode shows no frames, and the output of `/export` and `/views` has none.
 
-When `rewind` or `fork` is missing:
+A narrow terminal keeps the header on one line by dropping parts of it in this order: the word count, then `rewind` and `fork` (`copy` stays), then the time, then `#N`, then everything on the right.
 
-- `interface.mode: regular` shows the frame with `#N`, time and word count, and no clickable links (`copy`, `rewind` and `fork` require fullscreen mode).
-- `fork` appears only after the prompt has received an assistant reply.
-- `rewind` appears only when this session holds a snapshot for that turn. It is missing while a turn still runs, when the turn changed no workspace files, when `safety.snapshots` is `off`, outside a Git work tree, in a read-only session, after snapshot pruning (only the newest 50 snapshots per session are kept, and snapshot state for sessions idle over 14 days is pruned), on prompts inherited from a parent session before a `/fork`, or when the terminal is too narrow to fit links past `copy`.
+When a link is missing:
+
+| Missing | Why |
+| --- | --- |
+| All three links | The session runs in regular mode (`interface.mode: regular`). The frame still shows `#N`, the time and the word count. |
+| `fork` | The prompt has no reply from the assistant yet. |
+| `rewind` | This session holds no snapshot for that turn. See the list below. |
+| `rewind` and `fork`, with `copy` there | The terminal is too narrow for more than `copy`. |
+
+A turn has no snapshot to rewind to:
+
+- while it still runs, or when it changed no workspace files,
+- when `safety.snapshots` is `off`, outside a Git work tree, or in a read-only session,
+- after pruning: PanCode keeps the newest 50 snapshots of a session, and drops the snapshots of a session that was idle for more than 14 days,
+- on a prompt that a `/fork` inherited from its parent session.
 
 ## Output styles
 

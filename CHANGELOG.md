@@ -4,39 +4,42 @@
 
 ### What's new
 
-- **Threads in the PanCode window.** The sidebar now has two views, **Projects** and **Threads**. A thread is a topic you name, such as "Rate limiting". It holds sessions from any project and remembers its folders. Drag a tab onto it, or start a session in it with `+`.
-- **Your files are in the sidebar.** **Files** sits at the bottom and follows the tab you are in. A click shows a file beside the chat and leaves your draft alone. A right click puts the file in your prompt, opens it in your editor or copies its path.
-- **Search everything you and Panos said.** `Ctrl+Shift+F` in the PanCode window searches this conversation, open tabs, threads, past conversations and the files of the project. `Enter` lets you read the place first, and `Enter` again opens that conversation there. `/find` and a word does the same in every terminal, without the open tabs.
-- **Choose where a new tab opens.** `Ctrl+Shift+T` and `+ New` ask first: the folder of this tab, home, a recent project, a path you type, or another computer you have set up. `Enter` at once takes the folder of this tab.
-- **Your own messages stand out.** Each one has a frame with its number and time. In the PanCode window and in fullscreen mode you can click `copy`, `rewind` and `fork` on it. `rewind` is there when PanCode kept a snapshot to go back to.
+This release is about the PanCode window, the terminal application that the installer sets up with PanCode. To get the new window, close PanCode and start it again (on Windows with **Quit PanCode** in the notification area). A Mac keeps the window of 0.9.20 and gets `/find`, the frames around your messages and the even pace of replies.
+
+- **Threads keep a topic together.** The sidebar now has two views, **Projects** and **Threads**. A thread is a topic you name, such as "Rate limiting". It holds sessions from any project and remembers its folders. Drag a tab onto a thread, or start a session in it with `+`.
+- **Your files are in the sidebar.** **Files** sits at the bottom of the sidebar and follows the tab you are in. Click a file to read it beside the chat. Your draft stays as it is. A right click puts the file in your prompt, opens it in your editor or copies its path.
+- **Search everything you and Panos said.** `Ctrl+Shift+F` in the PanCode window searches this conversation, open tabs, threads, past conversations and the file names of the project. On a past conversation, `Enter` shows the place so that you can read it first, and `Enter` again opens that conversation there. `/find` and a word does the same in every terminal, without the open tabs.
+- **Choose where a new tab opens.** `Ctrl+Shift+T`, `+ Tab` at the top and `+ New` in the sidebar ask first: the folder of this tab, home, a recent project, a path you type, or another computer you have set up. Press `Enter` at once and you get the folder of this tab.
+- **Your own messages stand out.** Each one has a frame with its number and time. In fullscreen mode, which the PanCode window uses unless your settings say otherwise, you can click `copy`, `rewind` and `fork` on the frame. `rewind` opens `/rewind` at the snapshot from before that message changed files, and is there when PanCode kept one. `fork` opens `/fork` at that message, so you can go on from it in a new session.
 - **Smoother to watch.** In the PanCode window, replies appear at an even pace instead of in bursts, and scrolling glides.
-- **A darker, calmer window.** The frame is dark gunmetal grey with a fine grain, so it stands apart from the black of the chat. The sidebar has more room, and at the top it lists the sessions that need you.
+- **A darker, calmer window.** The frame is dark gunmetal grey with a fine grain, so it stands apart from the black of the chat. The sidebar has more room, and at the top **Needs you** lists the sessions that wait for you or failed.
 
 ### Changed, look here first
 
-- The new sidebar, menus, search box and gliding scroll need the new window. After the upgrade, close PanCode and start it again. On Windows, choose **Quit PanCode** from the icon in the notification area, because closing the window only hides it.
+- The new sidebar, the menus, the search box and the gliding scroll need the new window. After the upgrade, close PanCode and start it again. On Windows, choose **Quit PanCode** from the icon in the notification area, because closing the window only hides it.
 - On a Mac the window itself stays as it was in 0.9.20. You get `/find`, the frames around your messages and the even pace of replies.
-- `Ctrl+Shift+W` (`Cmd+W`) closes the pane you are in, and the tab only when it was the last pane. Before, it closed the whole tab.
-- `Ctrl+Shift+T` and `+ New` open a menu. Before, they opened a tab in your home folder at once.
+- `Ctrl+Shift+W` (`Cmd+W` on a Mac) closes the pane you are in, and the tab only when it was the last pane. Before, it closed the whole tab.
+- `Ctrl+Shift+T`, `+ Tab` at the top and `+ New` in the sidebar open a menu. Before, `Ctrl+Shift+T` and `+ Tab` opened a tab in your home folder at once. **Home** in the menu still does that.
+- `+ New` stands where `+ Island` stood in the sidebar. **New island** is in its menu.
 
 ### The PanCode window
 
 - **Needs you** shows which sessions wait or failed, and what they wait for. On Windows, the icon in the notification area says how many wait and takes you to the next one.
-- The sidebar adapts to its width: wider, it also shows for how long something has been working and how many tabs a project has.
+- The sidebar shows more when you make it wider: for how long something has been working, and how many tabs a project has.
 - With several saved tabs, the one you used last appears first and the others follow.
-- Letters of the sidebar and the menus are no longer cut off at some display scales.
-- On Windows, letters no longer go missing in the sidebar and the menus after the window has shown many different ones.
+- A saved tab whose session is already open in another tab takes you to that tab.
 - Copy and paste work in every text field of the window.
-- A saved tab whose session is already open in another tab brings you to that tab.
+- Letters in the sidebar and the menus are no longer cut off at some display scales.
+- On Windows, letters no longer go missing in the sidebar and the menus after the window has shown many different ones.
 
 ### Terminal
 
-- The screen stands still for a shorter moment after you send a message. The first message of a session gains most.
-- `Alt+I` marks only the pane you are really in.
+- After you send a message, the screen stands still for a shorter moment. The first message of a session gains most.
+- `Alt+I`, the Panes & tabs manager, marks only the pane you are really in.
 
 ### Settings
 
-- `interface.smoothText` and `interface.smoothScroll` switch the even pace and the gliding off. Both are on, and both only act in the PanCode window.
+- `interface.smoothText: false` switches the even pace off, and `interface.smoothScroll: false` the gliding. Both are on by default, and both act only in the PanCode window.
 
 ### Documentation
 
