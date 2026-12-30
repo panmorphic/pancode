@@ -15,7 +15,7 @@ import {
 	type WorkerTranscriptEntry,
 	workerGroupKey,
 } from "../chat-transcript-model.js";
-import { routeFirstOutput } from "../footer/silence-note.js";
+import { workerRouteHistory } from "../footer/silence-note.js";
 import { type WorkerEntryRenderOptions, workerTelemetryDisplay } from "../renderers/worker-entry.js";
 import type { ChatPanelScope } from "./scope.js";
 
@@ -80,7 +80,7 @@ export function createChatWorkers(scope: ChatPanelScope) {
 			telemetry,
 			...(fleetOwns ? { fleetOwnsLiveProgress: true } : {}),
 			...(entry.state.pending
-				? { routeFirstOutput: () => routeFirstOutput(view, route.connectionId, route.wireModelId, "worker") }
+				? { routeFirstOutput: workerRouteHistory(view, route.connectionId, route.wireModelId) }
 				: {}),
 			...(siblings ? { siblings: siblings.map((sibling) => sibling.state) } : {}),
 		};

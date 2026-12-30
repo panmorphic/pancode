@@ -21,7 +21,7 @@ import {
 	STATUS_ORDER,
 } from "./dispatch-row-model.js";
 import { createFleetPlanRuns, type FleetPlanRuns, type FleetPlanRunView } from "./fleet-plan-runs.js";
-import { routeFirstOutput } from "./footer/silence-note.js";
+import { workerRouteHistory } from "./footer/silence-note.js";
 import { GLYPH } from "./theme/index.js";
 
 function waitingTask(text: string): string {
@@ -359,7 +359,7 @@ export function createDispatchBoardStore(
 					...(fromEarlierSession ? { earlier: true as const } : ownerMark(row, activeSession)),
 					telemetry,
 					...(row.status === "running"
-						? { routeFirstOutput: () => routeFirstOutput(view, row.connectionId, row.wireModelId, "worker") }
+						? { routeFirstOutput: workerRouteHistory(view, row.connectionId, row.wireModelId) }
 						: {}),
 				};
 			});

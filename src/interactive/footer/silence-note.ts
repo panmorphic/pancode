@@ -68,6 +68,19 @@ export function routeFirstOutput(
 	return routeFold(view, role).get(`${connectionId}\0${modelId}`) ?? null;
 }
 
+/**
+ * A worker row's history, folded only when a sentence reads it. The closure is made here because closures share the V8
+ * context of the scope they are made in: one made in the board's projection also held the projection it replaced, which
+ * held the one before, so every projection stayed in memory for as long as any worker ran.
+ */
+export function workerRouteHistory(
+	view: TelemetryView | null,
+	connectionId: string | null | undefined,
+	modelId: string | null | undefined,
+): RouteHistory {
+	return () => routeFirstOutput(view, connectionId, modelId, "worker");
+}
+
 /** `10m`, not the counter form `10m00s`: a limit reads as a round figure, and an age never lands exactly on one for long. */
 function age(ms: number): string {
 	return formatElapsed(Math.floor(Math.max(0, ms) / 1000) * 1000).replace(/(?<=\d[mh])00s$/u, "");
