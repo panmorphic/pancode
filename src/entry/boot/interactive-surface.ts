@@ -4,7 +4,6 @@ import { mcpLiveStatuses } from "../../cli/mcp.js";
 import { formatBootTrace } from "../../core/boot-trace.js";
 import { armRestartHandoff } from "../../core/restart-handoff.js";
 import { mainRoute, routeOf, targetWithDefaultModel } from "../../core/route-layers.js";
-import { sourceWorkerUrl } from "../../core/source-worker-url.js";
 import { terminalHost as detectTerminalHost, outerHerdrCoords } from "../../core/terminal-host.js";
 import { pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
 import { onHostLedgerAppend } from "../../domains/agentives/index.js";
@@ -197,9 +196,6 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 						create: createRoutedSession,
 					},
 					deliverHostWarning,
-					import.meta.url.endsWith(".ts")
-						? sourceWorkerUrl(new URL("../../domains/session/panterm-thread-rows.ts", import.meta.url))
-						: new URL("./session/thread-rows.js", import.meta.url),
 				);
 				return startTabLists(lists.signal, deliverHostWarning, threads);
 			})

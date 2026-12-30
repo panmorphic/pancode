@@ -5,8 +5,10 @@ import { homedir } from "node:os";
 import path, { posix } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parentPort } from "node:worker_threads";
+import { runCommandVector } from "../../core/safe-exec.js";
 import { shellQuote } from "../../core/shell-quote.js";
 import type { PantermListRow } from "../../lib/panterm/control-types.js";
+import { findExecutableOnPath } from "../../lib/programs/resolve.js";
 import type { FilePlace } from "./panterm-file-io.js";
 
 interface Entry {
@@ -243,7 +245,44 @@ async function watch(seq: string, place: FilePlace, signal: AbortSignal) {
 	}
 }
 
-port?.on("message", ({ seq, place }: { seq: string; place?: FilePlace }) => {
+async function names(seq: string, place: FilePlace, signal: AbortSignal) {
+	const rg = findExecutableOnPath("rg");
+	const rows: PantermListRow[] = [];
+	if (rg) {
+		const needle = place.filter.toLowerCase();
+		let pending = "";
+		const decoder = new TextDecoder();
+		await runCommandVector(rg, ["--no-config", "--files", "-0"], {
+			cwd: place.cwd,
+			workspaceRoot: place.cwd,
+			signal,
+			killGraceMs: 50,
+			output: {
+				onStdout(chunk) {
+					if (signal.aborted || rows.length >= 12) return;
+					const files = (pending + decoder.decode(chunk, { stream: true })).split("\0");
+					pending = files.pop() ?? "";
+					for (const file of files) {
+						if (!file.toLowerCase().includes(needle) || !safe(file)) continue;
+						rows.push({
+							id: path.join(place.cwd, file),
+							title: path.basename(file),
+							note: path.dirname(file),
+							icon: "file",
+							state: "file",
+							right: "",
+							inside: false,
+						});
+						if (rows.length === 12) break;
+					}
+				},
+			},
+		});
+	}
+	if (!signal.aborted) port?.postMessage({ seq, rows });
+}
+
+port?.on("message", ({ seq, place, search }: { seq: string; place?: FilePlace; search?: boolean }) => {
 	if (!place) {
 		live.get(seq)?.abort();
 		live.delete(seq);
@@ -251,5 +290,6 @@ port?.on("message", ({ seq, place }: { seq: string; place?: FilePlace }) => {
 	}
 	const controller = new AbortController();
 	live.set(seq, controller);
-	void watch(seq, place, controller.signal);
+	if (search) void names(seq, place, controller.signal).catch(() => port.postMessage({ seq, rows: [] }));
+	else void watch(seq, place, controller.signal);
 });

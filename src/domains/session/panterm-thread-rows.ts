@@ -7,6 +7,7 @@ import { isSafeId } from "../../core/safe-id.js";
 import { readRegularFileSync, unlinkedStateDirectory } from "../../core/state-boundary.js";
 import { pancodeStatePath } from "../../core/xdg.js";
 import type { PantermListRow } from "../../lib/panterm/control-types.js";
+import { createRedactionTally, redactSecretsText } from "../../lib/secrets/redact.js";
 import type { SessionMeta } from "./contract.js";
 import type { Thread } from "./thread-contract.js";
 import { effectiveThreadId, parseThread } from "./thread-record.js";
@@ -46,6 +47,40 @@ const members = new Map<string, Map<string, SessionMeta>>();
 const membership = new Map<string, string>();
 const dirty = new Set<string>();
 const topics = new Map<string, { at: number; rows: PantermListRow[] }>();
+const searches = new Map<string, { text: string; cwd: string }>();
+
+function names(seq: string) {
+	const query = searches.get(seq);
+	if (!query) return;
+	const found: PantermListRow[] = [];
+	const local = (id: string) => [...(members.get(id)?.values() ?? [])].some((m) => m.cwd === query.cwd);
+	for (const [
+		,
+		{
+			rows: [thread, ...children],
+			at,
+		},
+	] of [...topics].sort(([a, x], [b, y]) => Number(local(b)) - Number(local(a)) || y.at - x.at)) {
+		if (!thread || thread.state === "archived") continue;
+		const title = redactSecretsText(thread.title, createRedactionTally());
+		if (!title.toLowerCase().includes(query.text.toLowerCase())) continue;
+		const member = children.find((row) => row.state === "live") ?? children[0];
+		if (!member && !reader) continue;
+		const action = member
+			? { op: "resume", session: member.id }
+			: { op: "start", target: { id: thread.id, revision: Number(thread.right) } };
+		found.push({
+			...thread,
+			title,
+			note: redactSecretsText(thread.note, createRedactionTally()),
+			id: JSON.stringify(action),
+			state: "thread",
+			right: Number.isFinite(at) ? String(at) : "",
+		});
+		if (found.length === 12) break;
+	}
+	parentPort?.postMessage({ seq, rows: found });
+}
 
 function project(id: string) {
 	const thread = threads.get(id);
@@ -126,6 +161,7 @@ function publish() {
 	rows = next;
 	generation++;
 	page(0);
+	for (const seq of searches.keys()) names(seq);
 }
 
 function header(file: string) {
@@ -279,13 +315,32 @@ async function start() {
 	reader = await loadSessionReader();
 	syncSessions();
 	publish();
+	for (const seq of searches.keys()) names(seq);
 }
 
 if (parentPort) {
-	parentPort.on("message", ({ seq, text }: { seq: string; text?: string }) => {
-		if (!text) return page(0, seq);
-		const [, version, offset] = text.split(":");
-		if (Number(version) === generation) page(Number(offset), seq);
-	});
+	parentPort.on(
+		"message",
+		({
+			seq,
+			text,
+			search,
+			cancel,
+		}: {
+			seq: string;
+			text?: string;
+			search?: { text: string; cwd: string };
+			cancel?: boolean;
+		}) => {
+			if (cancel) return searches.delete(seq);
+			if (search) {
+				searches.set(seq, search);
+				return names(seq);
+			}
+			if (!text) return page(0, seq);
+			const [, version, offset] = text.split(":");
+			if (Number(version) === generation) page(Number(offset), seq);
+		},
+	);
 	void start();
 }

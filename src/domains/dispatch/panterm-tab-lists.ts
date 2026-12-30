@@ -18,6 +18,7 @@ import { FLEET_PREFLIGHT_MAX_AGE_MS, fleetConnectionHash, readFleetPreflightReco
 import type { HostTab } from "./host-tab.js";
 import { planHostTab, probeHostTab } from "./host-tab.js";
 import { fileLists } from "./panterm-files.js";
+import { windowSearch } from "./search.js";
 import { buildSshArgs } from "./transport.js";
 
 interface Place {
@@ -179,6 +180,8 @@ export function startTabLists(
 	threads: PantermListSource,
 ): Promise<void> {
 	const files = fileLists(openDestination, warn);
+	const search = windowSearch(threads, files, warn);
+	const searches = new Set<string>();
 	const checks = new Map<string, { at: number; ready: Promise<boolean> }>();
 	const actions = new Map<string, Map<string, Destination>>();
 	let recents: ReturnType<typeof recentProjectEntries> | undefined;
@@ -268,16 +271,22 @@ export function startTabLists(
 	return offerPantermLists(
 		{
 			query(question) {
+				if (question.kind === "search") {
+					searches.add(question.seq);
+					return search.query(question);
+				}
 				if (question.kind === "threads") return threads.query(question);
 				if (question.kind === "files") return files.query(question);
 				void query(question).catch(() => question.replace([row("error", "hint", "Could not read this location")]));
 			},
 			cancel(seq) {
+				if (searches.delete(seq)) return search.cancel(seq);
 				threads.cancel(seq);
 				files.cancel(seq);
 				actions.delete(seq);
 			},
 			action(seq, id) {
+				if (searches.has(seq)) return search.action(seq, id);
 				if (files.action(seq, id)) return;
 				if (!actions.has(seq)) return threads.action(seq, id);
 				const target = actions.get(seq)?.get(id);
