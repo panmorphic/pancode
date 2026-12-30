@@ -1344,8 +1344,7 @@ export function createContextTool(
 				if (!getSettings)
 					return {
 						kind: "error",
-						message:
-							"An authoritative live settings snapshot is unavailable in this run. Ask the user to open /settings or run pancode config inspect; do not infer current limits from defaults.",
+						message: `context: scope=${scope} reads live settings, which this run does not have. Do not infer current limits from defaults; if the task needs one, say so in your result.`,
 					};
 			}
 			if (scope === "settings") {
