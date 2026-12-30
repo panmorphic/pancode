@@ -24,6 +24,7 @@ import { bundledPluginCatalog } from "../../domains/plugins/index.js";
 import { loadApiClient } from "../../engine/agent.js";
 import { readyForCommand } from "../../session-control/turn-runtime/stream.js";
 import { subscribeExtensionObservations } from "../../tools/extension-observations.js";
+import { capabilityStarterArgs } from "../../tools/gateway/guidance.js";
 import { warmTranscriptRender } from "../chat-panel.js";
 import { appendNotice } from "../command-output.js";
 import { keepUnsentText } from "../kept-draft.js";
@@ -225,6 +226,9 @@ export function createAppStartup(scope: ApplicationScope) {
 		void runInOwnTurn(() => listPlaybooks(startupWorkspace)).catch(() => {
 			// The prompt retries discovery with the current project and plugins.
 		});
+		for (const spec of deps.toolRegistry?.listAll() ?? []) {
+			if (spec.metadata?.examples?.length) void runInOwnTurn(() => capabilityStarterArgs(spec));
+		}
 	};
 	const sessionId = () => deps.session?.current()?.id ?? deps.chat.getSessionId();
 	const pollResumablePlans = () =>
