@@ -1211,10 +1211,10 @@ index 0000000000000000000000000000000000000000..3f2613d70ced8eab54c6ab18a6ec3710
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/chooser/draw.rs b/frontends/rioterm/src/renderer/island/panterm/chooser/draw.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..9a17cd64ee4fb9d6bb8d053b03cb4f81d30493f1
+index 0000000000000000000000000000000000000000..cd193e4d7fcfe6caaf2d0da84d7fc539b17530a5
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/chooser/draw.rs
-@@ -0,0 +1,394 @@
+@@ -0,0 +1,400 @@
 +use super::*;
 +
 +type Ink = [f32; 4];
@@ -1593,7 +1593,13 @@ index 0000000000000000000000000000000000000000..9a17cd64ee4fb9d6bb8d053b03cb4f81
 +            ("Esc", "close")
 +        };
 +        let hints = if self.finding() {
-+            [("Enter", "open"), ("Esc", "close"), ("", "")]
++            let action = match self.lines.get(self.selected).map(|r| r.state.as_str()) {
++                Some("said") => "read",
++                Some("here") => "go there",
++                Some("tab") => "go to tab",
++                _ => "open",
++            };
++            [("Enter", action), ("Esc", "close"), ("", "")]
 +        } else if self.naming {
 +            [("Enter", "create"), ("Esc", "close"), ("", "")]
 +        } else {
