@@ -242,8 +242,12 @@ function subdirectories(dir: string, attach: (name: string, path: string) => () 
 		}
 	}
 	const watcher = observe(dir, (name) => enqueue(join(dir, name), () => sync(name)));
-	for (const entry of readdirSync(dir, { withFileTypes: true })) {
-		if (entry.isDirectory()) children.set(entry.name, attach(entry.name, join(dir, entry.name)));
+	try {
+		for (const entry of readdirSync(dir, { withFileTypes: true })) {
+			if (entry.isDirectory()) children.set(entry.name, attach(entry.name, join(dir, entry.name)));
+		}
+	} catch {
+		// A folder that cannot be read, or left between its listing and this read, has no sessions to show.
 	}
 	return () => {
 		watcher?.close();
