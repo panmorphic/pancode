@@ -2,7 +2,7 @@
 	"schemaVersion": 1,
 	"packages": {
 		"@earendil-works/pi-ai": {
-			"version": "1.11.0",
+			"version": "1.12.0",
 			"entryPoints": {
 				".": {
 					"declaration": "dist/index.d.ts",
@@ -28,7 +28,7 @@
 						"AssistantMessageEventStream": "e9f5d4fa6a2cd9639d17bb6f5d5f114e5f87ff56d818b138a5996e3fcad8c943",
 						"AuthCheck": "747c5687a023dddb86ff9aff75f1454432953abb097723fd56e4acb81f9de464",
 						"AuthContext": "cf710b4c1b7506835548c628b9adbe0cfd1585ca0d15f1300c8133ba1231c1d3",
-						"AuthEvent": "aa20aa8bb5eda8f7424765eb7767cdcce165a730001162583b80878c0164b8f0",
+						"AuthEvent": "e6b094ad884f98384007596b89fb368457219dd270d8f8c736959f2b8b9474f6",
 						"AuthInfoLink": "ed8227fe1a0abc206a087c9ceb753f11d259b8913e655c86a4ee1defe8157056",
 						"AuthInteraction": "1bc7730bb6d5025058d056d7a02437dad2c1956f376409492c6bfce09bc1eb2b",
 						"AuthOperationOptions": "243503433814cbedcfc680c5820d9e82f1bb9f473f5c9231272dbb4c7bcac7b7",
@@ -230,7 +230,7 @@
 						"parseJsonWithRepair": "3859ef41e7d411212d89bafefb5ad040ae63cf24c5396538b1245eb298d202d4",
 						"parseStreamingJson": "5cd6b04d1f39ef3630dd666b2c72da49cb9e547a98e320249fdc3161563fb038",
 						"parseToolCallArguments": "b6add41c8d4c8aa8cdfb6550a3ff50e72b7e182822aa7f9d9292c8d91bcbd90b",
-						"PI_AI_VERSION": "0b7f646e041aa936e01e5750d85939d34d1a824b2f80af0cc3a1343918ef94c7",
+						"PI_AI_VERSION": "ec193858072adca069cabc2bd3c55bddb531444fafd0f92ac1045cb5d6d65c04",
 						"PI_ATTRIBUTION": "97b684f2145f8abe3ca9c8776bd8d5c379ed91e7e1f2aa439c0b9187678c04ab",
 						"PiDecisionOptions": "7b7c9386cc0782dafc483adc5a30f1c98d895a9493be8cb559df40ae0a0da7b2",
 						"PiDecisionRequest": "7d2cdaa3910795573b79f15411ab4bc3b0e23d854c77669d676b5b509fcc324a",
@@ -309,10 +309,30 @@
 						"withoutInitialSystemMessage": "c6a74384091f3fa3c424a94e1abb1dd3f1a58e36209d2d22c728eea502610851"
 					}
 				},
+				"./api/anthropic-messages": {
+					"declaration": "dist/api/anthropic-messages.d.ts",
+					"exports": {
+						"AnthropicEffort": "42b99c47eeef72f9c963ba763475a54f27b76a63b5c3b17ac577869a8a28c612",
+						"AnthropicMessagesSettings": "69fffc440e2884a9d5c9e2c6a7de310263ee00ffe1ec3998b09813d5c2abdce3",
+						"anthropicMessagesStreams": "b2cd669084c667f13fa18209df8750b31b955744dda713ee8d219df3a26a0cd6",
+						"AnthropicOptions": "bffa379191affb1cfc189aefeb1745749a47f04ee5e92d818da6b6a54cac956a",
+						"AnthropicThinkingDisplay": "581c463fecaae369191e6db23268fa6001be89a320a3dbe69683ed6398376204",
+						"stream": "706fb6b5c3e3b7878e05a2a543b3372c64aad46971e048373518c1f340d67758",
+						"streamSimple": "885e70bbdb77f35746798747c7445e54cf71cd9909044ef8ed1dc6ac339777f6"
+					}
+				},
 				"./api/anthropic-messages.lazy": {
 					"declaration": "dist/api/anthropic-messages.lazy.d.ts",
 					"exports": {
 						"anthropicMessagesApi": "ab8e373f6a1749578a385789218812b46063e0d2f0c9a22ce8b075ad26838827"
+					}
+				},
+				"./api/google-generative-ai": {
+					"declaration": "dist/api/google-generative-ai.d.ts",
+					"exports": {
+						"GoogleOptions": "edcd10b6cff52382c16c864a774f8c7533bd348e707fa420694d83942680f90e",
+						"stream": "f72f59017533ea88560a57821316e4d4b7501dae0cde3d083a1f4f09ddb55c84",
+						"streamSimple": "da7cf493c29144ac09dfed1d9c9dd99aa014309c4a9bc01d54d9648e307d6530"
 					}
 				},
 				"./api/google-generative-ai.lazy": {
@@ -333,16 +353,46 @@
 						"mistralConversationsApi": "143c2969707b349b1e5a138ff29df91a95f8334144f8bdc23181c813327f5bcd"
 					}
 				},
+				"./api/openai-codex-responses": {
+					"declaration": "dist/api/openai-codex-responses.d.ts",
+					"exports": {
+						"closeOpenAICodexWebSocketSessions": "755697da2a439404accdaa8e7703e782bfd86478ef00c8db1397fab83f548d18",
+						"getOpenAICodexWebSocketDebugStats": "ee4ee3f745de2859ed3f45799b1fa48f84c5f8397b532777d70c54d845c60248",
+						"OpenAICodexResponsesOptions": "82300535cb3208641e9c3f185e210ec4aa9acb0599dc123c387b6a4c91ec5b27",
+						"OpenAICodexWebSocketDebugStats": "95f857181181c8ec7f56931aa407788747c23412160b0908538c9e25eee47dbd",
+						"resetOpenAICodexWebSocketDebugStats": "8b1c8d3163d88a5bfcb5829882162afd912ab1c95f124d2869751dc0683e5c3d",
+						"stream": "606629919d49f4fdf5b12e829f77c88dd2205c5ed0f9ded576240c95a833478e",
+						"streamSimple": "ccdc54f14219daef8b2d84d6c41514c3b0f95fd09f926aec68c3fa6bb595c015"
+					}
+				},
 				"./api/openai-codex-responses.lazy": {
 					"declaration": "dist/api/openai-codex-responses.lazy.d.ts",
 					"exports": {
 						"openAICodexResponsesApi": "b137363090e655350bad48596fc060480d15c9177c242fcc022d3f1e93b98ddf"
 					}
 				},
+				"./api/openai-completions": {
+					"declaration": "dist/api/openai-completions.d.ts",
+					"exports": {
+						"ConvertCompletionsMessagesOptions": "13f609dd5e3ea40c01b16c8cbd4fe7d6e7edd1256f41890de143239243c9ef17",
+						"convertMessages": "dea437c2be60c153cb0890a40b21a1fa56ff6635f6e6333418db5407eb500eea",
+						"OpenAICompletionsOptions": "63389babe2938c7a882f0be280e1bad21fdf3b370865ac94b9183887af6812d7",
+						"stream": "8f7caaabd39402ee3d487bfa7de870b07898976af642c74da541dd2bc44a84ae",
+						"streamSimple": "62cd0e4c7961dd3e408ad5f740cb342e340669dbe923b59e0148ba038b0e6528"
+					}
+				},
 				"./api/openai-completions.lazy": {
 					"declaration": "dist/api/openai-completions.lazy.d.ts",
 					"exports": {
 						"openAICompletionsApi": "2d48d8f861cb6ed62c528f3138833d5ca19d3800499c64ca670421725fc027ca"
+					}
+				},
+				"./api/openai-responses": {
+					"declaration": "dist/api/openai-responses.d.ts",
+					"exports": {
+						"OpenAIResponsesOptions": "a16400dc86b74f0f34c029f422aa8e55f8b39d83942199819273b03103051ba1",
+						"stream": "7a8d3e8649622c3b7442a8969b0d7fa931971dd74a006464de89f305efc9b191",
+						"streamSimple": "b00b115c61c435ad42c03b222241091307745ddf1d26f685dac609f7084f61f5"
 					}
 				},
 				"./api/openai-responses.lazy": {
@@ -407,7 +457,7 @@
 						"AssistantMessageEventStream": "e9f5d4fa6a2cd9639d17bb6f5d5f114e5f87ff56d818b138a5996e3fcad8c943",
 						"AuthCheck": "747c5687a023dddb86ff9aff75f1454432953abb097723fd56e4acb81f9de464",
 						"AuthContext": "cf710b4c1b7506835548c628b9adbe0cfd1585ca0d15f1300c8133ba1231c1d3",
-						"AuthEvent": "aa20aa8bb5eda8f7424765eb7767cdcce165a730001162583b80878c0164b8f0",
+						"AuthEvent": "e6b094ad884f98384007596b89fb368457219dd270d8f8c736959f2b8b9474f6",
 						"AuthInfoLink": "ed8227fe1a0abc206a087c9ceb753f11d259b8913e655c86a4ee1defe8157056",
 						"AuthInteraction": "1bc7730bb6d5025058d056d7a02437dad2c1956f376409492c6bfce09bc1eb2b",
 						"AuthOperationOptions": "243503433814cbedcfc680c5820d9e82f1bb9f473f5c9231272dbb4c7bcac7b7",
@@ -641,7 +691,7 @@
 						"parseJsonWithRepair": "3859ef41e7d411212d89bafefb5ad040ae63cf24c5396538b1245eb298d202d4",
 						"parseStreamingJson": "5cd6b04d1f39ef3630dd666b2c72da49cb9e547a98e320249fdc3161563fb038",
 						"parseToolCallArguments": "b6add41c8d4c8aa8cdfb6550a3ff50e72b7e182822aa7f9d9292c8d91bcbd90b",
-						"PI_AI_VERSION": "0b7f646e041aa936e01e5750d85939d34d1a824b2f80af0cc3a1343918ef94c7",
+						"PI_AI_VERSION": "ec193858072adca069cabc2bd3c55bddb531444fafd0f92ac1045cb5d6d65c04",
 						"PI_ATTRIBUTION": "97b684f2145f8abe3ca9c8776bd8d5c379ed91e7e1f2aa439c0b9187678c04ab",
 						"PiDecisionOptions": "7b7c9386cc0782dafc483adc5a30f1c98d895a9493be8cb559df40ae0a0da7b2",
 						"PiDecisionRequest": "7d2cdaa3910795573b79f15411ab4bc3b0e23d854c77669d676b5b509fcc324a",
@@ -881,7 +931,7 @@
 			}
 		},
 		"@earendil-works/pi-tui": {
-			"version": "1.11.0",
+			"version": "1.12.0",
 			"entryPoints": {
 				".": {
 					"declaration": "dist/index.d.ts",
@@ -972,7 +1022,7 @@
 						"Markdown": "22a9fa08407b3514375d93106989d52bea703405aaa8490b99ec6f1d8acea4a0",
 						"MarkdownOptions": "02b117266a934d42aa5291911c0d42b09e1fd5f7ed07e2bdfd433b9c6156d157",
 						"MarkdownTheme": "b1c21e198ae2ff47a988d8405b20a6fedb71cf9737c9ff92e51543f7c205ed7b",
-						"Marked": "a3b73edba4702c8b7dc60e6c20f414ceb5c93eef73cbb5d277d712068270c257",
+						"Marked": "13733fca8d2b405b2f07798dd86336bb3de5231837eb277f8215435405c8de6e",
 						"matchesKey": "9d8f9863dc76fe4ae9bd7553368062c7498729314a9745c93aed6f236e824c2d",
 						"mixColors": "762fc3831be11974ed9139f2039d005f3e9b5ea12bff22fdf2316727a8bf7d8d",
 						"MouseRegion": "a3bdb1c4ccd51a539cfa3b881948e1464efad219217111acb30f32383c2d2c47",
@@ -1070,6 +1120,18 @@
 						"VStack": "dcaabfd4b5f4092c7175c36ce8b33ede840e6d5f070788ccd44d11516b1bb011",
 						"WheelScrollLines": "7b61459283c0b8a43fc95d3412bcf88913e289b27d88af649e115ff94a8d8637",
 						"wrapTextWithAnsi": "3f07852e36dede48da1d4d1aa2d473bfa0a040654a222dc4179c29caf9bf9b1d"
+					}
+				},
+				"./dist/alt-screen-search.js": {
+					"declaration": "dist/alt-screen-search.d.ts",
+					"exports": {
+						"AltScreenSearchComponent": "81023fd7bc31d1d3d9a51ca514d1eacd9b23cabec3a72d08dba8ead69a183dcb",
+						"AltScreenSearchIndex": "0989ee34f71aad2903a99bf27eb98c6fd5baa4c5f416934a0c9b1fe0bbfc0893",
+						"AltScreenSearchMatch": "519df61c6e8080f30ad1535f5daafabee595c53a6bc5f18c6ea35dbb86455c0a",
+						"AltScreenSearchResult": "5773880e9a2df9ec8b4d56953a9498e64406c6e0f3fd96707325c1789931f0ce",
+						"AltScreenSearchSegment": "09326031ffbf074a28282f2831b2cd5f8494d5e8917558eb5b35f61741bf15ce",
+						"findAltScreenSearchMatches": "e5bec74d96dcabf174dbd604faaded6a1a459253e49efe8060e31f8e39f2b5d1",
+						"getAltScreenSearchMatchKey": "6606cb08e846b5d788690cc8cfc6e90b971eafb7648799e3d42f03b316a51097"
 					}
 				},
 				"./dist/autocomplete.js": {

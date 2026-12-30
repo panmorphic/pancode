@@ -11,7 +11,7 @@ const namespaced = (tools: unknown[]): Payload[] => [{ type: "namespace", name: 
  * Declare every Codex tool in an `additional_tools` input item under the `functions` namespace, the shape Codex CLI
  * 0.159.1 sends (DF-0).
  *
- * Pi 1.11.0 already sends the system prompt as the first developer input item and, on models with `additional_tools`,
+ * Pi 1.12.0 already sends the system prompt as the first developer input item and, on models with `additional_tools`,
  * the initial tools as an item at the head of the input, both without a namespace. The Responses API never carries
  * top-level `tools` across `previous_response_id`, so a model Pi still gives top-level tools (an id outside its
  * catalog, which declares `supportsAdditionalTools` on every Codex model it lists) gets them moved into a leading item

@@ -22,8 +22,8 @@ Only files under `src/engine/`, for types as well. All other code uses what the 
 
 ## Versions, patch and packaging
 
-- Both packages are pinned to exactly `1.11.0` in `package.json`.
-- pi-tui is patched: `patches/@earendil-works__pi-tui@1.11.0.patch`, registered in `pnpm-workspace.yaml`. `patches/README.md`
+- Both packages are pinned to exactly `1.12.0` in `package.json`.
+- pi-tui is patched: `patches/@earendil-works__pi-tui@1.12.0.patch`, registered in `pnpm-workspace.yaml`. `patches/README.md`
   gives the reason for each part. pi-ai is not patched.
 - The build bundles pi-tui with its patch and the part of pi-ai that each session loads. The provider adapters stay in
   `node_modules`, because they load the provider SDKs (`scripts/build/pi-ai-bundle.ts`).
