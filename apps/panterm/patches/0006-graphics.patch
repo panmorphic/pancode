@@ -2216,10 +2216,10 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..ee079c9973df612230a00b4de59bda3b
  fn color_subresource_range() -> vk::ImageSubresourceRange {
      vk::ImageSubresourceRange::default()
 diff --git a/sugarloaf/src/grid/webgpu.rs b/sugarloaf/src/grid/webgpu.rs
-index eddcaba94095b4df3581756f3f94deeca483bfd3..4ad8b4fc500f345830b2a093862a816f86e6aa68 100644
+index eddcaba94095b4df3581756f3f94deeca483bfd3..1120cf1a9d0304f2bd055b1561dffdaf6279c584 100644
 --- a/sugarloaf/src/grid/webgpu.rs
 +++ b/sugarloaf/src/grid/webgpu.rs
-@@ -10,15 +10,61 @@
+@@ -10,15 +10,55 @@
  //! `CellText`, grayscale glyph atlas, instanced quad draws.
 
  use rustc_hash::FxHashMap;
@@ -2246,45 +2246,39 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..4ad8b4fc500f345830b2a093862a816f
 +impl WgpuGridPipelines {
 +    fn for_context(ctx: &WgpuContext<'_>) -> Arc<Self> {
 +        ctx.grid_pipelines
-+            .get_or_init(|| {
-+                let device = &ctx.device;
-+                let bg_bind_group_layout = create_bg_bind_group_layout(device);
-+                let text_uniform_bgl = create_text_uniform_bgl(device);
-+                let text_atlas_bgl = create_text_atlas_bgl(device);
-+                let shader =
-+                    device.create_shader_module(wgpu::ShaderModuleDescriptor {
-+                        label: Some("grid.wgsl"),
-+                        source: wgpu::ShaderSource::Wgsl(
-+                            include_str!("shaders/grid.wgsl").into(),
-+                        ),
-+                    });
-+                let bg_pipeline = build_bg_pipeline(
-+                    device,
-+                    ctx.format,
-+                    &bg_bind_group_layout,
-+                    &shader,
-+                );
-+                let text_pipeline = build_text_pipeline(
-+                    device,
-+                    ctx.format,
-+                    &[Some(&text_uniform_bgl), Some(&text_atlas_bgl)],
-+                    &shader,
-+                );
-+                Arc::new(Self {
-+                    bg_bind_group_layout,
-+                    bg_pipeline,
-+                    text_uniform_bgl,
-+                    text_atlas_bgl,
-+                    text_pipeline,
-+                })
-+            })
++            .get_or_init(|| Arc::new(Self::build(&ctx.device, ctx.format)))
 +            .clone()
++    }
++
++    fn build(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
++        let bg_bind_group_layout = create_bg_bind_group_layout(device);
++        let text_uniform_bgl = create_text_uniform_bgl(device);
++        let text_atlas_bgl = create_text_atlas_bgl(device);
++        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
++            label: Some("grid.wgsl"),
++            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/grid.wgsl").into()),
++        });
++        let bg_pipeline =
++            build_bg_pipeline(device, format, &bg_bind_group_layout, &shader);
++        let text_pipeline = build_text_pipeline(
++            device,
++            format,
++            &[Some(&text_uniform_bgl), Some(&text_atlas_bgl)],
++            &shader,
++        );
++        Self {
++            bg_bind_group_layout,
++            bg_pipeline,
++            text_uniform_bgl,
++            text_atlas_bgl,
++            text_pipeline,
++        }
 +    }
 +}
 
  pub struct WgpuGlyphAtlas {
      texture: wgpu::Texture,
-@@ -27,6 +73,7 @@ pub struct WgpuGlyphAtlas {
+@@ -27,6 +67,7 @@ pub struct WgpuGlyphAtlas {
      slots: FxHashMap<GlyphKey, AtlasSlot>,
      queue: wgpu::Queue,
      bytes_per_pixel: u32,
@@ -2292,7 +2286,7 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..4ad8b4fc500f345830b2a093862a816f
  }
 
  impl WgpuGlyphAtlas {
-@@ -36,6 +83,7 @@ impl WgpuGlyphAtlas {
+@@ -36,6 +77,7 @@ impl WgpuGlyphAtlas {
              queue,
              wgpu::TextureFormat::R8Unorm,
              1,
@@ -2300,7 +2294,7 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..4ad8b4fc500f345830b2a093862a816f
              "grid.atlas_grayscale",
          )
      }
-@@ -46,6 +94,7 @@ impl WgpuGlyphAtlas {
+@@ -46,6 +88,7 @@ impl WgpuGlyphAtlas {
              queue,
              wgpu::TextureFormat::Rgba8Unorm,
              4,
@@ -2308,7 +2302,7 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..4ad8b4fc500f345830b2a093862a816f
              "grid.atlas_color",
          )
      }
-@@ -55,31 +104,65 @@ impl WgpuGlyphAtlas {
+@@ -55,31 +98,65 @@ impl WgpuGlyphAtlas {
          queue: wgpu::Queue,
          format: wgpu::TextureFormat,
          bytes_per_pixel: u32,
@@ -2387,7 +2381,7 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..4ad8b4fc500f345830b2a093862a816f
      }
 
      #[inline]
-@@ -159,46 +242,19 @@ pub struct WgpuGridRenderer {
+@@ -159,46 +236,19 @@ pub struct WgpuGridRenderer {
      device: wgpu::Device,
      queue: wgpu::Queue,
 
@@ -2439,9 +2433,28 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..4ad8b4fc500f345830b2a093862a816f
 
      atlas_grayscale: WgpuGlyphAtlas,
      atlas_color: WgpuGlyphAtlas,
-@@ -214,12 +270,10 @@ impl WgpuGridRenderer {
-         let queue = ctx.queue.clone();
+@@ -210,16 +260,27 @@ pub struct WgpuGridRenderer {
 
+ impl WgpuGridRenderer {
+     pub fn new(ctx: &WgpuContext<'_>, cols: u32, rows: u32) -> Self {
+-        let device = ctx.device.clone();
+-        let queue = ctx.queue.clone();
++        Self::with_pipelines(
++            ctx.device.clone(),
++            ctx.queue.clone(),
++            WgpuGridPipelines::for_context(ctx),
++            cols,
++            rows,
++        )
++    }
+
++    fn with_pipelines(
++        device: wgpu::Device,
++        queue: wgpu::Queue,
++        pipelines: Arc<WgpuGridPipelines>,
++        cols: u32,
++        rows: u32,
++    ) -> Self {
          let bg_len = (cols as usize) * (rows as usize);
 -        let bg_cpu = std::array::from_fn(|_| vec![CellBg::TRANSPARENT; bg_len]);
 -        let bg_buffers = std::array::from_fn(|_| alloc_bg_buffer(&device, cols, rows));
@@ -2454,13 +2467,12 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..4ad8b4fc500f345830b2a093862a816f
 
          let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
              label: Some("grid.uniforms"),
-@@ -228,67 +282,41 @@ impl WgpuGridRenderer {
+@@ -228,67 +289,40 @@ impl WgpuGridRenderer {
              mapped_at_creation: false,
          });
 
 -        // bg pipeline — uniforms + storage buffer.
 -        let bg_bind_group_layout = create_bg_bind_group_layout(&device);
-+        let pipelines = WgpuGridPipelines::for_context(ctx);
          let bg_bind_group = create_bg_bind_group(
              &device,
 -            &bg_bind_group_layout,
@@ -2536,7 +2548,7 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..4ad8b4fc500f345830b2a093862a816f
              atlas_grayscale,
              atlas_color,
              needs_full_rebuild: true,
-@@ -311,111 +339,39 @@ impl WgpuGridRenderer {
+@@ -311,111 +345,39 @@ impl WgpuGridRenderer {
      }
 
      pub fn resize(&mut self, cols: u32, rows: u32) {
@@ -2660,7 +2672,7 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..4ad8b4fc500f345830b2a093862a816f
      }
 
      pub fn lookup_glyph(&self, key: GlyphKey) -> Option<AtlasSlot> {
-@@ -432,24 +388,15 @@ impl WgpuGridRenderer {
+@@ -432,24 +394,15 @@ impl WgpuGridRenderer {
          self.atlas_grayscale.clear();
          self.atlas_color.clear();
          self.needs_full_rebuild = true;
@@ -2687,7 +2699,7 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..4ad8b4fc500f345830b2a093862a816f
      }
 
      pub fn insert_glyph_color(
-@@ -457,13 +404,45 @@ impl WgpuGridRenderer {
+@@ -457,13 +410,45 @@ impl WgpuGridRenderer {
          key: GlyphKey,
          glyph: RasterizedGlyph<'_>,
      ) -> Option<AtlasSlot> {
@@ -2739,7 +2751,7 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..4ad8b4fc500f345830b2a093862a816f
      }
 
      /// Record the cell-bg pass. Uploads the uniform buffer (cheap; the
-@@ -479,46 +458,51 @@ impl WgpuGridRenderer {
+@@ -479,46 +464,54 @@ impl WgpuGridRenderer {
          self.queue
              .write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(uniforms));
 
@@ -2792,11 +2804,14 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..4ad8b4fc500f345830b2a093862a816f
 +            for dirty in dirty.spans(all.end) {
 +                let start = self.cells.glyph_count(0..dirty.start) * size_of::<CellText>();
 +                let bytes = self.cells.glyph_count(dirty.clone()) * size_of::<CellText>();
-+                if let Some(size) = wgpu::BufferSize::new(bytes as u64) {
-+                    let mut dst = self
-+                        .queue
-+                        .write_buffer_with(&self.fg_buffer, start as u64, size)
-+                        .expect("grid staging buffer");
++                // A lost device hands out no staging buffer. Nothing can be
++                // drawn then, and a panic would take every pane with it.
++                if let Some(mut dst) =
++                    wgpu::BufferSize::new(bytes as u64).and_then(|size| {
++                        self.queue
++                            .write_buffer_with(&self.fg_buffer, start as u64, size)
++                    })
++                {
 +                    let mut offset = 0;
 +                    for row in &self.cells.fg[dirty] {
 +                        let data = bytemuck::cast_slice(row);
@@ -2816,7 +2831,7 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..4ad8b4fc500f345830b2a093862a816f
          }
 
          let instance_count = self.fg_live_count as usize;
-@@ -526,10 +510,10 @@ impl WgpuGridRenderer {
+@@ -526,10 +519,10 @@ impl WgpuGridRenderer {
              return;
          }
 
@@ -2829,7 +2844,7 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..4ad8b4fc500f345830b2a093862a816f
          render_pass.draw(0..4, 0..instance_count as u32);
      }
  }
-@@ -561,12 +545,6 @@ fn alloc_fg_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
+@@ -561,12 +554,6 @@ fn alloc_fg_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
      })
  }
 
@@ -2842,6 +2857,67 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..4ad8b4fc500f345830b2a093862a816f
  fn create_bg_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
      device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
          label: Some("grid.bg_bgl"),
+@@ -856,3 +843,60 @@ fn build_text_pipeline(
+         cache: None,
+     })
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn text_upload_outlives_a_device_lost_inside_the_frame() {
++        let instance =
++            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
++        let Ok(adapter) =
++            futures::executor::block_on(instance.request_adapter(&Default::default()))
++        else {
++            println!("no wgpu adapter here: not run");
++            return;
++        };
++        let info = adapter.get_info();
++        println!("{} ({:?})", info.name, info.backend);
++        let (device, queue) =
++            futures::executor::block_on(adapter.request_device(&Default::default()))
++                .unwrap();
++        let format = wgpu::TextureFormat::Bgra8Unorm;
++        let pipelines = Arc::new(WgpuGridPipelines::build(&device, format));
++        let mut grid =
++            WgpuGridRenderer::with_pipelines(device.clone(), queue, pipelines, 4, 2);
++        grid.write_row(0, &[], &[CellText::default()]);
++        let target = device.create_texture(&wgpu::TextureDescriptor {
++            label: None,
++            size: wgpu::Extent3d {
++                width: 8,
++                height: 8,
++                depth_or_array_layers: 1,
++            },
++            mip_level_count: 1,
++            sample_count: 1,
++            dimension: wgpu::TextureDimension::D2,
++            format,
++            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
++            view_formats: &[],
++        });
++        let view = target.create_view(&Default::default());
++        let mut encoder = device.create_command_encoder(&Default::default());
++        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
++            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
++                view: &view,
++                resolve_target: None,
++                depth_slice: None,
++                ops: Default::default(),
++            })],
++            ..Default::default()
++        });
++        let uniforms = bytemuck::Zeroable::zeroed();
++        grid.render_bg(&mut pass, &uniforms);
++        // The frame was acquired; the driver takes the device away now.
++        device.destroy();
++        grid.render_text(&mut pass, &uniforms);
++    }
++}
 diff --git a/sugarloaf/src/renderer/batch.rs b/sugarloaf/src/renderer/batch.rs
 index 584bfb935e220f4c9750a918373e207e8345960a..ccdd93b0607e272231ed133ec98c1339f4d90d2f 100644
 --- a/sugarloaf/src/renderer/batch.rs
