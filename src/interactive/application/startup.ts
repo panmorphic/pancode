@@ -14,10 +14,12 @@ import { mainRoute } from "../../core/route-layers.js";
 import { managedHerdrRef } from "../../core/terminal-host.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
 import { runInOwnTurn } from "../../core/timers.js";
+import { ToolNames } from "../../core/tool-names.js";
 import { keepVerifiedPackages } from "../../core/verified-tree.js";
 import { findResumablePlans } from "../../domains/dispatch/fleet-resume.js";
 import { updateChecksDisabled } from "../../domains/install/index.js";
 import { loadApiClient } from "../../engine/agent.js";
+import { readyForCommand } from "../../session-control/turn-runtime/stream.js";
 import { subscribeExtensionObservations } from "../../tools/extension-observations.js";
 import { warmTranscriptRender } from "../chat-panel.js";
 import { appendNotice } from "../command-output.js";
@@ -213,6 +215,7 @@ export function createAppStartup(scope: ApplicationScope) {
 		if (!connection || !runtime) return;
 		const known = deps.providers.knowledgeBase?.lookup(main.model, runtime.id) ?? null;
 		loadApiClient(runtime.synthesizeModel(connection, main.model, known).api);
+		if (deps.toolRegistry?.get(ToolNames.Bash)) void readyForCommand();
 	};
 	const sessionId = () => deps.session?.current()?.id ?? deps.chat.getSessionId();
 	const pollResumablePlans = () =>
