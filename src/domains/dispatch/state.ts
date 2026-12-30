@@ -737,11 +737,16 @@ export function openRunRegistry(opts?: LedgerOptions): RunRegistry {
 				if (stateRootRemoved()) return;
 				try {
 					writeRunLedger(pancodeStateDir(), 0, (rows) => {
-						merged = mergeRunsById(validatedRunRows(rows, opts?.agentRoles), runs, dirty);
+						// Every session's rows count here, those whose role only another session's recipes allow included: only the cap
+						// may remove a finished run.
+						merged = mergeRunsById(
+							validatedRunRows(rows, () => EXECUTION_ROLE_VOCABULARY),
+							runs,
+							dirty,
+						);
 						capped = capRuns(merged, resolveMaxRuns(opts?.maxRuns));
 						kept = new Set(capped.map((run) => run.id));
-						// Validation hides rows that are valid to another session, such as a role only its recipe allows. An idle
-						// session leaves those alone; every drain persists.
+						// A row of another shape may be another build's, so an idle session leaves it alone; every drain persists.
 						if (dirty.size === 0 && merged.length === capped.length) return { put: [], drop: [] };
 						return {
 							put: capped.filter((run) => dirty.has(run.id)),
@@ -755,7 +760,7 @@ export function openRunRegistry(opts?: LedgerOptions): RunRegistry {
 				}
 				await sleep(BUSY_RETRY_MS);
 			}
-			runs = capped;
+			runs = validatedRunRows(capped, opts?.agentRoles);
 			dirty.clear();
 			const stateDir = pancodeStateDir();
 			// Bound display feeds and gate decision artifacts with the ledger. Telemetry journals may still be
