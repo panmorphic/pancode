@@ -22,6 +22,12 @@ import {
 } from "./dispatch-row-model.js";
 import { createFleetPlanRuns, type FleetPlanRuns, type FleetPlanRunView } from "./fleet-plan-runs.js";
 import { routeFirstOutput } from "./footer/silence-note.js";
+import { GLYPH } from "./theme/index.js";
+
+function waitingTask(text: string): string {
+	const task = redactSecretString(sanitizeCallTargetText(text));
+	return task.length > 240 ? `${task.slice(0, 239)}${GLYPH.ellipsis}` : task;
+}
 
 function toRow(
 	entry: TelemetryRunSummary,
@@ -371,7 +377,7 @@ export function createDispatchBoardStore(
 				runId: `waiting:${step.key}`,
 				sessionId: step.sessionId,
 				agentId: step.agentId,
-				taskSummary: redactSecretString(sanitizeCallTargetText(step.task)).slice(0, 240),
+				taskSummary: waitingTask(step.task),
 				status: "enqueued",
 				runtimeKind: "http",
 				runtimeId: "-",

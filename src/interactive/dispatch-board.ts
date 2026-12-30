@@ -1396,7 +1396,7 @@ export function createDispatchBoardView(
 		const currentRows = rows();
 		return currentRows.length > 0 && hasVisibleTargetFor(currentRows, normalizeSelection(currentRows));
 	};
-	const detailExpanded = (): boolean => expanded && hasVisibleTarget();
+	const detailExpanded = (): boolean => expanded && hasVisibleTarget() && !visibleSelected(rows())?.waitingStep;
 	/** The selected row when it is one worker run; a plan or a council is several, and each has its own row or detail. */
 	const tabRow = (): DispatchBoardRow | null => {
 		const row = visibleSelected(rows());
@@ -1655,7 +1655,7 @@ export function createDispatchBoardView(
 		},
 		toggleDetail(): void {
 			const row = visibleSelected(rows());
-			if (row === null) return;
+			if (row === null || row.waitingStep) return;
 			expanded = !expanded;
 			review.target = expanded ? row : null;
 			detailWindow.offset = 0;
