@@ -786,7 +786,8 @@ export async function runPancodeCommand(
 			}
 			// The per-file notices are held after the card: a skipped card is answered by the header's `/trust`
 			// reminder, and a trusted project names what its connections still need, also after `/trust`'s restart.
-			trustCardNotices = launchTrustNotices(outcome, process.cwd(), routeState.startupSettings);
+			// A managed launch showed nobody a card, so it keeps the notices that name each ignored file.
+			if (!managedLaunch) trustCardNotices = launchTrustNotices(outcome, process.cwd(), routeState.startupSettings);
 		} else if (trustCheck.hasTrustedProjectConnections && routeState.startupSettings !== undefined) {
 			const { launchTrustNotices } = await import("./project-trust-card.js");
 			trustCardNotices = launchTrustNotices("none", process.cwd(), routeState.startupSettings);
