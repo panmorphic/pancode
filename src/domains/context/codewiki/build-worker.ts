@@ -17,6 +17,7 @@ import type {
 	NavWorkerOutcome,
 	NavWorkerRequest,
 	NavWorkerResponse,
+	ParseSource,
 	WikiReadWorkerResponse,
 } from "./build-worker-protocol.js";
 import { packNavIndex } from "./nav-index.js";
@@ -183,6 +184,10 @@ if ("resident" in data) {
 			(error: unknown) => port.postMessage({ id: call.id, ...errorFields(error) } satisfies NavWorkerResponse),
 		);
 	});
+} else if ("parse" in data) {
+	const { parseSources } = await import("./indexer.js");
+	// A failure here ends the thread, and the build that waits for it reports it.
+	port.on("message", async (sources: ParseSource[]) => port.postMessage(await parseSources(data.parse.cwd, sources)));
 } else if ("wikiRead" in data) {
 	try {
 		const snapshot = readWikiSnapshotSync(data.wikiRead.cwd);

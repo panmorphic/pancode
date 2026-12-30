@@ -3,7 +3,7 @@
 import type { Fingerprint } from "../fingerprint.js";
 import type { ProjectOrientation } from "../orientation.js";
 import type { WikiSnapshot } from "../wiki/reader-types.js";
-import type { Codewiki } from "./schema.js";
+import type { Codewiki, CodewikiFile, CodewikiSymbol } from "./schema.js";
 
 /**
  * The committed artifact, named instead of shipped. Structured-cloning a
@@ -54,9 +54,23 @@ export interface WikiReadWorkerRequest {
 export type WikiReadWorkerResponse =
 	{ ok: true; snapshot: WikiSnapshot } | { ok: false; error: string; stack?: string };
 
-/** What a build worker starts with: a one-shot build, a read-only wiki snapshot, or a resident nav worker. */
+/** A file for a parse thread; `text` is null for one over the size gate or that could not be read. */
+export interface ParseSource {
+	path: string;
+	text: string | null;
+}
+
+export interface BuiltFile {
+	file: CodewikiFile;
+	symbols: CodewikiSymbol[];
+}
+
+/** What a build worker starts with: a one-shot build, a parse thread of one, a wiki snapshot, or a resident nav worker. */
 export type CodewikiBuildWorkerData =
-	{ resident: true } | { request: CodewikiBuildWorkerRequest } | { wikiRead: WikiReadWorkerRequest };
+	| { resident: true }
+	| { request: CodewikiBuildWorkerRequest }
+	| { parse: { cwd: string } }
+	| { wikiRead: WikiReadWorkerRequest };
 
 export type NavWorkerArtifactSummary = Pick<CodewikiArtifactRef, "needsBackfill" | "loc">;
 

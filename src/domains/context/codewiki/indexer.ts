@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Panmorphic
 import { accessSync, constants, readdirSync, readFileSync, statSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { classifyCHeaderLanguage, isAmbiguousHeaderPath } from "../../../core/c-header-language.js";
 import { sha256Hex } from "../../../core/hash.js";
@@ -10,6 +11,7 @@ import type { ProjectType } from "../../session/workspace/project-type.js";
 import { EXCLUDED_DIRS } from "../excluded-dirs.js";
 import { sourceLineCount } from "../preload-prefix.js";
 import { CODEWIKI_SIG_KINDS, compareCodewikiEdges, compareCodewikiFiles, compareCodewikiSymbols } from "./artifact.js";
+import type { BuiltFile, ParseSource } from "./build-worker-protocol.js";
 import { extractCMake, isCMakePath } from "./cmake.js";
 import { type CooperativeSlicer, createSlicer } from "./cooperative.js";
 import { grammarNowCached } from "./fetched-grammars.js";
@@ -740,11 +742,6 @@ function extractImportsWithExtractors(
 	return uniqueSorted(imports);
 }
 
-interface BuiltFile {
-	file: CodewikiFile;
-	symbols: CodewikiSymbol[];
-}
-
 function mergeTreeSitterWithRegexImports(
 	language: CodewikiLanguage,
 	relPath: string,
@@ -1144,6 +1141,53 @@ async function codewikiFromBuiltFiles(
 	};
 }
 
+/** Fewer files than this are parsed before a thread has loaded its grammars. */
+const PARSE_THREADS_FROM = 256;
+const MAX_PARSE_THREADS = 4;
+
+/** Read and parse files, keeping their order; one that cannot be read is left out. */
+async function buildFiles(
+	cwd: string,
+	relPaths: ReadonlyArray<string>,
+	readFile: CodewikiReadFile,
+	slicer: CooperativeSlicer,
+	options: CodewikiBuildOptions,
+): Promise<BuiltFile[]> {
+	const total = relPaths.length;
+	if (total === 0) return [];
+	options.onProgress?.({ stage: "grammar", total });
+	const threads = total < PARSE_THREADS_FROM ? 1 : Math.min(MAX_PARSE_THREADS, availableParallelism() - 1);
+	if (threads > 1) {
+		const { parseInThreads } = await import("./parse-threads.js");
+		// A file over the size gate is never held whole; the thread that parses it streams it.
+		const read = (path: string) => (oversizeFileBytes(join(cwd, path)) === null ? readFile(join(cwd, path)) : null);
+		const built = await parseInThreads({ cwd, relPaths, threads, read, slicer, onProgress: options.onProgress });
+		return built.filter((file) => file !== null);
+	}
+	const treeSitterExtractor = await loadTreeSitterExtractor();
+	await treeSitterExtractor.ensureGrammarsForPaths(relPaths);
+	const builtFiles: BuiltFile[] = [];
+	options.onProgress?.({ stage: "parse", current: 0, total });
+	for (const [index, relPath] of relPaths.entries()) {
+		// One read plus one tree-sitter parse per file; a full build of a large
+		// repo is thousands of them and must not land as a single turn.
+		await slicer.tick();
+		// Name the file before parsing it so a stalled or dying worker reports it.
+		options.onProgress?.({ stage: "parse", current: index, total, path: relPath });
+		const built = buildFile(cwd, relPath, treeSitterExtractor, readFile);
+		if (built) builtFiles.push(built);
+		options.onProgress?.({ stage: "parse", current: index + 1, total, path: relPath });
+	}
+	return builtFiles;
+}
+
+/** Parse sources another thread read; the parse thread's whole job. */
+export async function parseSources(cwd: string, sources: ReadonlyArray<ParseSource>): Promise<Array<BuiltFile | null>> {
+	const treeSitterExtractor = await loadTreeSitterExtractor();
+	await treeSitterExtractor.ensureGrammarsForPaths(sources.map(({ path }) => path));
+	return sources.map(({ path, text }) => buildFile(cwd, path, treeSitterExtractor, () => text));
+}
+
 async function buildFromPaths(
 	cwd: string,
 	language: ProjectType,
@@ -1152,22 +1196,7 @@ async function buildFromPaths(
 ): Promise<Codewiki> {
 	const slicer = options.slicer ?? createSlicer();
 	const sortedPaths = [...relPaths].sort(compareStrings);
-	options.onProgress?.({ stage: "grammar", total: sortedPaths.length });
-	const treeSitterExtractor = await loadTreeSitterExtractor();
-	await treeSitterExtractor.ensureGrammarsForPaths(sortedPaths);
-	const readFile = options.readFile ?? defaultReadFile;
-	const builtFiles: BuiltFile[] = [];
-	options.onProgress?.({ stage: "parse", current: 0, total: sortedPaths.length });
-	for (const [index, relPath] of sortedPaths.entries()) {
-		// One read plus one tree-sitter parse per file; a full build of a large
-		// repo is thousands of them and must not land as a single turn.
-		await slicer.tick();
-		// Name the file before parsing it so a stalled or dying worker reports it.
-		options.onProgress?.({ stage: "parse", current: index, total: sortedPaths.length, path: relPath });
-		const built = buildFile(cwd, relPath, treeSitterExtractor, readFile);
-		if (built) builtFiles.push(built);
-		options.onProgress?.({ stage: "parse", current: index + 1, total: sortedPaths.length, path: relPath });
-	}
+	const builtFiles = await buildFiles(cwd, sortedPaths, options.readFile ?? defaultReadFile, slicer, options);
 	options.onProgress?.({ stage: "edges", current: sortedPaths.length, total: sortedPaths.length });
 	return codewikiFromBuiltFiles(cwd, language, builtFiles, slicer);
 }
@@ -1329,24 +1358,8 @@ async function updateCodewikiPaths(
 	if (global) return syncCodewiki(cwd, codewiki, options);
 	if (changedPathSet.size === 0) return codewiki;
 	const slicer = options.slicer ?? createSlicer();
-	const rebuiltFiles: BuiltFile[] = [];
-	if (rebuildPaths.length > 0) {
-		options.onProgress?.({ stage: "grammar", total: rebuildPaths.length });
-		const treeSitterExtractor = await loadTreeSitterExtractor();
-		await treeSitterExtractor.ensureGrammarsForPaths(rebuildPaths);
-		for (const [index, relPath] of rebuildPaths.entries()) {
-			await slicer.tick();
-			options.onProgress?.({ stage: "parse", current: index, total: rebuildPaths.length, path: relPath });
-			const built = buildFile(
-				cwd,
-				relPath,
-				treeSitterExtractor,
-				(path) => currentTexts.get(normalizeRel(cwd, path)) ?? null,
-			);
-			if (built) rebuiltFiles.push(built);
-			options.onProgress?.({ stage: "parse", current: index + 1, total: rebuildPaths.length, path: relPath });
-		}
-	}
+	const readCurrent = (path: string) => currentTexts.get(normalizeRel(cwd, path)) ?? null;
+	const rebuiltFiles = await buildFiles(cwd, rebuildPaths, readCurrent, slicer, options);
 	const removedFileIds = new Set(codewiki.files.filter((file) => changedPathSet.has(file.path)).map((file) => file.id));
 	const symbolsByFileId = new Map<string, CodewikiSymbol[]>();
 	for (const symbol of codewiki.symbols) {
