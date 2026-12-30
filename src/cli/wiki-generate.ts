@@ -60,6 +60,7 @@ import {
 	wikiSourcesMatch,
 } from "../domains/context/wiki/source-content.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
+import { isDeterministicOutcomeCode } from "../domains/dispatch/failure-classification.js";
 import { DISPATCH_INTENT_PATH_LIST_CAP } from "../domains/dispatch/index.js";
 import { declaredScopeIntent } from "../domains/dispatch/intent.js";
 import { callLevelUpstreamResponses, type RunResult } from "../domains/dispatch/types.js";
@@ -143,7 +144,13 @@ type WikiRouteResolution =
 	| { status: "unrouted"; reason: string };
 
 type WikiDispatchRoute =
-	{ kind: "pooled"; target: ResolvedWikiPoolTarget } | { kind: "unpinned"; route: WikiModelRoute };
+	| {
+			kind: "pooled";
+			target: ResolvedWikiPoolTarget;
+			/** Takes the target out of the pool and says whether another one takes the page. */
+			retire?: () => boolean;
+	  }
+	| { kind: "unpinned"; route: WikiModelRoute };
 
 /**
  * Parse `--targets conn/model[:slots],...`. Splits on the first slash only and treats only a
@@ -1143,6 +1150,22 @@ async function runPlanPhase(
 	return plan;
 }
 
+/**
+ * Whether the run ended on its target rather than on the page. A code that judges the worker's own work leaves the
+ * target usable; a refusal at admission, or an end no such code names, is the provider's or its worker's.
+ */
+function wikiTargetFailed(outcome: WikiDispatchOutcome): boolean {
+	if (outcome.ok) return false;
+	if (outcome.phase === "admission") return true;
+	const { outcome: ended, outcomeCode: code } = outcome.receipt ?? {};
+	if (ended === "canceled" || ended === "denied_by_policy") return false;
+	return (
+		code?.startsWith("acp_") === true ||
+		code === "vram_capacity_fit_failure" ||
+		!(isDeterministicOutcomeCode(code) || code === "result_contract_invalid" || code === "worker_final_output_missing")
+	);
+}
+
 /** Write or repair one page, then checkpoint its actual publication outcome. */
 async function runPagePhase(
 	dispatch: DispatchContract,
@@ -1345,6 +1368,13 @@ async function runPagePhase(
 			: delivered && repair && !written
 				? `${outcome.detail}; source baseline changed during repair; full writer required next invocation`
 				: outcome.detail;
+	// A page another target takes over keeps its attempts: the provider failed, not the page.
+	const requeued =
+		route.kind === "pooled" &&
+		!written &&
+		wikiTargetFailed(outcome) &&
+		(!deadline || deadline.remainingMs() > 0) &&
+		route.retire?.() === true;
 	const nextPage: WikiPlanPage = {
 		...page,
 		status: written ? "written" : "pending",
@@ -1355,7 +1385,7 @@ async function runPagePhase(
 						: [...new Set([...(page.dependencies ?? []), ...(evidence.resolvedDependencies ?? [])])],
 				}
 			: {}),
-		attempts: page.attempts + (outcome.phase === "writer" ? 1 : 0),
+		attempts: page.attempts + (outcome.phase === "writer" && !requeued ? 1 : 0),
 	};
 	if (delivered && limitation) nextPage.limitation = limitation;
 	else delete nextPage.limitation;
@@ -1373,7 +1403,10 @@ async function runPagePhase(
 	const next = commitPage(nextPage, baseline);
 	const note = written && limitation ? `limitation: ${limitation}; ` : "";
 	const relevance = evidence?.relevance ? `; ${redactSecretString(evidence.relevance.summary)}` : "";
-	const targetNote = route.kind === "pooled" ? `; target=${route.target.routeTarget}` : "";
+	const targetNote =
+		route.kind === "pooled"
+			? `; target=${route.target.routeTarget}${requeued ? " retired; another target takes the page" : ""}`
+			: "";
 	input.progress?.({
 		phase: "generate",
 		status: "completed",
@@ -1567,6 +1600,7 @@ async function generateWikiWithDocumenter(
 		return plan;
 	};
 	const inFlight = pool ? pool.targets.map(() => 0) : [];
+	const retired = new Set<number>();
 	let targetCursor = 0;
 	const claimTarget = (): { index: number; target: ResolvedWikiPoolTarget } | null => {
 		if (!pool) return null;
@@ -1575,7 +1609,7 @@ async function generateWikiWithDocumenter(
 			const idx = (targetCursor + offset) % targetCount;
 			const target = pool.targets[idx];
 			const active = inFlight[idx] ?? 0;
-			if (target && active < target.slots) {
+			if (target && !retired.has(idx) && active < target.slots) {
 				inFlight[idx] = active + 1;
 				targetCursor = (idx + 1) % targetCount;
 				return { index: idx, target };
@@ -1586,6 +1620,22 @@ async function generateWikiWithDocumenter(
 	const releaseTarget = (index: number): void => {
 		const active = inFlight[index];
 		if (active !== undefined && active > 0) inFlight[index] = active - 1;
+	};
+	/** A target whose provider failed takes no more pages, or it would drain the queue faster than a healthy one. */
+	const retireTarget = (index: number, page: WikiPlanPage): boolean => {
+		const known = retired.has(index);
+		retired.add(index);
+		if (pool && retired.size < pool.targets.length) {
+			queue.push(page);
+			return true;
+		}
+		if (known) return false;
+		input.progress?.({
+			phase: "generate",
+			status: "running",
+			message: "every wiki target failed; the remaining pages stay pending",
+		});
+		return false;
 	};
 
 	let nextIndex = 0;
@@ -1627,7 +1677,7 @@ async function generateWikiWithDocumenter(
 			if (pool && claimed === null) return;
 			nextIndex += 1;
 			const pageRoute: WikiDispatchRoute = claimed
-				? { kind: "pooled", target: claimed.target }
+				? { kind: "pooled", target: claimed.target, retire: () => retireTarget(claimed.index, page) }
 				: { kind: "unpinned", route };
 			try {
 				await runPagePhase(
@@ -1637,7 +1687,8 @@ async function generateWikiWithDocumenter(
 					current,
 					pageRoute,
 					{
-						index: index + 1,
+						// A page put back in the queue keeps its number.
+						index: queue.indexOf(page) + 1,
 						total,
 					},
 					deadline,
