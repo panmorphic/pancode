@@ -8,7 +8,8 @@
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, posix } from "node:path";
 import { relativeWithin } from "../../../core/path-containment.js";
-import { redactSecretString } from "../../../lib/secrets/redaction.js";
+import { redactMultilinePemBlocks } from "../../../lib/diff-engine/budget.js";
+import { redactAllSecrets } from "../../../lib/secrets/redact.js";
 import type { Codewiki, CodewikiFile } from "../codewiki/schema.js";
 import type { ResolvedWikiDepth, WikiPlanPage } from "./plan.js";
 import { classifyOperationalFiles } from "./repo-files.js";
@@ -169,7 +170,8 @@ function readContainedTextFile(cwd: string, relPath: string, maxBytes = MAX_FILE
 		const slice = buffer.subarray(0, offset);
 		const probeLen = Math.min(slice.length, BINARY_PROBE_BYTES);
 		if (slice.subarray(0, probeLen).includes(0)) return null;
-		return redactSecretString(slice.toString("utf8"));
+		// A PEM block goes line by line first: the prompt numbers these lines, so redaction must not join them.
+		return redactAllSecrets(redactMultilinePemBlocks(slice.toString("utf8")));
 	} catch {
 		return null;
 	} finally {
