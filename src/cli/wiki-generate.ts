@@ -48,6 +48,7 @@ import {
 	MAX_PAGE_ATTEMPTS,
 	pendingPages,
 	readAuthoredWikiPlan,
+	rejectedAnchors,
 	validateWikiPlanAnchors,
 	wikiLimitationNote,
 	writeWikiPlanFile,
@@ -1538,12 +1539,7 @@ async function generateWikiWithDocumenter(
 	const startedAtClock = performance.now();
 	const checkAnchors = (candidate: WikiPlan): WikiPlan =>
 		validateWikiPlanAnchors(candidate, input.cwd, (page, sources) =>
-			input.progress?.({
-				phase: "generate",
-				status: "completed",
-				message: `rejected invalid anchors for ${page}`,
-				detail: sources.map((source) => JSON.stringify(source)).join(", "),
-			}),
+			input.progress?.({ phase: "generate", status: "completed", ...rejectedAnchors(page, sources) }),
 		);
 	const planFilePath = join(input.outputDir, WIKI_PLAN_FILE);
 	let planSnapshot: Buffer | null = null;

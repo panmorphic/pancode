@@ -291,6 +291,14 @@ export function writeWikiPlanFile(dir: string, plan: WikiPlan): void {
 	});
 }
 
+/** The progress words for anchors {@link validateWikiPlanAnchors} drops. */
+export function rejectedAnchors(page: string, sources: readonly string[]): { message: string; detail: string } {
+	return {
+		message: `rejected invalid anchors for ${page}`,
+		detail: sources.map((source) => JSON.stringify(source)).join(", "),
+	};
+}
+
 export function validateWikiPlanAnchors(
 	plan: WikiPlan,
 	cwd: string,

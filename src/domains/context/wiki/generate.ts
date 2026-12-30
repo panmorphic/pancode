@@ -50,6 +50,7 @@ import {
 import {
 	MAX_PAGE_ATTEMPTS,
 	readWikiPlanFile,
+	rejectedAnchors,
 	sanitizeWikiPlan,
 	unclaimedCandidates,
 	validateWikiPlanAnchors,
@@ -663,6 +664,7 @@ function evaluatePlannedGate(input: {
 	coverageBaseline: WikiPlan;
 	legacyAnchorless: ReadonlySet<string>;
 	cwd: string;
+	replan: boolean;
 	trustProposedProgress: boolean;
 }): PlannedGateResult {
 	const anchoredProposed = validateWikiPlanAnchors(input.proposed, input.cwd, () => undefined);
@@ -680,9 +682,11 @@ function evaluatePlannedGate(input: {
 	}
 	const anchoredSeed = validateWikiPlanAnchors(input.trustedSeed, input.cwd, () => undefined);
 	if (anchoredSeed.pages.length > 0) {
-		const fallback = mergeTrustedPlan(anchoredSeed, anchoredSeed, input.coverageBaseline, false);
+		// --replan is the remedy the diagnostic below names, so a replan that yields no plan keeps the seed it started from.
+		const seedBaseline = input.replan ? anchoredSeed : input.coverageBaseline;
+		const fallback = mergeTrustedPlan(anchoredSeed, anchoredSeed, seedBaseline, false);
 		if (fallback !== null && hasRequiredRealAnchors(fallback, input.legacyAnchorless)) {
-			const counts = areaCoverageCounts(fallback, input.coverageBaseline);
+			const counts = areaCoverageCounts(fallback, seedBaseline);
 			return { ok: true, plan: fallback, fellBack: true, ...counts };
 		}
 	}
@@ -975,6 +979,10 @@ async function generateLocked(input: RunWikiGenerateInput, cwd: string): Promise
 		};
 		resolved.resumed = false;
 	}
+	// Anchors whose files moved or went away cannot be owed by the gate, or no later update could ever pass it.
+	resolved.plan = validateWikiPlanAnchors(resolved.plan, cwd, (page, sources) =>
+		progress(input, { phase: "generate", status: "completed", ...rejectedAnchors(page, sources) }),
+	);
 	resolved.plan.depth = generation.depth;
 	resolved.plan.requestedDepth = generation.requestedDepth;
 	const coverageBaseline: WikiPlan =
@@ -1019,6 +1027,7 @@ async function generateLocked(input: RunWikiGenerateInput, cwd: string): Promise
 	const legacyAnchorless = new Set(
 		resolved.plan.pages.filter((page) => page.sources.length === 0).map((page) => page.path),
 	);
+	const gateBasis = { coverageBaseline, legacyAnchorless, cwd, replan: input.replan === true };
 	const alreadyWrittenBeforeRun = new Set(
 		resolved.plan.pages.filter((page) => page.status === "written").map((page) => page.path),
 	);
@@ -1031,9 +1040,7 @@ async function generateLocked(input: RunWikiGenerateInput, cwd: string): Promise
 		const gate = evaluatePlannedGate({
 			proposed,
 			trustedSeed: resolved.plan,
-			coverageBaseline,
-			legacyAnchorless,
-			cwd,
+			...gateBasis,
 			trustProposedProgress: false,
 		});
 		if (!gate.ok) {
@@ -1133,9 +1140,7 @@ async function generateLocked(input: RunWikiGenerateInput, cwd: string): Promise
 		const gate = evaluatePlannedGate({
 			proposed: checkpoint,
 			trustedSeed: resolved.plan,
-			coverageBaseline,
-			legacyAnchorless,
-			cwd,
+			...gateBasis,
 			trustProposedProgress: true,
 		});
 		if (!gate.ok) {
@@ -1164,9 +1169,7 @@ async function generateLocked(input: RunWikiGenerateInput, cwd: string): Promise
 		const recheck = evaluatePlannedGate({
 			proposed: checkpoint,
 			trustedSeed: approvedPlan,
-			coverageBaseline,
-			legacyAnchorless,
-			cwd,
+			...gateBasis,
 			trustProposedProgress: true,
 		});
 		if (!recheck.ok || recheck.fellBack) {
