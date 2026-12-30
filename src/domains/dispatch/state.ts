@@ -227,7 +227,9 @@ export function readFleetRun(runId: string, stateDir = pancodeStateDir()): Fleet
 /**
  * Write the root record with mode 0o600 and return the exact text written,
  * so a digest of it names the bytes on disk. A record to be flushed `later`
- * survives this process, and a power cut once flushFleetRun resolves.
+ * survives this process at once. A power cut before flushFleetRun resolves can
+ * lose it, and the record it replaced too on a file system that may rename
+ * before it writes the data, such as XFS.
  */
 export function writeFleetRun(record: FleetRunRecord, later = false): string {
 	const text = `${JSON.stringify(record, null, 2)}\n`;
@@ -756,9 +758,9 @@ export function openRunRegistry(opts?: LedgerOptions): RunRegistry {
 				try {
 					writeRunLedger(pancodeStateDir(), 0, (rows) => {
 						// Every session's rows count here, those whose role only another session's recipes allow included: only the cap
-						// may remove a finished run.
+						// may remove a finished run. Judged one by one, a row of another shape goes without taking the rest along.
 						merged = mergeRunsById(
-							validatedRunRows(rows, () => EXECUTION_ROLE_VOCABULARY),
+							rows.flatMap((row) => validatedRunRows([row], () => EXECUTION_ROLE_VOCABULARY)),
 							runs,
 							dirty,
 						);
