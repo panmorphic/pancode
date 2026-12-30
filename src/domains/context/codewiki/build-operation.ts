@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Panmorphic
 import { readFileSync } from "node:fs";
+import { join, relative } from "node:path";
+import { canonicalizeExistingPath } from "../../../core/path-canonical.js";
+import { canonicalCheckout } from "../../../core/project-root.js";
 import { detectProjectType } from "../../session/workspace/project-type.js";
 import { computeFingerprint, type Fingerprint, isStale } from "../fingerprint.js";
 import { codewikiNeedsBackfill, readCodewiki } from "./artifact.js";
@@ -14,6 +17,15 @@ import type { Codewiki } from "./schema.js";
 
 function isArtifactRef(value: Codewiki | CodewikiArtifactRef | null): value is CodewikiArtifactRef {
 	return value !== null && "source" in value && value.source === "artifact";
+}
+
+/**
+ * What a linked worktree with no map of its own starts from: the main checkout's map, which a sync then brings to this
+ * tree. It is only read here. A map that is missing, invalid or hidden by the sandbox leaves the full build.
+ */
+function mainCheckoutCodewiki(cwd: string): Codewiki | null {
+	const { project, checkout, linked, trusted } = canonicalCheckout(cwd);
+	return linked && trusted ? readCodewiki(join(project, relative(checkout, canonicalizeExistingPath(cwd)))) : null;
 }
 
 /**
@@ -82,7 +94,16 @@ export async function executeCodewikiBuildOutcome(
 		}
 	}
 	const { buildCodewiki, codewikiPathsNeedUpdate, syncCodewiki } = await import("./indexer.js");
+	const language =
+		(request.kind === "incremental" ? requireCurrent().language : request.language) ?? detectProjectType(request.cwd);
 	let current: Codewiki | null = handed === null ? null : resolveCurrent();
+	if (current === null && request.kind === "ensure") {
+		const seed = mainCheckoutCodewiki(request.cwd);
+		if (seed) {
+			current = { ...seed, language };
+			buildOptions.resolveAllEdges = true;
+		}
+	}
 	if (request.kind === "incremental") {
 		const base = requireCurrent();
 		const needsUpdate = codewikiPathsNeedUpdate(request.cwd, base, request.paths, buildOptions);
@@ -100,15 +121,7 @@ export async function executeCodewikiBuildOutcome(
 		unreadable = false;
 		current = current
 			? await syncCodewiki(request.cwd, current, buildOptions)
-			: await buildCodewiki(
-					{
-						cwd: request.cwd,
-						language:
-							(request.kind === "incremental" ? requireCurrent().language : request.language) ??
-							detectProjectType(request.cwd),
-					},
-					buildOptions,
-				);
+			: await buildCodewiki({ cwd: request.cwd, language }, buildOptions);
 		digests.clear();
 		const after = computeFingerprint(request.cwd, current, { digests });
 		if (!isStale(before, after) && !unreadable) {
