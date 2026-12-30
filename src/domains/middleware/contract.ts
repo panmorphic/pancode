@@ -16,6 +16,8 @@ import type { MiddlewareEffect, MiddlewareHookInput, MiddlewareHookResult, Middl
  */
 export interface MiddlewareContract {
 	runHook(input: MiddlewareHookInput): MiddlewareHookResult;
+	/** The same synchronous phase, resumable between registrations for an attended submit. */
+	turnStartSteps?(input: MiddlewareHookInput): Generator<void, MiddlewareHookResult>;
 	/**
 	 * Await the optional serialized phase after `runHook`; never used by tool admission. `hostOnly` leaves the
 	 * registrations that set `awaited` to `runAwaitedHook`.

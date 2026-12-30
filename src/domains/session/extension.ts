@@ -43,6 +43,7 @@ import {
 	appendTurn,
 	buildInitialThinkingEntries,
 	persistSessionMeta,
+	persistSessionMetaAsync,
 	readCurrentEntries,
 	reserveSession,
 	resumeSessionState,
@@ -50,6 +51,7 @@ import {
 	startSession,
 	startSessionAsync,
 } from "./manager.js";
+import { initialThinkingLevelEntry } from "./thinking-route.js";
 import {
 	editMemberGoal,
 	effectiveThreadId,
@@ -313,11 +315,9 @@ function createMetaPersister(getState: () => SessionManagerState | null) {
 			timer = setTimeout(() => {
 				timer = null;
 				if (getState() !== target || target.writer.fenced) return;
-				try {
-					persistSessionMeta(target);
-				} catch {
+				void persistSessionMetaAsync(target, () => getState() === target).catch(() => {
 					// The writer persists the same meta object on close and on the next metadata write.
-				}
+				});
 			}, SKILL_META_PERSIST_DEBOUNCE_MS);
 			timer.unref?.();
 		},
@@ -705,17 +705,29 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			if (prior) closeInBackground(prior);
 			return finishCreate(startSession({ ...startInput, lookback: initialLookback }), cwd, needsProbe);
 		},
-		createAsync(input) {
+		createAsync(input, firstTurn) {
 			// Serialize concurrent /new calls on one chain so two creates never overlap or leak a live session.
 			const run = createChain.then(async () => {
+				if (firstTurn && state) throw new Error("session changed before first submit");
 				const { cwd, needsProbe, startInput } = buildStartSessionInput(input);
-				const initialLookback = lookback.initialForNew(state?.meta.id);
-				// Close and seal the prior session via closeInBackground before creating the successor so a crash
-				// mid-/new leaves the old session sealed, a prior flush failure never drops the successor, and stop()
-				// always tracks and awaits the close.
-				const prior = parkCurrent("create_new");
-				if (prior) await closeInBackground(prior);
-				return finishCreate(await startSessionAsync({ ...startInput, lookback: initialLookback }), cwd, needsProbe);
+				let next: SessionManagerState;
+				if (firstTurn && reserved) {
+					const initialLookback = lookback.initialForNew(undefined, reserved.id);
+					next = await reserved.startAsync({ ...startInput, lookback: initialLookback });
+					reserved = null;
+				} else {
+					const initialLookback = lookback.initialForNew(state?.meta.id);
+					const prior = parkCurrent("create_new");
+					if (prior) await closeInBackground(prior);
+					next = await startSessionAsync({ ...startInput, lookback: initialLookback });
+				}
+				const meta = finishCreate(next, cwd, needsProbe);
+				if (firstTurn) {
+					// Unlike /new, first submit must keep pending hub activity and the run name ahead of the route.
+					contract.appendEntry(initialThinkingLevelEntry(firstTurn.level, firstTurn.effectiveLevel));
+					await next.writer.flushAppendsAsync();
+				}
+				return meta;
 			});
 			createChain = run.catch(() => undefined);
 			const tracked = run.finally(() => {

@@ -317,6 +317,7 @@ export function createSlashContext(scope: SlashRuntimeScope): SlashCommandContex
 			);
 		},
 		openResume: deps.openResume,
+		...(deps.openFind ? { openFind: deps.openFind } : {}),
 		startNewSession: deps.startNewSession,
 		openTree: deps.openTree,
 		...(deps.openRewind ? { openRewind: deps.openRewind } : {}),

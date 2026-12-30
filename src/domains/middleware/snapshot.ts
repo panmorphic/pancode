@@ -14,6 +14,7 @@ import {
 	cloneMiddlewareEffect,
 	type MiddlewareDiagnosticSink,
 	type MiddlewareRuleDefinition,
+	middlewareRegistrationSteps,
 	registrationFromRuleDefinition,
 	registrationMatchesTool,
 	runMiddlewareAsyncRegistrations,
@@ -73,6 +74,13 @@ export function createMiddlewareHost(options: MiddlewareHostOptions): Middleware
 				}),
 				"sync",
 			);
+		},
+		*turnStartSteps(input) {
+			const result = yield* middlewareRegistrationSteps(input, table.list(), {
+				budgetTracker,
+				onDiagnostic: resolveDiagnosticSink(),
+			});
+			return recordFiredRules(result, "sync");
 		},
 		async runAsyncHook(input, priorEffects = [], hostOnly = false) {
 			return recordFiredRules(

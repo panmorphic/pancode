@@ -11,7 +11,7 @@ import { formatChatLinkFlash, openChatLink } from "../chat-link.js";
 import { createCoalescingChatRenderer } from "../chat-renderer.js";
 import { createCommandOutputRunIo } from "../command-output.js";
 import { createDispatchBoardView } from "../dispatch-board.js";
-import { buildLayout } from "../layout.js";
+import { bindTranscriptSearch, buildLayout } from "../layout.js";
 import type { PresentationScope } from "./scope.js";
 
 const NO_ROWS: string[] = [];
@@ -80,6 +80,7 @@ export function createPresentationLayout(
 			requestContentRender: requestRender,
 			onTranscript: (view) => {
 				scope.transcriptView = view;
+				bindTranscriptSearch(deps.tui, view);
 				if (deps.tui instanceof InstrumentedTuiAltScreen) {
 					deps.tui.transcriptCovered = () =>
 						view.isCovered ||

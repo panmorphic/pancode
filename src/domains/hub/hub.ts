@@ -245,7 +245,7 @@ export function discoverHub(
 	// A named catalog is an exclusive source, not another layer over the defaults.
 	const file = options.catalog === undefined ? undefined : path.resolve(options.cwd ?? process.cwd(), options.catalog);
 	const rows = file ? parseCatalog(file, diagnostics, true) : defaultCatalogEntries(options.cwd, diagnostics);
-	const byRef = new Map<string, HubEntry>();
+	const byRef = new Map<HubRequirementRef, HubEntry>();
 	const revoked = revokedHubDigests();
 	for (const entry of rows) {
 		if (file && byRef.has(hubEntryRef(entry))) throw new Error(`Duplicate ${hubEntryRef(entry)} in ${file}`);
@@ -272,7 +272,7 @@ export function discoverHub(
 		}
 		for (const plugin of installed) {
 			const kind = plugin.kind ?? "plugin";
-			const ref = `${kind}:${plugin.id}`;
+			const ref = `${kind}:${plugin.id}` as const;
 			if (byRef.has(ref)) continue;
 			byRef.set(ref, {
 				kind,
@@ -289,7 +289,7 @@ export function discoverHub(
 	const entries = [...byRef.values()];
 	for (const entry of entries) {
 		try {
-			resolveHubRequirements(entry, entries, file);
+			resolveHubRequirements(entry, byRef, file);
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
 			if (file) throw new Error(`Invalid hub catalog ${file}: ${message}`);
@@ -306,8 +306,11 @@ export function discoverHub(
 
 const REQUIREMENT_PATTERN = /^(skill|plugin|extension):([A-Za-z0-9][A-Za-z0-9._-]*)$/;
 
-function resolveHubRequirements(entry: HubEntry, catalog: ReadonlyArray<HubEntry>, file?: string): HubEntry[] {
-	const byRef = new Map(catalog.map((item) => [hubEntryRef(item), item]));
+function resolveHubRequirements(
+	entry: HubEntry,
+	byRef: ReadonlyMap<HubRequirementRef, HubEntry>,
+	file?: string,
+): HubEntry[] {
 	const ordered: HubEntry[] = [];
 	const visiting: string[] = [];
 	const visited = new Set<string>();
@@ -438,7 +441,7 @@ export function classifyHubRequirements(
 	catalog: ReadonlyArray<HubEntry>,
 	options: HubScopeOptions = {},
 ): HubRequirementStatus {
-	const ordered = resolveHubRequirements(entry, catalog).slice(0, -1);
+	const ordered = resolveHubRequirements(entry, new Map(catalog.map((item) => [hubEntryRef(item), item]))).slice(0, -1);
 	if (!ordered.length) return { ordered, satisfied: [], unsatisfied: [] };
 	const installed = listInstalledPackages(options.cwd ?? process.cwd(), { ...options, all: true });
 	const inactive: HubEntry[] = [];

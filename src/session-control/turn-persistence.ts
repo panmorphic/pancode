@@ -546,13 +546,6 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 			collection,
 		): string | null {
 			if (!deps.session) return null;
-			if (!deps.session.current()) {
-				deps.session.create({
-					cwd: process.cwd(),
-					connection: agentRuntime.connectionId,
-					model: agentRuntime.wireModelId,
-				});
-			}
 			this.appendThinkingLevelChangeEntry(
 				agentRuntime.runtimeResolution.requestedThinkingLevel,
 				agentRuntime.runtimeResolution.effectiveThinkingLevel,

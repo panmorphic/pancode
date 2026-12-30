@@ -90,8 +90,11 @@ export function tonesOn({ light, shape }: StoneColours): Tones {
 
 export function mixInk(from: Ink, to: Ink, share: number): Ink {
 	const t = Math.max(0, Math.min(1, share));
-	const at = (i: 0 | 1 | 2) => Math.round(from[i] + (to[i] - from[i]) * t);
-	return [at(0), at(1), at(2)];
+	return [
+		Math.round(from[0] + (to[0] - from[0]) * t),
+		Math.round(from[1] + (to[1] - from[1]) * t),
+		Math.round(from[2] + (to[2] - from[2]) * t),
+	];
 }
 
 /** Behind dark lettering, soften the amber towards a light neutral rather than darkening the words' ground. */
@@ -108,12 +111,6 @@ interface Cell {
 
 /** Bits 1, 2, 4 and 8 are the upper left, upper right, lower left and lower right quarter. */
 const QUADRANTS = " ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█";
-const QUARTERS = [
-	[0.25, 0.25],
-	[0.75, 0.25],
-	[0.25, 0.75],
-	[0.75, 0.75],
-] as const;
 const graphemes = new Intl.Segmenter();
 
 /** Cells to draw on: shapes in quarter cells first, then words that keep the ground they land on. */
@@ -144,16 +141,21 @@ export class Sheet {
 		if (!this.colours.shape) return;
 		for (let y = from; y < to; y++) {
 			for (const [x, cell] of (this.rows[y] ?? []).entries()) {
-				const under = QUARTERS.map(([dx, dy]) => where(x + dx, y + dy));
+				const a = where(x + 0.25, y + 0.25);
+				const b = where(x + 0.75, y + 0.25);
+				const c = where(x + 0.25, y + 0.75);
+				const d = where(x + 0.75, y + 0.75);
+				// Only cells on an edge need a count and a choice of glyph.
+				if (a === b && a === c && a === d) {
+					if (a !== null) cell.ground = tone(a, x, y);
+					continue;
+				}
+				const under = [a, b, c, d];
 				const count = (piece: Piece | null) => under.filter((other) => other === piece).length;
 				// A cell holds two colours, so the two pieces that cover most of it.
 				const [most = null, next = null] = [...new Set(under)].sort((a, b) => count(b) - count(a));
 				const piece = most ?? next;
 				if (piece === null) continue;
-				if (count(piece) === 4) {
-					cell.ground = tone(piece, x, y);
-					continue;
-				}
 				cell.sign = QUADRANTS[under.reduce((bits, other, i) => bits + (other === piece ? 1 << i : 0), 0)] ?? " ";
 				cell.ink = tone(piece, x, y);
 				if (most !== null && next !== null) cell.ground = tone(next, x, y);

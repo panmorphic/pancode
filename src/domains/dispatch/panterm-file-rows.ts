@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Panmorphic
-import { readdir, realpath, stat } from "node:fs/promises";
+import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path, { posix } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parentPort } from "node:worker_threads";
+import { Minimatch } from "minimatch";
+import { runCommandVector } from "../../core/safe-exec.js";
+import { fallbackIgnoredDirs, rgIgnoreArgs } from "../../core/search-ignore.js";
 import { shellQuote } from "../../core/shell-quote.js";
 import type { PantermListRow } from "../../lib/panterm/control-types.js";
+import { findExecutableOnPath } from "../../lib/programs/resolve.js";
 import type { FilePlace } from "./panterm-file-io.js";
 
 interface Entry {
@@ -243,7 +247,101 @@ async function watch(seq: string, place: FilePlace, signal: AbortSignal) {
 	}
 }
 
-port?.on("message", ({ seq, place }: { seq: string; place?: FilePlace }) => {
+interface IgnoreRule {
+	base: string;
+	directory: boolean;
+	include: boolean;
+	glob: Minimatch;
+}
+
+async function walkNames(root: string, signal: AbortSignal, offer: (file: string) => void) {
+	const excluded = fallbackIgnoredDirs(false);
+	const pending: { base: string; rules: IgnoreRule[] }[] = [{ base: "", rules: [] }];
+	while (pending.length && !signal.aborted) {
+		const next = pending.pop();
+		if (!next) break;
+		const { base } = next;
+		const dir = path.join(root, base);
+		const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+		const rules = next.rules.slice();
+		for (const name of [".gitignore", ".ignore", ".rgignore"]) {
+			if (!entries.some((e) => e.name === name && e.isFile())) continue;
+			const content = await readFile(path.join(dir, name), { encoding: "utf8", signal }).catch(() => "");
+			for (const raw of content.split(/\r?\n/u)) {
+				const line = raw.trimEnd();
+				if (!line || line.startsWith("#")) continue;
+				const pattern = line.replace(/^!/u, "").replace(/\/$/u, "");
+				const glob = new Minimatch(pattern.replace(/^\//u, ""), {
+					matchBase: !pattern.includes("/"),
+					dot: true,
+					nonegate: true,
+					noext: true,
+					nobrace: true,
+				});
+				rules.push({ base, glob, directory: line.endsWith("/"), include: line.startsWith("!") });
+			}
+		}
+		const latestFirst = rules.slice().reverse();
+		for (const entry of entries) {
+			if (signal.aborted) return;
+			if (!entry.isDirectory() && !entry.isFile()) continue;
+			const file = base + entry.name;
+			if (!safe(file) || (entry.isDirectory() && excluded.has(entry.name))) continue;
+			const rule = latestFirst.find(
+				(r) => (!r.directory || entry.isDirectory()) && r.glob.match(file.slice(r.base.length)),
+			);
+			if (rule && !rule.include) continue;
+			if (entry.isDirectory()) pending.push({ base: `${file}/`, rules });
+			else offer(path.normalize(file));
+		}
+	}
+}
+
+async function names(seq: string, place: FilePlace, signal: AbortSignal) {
+	const rg = findExecutableOnPath("rg");
+	const rows: PantermListRow[] = [];
+	const enough = new AbortController();
+	const stop = AbortSignal.any([signal, enough.signal, AbortSignal.timeout(2000)]);
+	const needle = place.filter.toLowerCase();
+	function offer(file: string) {
+		if (stop.aborted || !file.toLowerCase().includes(needle) || !safe(file)) return;
+		rows.push({
+			id: path.join(place.cwd, file),
+			title: path.basename(file),
+			note: path.dirname(file),
+			icon: "file",
+			state: "file",
+			right: "",
+			inside: false,
+		});
+		if (rows.length === 12) enough.abort();
+	}
+	if (rg) {
+		let pending = "";
+		const decoder = new TextDecoder();
+		await runCommandVector(rg, ["--no-config", "--files", "-0", ...rgIgnoreArgs(place.cwd, false)], {
+			cwd: place.cwd,
+			workspaceRoot: place.cwd,
+			signal: stop,
+			timeoutMs: 2000,
+			killGraceMs: 50,
+			output: {
+				onStdout(chunk) {
+					if (stop.aborted) return;
+					const files = (pending + decoder.decode(chunk, { stream: true })).split("\0");
+					pending = files.pop() ?? "";
+					for (const file of files) {
+						offer(file);
+						if (stop.aborted) break;
+					}
+				},
+			},
+		});
+	} else await walkNames(place.cwd, stop, offer);
+	if (!signal.aborted) port?.postMessage({ seq, rows });
+}
+
+port?.on("message", ({ seq, place, search }: { seq: string; place?: FilePlace; search?: boolean }) => {
 	if (!place) {
 		live.get(seq)?.abort();
 		live.delete(seq);
@@ -251,5 +349,6 @@ port?.on("message", ({ seq, place }: { seq: string; place?: FilePlace }) => {
 	}
 	const controller = new AbortController();
 	live.set(seq, controller);
-	void watch(seq, place, controller.signal);
+	if (search) void names(seq, place, controller.signal).catch(() => port.postMessage({ seq, rows: [] }));
+	else void watch(seq, place, controller.signal);
 });

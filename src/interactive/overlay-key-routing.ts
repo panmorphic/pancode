@@ -37,6 +37,7 @@ export type OverlayState =
 	| "routes"
 	| "settings"
 	| "resume"
+	| "find"
 	| "tree"
 	| "rewind"
 	| "message-picker"
@@ -414,6 +415,7 @@ const OVERLAY_KEY_ROUTE: Record<OverlayState, OverlayKeyRoute> = {
 	routes: "focus-owner",
 	settings: "focus-owner",
 	resume: "focus-owner",
+	find: "focus-owner",
 	tree: "focus-owner",
 	rewind: "focus-owner",
 	"cwd-fallback": "focus-owner",

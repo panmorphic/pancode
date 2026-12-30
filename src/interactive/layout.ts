@@ -8,7 +8,16 @@ import type {
 	TuiMouseEvent,
 	TuiMouseEventResult,
 } from "../engine/tui.js";
-import { HStack, ScrollView, TuiAltScreen, truncateToWidth, VStack, visibleWidth } from "../engine/tui.js";
+import {
+	findAltScreenSearchMatches,
+	HStack,
+	ScrollView,
+	TuiAltScreen,
+	truncateToWidth,
+	VStack,
+	visibleWidth,
+} from "../engine/tui.js";
+import type { ConversationSelection } from "../lib/panterm/file-view.js";
 import { type BottomRegionManager, type BottomRegionSlot, createBottomRegionManager } from "./bottom-region.js";
 import { afterCanvasImage, isGraphicsRow } from "./canvas-image-boundary.js";
 import { promptLinkAt, resolveChatLinkAt } from "./chat-link.js";
@@ -31,6 +40,7 @@ interface TranscriptComponent extends Component {
 	rowsLag?(viewport: TranscriptViewport): boolean;
 	layAhead?(viewport: TranscriptViewport): void;
 	promptAction?(row: number, action: PromptAction): void;
+	turnRows?(turnId: string): { start: number; end: number } | null;
 }
 
 interface LayoutParts {
@@ -251,7 +261,9 @@ function transcriptDocument(
 				chat.invalidate();
 			}
 			const nextHeader = banner.render(width);
-			const regions = chat.renderRegions?.(width, view()?.transcriptViewport());
+			// A resume normally lays out just the tail first. A jump needs the target's actual rows now.
+			const viewport = view();
+			const regions = chat.renderRegions?.(width, viewport?.pendingHit ? undefined : viewport?.transcriptViewport());
 			const nextSource = regions ?? chat.render(width);
 			const headerRows = header.length;
 			const fresh = nextSource !== source;
@@ -269,6 +281,7 @@ function transcriptDocument(
 				// History re-laid out around the viewport: the rows it showed moved by the shift, and by the banner's change.
 				if (fresh && regions?.shift !== undefined) view()?.holdRows(regions.shift + header.length - headerRows);
 			}
+			view()?.revealHit(lines, header.length + 1);
 			return lines;
 		},
 		handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
@@ -321,6 +334,23 @@ function transcriptDocument(
  * Reserving it costs one column and never reflows when the bar comes and goes.
  */
 class TranscriptScrollView extends ScrollView {
+	pendingHit: ConversationSelection | undefined;
+	openSearch: ((text: string) => void) | undefined;
+	revealHit(lines: string[], offset: number) {
+		const hit = this.pendingHit;
+		if (!hit) return;
+		this.pendingHit = undefined;
+		const range = this.chat?.turnRows?.(hit.turn);
+		const start = range ? range.start + offset : 0;
+		const rows = range ? lines.slice(start, range.end + offset) : lines;
+		const matches = findAltScreenSearchMatches(rows, hit.text);
+		const match = matches[hit.occurrence ?? 0] ?? matches[0];
+		const row = start + (match?.segments[0]?.row ?? 0);
+		queueMicrotask(() => {
+			if (range || match) this.scrollTo(row, { disableFollow: true });
+			this.openSearch?.(hit.text);
+		});
+	}
 	requestContentRender: (() => void) | undefined;
 	/** Rows at the view's lower end the composer draws over, once the content has this many. */
 	coveredRows: (contentHeight: number) => number = () => 0;
@@ -731,6 +761,26 @@ class RegularRoot implements Component {
 		this.parts.chat.invalidate();
 		this.bottomRegion.invalidate();
 	}
+}
+
+const transcripts = new WeakMap<TUI, TranscriptScrollView>();
+
+export function bindTranscriptSearch(tui: TUI, view: TranscriptScrollView) {
+	if (!(tui instanceof TuiAltScreen)) return;
+	transcripts.set(tui, view);
+	view.openSearch = (text) => {
+		if (tui.isSearchFocused) tui.closeSearch();
+		tui.toggleSearch();
+		tui.getFocusedComponent()?.handleInput?.(`\x1b[200~${text}\x1b[201~`);
+	};
+}
+
+export function revealConversation(tui: TUI, hit: ConversationSelection): boolean {
+	const view = transcripts.get(tui);
+	if (!view || !hit.text.trim() || /[\p{Cc}\p{Cf}]/u.test(hit.text)) return false;
+	view.pendingHit = hit;
+	tui.requestRender();
+	return true;
 }
 
 export function buildLayout(parts: LayoutParts, options: LayoutOptions = {}): Component {

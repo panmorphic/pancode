@@ -82,10 +82,11 @@ export function userRowOrigin(payload: unknown): string | undefined {
 	return typeof row?.origin === "string" ? row.origin : parseQueuedMembers(row?.queuedMembers)?.[0]?.origin;
 }
 
-/** The person's own words in a user turn, on one line; null when they wrote none of it. */
-export function operatorTypedText(payload: unknown): string | null {
+/** The person's own words, on one line for listings or with their line breaks for reading. */
+export function operatorTypedText(payload: unknown, format: "line" | "lines" = "line"): string | null {
 	if (!isOperatorTypedUserPayload(payload)) return null;
 	const beside = typedBesideResult(payload);
+	if (format === "lines") return beside ?? typedLines(payload);
 	return beside === null ? operatorTextOfUserPayload(payload) : collapseWhitespace(beside);
 }
 
@@ -114,28 +115,30 @@ export function operatorMessageText(entry: SessionEntry): string | null {
  * operator-authored remains, so the caller moves on to the next turn.
  */
 export function operatorTextOfUserPayload(payload: unknown): string | null {
+	const text = typedLines(payload);
+	return text === null ? null : collapseWhitespace(text) || null;
+}
+
+function typedLines(payload: unknown): string | null {
 	// An expansion (prompt template, command, attached file) replaced the typed
 	// input. The typed input is the title; the expansion starts with generated
 	// scaffolding or holds a file's text. An empty one is a turn the operator
 	// typed nothing for, never a reason to read the expansion as their words.
 	if (payload && typeof payload === "object" && typeof (payload as { displayText?: unknown }).displayText === "string") {
-		const typed = collapseWhitespace((payload as { displayText: string }).displayText);
-		return typed.length > 0 ? typed : null;
+		return (payload as { displayText: string }).displayText;
 	}
 	if (
 		payload &&
 		typeof payload === "object" &&
 		typeof (payload as { operatorText?: unknown }).operatorText === "string"
 	) {
-		const collapsed = collapseWhitespace((payload as { operatorText: string }).operatorText);
-		return collapsed.length > 0 ? collapsed : null;
+		return (payload as { operatorText: string }).operatorText;
 	}
 	// Strip before collapsing: the preamble's line structure is what the
 	// patterns anchor on.
 	const text = rawMessageText(payload);
 	if (text === null) return null;
-	const stripped = collapseWhitespace(stripInjectedPreamble(text));
-	return stripped.length > 0 ? stripped : null;
+	return stripInjectedPreamble(text);
 }
 
 /** What the operator typed in one entry: a prompt, or a command that started workers (`/run`, `/oracle`, `/poll`). */

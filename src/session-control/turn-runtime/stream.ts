@@ -132,13 +132,15 @@ let commandReady = false;
 
 /**
  * The first command of a process stands still for what git says of the repository, and for admission, whose code has not
- * run yet. Both have their turn while the model thinks. The engine that judges `ls` goes with its verdict: the session's
+ * run yet. Prefer an idle terminal to the first response. The engine that judges `ls` goes with its verdict: the session's
  * own would compile the operator's path rules now instead of at the command.
  */
-async function readyForCommand(): Promise<void> {
+export async function readyForCommand(): Promise<void> {
+	if (commandReady) return;
+	commandReady = true;
 	try {
 		const enabled = gitCommitAttributionEnabled(process.env);
-		withManagedGitCommitAttributionEnvironment(buildSafeToolEnv(), { enabled });
+		await runInOwnTurn(() => withManagedGitCommitAttributionEnvironment(buildSafeToolEnv(), { enabled }));
 		const scope = { level: "default", scratchRoots: [], sandbox: true, snapshots: true } as const;
 		const call = { tool: ToolNames.Bash, args: { command: "ls" } };
 		await runInOwnTurn(() => createSafetyPolicyEngine().evaluate(call, undefined, scope));
@@ -277,8 +279,11 @@ export function createTranscriptStream(
 					},
 				};
 				const sent = finalizeAttempt(request, state.synthesisToolLock, middlewareChoice);
-				if (!commandReady && toolNamesFromAgentState(scope.localRuntime.agent.state.tools).includes(ToolNames.Bash)) {
-					commandReady = true;
+				if (
+					!deps.interactiveGuidance &&
+					!commandReady &&
+					toolNamesFromAgentState(scope.localRuntime.agent.state.tools).includes(ToolNames.Bash)
+				) {
 					setTimeout(readyForCommand, PREFIX_CAPTURE_DELAY_MS).unref();
 				}
 				if (attempt) {

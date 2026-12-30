@@ -370,6 +370,7 @@ export function createWelcomeDashboard(deps: WelcomeDashboardDeps): WelcomeDashb
 
 	const top = kept();
 	const line = kept();
+	let first: { key: string; rows: string[] } | undefined;
 	return {
 		render(width) {
 			const welcome = isLaunchpadVisible();
@@ -379,8 +380,15 @@ export function createWelcomeDashboard(deps: WelcomeDashboardDeps): WelcomeDashb
 			const said = facts();
 			const cwd = deps.getWorkspaceSnapshot?.()?.cwd ?? process.cwd();
 			const words = welcome ? say(cwd) : NO_WORDS;
+			// The first frame of the rise is the welcome minus the four rows that held the suggestion.
+			const firstKey = JSON.stringify([skinEpoch(), width, rows, said.folder]);
+			if (!welcome && risen === 0 && first?.key === firstKey) return first.rows;
 			const key = JSON.stringify([skinEpoch(), width, rows, welcome, risen, said, words]);
-			return top(key, () => draw(said, words, width, rows, welcome, risen));
+			return top(key, () => {
+				const picture = draw(said, words, width, rows, welcome, risen);
+				first = pictured ? { key: firstKey, rows: picture.slice(0, -MESSAGE_ROWS) } : undefined;
+				return picture;
+			});
 		},
 		// The key holds everything the rows are made of, and pi invalidates on reports that change none of it.
 		invalidate() {},

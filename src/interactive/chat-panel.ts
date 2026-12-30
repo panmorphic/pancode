@@ -96,6 +96,8 @@ export interface ChatPanel extends Component {
 	appendUser(text: string, status?: () => UserTurnStatus, origin?: string): void;
 	promptAction(row: number, action: PromptAction): void;
 	replayPrompt?(before: number, turnId?: string, synthetic?: boolean): void;
+	replayedTurn?(turnId: string): void;
+	turnRows?(turnId: string): { start: number; end: number } | null;
 	/**
 	 * Stage an unacknowledged local prompt in the transient queue tail until the loop queues, admits or refuses it.
 	 * Returns an idempotent dismissal callback invalidated on panel reset.
@@ -416,6 +418,7 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 	const runSettle = createChatRunSettle(scope);
 	const queueTail = createChatQueueTail(scope);
 	const frame = createChatFrame(scope);
+	const replayed = new Map<string, number>();
 	const { render, renderFrame, askedAbove, rowsLag, layAhead } = frame;
 	const events = createChatEvents(scope);
 	const { applyEvent } = events;
@@ -423,6 +426,11 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 	return {
 		promptAction: frame.promptAction,
 		replayPrompt: prompts.replayPrompt,
+		replayedTurn: (turnId) => replayed.set(turnId, transcript.length - 1),
+		turnRows: (turnId) => {
+			const index = replayed.get(turnId);
+			return index === undefined ? null : frame.rowsFor(index);
+		},
 		forgetPromptRecall,
 		stagePendingUser: queueTail.stagePendingUser,
 		appendUser(text: string, status?: () => UserTurnStatus, origin?: string): void {
@@ -548,6 +556,7 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 			return collectInspectionArtifacts(scope);
 		},
 		reset(): void {
+			replayed.clear();
 			events.finishText?.();
 			prompts.reset();
 			transcript.length = 0;

@@ -211,25 +211,27 @@ function rankCapabilitiesLexically(
 	if (query.length === 0) return [];
 	const facts = new Set(tokenize(request.workspace?.slice(0, 2000) ?? ""));
 	const docs = [...request.candidates, ...(request.background ?? [])].map((candidate) => {
-		const words = tokenize(`${candidate.id} ${candidate.description} ${(candidate.triggers ?? []).join(" ")}`);
+		let length = 0;
 		const weights = new Map<string, number>();
 		for (const [text, weight] of [
 			[candidate.description, 1],
 			[(candidate.triggers ?? []).join(" "), 2],
 			[candidate.id, 3],
 		] as const) {
-			for (const term of tokenize(text)) weights.set(term, (weights.get(term) ?? 0) + weight);
+			const tokens = tokenize(text);
+			length += tokens.length;
+			for (const term of tokens) weights.set(term, (weights.get(term) ?? 0) + weight);
 		}
-		return { candidate, words, weights };
+		return { candidate, length, weights };
 	});
 	const df = new Map<string, number>();
 	for (const doc of docs) for (const term of doc.weights.keys()) df.set(term, (df.get(term) ?? 0) + 1);
-	const average = docs.reduce((sum, doc) => sum + doc.words.length, 0) / Math.max(1, docs.length);
+	const average = docs.reduce((sum, doc) => sum + doc.length, 0) / Math.max(1, docs.length);
 	const idf = (term: string): number =>
 		Math.log(1 + (docs.length - (df.get(term) ?? 0) + 0.5) / ((df.get(term) ?? 0) + 0.5));
-	const scorers = docs.map(({ words, weights }) => (term: string): number => {
+	const scorers = docs.map(({ length, weights }) => (term: string): number => {
 		const tf = weights.get(term) ?? 0;
-		return (idf(term) * tf * 2.2) / (tf + 1.2 * (0.25 + (0.75 * words.length) / Math.max(1, average)));
+		return (idf(term) * tf * 2.2) / (tf + 1.2 * (0.25 + (0.75 * length) / Math.max(1, average)));
 	});
 	// The best possible task score: every query term at its strongest match in any candidate.
 	const ceiling = query.reduce((sum, term) => sum + Math.max(0, ...scorers.map((bm25) => bm25(term))), 0);

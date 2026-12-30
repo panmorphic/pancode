@@ -141,7 +141,10 @@ export interface ThreadTabRequest {
 	sessionId: string | null;
 }
 
-export type ThreadTabResult = { ok: true; tab: "focused" | "opened" } | { ok: false; error: string };
+export type ThreadTabResult =
+	| { ok: true; tab: "focused"; paneId: string }
+	| { ok: true; tab: "opened" }
+	| { ok: false; error: string };
 
 function sessionAncestors(pid: number): Set<number> {
 	const seen = new Set<number>([pid]);
@@ -191,7 +194,7 @@ export function matchLivePane<T extends PaneIdentity>(panes: readonly T[], recor
 
 async function focusPane(id: string): Promise<ThreadTabResult> {
 	const focused = await focusPantermTab(id);
-	return focused.ok ? { ok: true, tab: "focused" } : focused;
+	return focused.ok ? { ok: true, tab: "focused", paneId: id } : focused;
 }
 
 function localAttachSocketExists(sessionId: string): boolean {

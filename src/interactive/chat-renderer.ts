@@ -705,6 +705,7 @@ function replayEntries(
 							chatPanel.appendUser(text, undefined, typeof origin === "string" ? origin : undefined);
 						}
 					}
+					chatPanel.replayedTurn?.(entry.turnId);
 					if (!inRunQueued) {
 						const away = readAwaySummary(activeEntries, entry.turnId, active?.index);
 						if (away !== null) chatPanel.appendReplayBlock((width) => renderAwayBlock(away, width));
@@ -755,6 +756,7 @@ function replayEntries(
 							message: displayMessage,
 							...(retried ? { retryPending: { attempt: 1, maxAttempts: 1 } } : {}),
 						});
+						chatPanel.replayedTurn?.(entry.turnId);
 						runAssistantMessages.push(message);
 						for (const reason of persistedColdReasons(entry)) {
 							if (!runColdReasons.includes(reason)) runColdReasons.push(reason);

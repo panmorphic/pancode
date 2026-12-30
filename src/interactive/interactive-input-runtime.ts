@@ -1162,6 +1162,7 @@ function overlayScopeLabel(state: OverlayState): string {
 		routes: "Routes",
 		settings: "Settings",
 		resume: "Resume",
+		find: "Find",
 		tree: "Session tree",
 		rewind: "Rewind",
 		"message-picker": "Messages",
