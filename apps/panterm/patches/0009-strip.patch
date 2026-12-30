@@ -8491,10 +8491,10 @@ index 0000000000000000000000000000000000000000..44507ac36d3ea44d7699866133ee30f8
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/sidebar.rs b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..36be7a1395a2714acad3984ced56bdbc56c74968
+index 0000000000000000000000000000000000000000..728f05951037d1e9890b53c16ac6a6d600632b7e
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
-@@ -0,0 +1,5518 @@
+@@ -0,0 +1,5545 @@
 +//! Window-local sidebar layout. Keep one set of logical row rectangles for
 +//! painting, scrolling, pointer hit tests and drop feedback.
 +use super::badge::{
@@ -9456,6 +9456,13 @@ index 0000000000000000000000000000000000000000..36be7a1395a2714acad3984ced56bdbc
 +        let new_drop = self.drop_preview_key(width, height);
 +        let new_hints = self.overflow_hints(width, height);
 +        hover_cleared || old_drop != new_drop || old_hints != new_hints
++    }
++
++    fn paint_scroll(&self, scale: f32) -> f32 {
++        // Translate the whole row by device pixels, without losing wheel input.
++        // At 1.5x a pixel is 2/3 logical units. Keep the translation just below
++        // or at that value so half-pixel labels always round the same way.
++        (snap(self.scroll, scale) * 256.0).floor() / 256.0
 +    }
 +
 +    pub(crate) fn scroll_by(&mut self, dy: f32, width: f32, height: f32) -> bool {
@@ -10446,6 +10453,7 @@ index 0000000000000000000000000000000000000000..36be7a1395a2714acad3984ced56bdbc
 +        }
 +
 +        let vis = self.visible_row_range(height);
++        let scroll = self.paint_scroll(scale);
 +        let now = Instant::now();
 +        let mut schedule_age = |mut next: Instant, step: Duration| {
 +            if let Some(last) = self.last_age_redraw {
@@ -10453,7 +10461,6 @@ index 0000000000000000000000000000000000000000..36be7a1395a2714acad3984ced56bdbc
 +            }
 +            self.age_deadline = Some(self.age_deadline.map_or(next, |d| d.min(next)));
 +        };
-+        let scroll = self.scroll;
 +        let active = self.active;
 +        let scratch = &mut self.fit_scratch;
 +        for placed in &mut self.rows[vis] {
@@ -11211,6 +11218,7 @@ index 0000000000000000000000000000000000000000..36be7a1395a2714acad3984ced56bdbc
 +            .draw_switch(sl, width, palette, picker_open, menu_occlusion);
 +
 +        if height > LIST_TOP {
++            let scroll = self.sidebar.paint_scroll(scale);
 +            let vis_sections = self.sidebar.visible_section_range(height);
 +            let vis_rows = self.sidebar.visible_row_range(height);
 +            let overflow_hints = self.sidebar.overflow_hints(width, height);
@@ -11224,8 +11232,8 @@ index 0000000000000000000000000000000000000000..36be7a1395a2714acad3984ced56bdbc
 +                |sl| {
 +                    for sec in &self.sidebar.sections[vis_sections] {
 +                        if let SectionKind::Island { accent } = sec.kind {
-+                            let top = sec.top - self.sidebar.scroll;
-+                            let bottom = sec.bottom - self.sidebar.scroll;
++                            let top = sec.top - scroll;
++                            let bottom = sec.bottom - scroll;
 +                            let card_w = (width - 12.0).max(0.0);
 +                            let card_h = (bottom - top - 3.0).max(0.0);
 +                            if card_w > 0.0 && card_h > 0.0 {
@@ -11296,7 +11304,7 @@ index 0000000000000000000000000000000000000000..36be7a1395a2714acad3984ced56bdbc
 +                    let slice = &self.sidebar.rows[vis_rows.clone()];
 +                    for_each_guide_run(
 +                        slice,
-+                        self.sidebar.scroll,
++                        scroll,
 +                        height,
 +                        |r| matches!(r, Tab { .. } | GroupSubheader { .. }),
 +                        |guide, g_top, g_bottom| {
@@ -11317,7 +11325,7 @@ index 0000000000000000000000000000000000000000..36be7a1395a2714acad3984ced56bdbc
 +                    );
 +                    for_each_guide_run(
 +                        slice,
-+                        self.sidebar.scroll,
++                        scroll,
 +                        height,
 +                        |r| matches!(r, Tab { grouped: true, .. }),
 +                        |guide, g_top, g_bottom| {
@@ -11336,7 +11344,7 @@ index 0000000000000000000000000000000000000000..36be7a1395a2714acad3984ced56bdbc
 +
 +                    for (offset, placed) in slice.iter().enumerate() {
 +                        let idx = vis_rows.start + offset;
-+                        let y = placed.top - self.sidebar.scroll;
++                        let y = placed.top - scroll;
 +                        if !row_drawable(y, placed.height, height) {
 +                            continue;
 +                        }
@@ -12278,6 +12286,25 @@ index 0000000000000000000000000000000000000000..36be7a1395a2714acad3984ced56bdbc
 +    fn test_tabs() -> ContextManager<VoidListener> {
 +        ContextManager::start_with_capacity(16, VoidListener {}, WindowId::from(0))
 +            .unwrap()
++    }
++
++    #[test]
++    fn scrolling_keeps_title_and_badge_on_their_rows() {
++        let mut sidebar = Sidebar::default();
++        for scale in [1.0_f32, 1.25, 1.5, 2.0] {
++            for step in 0..700 {
++                sidebar.scroll = step as f32 * 0.125;
++                let shift = (sidebar.scroll * scale).round();
++                for size in [TAB_FONT, BADGE_FONT_SIZE] {
++                    let center = 221.0 + TAB_ROW / 2.0;
++                    let y = center - sidebar.paint_scroll(scale) - size / 2.0;
++                    assert_eq!(
++                        (y * scale).round() + shift,
++                        ((center - size / 2.0) * scale).round()
++                    );
++                }
++            }
++        }
 +    }
 +
 +    struct TestState {
