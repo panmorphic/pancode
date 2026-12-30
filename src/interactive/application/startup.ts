@@ -19,6 +19,7 @@ import { keepVerifiedPackages } from "../../core/verified-tree.js";
 import { listPlaybooks } from "../../domains/agents/index.js";
 import { findResumablePlans } from "../../domains/dispatch/fleet-resume.js";
 import { updateChecksDisabled } from "../../domains/install/index.js";
+import { bundledPluginCatalog } from "../../domains/plugins/index.js";
 import { loadApiClient } from "../../engine/agent.js";
 import { readyForCommand } from "../../session-control/turn-runtime/stream.js";
 import { subscribeExtensionObservations } from "../../tools/extension-observations.js";
@@ -217,6 +218,8 @@ export function createAppStartup(scope: ApplicationScope) {
 		const known = deps.providers.knowledgeBase?.lookup(main.model, runtime.id) ?? null;
 		loadApiClient(runtime.synthesizeModel(connection, main.model, known).api);
 		if (deps.toolRegistry?.get(ToolNames.Bash)) void readyForCommand();
+		// Fill the same caches the prompt reads, without pinning a catalog or a tool surface before submission.
+		void runInOwnTurn(() => bundledPluginCatalog([]));
 		void runInOwnTurn(() => listPlaybooks(startupWorkspace)).catch(() => {
 			// The prompt retries discovery with the current project and plugins.
 		});
