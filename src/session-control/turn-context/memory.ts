@@ -184,7 +184,6 @@ export function createTurnContextMemory(shared: TurnContextAfterCompaction) {
 			// The first session is created at append; the provider replay hooks must name it.
 			shared.bindProviderCompaction(runtime);
 			shared.pendingUserImages = [];
-			// appendSubmittedUserTurn creates the first session synchronously.
 			// Only that null -> bound transition with unchanged origin can alias
 			// its prepared authority; navigation never uses this exception.
 			if (shared.memoryTurn?.sessionId === null && shared.memoryTurn.origin === memoryOrigin(runtime)) {

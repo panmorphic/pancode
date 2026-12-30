@@ -152,6 +152,8 @@ export interface PancodeSessionWriter {
 	appendEntry(entry: unknown, opts?: { onAppend?: (observation: SessionAppendObservation) => void }): void;
 	/** Synchronously fsync append-only transcript bytes without rewriting meta. */
 	flushAppends(): void;
+	/** Await durability without occupying the loop during first-turn admission. */
+	flushAppendsAsync(): Promise<void>;
 	close(options?: { metaUpdates?: Record<string, unknown> }): Promise<void>;
 	/** A meta publication already submitted by close cannot be cancelled by fence(). */
 	readonly publishingClose: boolean;
@@ -1124,6 +1126,15 @@ function createWriter(
 			if (isFenced()) return;
 			flushPendingAppends();
 		},
+		async flushAppendsAsync(): Promise<void> {
+			if (isFenced()) throw new Error("session writer fenced");
+			const handle = await fsOpen(paths.current, fsConstants.O_WRONLY | fsConstants.O_APPEND);
+			try {
+				await handle.sync();
+			} finally {
+				await handle.close();
+			}
+		},
 		async close(options?: { metaUpdates?: Record<string, unknown> }): Promise<void> {
 			if (closed) return;
 			if (closing !== null) return closing;
@@ -1220,18 +1231,43 @@ function publishSession(meta: PancodeSessionMeta, initialEntries: ReadonlyArray<
 	safeResourceWrite(paths.meta, JSON.stringify(meta, null, 2), { mode: SESSION_FILE_MODE });
 }
 
+async function publishSessionAsync(
+	meta: PancodeSessionMeta,
+	initialEntries: ReadonlyArray<unknown>,
+	reserved?: PancodeSessionWriter,
+) {
+	const { dir, paths } = sessionDirPaths(meta);
+	await makeDirectory(dir, 0o700);
+	const withRename = (commit: () => void) => {
+		if (reserved?.fenced || stateRootRemoved()) throw new Error("session reservation is no longer current");
+		commit();
+	};
+	const options = { mode: SESSION_FILE_MODE, ...(reserved ? { withRename } : {}) };
+	await safeResourceWriteAsync(paths.current, serializeJsonl(initialEntries), options);
+	await safeResourceWriteAsync(paths.meta, JSON.stringify(meta, null, 2), options);
+	return paths;
+}
+
 /** The live owner can precede the first turn. No session files exist until that turn opens the ledger. */
 export function reserveSession(cwd: string) {
 	const meta = buildMeta({ cwd });
 	const header = sessionHeaderFromMeta(meta);
 	const writer = createWriter(meta, [header], { paths: sessionDirPaths(meta).paths });
+	const prepare = (input: CreateSessionInput) => {
+		if (writer.fenced || resolve(input.cwd) !== meta.cwd) throw new Error("session reservation is no longer current");
+		return { ...input.metaExtras, ...meta, model: input.model ?? null, connection: input.connection ?? null };
+	};
 	return {
 		meta,
 		writer,
 		publish(input: CreateSessionInput): void {
-			if (writer.fenced || resolve(input.cwd) !== meta.cwd) throw new Error("session reservation is no longer current");
-			const next = { ...input.metaExtras, ...meta, model: input.model ?? null, connection: input.connection ?? null };
+			const next = prepare(input);
 			publishSession(next, [header, ...(input.initialEntries ?? [])]);
+			Object.assign(meta, next);
+		},
+		async publishAsync(input: CreateSessionInput): Promise<void> {
+			const next = prepare(input);
+			await publishSessionAsync(next, [header, ...(input.initialEntries ?? [])], writer);
 			Object.assign(meta, next);
 		},
 	};
@@ -1256,10 +1292,7 @@ export async function createSessionAsync(input: CreateSessionInput): Promise<{
 	writer: PancodeSessionWriter;
 }> {
 	const { meta, initialEntries } = prepareNewSession(input);
-	const { dir, paths } = sessionDirPaths(meta);
-	await makeDirectory(dir, 0o700);
-	await safeResourceWriteAsync(paths.current, serializeJsonl(initialEntries), { mode: SESSION_FILE_MODE });
-	await safeResourceWriteAsync(paths.meta, JSON.stringify(meta, null, 2), { mode: SESSION_FILE_MODE });
+	const paths = await publishSessionAsync(meta, initialEntries);
 	return { meta, writer: createWriter(meta, initialEntries, { paths }) };
 }
 
