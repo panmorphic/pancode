@@ -3,6 +3,7 @@
 
 import { readFileSync } from "node:fs";
 import { join, relative } from "node:path";
+import { CI_FILE_RE } from "../../core/ci-commands.js";
 import { sha256Hex } from "../../core/hash.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
 import { createTomlFileReader } from "../../core/toml.js";
@@ -14,9 +15,16 @@ import {
 	CODE_TOKEN_RE,
 	createModelGroundingCorpus,
 	GENERATION_EXCLUDED_FILES,
+	groundedToken,
+	type ModelGroundingCorpus,
 	staleCitationReason,
 } from "./bootstrap-grounding.js";
-import { loadBootstrapSiblingFiles, projectName, verificationSection } from "./bootstrap-project.js";
+import {
+	loadBootstrapSiblingFiles,
+	projectName,
+	VERIFICATION_SECTION_RE,
+	verificationSection,
+} from "./bootstrap-project.js";
 import { proposalId, readLedgerFile, writeLedgerFile, writeProposalFile } from "./bootstrap-proposals.js";
 import {
 	authoredProjectRules,
@@ -198,6 +206,87 @@ interface HandbookRuleVerdicts {
 	checkerRules: string[];
 }
 
+/** PanCode's own context CLI invocations emitted by deterministic handbook sections. */
+const PANCODE_CLI_CITATION_RE =
+	/^pancode\s+context\s+(?:init|refresh|wiki|reset)(?:\s+(?:--?[a-z][\w-]*|<[^<>\s]+>))*$/;
+/** Harness tool names cited in PanCode's deterministic Verification expectations sentence. */
+const VERIFICATION_TOOL_TOKENS: ReadonlySet<string> = new Set(["verify", "bash", "code_nav"]);
+/** TypeScript type/keyword annotations in PanCode's deterministic `tsconfig.json` strictness convention. */
+const TSCONFIG_MEANING_TOKENS: ReadonlySet<string> = new Set(["T | undefined", "undefined", "override"]);
+const TSCONFIG_CITATION_RE = /`tsconfig(?:\.[^`\s]+)?\.json`/;
+
+/**
+ * Whether a backticked token is PanCode's own deterministic scaffolding in its
+ * matching context rather than a repository path, script, or symbol. Keeping
+ * this narrow and scoped to `--verify` leaves model-draft grounding strict.
+ */
+function isHarnessScaffoldingToken(token: string, line: string, heading: string): boolean {
+	const trimmed = token.trim();
+	if (PANCODE_CLI_CITATION_RE.test(trimmed)) return true;
+	if (VERIFICATION_TOOL_TOKENS.has(trimmed)) {
+		if (VERIFICATION_SECTION_RE.test(heading) || /`verify` can run declared checks\b/.test(line)) return true;
+		if (trimmed === "code_nav" && /\b(?:pancode|codemap|navigation|orient)/i.test(line)) return true;
+	}
+	if (TSCONFIG_MEANING_TOKENS.has(trimmed) && TSCONFIG_CITATION_RE.test(line)) return true;
+	return false;
+}
+
+const EXACT_TEST_SCRIPT_RE = /Exact package\.json#scripts\.test:\s*`([^`\n]+)`\.?/g;
+// Match ciGateLines sentences, consuming other code spans so a closing backtick cannot start a match.
+const WORKFLOW_RUN_SENTENCE_RE =
+	/(?:^|(?<=[.!?] ))`([^`\n]+)` runs `[^`\n]+`(?:, `[^`\n]+`)*(?: on `[^`\n]+`(?:, `[^`\n]+`)*)?\.(?= |$)|`[^`\n]+`/g;
+
+function isVerifiedTestRunnerToken(token: string, facts: ReadonlyArray<TreeFact>): boolean {
+	const trimmed = token.trim();
+	return facts.some((fact) => fact.key === "test-runner" && fact.value === trimmed);
+}
+
+function matchesDeclaredTestScript(token: string, corpus: ModelGroundingCorpus): boolean {
+	const declared = corpus.scriptBodies.get("test");
+	if (declared === undefined) return false;
+	return token.replace(/\s+/g, " ").trim() === declared.replace(/\s+/g, " ").trim() && groundedToken(token, corpus);
+}
+
+/**
+ * Stale-citation verdict for `--verify`, allowing PanCode's own deterministic
+ * scaffolding tokens in their matching context and the deterministic
+ * `Exact package.json#scripts.test` recital while still running the full
+ * citation-rule checks (including script-selector validation) on every rule.
+ */
+function verifyRuleStaleReason(
+	line: string,
+	heading: string,
+	corpus: ModelGroundingCorpus,
+	facts: ReadonlyArray<TreeFact>,
+): string | null {
+	let withoutWorkflows = line;
+	if (VERIFICATION_SECTION_RE.test(heading)) {
+		let kept = "";
+		let from = 0;
+		for (const match of line.matchAll(WORKFLOW_RUN_SENTENCE_RE)) {
+			const [sentence, file] = match;
+			if (file === undefined || !CI_FILE_RE.test(file)) continue;
+			const missing = [...sentence.matchAll(CODE_TOKEN_RE)]
+				.map((token) => token[1] ?? "")
+				.filter((token) => !groundedToken(token, corpus));
+			if (missing.length > 0) return `does not resolve in this tree: ${missing.join(", ")}`;
+			kept += line.slice(from, match.index);
+			from = match.index + sentence.length;
+		}
+		withoutWorkflows = kept + line.slice(from);
+	}
+	const withoutExactTestScript = withoutWorkflows.replace(EXACT_TEST_SCRIPT_RE, (span, raw: string) =>
+		matchesDeclaredTestScript(raw, corpus) ? "" : span,
+	);
+	const unwrapped = withoutExactTestScript.replace(CODE_TOKEN_RE, (span, raw: string) =>
+		isHarnessScaffoldingToken(raw, line, heading) ||
+		(!groundedToken(raw, corpus) && isVerifiedTestRunnerToken(raw, facts))
+			? raw
+			: span,
+	);
+	return staleCitationReason(unwrapped, corpus);
+}
+
 /**
  * Re-ground each rule of `handbooks` against the tree at `root` without a
  * model and without writing anything: backticked citations against the tree,
@@ -273,7 +362,7 @@ export function verifyHandbookRules(
 				continue;
 			}
 			// A rule is stale when nothing it cites survives grounding, or when a concrete file it names is gone.
-			const stale = staleCitationReason(line, corpus);
+			const stale = verifyRuleStaleReason(line, unit.heading, corpus, facts);
 			if (stale !== null) {
 				entry("stale", stale);
 				continue;
@@ -297,8 +386,12 @@ export function verifyHandbookRules(
 				entry("contradicted", `${fact.source} states ${fact.key} ${fact.value}`);
 				continue;
 			}
-			const checked = [...line.matchAll(CODE_TOKEN_RE)].filter((match) => match[1] && !forbidsCitation(line, match.index));
+			const nonForbidden = [...line.matchAll(CODE_TOKEN_RE)].filter(
+				(match) => Boolean(match[1]) && !forbidsCitation(line, match.index),
+			);
+			const checked = nonForbidden.filter((match) => !isHarnessScaffoldingToken(match[1] ?? "", line, unit.heading));
 			if (checked.length > 0 || ids.length > 0) entry("verified", "every citation resolves");
+			else if (nonForbidden.length > 0) entry("unverifiable", "cites only PanCode harness guidance");
 			else if (citations.length > 0) entry("unverifiable", "cites only what it forbids, which the tree cannot confirm");
 			else entry("unverifiable", "cites nothing the tree can check");
 		}

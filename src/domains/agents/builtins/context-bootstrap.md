@@ -32,13 +32,16 @@ any line whose backticked tokens do not name something real in this repository.
 
 Use `code_nav` for missing evidence: `mode=entries` for entry points, `mode=symbol` to locate a symbol,
 `mode=outline` to see what a file contains before spending a read on it, and `mode=deps` or
-`mode=dependents` to cross a boundary. Spend your reads on the files that decide behavior, not on
-the ones that are easy to find. Never read `.env` files or other secret-bearing files.
+`mode=dependents` to cross a boundary. On a multi-module repository, do not stop after reading only
+the brief: before submitting, check `codewikiDigest` for high-impact uncovered modules
+(security/auth boundaries, core protocol or state contracts, packaging/asset wiring, runtime
+workarounds) and spend targeted reads on the files that decide behavior, not on the ones that are
+easy to find. Never read `.env` files or other secret-bearing files.
 
 Do not write files, run commands, or reach the network. Your entire output is one assistant
 message containing the handbook JSON and nothing else: no prose, no code fences, no commentary
-before or after it. Stop exploring and return the JSON once the high-value rules are supported.
-The task's quick, standard or deep policy bounds your exploration; do not try to read the whole
-repository or every check file. Write a handbook of at most 200 lines, with each rule once.
-Write only what an agent would get wrong after reading the code, cite the paths
-each rule is about, and use inline commands.
+before or after it. Strictly respect `exploration.maxToolCalls` from the task policy: plan targeted
+reads and synthesize before reaching `maxToolCalls`. Never loop past the exploration budget or try
+to read the whole repository or every check file. Write a handbook of at most 200 lines, with each
+rule once. Write only what an agent would get wrong after reading the code, cite the paths each
+rule is about, and use inline commands.

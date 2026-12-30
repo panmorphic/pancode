@@ -4,6 +4,7 @@ import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join, relative } from "node:path";
 import { readCiRunCommands } from "../../core/ci-commands.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
+import type { Codewiki } from "./codewiki/schema.js";
 import type { EnforcementInventory } from "./enforcement-inventory.js";
 
 export type BootstrapDepth = "quick" | "standard" | "deep";
@@ -57,6 +58,50 @@ const COMMENT_LINE_RE = /^\s*(?:\/\/|\/\*|\*|#)/;
 const CHECK_FILE_WEIGHT_MAX = 4;
 const ANCHOR_WEIGHT = 0.5;
 const MAX_FILE_CHARS = 8000;
+/** Frontend and service-worker entry files often load without ES import edges. */
+const FRONTEND_ENTRY_RE =
+	/(?:^|\/)(?:(?:web|static|public|client|frontend|ui|pwa|assets)\/(?:[^/]+\/)*app|sw|service[-_]?worker)\.[cm]?[jt]sx?$/i;
+
+/**
+ * Rank non-config, non-test indexed source files by structural centrality so
+ * sparse evidence categories lend their unused slots to core project modules.
+ */
+export function rankBootstrapAnchors(codewiki: Codewiki, depth: BootstrapDepth): string[] {
+	// Keep a reserve past policy.files so skipping an oversized (>512 KiB) or already-claimed anchor still fills slots.
+	const limit = BOOTSTRAP_DEPTH_POLICY[depth].files * 2;
+	const inDegree = new Map<string, number>();
+	for (const edge of codewiki.edges) {
+		if ("toFileId" in edge && edge.fileId !== edge.toFileId) {
+			inDegree.set(edge.toFileId, (inDegree.get(edge.toFileId) ?? 0) + 1);
+		}
+	}
+	const symbolCount = new Map<string, number>();
+	for (const symbol of codewiki.symbols) {
+		symbolCount.set(symbol.fileId, (symbolCount.get(symbol.fileId) ?? 0) + 1);
+	}
+	return codewiki.files
+		.filter((file) => file.lang !== "config" && file.role !== "config" && file.role !== "test")
+		.map((file) => {
+			const symbols = symbolCount.get(file.id) ?? 0;
+			const tier =
+				file.role === "entry"
+					? 2
+					: FRONTEND_ENTRY_RE.test(file.path) && (symbols > 0 || file.imports.length > 0 || file.loc >= 3)
+						? 1
+						: 0;
+			return {
+				path: file.path,
+				tier,
+				centrality: (inDegree.get(file.id) ?? 0) * 2 + file.imports.length,
+				symbols,
+			};
+		})
+		.sort(
+			(a, b) => b.tier - a.tier || b.centrality - a.centrality || b.symbols - a.symbols || a.path.localeCompare(b.path),
+		)
+		.slice(0, limit)
+		.map((candidate) => candidate.path);
+}
 
 function pathDepth(path: string): number {
 	return path.split("/").length - 1;
@@ -124,7 +169,7 @@ export function collectBootstrapEvidence(
 	// Sparse categories lend their slots in the same priority order so small repos still get a full brief.
 	const leftovers = categories.flatMap((category, index) => category.slice(quotas[index]));
 	const candidates = [...reserved, ...leftovers];
-	const anchorSet = new Set(anchors);
+	const anchorSet = new Set(categories[3] ?? []);
 	// A check file that defines many rules earns more of the brief than a
 	// manifest; a flat share gave a 21-check hygiene script 1,500 characters.
 	const weight = (path: string): number => {
@@ -134,12 +179,10 @@ export function collectBootstrapEvidence(
 		if (rules !== undefined) return Math.min(CHECK_FILE_WEIGHT_MAX, Math.max(1, rules / 4));
 		return anchorSet.has(path) ? ANCHOR_WEIGHT : 1;
 	};
-	const included = candidates.slice(0, policy.files);
-	const totalWeight = included.reduce((sum, path) => sum + weight(path), 0) || 1;
 	const root = realpathSync(cwd);
 	const files: BootstrapEvidenceFile[] = [];
 	let chars = 0;
-	for (const path of candidates) {
+	for (const [candidateIndex, path] of candidates.entries()) {
 		if (files.length >= policy.files || chars >= policy.evidenceChars) break;
 		try {
 			const absolute = join(cwd, path);
@@ -151,11 +194,15 @@ export function collectBootstrapEvidence(
 			if (text.includes("\0")) continue;
 			const lines = text.split(/\r?\n/);
 			const selected = new Set<number>();
-			const budget = Math.min(
-				MAX_FILE_CHARS,
-				Math.max(800, Math.floor((policy.evidenceChars * weight(path)) / totalWeight)),
-				policy.evidenceChars - chars,
-			);
+			const remainingSlots = Math.min(policy.files - files.length, candidates.length - candidateIndex);
+			let remainingWeight = 0;
+			for (let j = candidateIndex; j < candidateIndex + remainingSlots; j++) {
+				remainingWeight += weight(candidates[j] as string);
+			}
+			const remainingChars = policy.evidenceChars - chars;
+			const share = Math.floor((remainingChars * weight(path)) / (remainingWeight || 1));
+			const floor = Math.min(800, Math.floor(remainingChars / remainingSlots));
+			const budget = Math.min(MAX_FILE_CHARS, Math.max(floor, share), remainingChars);
 			let used = 0;
 			const take = (index: number): void => {
 				if (selected.has(index) || lines[index] === undefined) return;

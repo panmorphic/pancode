@@ -267,8 +267,10 @@ function wrapBareCitations(line: string, evidence: ModelGroundingCorpus): string
 		.map((part, index) => {
 			if (index % 2 === 1) return part;
 			return part.replace(
-				/\b(?:pnpm|npm|yarn|bun)\s+(?:run\s+)?[A-Za-z0-9_:@./*-]+|[A-Za-z0-9_$@.][A-Za-z0-9_$@./*?+<>-]*/g,
-				(match) => {
+				/\b(?:pnpm|npm|yarn|bun)\s+(?:run\s+)?[A-Za-z0-9_:@./*-]+|[A-Za-z0-9_$@.*?][A-Za-z0-9_$@./*?+<>-]*/g,
+				(match, offset: number, source: string) => {
+					// Never wrap or split a wildcard/glob token (`*.ts.net`, `**/*.py`) or Markdown emphasis delimiter.
+					if (/^[*?]/.test(match) || /[*?]\S*$/.test(source.slice(0, offset))) return match;
 					const token = match.replace(/[.,;:!?]+$/, "");
 					const punctuation = match.slice(token.length);
 					const words = token.split(/\s+/);
@@ -288,14 +290,28 @@ function wrapBareCitations(line: string, evidence: ModelGroundingCorpus): string
 		.join("");
 }
 
+/** Usage verbs before a symbol mean the cited file is a call, raise, or import site, not the definition owner. */
+const SYMBOL_USAGE_BEFORE_RE =
+	/\b(?:raise[sd]?|raising|throw[ns]?|throwing|call(?:s|ed|ing)?|invoke[sd]?|invoking|use[sd]?|using|import(?:s|ed|ing)?|re-?export(?:s|ed|ing)?|catch(?:es|ing)?|caught|handle[sd]?|handling|reference[sd]?|referencing|consume[sd]?|consuming|emit(?:s|ted|ting)?|return(?:s|ed|ing)?|pass(?:es|ed|ing)?|instantiate[sd]?|instantiating|construct(?:s|ed|ing)?|compare[sd]?|comparing|check(?:s|ed|ing)?|test(?:s|ed|ing)?|mock(?:s|ed|ing)?|stub(?:s|bed|bing)?)(?:\s+(?:as|a|an|the|any))*\s+$/i;
+const ADJACENT_PATH_SEP_RE = /^\s*(?:,\s*(?:(?:and|or)\s+)?|(?:and|or)\s+|\/\s*)(?:(?:in|from|of)\s+)?$/;
+const ADJACENT_AFTER_PATHS_RE =
+	/^(?:\s*(?:,\s*(?:(?:and|or)\s+)?|(?:and|or)\s+|\/\s*)(?:(?:in|from|of)\s+)?`[^`\n]+`)+/;
+const ADJACENT_AFTER_REPEATED_RE =
+	/^\s*(?:,\s*(?:(?:and|or)\s+)?|(?:and|or)\s+|\/\s*)(`[A-Za-z_$][\w$]*(?:\(\))?`(?:\s*(?:,\s*(?:(?:and|or)\s+)?|(?:and|or)\s+)`[A-Za-z_$][\w$]*(?:\(\))?`)*)\s+(?:in|from|of)\s+`([^`\n]+)`(?!['\u2019]s\b)/;
+const ADJACENT_BEFORE_PATH_RE = /`([^`\n]+)`\s*(?:,\s*(?:(?:and|or)\s+)?|(?:and|or)\s+|\/\s*)(?:(?:in|from|of)\s+)?$/;
+const ATTRIBUTION_FILE_RE = /^[\w./-]+\.[A-Za-z0-9]+$/;
+
 // Real symbols were attributed to importing files; use indexed definitions to correct unambiguous ownership.
 // A path followed by 's ("in the index file's sibling") names a neighbor, not the owner: leave it.
 export function correctSymbolAttributions(line: string, evidence: ModelGroundingCorpus): string {
+	let lastRewrite: { end: number; owner: string; symbols: string } | null = null;
 	return line.replace(
 		/(`[A-Za-z_$][\w$]*(?:\(\))?`(?:\s*(?:,\s*(?:(?:and|or)\s+)?|(?:and|or)\s+)`[A-Za-z_$][\w$]*(?:\(\))?`)*)\s+(in|from|of)\s+`([^`\n]+)`(?!['\u2019]s\b)/g,
-		(match, symbols: string, relation: string, citedPath: string) => {
-			const path = citedPath.replace(/^\.\//, "");
-			if (!/^[\w./-]+\.[A-Za-z0-9]+$/.test(path)) return match;
+		(match, symbols: string, relation: string, rawPath: string, offset: number, source: string) => {
+			const path = rawPath.replace(/^\.\//, "");
+			if (!ATTRIBUTION_FILE_RE.test(path)) return match;
+			const before = source.slice(0, offset);
+			if (SYMBOL_USAGE_BEFORE_RE.test(before)) return match;
 			const owners = [...symbols.matchAll(CODE_TOKEN_RE)].map((symbol) => {
 				const definitions = evidence.symbolDefinitions.get((symbol[1] ?? "").replace(/\(\)$/, ""));
 				if (definitions?.has(path)) return path;
@@ -303,6 +319,37 @@ export function correctSymbolAttributions(line: string, evidence: ModelGrounding
 			});
 			const owner = owners[0];
 			if (owner === undefined || owner === path || !owners.every((candidate) => candidate === owner)) return match;
+			if (
+				lastRewrite !== null &&
+				lastRewrite.owner === owner &&
+				lastRewrite.symbols === symbols &&
+				ADJACENT_PATH_SEP_RE.test(source.slice(lastRewrite.end, offset))
+			) {
+				return match;
+			}
+			const after = source.slice(offset + match.length);
+			const following = ADJACENT_AFTER_PATHS_RE.exec(after)?.[0];
+			if (following) {
+				for (const token of following.matchAll(CODE_TOKEN_RE)) {
+					const candidate = citedPath(token[1] ?? "");
+					if (ATTRIBUTION_FILE_RE.test(candidate) && candidate === owner) return match;
+				}
+			}
+			let rest = after;
+			for (;;) {
+				const repeated = ADJACENT_AFTER_REPEATED_RE.exec(rest);
+				if (!repeated || repeated[1] !== symbols) break;
+				const candidate = citedPath(repeated[2] ?? "");
+				if (ATTRIBUTION_FILE_RE.test(candidate) && candidate === owner) return match;
+				rest = rest.slice(repeated[0].length);
+			}
+			const previous = ADJACENT_BEFORE_PATH_RE.exec(before);
+			if (previous?.[1]) {
+				const candidate = citedPath(previous[1]);
+				const priorHead = before.slice(0, previous.index).replace(/\s+(?:in|from|of)\s+$/, "");
+				if (ATTRIBUTION_FILE_RE.test(candidate) && candidate === owner && priorHead.endsWith(symbols)) return match;
+			}
+			lastRewrite = { end: offset + match.length, owner, symbols };
 			return `${symbols} ${relation} \`${owner}\``;
 		},
 	);

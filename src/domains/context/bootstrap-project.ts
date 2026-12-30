@@ -68,8 +68,9 @@ function slugKey(value: string): string {
 }
 
 /**
- * npm package names are lowercase slugs and cannot carry mixed-case spellings
- * like `PanCode`. When a root README heading spells the same identifier with
+ * Package identifiers in `package.json`, `pyproject.toml`, and `Cargo.toml` are
+ * commonly lowercase slugs that cannot carry mixed-case spellings like `PanCode`
+ * or `PanVoice`. When a root README heading spells the same identifier with
  * uppercase letters, keep the author's spelling and leave unrelated slugs alone.
  */
 function packageDisplayName(declared: string, cwd: string): string {
@@ -81,14 +82,25 @@ function packageDisplayName(declared: string, cwd: string): string {
 	return titled;
 }
 
+const PACKAGE_SLUG_MANIFESTS: ReadonlySet<string> = new Set(["pyproject.toml", "Cargo.toml"]);
+
 /**
  * A name a manifest chose is already the project's own spelling; a name read
  * off a package identifier or a directory is a slug that has to be titled.
+ * `package.json` names always go through `packageDisplayName`; `pyproject.toml`
+ * and `Cargo.toml` allow mixed-case names, so only lowercase slugs from them
+ * are resolved against the README heading and titled.
  */
 function projectNameFrom(metadata: ProjectMetadata, cwd: string): string {
 	const declared = metadata.name;
 	if (declared) {
-		return metadata.nameSource === "package.json" ? packageDisplayName(declared, cwd) : declared.slice(0, 80);
+		if (
+			metadata.nameSource === "package.json" ||
+			(metadata.nameSource !== null && PACKAGE_SLUG_MANIFESTS.has(metadata.nameSource) && !/[A-Z]/.test(declared))
+		) {
+			return packageDisplayName(declared, cwd);
+		}
+		return declared.slice(0, 80);
 	}
 	return titleFromPackageName(parse(cwd).base || "Project");
 }
@@ -243,15 +255,30 @@ function harvestSiblingBullets(files: ReadonlyArray<SiblingContextFile>): string
 	return out;
 }
 
+function isJsTsFile(file: Codewiki["files"][number]): boolean {
+	return file.lang === "typescript" || file.lang === "javascript";
+}
+
 /**
- * The extension local imports actually carry, measured from the specifiers the
- * indexer already extracted. Reported only on a clear majority so a repository
- * mid-migration is described as having no rule rather than the wrong one.
+ * The extension local imports actually carry, measured from the JS/TS specifiers
+ * the indexer already extracted. Reported as a repo-wide convention only when
+ * JS/TS is the primary source language and a clear majority carries the
+ * extension, so a non-JS/TS repo with a minor web subdir or a repo mid-migration
+ * is described as having no rule rather than the wrong one.
  */
 function localImportExtension(codewiki: Codewiki): string | null {
+	const language = codewiki.language;
+	if (language !== "typescript" && language !== "javascript" && language !== "polyglot" && language !== "unknown") {
+		return null;
+	}
+	let sourceFiles = 0;
+	let jsTsFiles = 0;
 	const counts = new Map<string, number>();
 	let total = 0;
 	for (const file of codewiki.files) {
+		if (file.lang !== "config") sourceFiles += 1;
+		if (!isJsTsFile(file)) continue;
+		jsTsFiles += 1;
 		for (const specifier of file.imports) {
 			if (!specifier.startsWith(".")) continue;
 			total += 1;
@@ -260,6 +287,8 @@ function localImportExtension(codewiki: Codewiki): string | null {
 			counts.set(key, (counts.get(key) ?? 0) + 1);
 		}
 	}
+	const minShare = language === "polyglot" ? 0.7 : 0.5;
+	if (sourceFiles === 0 || jsTsFiles / sourceFiles <= minShare) return null;
 	if (total < 4) return null;
 	for (const [extension, count] of counts) {
 		if (extension.length > 0 && count / total >= 0.8) return extension;
@@ -373,9 +402,80 @@ function pythonVerificationLines(cwd: string, tomlFiles: TomlFileReader): string
 /** CI steps that prepare the machine rather than judge the change. */
 const CI_SETUP_RE =
 	/^(?:uv\s+(?:sync|venv|pip|python\s+install)|pip3?\s+install|python3?\s+-m\s+pip\b|(?:npm|pnpm|yarn|bun)\s+(?:ci|install)\b|yarn$|corepack\b|sudo\b|apt(?:-get)?\b|brew\b|curl\b|wget\b|git\s+(?:config|fetch|clone|submodule)\b|cd\b|echo\b|export\b|mkdir\b|cp\b|mv\b|rm\b|ls\b|cat\b)/;
+/** Leading env assignments prefixed onto a command (`FOO=1 cmd ...`). */
+const LEADING_ENV_ASSIGNMENT_RE = /^(?:[A-Za-z_]\w*=(?:[^\s"';|&]*|'[^']*'|"(?:[^"\\]|\\.)*")\s+)+/;
+/** Leading `env` wrapper prefixed onto a command (`env [FLAGS] [VAR=VAL ...] cmd ...`). */
+const LEADING_ENV_CMD_RE = /^env(?:\s+(?:-[iu0]+|-u\s+\S+|--ignore-environment|--unset(?:=\S+|\s+\S+)|--))*\s+/;
+/** Global or machine-mutating tool installs that must never be named as verification gates. */
+const GLOBAL_TOOL_INSTALL_RE =
+	/^(?:uv(?:\s+(?:--?[A-Za-z0-9][A-Za-z0-9-]*=\S+|--?[A-Za-z0-9][A-Za-z0-9-]*(?:\s+(?!(?:tool|run)\b)(?:[^\s"'-][^\s"']*|'[^']*'|"(?:[^"\\]|\\.)*"))?))*\s+tool\s+(?:install|upgrade|uninstall)|(?:python3?\s+-m\s+)?pipx\s+(?:install|upgrade|inject)|cargo\s+b?install|go\s+install|yarn\s+global\s+add|(?:npm|pnpm|bun)\s+(?:-g|--global)\s+(?:install|i|add)|npm\s+(?:install|i|add)(?:\s+.*)?\s+(?:-g|--global)|(?:pnpm|bun)\s+add(?:\s+.*)?\s+(?:-g|--global))(?:\s|$)/;
+/** A self-contained single-line POSIX `for` loop (`for f in ...; do ...; done`). */
+const POSIX_FOR_LOOP_RE = /^for\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+[^;]+;\s*do\s+(.+);\s*done$/;
 /** A line of assignments alone runs nothing; keep env-prefixed commands such as `CI=true npm test` (#82). */
 const CI_ASSIGNMENT_RE = /^(?:[A-Za-z_]\w*=(?:[^\s"';|&]*|'[^']*'|"(?:[^"\\]|\\.)*")(?:\s+|$))+(?:#.*)?$/;
+
+function ciPythonToolRe(tool: "pytest" | "tox"): RegExp {
+	const boundary = `(?:^|[;&|])\\s*(?:(?:do|then|else)\\s+)?`;
+	const envPrefix = `(?:(?:env(?:\\s+(?:-[iu0]+|-u\\s+\\S+|--))*\\s+)|(?:[A-Za-z_]\\w*=(?:[^\\s"';|&]*|'[^']*'|"(?:[^"\\\\]|\\\\.)*")\\s+))*`;
+	const flagWithKnownValue = `(?:--(?:with|with-editable|with-requirements|extra|group|only-group|no-group|package|directory|project|python|env-file|color|cache-dir|index|default-index|name|prefix)|-[pCne])\\s+[^\\s;&|]+`;
+	const genericFlag = `(?:--?[A-Za-z0-9][A-Za-z0-9-]*=[^\\s;&|]+|--?[A-Za-z0-9][A-Za-z0-9-]*(?:\\s+(?!(?:${tool}|python(?:3(?:\\.\\d+)?)?|run)(?=$|\\s|[;&|]))[^\\s;&|-][^\\s;&|]*)?)`;
+	const launcherFlags = `(?:\\s+(?:${flagWithKnownValue}|${genericFlag}))*`;
+	const launcher = `(?:(?:uv|poetry|pipenv|pdm|rye|hatch|conda)${launcherFlags}\\s+run${launcherFlags}(?:\\s+--)?\\s+)?`;
+	const pythonModule = `(?:(?:(?:[^\\s;&|]*\\/)?bin\\/)?python(?:3(?:\\.\\d+)?)?(?:\\s+-[A-Za-z0-9]+(?:\\s+[^\\s;&|-][^\\s;&|]*)?)*\\s+-m\\s+)`;
+	const directBin = `(?:(?:[^\\s;&|]*\\/)?bin\\/)?`;
+	return new RegExp(`${boundary}${envPrefix}${launcher}(?:${pythonModule}${tool}|${directBin}${tool})(?=$|\\s|[;&|])`);
+}
+
+const CI_PYTEST_RE = ciPythonToolRe("pytest");
+const CI_TOX_RE = ciPythonToolRe("tox");
 const MAX_CI_GATE_COMMANDS = 8;
+
+function stripLeadingEnv(rawSegment: string): string {
+	let current = rawSegment.replace(/^(?:do|then|else)\s+/, "").trimStart();
+	for (;;) {
+		const next = current.replace(LEADING_ENV_ASSIGNMENT_RE, "").replace(LEADING_ENV_CMD_RE, "");
+		if (next === current) return current;
+		current = next;
+	}
+}
+
+function splitCommandSegments(command: string): string[] {
+	return command
+		.split(/\s*(?:&&|\|\||[;|])\s*/)
+		.map(stripLeadingEnv)
+		.filter((segment) => segment.length > 0);
+}
+
+function isGlobalToolInstall(command: string): boolean {
+	for (const segment of splitCommandSegments(command)) {
+		if (GLOBAL_TOOL_INSTALL_RE.test(segment)) return true;
+	}
+	return false;
+}
+
+/**
+ * Allow commands with no shell expansions, or a self-contained POSIX `for` loop
+ * whose only `$` references are its own declared loop variable (such as
+ * `for f in web/*.js; do node --input-type=module --check < "$f"; done`) and
+ * whose loop body contains no setup/mutating commands or global tool installs.
+ */
+function hasOnlySafeExpansions(command: string): boolean {
+	if (command.includes("`") || command.includes("${{")) return false;
+	const loop = POSIX_FOR_LOOP_RE.exec(command);
+	if (!loop) return !command.includes("$");
+	const loopVar = loop[1];
+	const loopBody = loop[2] ?? "";
+	if (isGlobalToolInstall(loopBody)) return false;
+	for (const segment of splitCommandSegments(loopBody)) {
+		if (CI_SETUP_RE.test(segment)) return false;
+	}
+	for (let index = command.indexOf("$"); index !== -1; index = command.indexOf("$", index + 1)) {
+		const ref = /^\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)\})/.exec(command.slice(index));
+		const name = ref?.[1] ?? ref?.[2];
+		if (name !== loopVar) return false;
+	}
+	return true;
+}
 
 /**
  * The commands each pipeline file runs, named exactly with the events that
@@ -385,13 +485,13 @@ const MAX_CI_GATE_COMMANDS = 8;
  * tests. The line states what a file runs, never that CI gates a change, and a
  * workflow that runs only on a tag or a release is left out.
  */
-function ciGateLines(cwd: string): string[] {
+function ciGateLines(cwd: string): { lines: string[]; commands: string[] } {
 	const named = new Set<string>();
 	const lines: string[] = [];
 	for (const { file, commands, triggers } of readCiFileRuns(cwd)) {
 		if (isReleaseOnlyWorkflow(triggers)) continue;
 		const steps = commands
-			.filter((command) => !CI_SETUP_RE.test(command) && !command.includes("$") && !command.includes("`"))
+			.filter((command) => !CI_SETUP_RE.test(command) && !isGlobalToolInstall(command) && hasOnlySafeExpansions(command))
 			.filter((command) => !CI_ASSIGNMENT_RE.test(command) && !named.has(command))
 			.slice(0, MAX_CI_GATE_COMMANDS - named.size);
 		if (steps.length === 0) continue;
@@ -400,8 +500,11 @@ function ciGateLines(cwd: string): string[] {
 		lines.push(`\`${file}\` runs ${steps.map((command) => `\`${command}\``).join(", ")}${events}.`);
 		if (named.size >= MAX_CI_GATE_COMMANDS) break;
 	}
-	if (lines.length === 0) return [];
-	return [...lines, "These are workflow steps, not authorization to expand the current task."];
+	if (lines.length === 0) return { lines: [], commands: [] };
+	return {
+		lines: [...lines, "These are workflow steps, not authorization to expand the current task."],
+		commands: [...named],
+	};
 }
 
 export function verificationSection(cwd: string, tomlFiles: TomlFileReader): PancodeMdSection | null {
@@ -452,8 +555,16 @@ export function verificationSection(cwd: string, tomlFiles: TomlFileReader): Pan
 		lines.push("Cargo validation commands: `cargo build` and `cargo test`.");
 	}
 	if (existsSync(resolve(cwd, "go.mod"))) lines.push("Go validation commands: `go build ./...` and `go test ./...`.");
-	lines.push(...pythonVerificationLines(cwd, tomlFiles));
-	lines.unshift(...ciGateLines(cwd));
+	const ci = ciGateLines(cwd);
+	const ciCoversPytest = ci.commands.some((cmd) => CI_PYTEST_RE.test(cmd));
+	const ciCoversTox = ci.commands.some((cmd) => CI_TOX_RE.test(cmd));
+	const pythonLines = pythonVerificationLines(cwd, tomlFiles).filter((line) => {
+		if (ciCoversPytest && /`[^`]*\bpytest\b[^`]*`/.test(line)) return false;
+		if (ciCoversTox && /`[^`]*\btox\b[^`]*`/.test(line)) return false;
+		return true;
+	});
+	lines.push(...pythonLines);
+	lines.unshift(...ci.lines);
 	if (lines.length === 0) return null;
 	lines.push(
 		"Choose checks relevant to the change within the user-authorized scope and authored project policy. `verify` can run declared checks; an authorized command it cannot run can be executed through `bash`.",

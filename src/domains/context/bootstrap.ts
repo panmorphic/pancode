@@ -17,7 +17,7 @@ import {
 	restrictAdoptionScan,
 	scanAgentConfigs,
 } from "./adoption.js";
-import { collectBootstrapEvidence } from "./bootstrap-evidence.js";
+import { collectBootstrapEvidence, rankBootstrapAnchors } from "./bootstrap-evidence.js";
 import { countStatusLines, gitStatus, uncommittedContextSources } from "./bootstrap-git.js";
 import {
 	CODE_TOKEN_RE,
@@ -258,7 +258,6 @@ function stabilizeGeneratedOutput(
 	const uncarriedRuleTokens = [...uncarriedInvariantTokens, ...retainedConventions.map(handbookRuleTokens)];
 
 	const verification = verificationSection(input.cwd, tomlFiles);
-	const inferredSections = inferHeuristicSections(input);
 	const existingSections = existing?.sections ?? [];
 	const ordinarySections: PancodeMdSection[] = [];
 	const modelSections = new Set<PancodeMdSection>();
@@ -303,16 +302,24 @@ function stabilizeGeneratedOutput(
 		if (modelSection) modelSections.add(retained);
 		return true;
 	};
-	const authoredRules = authoredProjectRules(input, base, groundingCorpus ?? createModelGroundingCorpus(input));
+	const sanitizedModelSections = (base.sections ?? [])
+		.map((section) => (groundingCorpus ? sanitizeModelSection(section, groundingCorpus) : section))
+		.filter((section): section is PancodeMdSection => section !== null && !VERIFICATION_SECTION_RE.test(section.title));
+	const authoredRules = authoredProjectRules(
+		input,
+		{
+			...base,
+			invariants: retainedInvariants,
+			conventions: retainedConventions,
+			sections: sanitizedModelSections,
+		},
+		groundingCorpus ?? createModelGroundingCorpus(input),
+	);
 	for (const section of authoredRules) addSection(section);
-	// Authored sections, then the model's grounded sections, then heuristics:
-	// the model reads the repository, the heuristics only read its metadata.
+	// Authored sections, then the model's grounded sections; the derived checker section follows below.
 	// The checker section is derived on every run; a stale copy from the previous handbook is not authored.
 	for (const section of existingSections) if (section.title !== CHECKER_SECTION_TITLE) addSection(section);
-	for (const section of base.sections ?? []) {
-		const sanitized = groundingCorpus ? sanitizeModelSection(section, groundingCorpus) : section;
-		if (sanitized) addSection(sanitized, true);
-	}
+	for (const section of sanitizedModelSections) addSection(section, true);
 	// A previous section returns under its title when the draft dropped the title. Under a kept title, its
 	// enforced blocks lead, verbatim, and the model's blocks follow unless one states a carried block word for
 	// word: naming the same check is not stating the same instruction. A block a protected rule or an earlier
@@ -356,7 +363,6 @@ function stabilizeGeneratedOutput(
 		new Set(keptRules.map(normalizeHandbookRule)),
 	);
 	if (checkerSection) addSection(checkerSection);
-	for (const section of inferredSections) addSection(section);
 	const ordinaryLimit = verification ? HANDBOOK_TARGETS.sections - 1 : HANDBOOK_TARGETS.sections;
 	let room = ordinaryLimit - carriedSections.size;
 	const retainedOrdinarySections = ordinarySections.filter((section) => carriedSections.has(section) || room-- > 0);
@@ -398,27 +404,6 @@ function stabilizeGeneratedOutput(
 	};
 }
 
-function inferHeuristicSections(input: BootstrapGenerateInput): PancodeMdSection[] {
-	// No entry-point or layout section: a repository tour costs every session
-	// tokens and does not shorten the path to the right file. The session prompt
-	// already routes navigation through `code_nav`.
-	const sections: PancodeMdSection[] = [];
-	if (input.adoption.sources.length > 0) {
-		const sourceNames = input.adoption.sources
-			.map((source) => `\`${source.displayPath}\``)
-			.slice(0, 8)
-			.join(", ");
-		sections.push({
-			title: "Agent context interop",
-			body: [
-				`Bootstrap scanned ${input.adoption.sources.length} sibling context source${input.adoption.sources.length === 1 ? "" : "s"}: ${sourceNames}${input.adoption.sources.length > 8 ? ", ..." : ""}.`,
-				"Run `pancode context init --adopt` to refresh the managed provenance section when those sources change.",
-			].join(" "),
-		});
-	}
-	return sections.slice(0, 6);
-}
-
 /**
  * Deterministic PANCODE.md generator. Distills identity, conventions, and invariants
  * from sibling agent-context files and package metadata without a model. Used as
@@ -433,7 +418,7 @@ function heuristicBootstrapOutput(input: BootstrapGenerateInput): BootstrapStruc
 		identity: resolveDefaultIdentity(input.cwd, input.projectType, handbookInstructionFiles(input), tomlFiles).text,
 		conventions: inferConventions(input.cwd, handbookInstructionFiles(input), input.codewiki),
 		invariants: [],
-		sections: inferHeuristicSections(input),
+		sections: [],
 	});
 }
 
@@ -676,14 +661,15 @@ async function runBootstrapWork(
 	const withheld = new Set(uncommittedContextSources(cwd, scanned));
 	const adoption = withheld.size > 0 ? restrictAdoptionScan(scanned, (path) => !withheld.has(path)) : scanned;
 	if (withheld.size > 0) {
-		out(
+		const paths = [...withheld]
+			.map((path) => relative(cwd, path).split("\\").join("/"))
+			.slice(0, 6)
+			.join(", ");
+		const more = withheld.size > 6 ? ", ..." : "";
+		const singular = withheld.size === 1;
+		warn(
 			input.io,
-			`  left out ${withheld.size} context source${withheld.size === 1 ? "" : "s"} Git does not track, because PANCODE.md is not ignored and would publish them: ${[
-				...withheld,
-			]
-				.map((path) => relative(cwd, path).split("\\").join("/"))
-				.slice(0, 6)
-				.join(", ")}${withheld.size > 6 ? ", ..." : ""}\n`,
+			`  warning: skipped ${withheld.size} untracked sibling context file${singular ? "" : "s"} (${paths}${more}) while PANCODE.md is not Git-ignored; track them in Git or ignore PANCODE.md to adopt them.\n`,
 		);
 	}
 	const siblingFiles = loadBootstrapSiblingFiles(adoption);
@@ -801,6 +787,7 @@ async function runBootstrapWork(
 		if (reportedGeneration === undefined) reportedGeneration = reported;
 	};
 	let enforcementSeen: EnforcementInventory | undefined;
+	let repositoryFilesSeen: string[] | undefined;
 	let evidenceFileNames: string[] = [];
 	let handbookLedger: HandbookLedgerEntry[] | undefined;
 	if (shouldGenerate) {
@@ -813,18 +800,10 @@ async function runBootstrapWork(
 		const repositoryFiles = (await enumerateWorkspaceFilesAsync(cwd)).filter(
 			(path) => !GENERATION_EXCLUDED_FILES.has(path),
 		);
+		repositoryFilesSeen = repositoryFiles;
 		const enforcement = collectEnforcementInventory(cwd, repositoryFiles);
 		enforcementSeen = enforcement;
-		const anchors = codewiki.files
-			.filter((file) => file.lang !== "config" && file.role !== "test")
-			.sort(
-				(a, b) =>
-					Number(b.role === "entry") - Number(a.role === "entry") ||
-					b.imports.length - a.imports.length ||
-					a.path.localeCompare(b.path),
-			)
-			.slice(0, depth === "quick" ? 2 : depth === "deep" ? 8 : 4)
-			.map((file) => file.path);
+		const anchors = rankBootstrapAnchors(codewiki, depth);
 		const evidence = collectBootstrapEvidence(cwd, repositoryFiles, enforcement, depth, anchors);
 		evidenceFileNames = evidence.files.map((file) => file.path);
 		progress(input, {
@@ -850,7 +829,7 @@ async function runBootstrapWork(
 			...(previousSections.length > 0 ? { previousSections } : {}),
 			...(input.onProgress ? { progress: input.onProgress } : {}),
 			reportGeneration,
-			missingSections: (draft) => missingHandbookSections({ cwd, enforcement }, draft),
+			missingSections: (draft) => missingHandbookSections({ cwd, enforcement, repositoryFiles }, draft),
 			// Deterministic sampling repeats an empty draft unless a bounded repair receives grounding feedback.
 			assessDraft: (draft) => {
 				let retained = 0;
@@ -961,7 +940,11 @@ async function runBootstrapWork(
 	}
 	if (shouldGenerate && generation.mode === "model") {
 		for (const section of missingHandbookSections(
-			{ cwd, ...(enforcementSeen ? { enforcement: enforcementSeen } : {}) },
+			{
+				cwd,
+				...(enforcementSeen ? { enforcement: enforcementSeen } : {}),
+				...(repositoryFilesSeen ? { repositoryFiles: repositoryFilesSeen } : {}),
+			},
 			output,
 		)) {
 			warn(

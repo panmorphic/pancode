@@ -3,6 +3,7 @@
 
 import { relative } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
+import { enumerateWorkspaceFiles } from "../../core/workspace-files.js";
 import type { AdoptionScanResult } from "./adoption.js";
 import {
 	CODE_TOKEN_RE,
@@ -16,7 +17,7 @@ import {
 	withoutCiStatements,
 	withoutWorkflowCitations,
 } from "./bootstrap-grounding.js";
-import { handbookInstructionFiles, packageScripts } from "./bootstrap-project.js";
+import { handbookInstructionFiles, packageScripts, VERIFICATION_SECTION_RE } from "./bootstrap-project.js";
 import type {
 	BootstrapGenerateInput,
 	BootstrapStructuredOutput,
@@ -27,10 +28,90 @@ import type {
 import { handbookBlocks, normalizeHandbookRule } from "./handbook-budget.js";
 import { instructionUnits } from "./instruction-units.js";
 import { HANDBOOK_TARGETS, type PancodeMdSection } from "./pancode-md.js";
-import { contradictingFact, factClaims, treeFacts } from "./tree-facts.js";
+import { claimsConflict, contradictingFact, factClaims, forbidsCitation, treeFacts } from "./tree-facts.js";
 
 const RULE_LANGUAGE_RE = /\b(?:never|must|forbidden|required|do not|don't|preserve|only|ask the user before)\b/i;
+const PROHIBITIVE_POLARITY_RE =
+	/\b(?:never|not|cannot|no|neither|nor|avoid(?:s|ing)?|forbid(?:s|den|ding)?|prohibit(?:s|ed|ing)?|disallow(?:s|ed|ing)?|ban(?:s|ned|ning)?|refrain)\b|\b(?:don|doesn|didn|isn|aren|wasn|weren|shouldn|mustn|won|wouldn|can|couldn)['’]t\b/i;
 const MAX_UNVERIFIABLE_RULES = 6;
+
+interface GeneratedRuleEntry {
+	text: string;
+	sentences: ReadonlyArray<{ text: string; normalized: string }>;
+	tokens: ReadonlySet<string>;
+	bareWords: ReadonlySet<string>;
+}
+
+function siblingRuleTokens(rule: string): ReadonlySet<string> {
+	return new Set([...handbookRuleTokens(rule)].map((token) => token.replace(/^(`[a-z_$][\w$.]*)\(\)$/, "$1")));
+}
+
+function isNegativePolarity(text: string): boolean {
+	return PROHIBITIVE_POLARITY_RE.test(text.replace(/`[^`\n]*`/g, " "));
+}
+
+function samePolarity(a: string, b: string): boolean {
+	return isNegativePolarity(a) === isNegativePolarity(b);
+}
+
+function sharesCitationsAndProse(
+	unitTokens: ReadonlySet<string>,
+	compatible: ReadonlyArray<ReadonlySet<string>>,
+): boolean {
+	const unitCitations = [...unitTokens].filter((token) => token.startsWith("`"));
+	if (unitCitations.length < 2) return false;
+	const unitProse = [...unitTokens].filter((token) => !token.startsWith("`"));
+	if (unitProse.length === 0) return false;
+	return compatible.some((other) => {
+		const sharedCitations = unitCitations.filter((token) => other.has(token));
+		if (sharedCitations.length < 2) return false;
+		const otherProse = [...other].filter((token) => !token.startsWith("`"));
+		if (otherProse.length === 0) return false;
+		const smaller = unitProse.length <= otherProse.length ? unitProse : otherProse;
+		const larger = new Set(unitProse.length <= otherProse.length ? otherProse : unitProse);
+		return smaller.filter((token) => larger.has(token)).length / smaller.length >= 0.35;
+	});
+}
+
+function draftCoversRule(
+	line: string,
+	rawSentences: ReadonlyArray<string>,
+	generatedEntries: ReadonlyArray<GeneratedRuleEntry>,
+): boolean {
+	if (
+		rawSentences.every((rawSentence) => {
+			const normalized = normalizeHandbookRule(rawSentence);
+			return generatedEntries.some((entry) =>
+				entry.sentences.some(
+					(draftSentence) => samePolarity(rawSentence, draftSentence.text) && draftSentence.normalized.includes(normalized),
+				),
+			);
+		})
+	) {
+		return true;
+	}
+	const unitTokens = siblingRuleTokens(line);
+	const identifiers = [...unitTokens].filter((token) => /^`[a-z_$][\w$]*$/.test(token));
+	const compatible = generatedEntries
+		.filter((entry) => sameRuleIds(line, entry.text) && samePolarity(line, entry.text))
+		.flatMap((entry) => {
+			const bareCitations = identifiers.filter((token) => !entry.tokens.has(token) && entry.bareWords.has(token.slice(1)));
+			if (bareCitations.length === 0) return [entry.tokens];
+			// Compare the draft with those words quoted too, without counting them as both citation and prose.
+			const cited = new Set(entry.tokens);
+			for (const token of bareCitations) {
+				cited.delete(token.slice(1));
+				cited.add(token);
+			}
+			return [entry.tokens, cited];
+		});
+	if (compatible.length === 0) return false;
+	return (
+		restatesHandbookRule(unitTokens, compatible) ||
+		rewordedRule(unitTokens, compatible, 0.55) !== undefined ||
+		sharesCitationsAndProse(unitTokens, compatible)
+	);
+}
 
 /**
  * Root handbooks are authored policy, but a sibling handbook may be stale or
@@ -47,9 +128,24 @@ export function authoredProjectRules(
 	options: { verifiedOnly?: boolean } = {},
 ): PancodeMdSection[] {
 	const normalize = normalizeHandbookRule;
-	const generated = normalize(
-		[...output.invariants, ...output.conventions, ...(output.sections ?? []).map((section) => section.body)].join("\n"),
-	);
+	const generatedRules = [
+		...output.invariants,
+		...output.conventions,
+		...(output.sections ?? []).flatMap((section) => handbookBlocks(section.body)),
+	];
+	const generatedEntries: GeneratedRuleEntry[] = generatedRules.map((text) => ({
+		text,
+		sentences: text.split(/(?<=[.!?])\s+(?=[A-Z])/).map((sentence) => ({
+			text: sentence,
+			normalized: normalize(sentence),
+		})),
+		tokens: siblingRuleTokens(text),
+		bareWords: new Set(
+			normalize(text)
+				.toLowerCase()
+				.match(/`[^`\n]+`|[\w$]+/g),
+		),
+	}));
 	const facts = treeFacts(input.cwd, input.enforcement?.ciCommands ?? []);
 	const units: Array<{ line: string; file: string; at: number; operating: boolean; key: string; order: number }> = [];
 	const sourcesByKey = new Map<string, Set<string>>();
@@ -104,19 +200,11 @@ export function authoredProjectRules(
 	}> = [];
 	const seen = new Set<string>();
 	for (const unit of units) {
-		const citations = [...unit.line.matchAll(CODE_TOKEN_RE)].map((match) => match[1] ?? "").filter(Boolean);
-		const grounded = groundedModelBody(unit.line, corpus);
-		if (citations.length > 0 && grounded.length === 0) {
-			const unresolved = citations.filter((token) => !groundedToken(token, corpus));
-			record(
-				unit,
-				citations,
-				"stale",
-				unresolved.length > 0
-					? `does not resolve in this tree: ${unresolved.join(", ")}`
-					: "its citations do not pass the citation rule",
-				false,
-			);
+		const citedMatches = [...unit.line.matchAll(CODE_TOKEN_RE)].filter((match) => Boolean(match[1]));
+		const citations = citedMatches.map((match) => match[1] ?? "");
+		const stale = staleCitationReason(unit.line, corpus);
+		if (stale !== null) {
+			record(unit, citations, "stale", stale, false);
 			continue;
 		}
 		const fact = contradictingFact(unit.line, facts);
@@ -124,14 +212,19 @@ export function authoredProjectRules(
 			record(unit, citations, "contradicted", `${fact.source} states ${fact.key} ${fact.value}`, false);
 			continue;
 		}
-		const verified = grounded.length > 0;
-		const line = verified ? grounded.replace(/\s*\n\s*/g, " ") : unit.line;
-		const sentences = line.split(/(?<=[.!?])\s+(?=[A-Z])/).map(normalize);
+		const grounded = groundedModelBody(unit.line, corpus);
+		const unforbidden = citedMatches
+			.filter((match) => !forbidsCitation(unit.line, match.index))
+			.map((match) => match[1] ?? "");
+		const verified =
+			citations.length > 0 ? unforbidden.some((token) => groundedToken(token, corpus)) : grounded.length > 0;
+		const line = grounded.length > 0 ? grounded.replace(/\s*\n\s*/g, " ") : unit.line;
+		const rawSentences = line.split(/(?<=[.!?])\s+(?=[A-Z])/);
 		if (seen.has(unit.key)) {
 			record(unit, citations, verified ? "verified" : "unverifiable", "an earlier unit states it", false);
 			continue;
 		}
-		if (sentences.every((sentence) => generated.includes(sentence))) {
+		if (draftCoversRule(line, rawSentences, generatedEntries)) {
 			seen.add(unit.key);
 			record(unit, citations, verified ? "verified" : "unverifiable", "the draft already states it", true);
 			continue;
@@ -157,15 +250,21 @@ export function authoredProjectRules(
 	const admitted = new Set<(typeof candidates)[number]>(candidates.filter((candidate) => candidate.verified));
 	let uncited = 0;
 	for (const candidate of unverifiable) {
-		const against = factClaims(candidate.line).find((claim) =>
-			keptClaims.some((kept) => kept.key === claim.key && kept.value !== claim.value),
-		);
+		const against = factClaims(candidate.line).find((claim) => keptClaims.some((kept) => claimsConflict(claim, kept)));
 		if (against) {
 			record(candidate.unit, candidate.citations, "contradicted", `a kept rule states another ${against.key}`, false);
 			continue;
 		}
 		if (options.verifiedOnly || !RULE_LANGUAGE_RE.test(candidate.line) || uncited >= MAX_UNVERIFIABLE_RULES) {
-			record(candidate.unit, candidate.citations, "unverifiable", "cites nothing the tree can check", false);
+			record(
+				candidate.unit,
+				candidate.citations,
+				"unverifiable",
+				candidate.citations.length > 0
+					? "cites only what it forbids, which the tree cannot confirm"
+					: "cites nothing the tree can check",
+				false,
+			);
 			continue;
 		}
 		uncited += 1;
@@ -188,7 +287,9 @@ export function authoredProjectRules(
 			fits
 				? candidate.verified
 					? "every citation resolves"
-					: "cites nothing, but sources state it and nothing contradicts it"
+					: candidate.citations.length > 0
+						? "cites only what it forbids, but sources state it and nothing contradicts it"
+						: "cites nothing, but sources state it and nothing contradicts it"
 				: "over the authored-rule budget",
 			fits,
 		);
@@ -583,14 +684,59 @@ export function uncoveredCheckerSection(
 	};
 }
 
+const SMALL_GREENFIELD_SOURCE_FILES = 20;
+const SOURCE_FILE_RE =
+	/\.(?:[cm]?[jt]sx?|py|rs|go|java|kt|kts|c|cc|cpp|cxx|h|hh|hpp|cs|rb|php|swift|scala|sh|bash|zsh|zig|lua|ex|exs|vue|svelte)$/i;
+const DRAFT_COVERS_TESTS_RE =
+	/`(?:(?:pnpm|npm|yarn|bun)\s+(?:run\s+)?test(?::[\w:.-]+)?|(?:[^`\n]*[\s/])?(?:tests?|__tests__)\/[^`\n]*|[^`\n]*(?:\.(?:test|spec)\.[cm]?[jt]sx?|node:test|\b(?:vitest|jest|mocha|playwright)\b|--test)[^`\n]*)`|\b(?:tests?|__tests__)\/|\b(?:node:test|scripts\.test)\b|(?:\btest|`test`)\s+(?:script|suite|runner|discovery|files?|command)\b/i;
+
+function isSmallGreenfieldRepo(
+	input: Pick<BootstrapGenerateInput, "cwd" | "enforcement" | "repositoryFiles">,
+): boolean {
+	if ((input.enforcement?.checkFiles ?? []).length > 0) return false;
+	let files = input.repositoryFiles;
+	if (!files) {
+		try {
+			files = enumerateWorkspaceFiles(input.cwd);
+		} catch {
+			return false;
+		}
+	}
+	let sourceFiles = 0;
+	for (const path of files) {
+		if (!SOURCE_FILE_RE.test(path)) continue;
+		sourceFiles += 1;
+		if (sourceFiles > SMALL_GREENFIELD_SOURCE_FILES) return false;
+	}
+	return true;
+}
+
+function draftCoversTests(
+	draft: Pick<BootstrapStructuredOutput, "sections"> &
+		Partial<Pick<BootstrapStructuredOutput, "invariants" | "conventions">>,
+	testScript: string,
+): boolean {
+	const draftText = [
+		...(draft.invariants ?? []),
+		...(draft.conventions ?? []),
+		...(draft.sections ?? [])
+			.filter((section) => !VERIFICATION_SECTION_RE.test(section.title))
+			.map((section) => `${section.title}\n${section.body}`),
+	].join("\n");
+	if (draftText.length === 0) return false;
+	const trimmedScript = testScript.trim();
+	return DRAFT_COVERS_TESTS_RE.test(draftText) || (trimmedScript.length >= 6 && draftText.includes(trimmedScript));
+}
+
 /**
  * The sections a handbook must carry when the evidence supports them. A draft
  * from the same model on the same repository kept Change recipes in one run
  * and dropped the whole section in the next, and nothing said so.
  */
 export function missingHandbookSections(
-	input: Pick<BootstrapGenerateInput, "cwd" | "enforcement">,
-	draft: Pick<BootstrapStructuredOutput, "sections">,
+	input: Pick<BootstrapGenerateInput, "cwd" | "enforcement" | "repositoryFiles">,
+	draft: Pick<BootstrapStructuredOutput, "sections"> &
+		Partial<Pick<BootstrapStructuredOutput, "invariants" | "conventions">>,
 ): ExpectedSection[] {
 	const titles = (draft.sections ?? []).map((section) => section.title);
 	const missing: ExpectedSection[] = [];
@@ -601,7 +747,12 @@ export function missingHandbookSections(
 			reason: `${checks.map((file) => file.path).join(", ")} report failures a change can only fix by editing files together`,
 		});
 	}
-	if (typeof packageScripts(input.cwd).test === "string" && !titles.some((title) => /\btests?\b/i.test(title))) {
+	const testScript = packageScripts(input.cwd).test;
+	if (
+		typeof testScript === "string" &&
+		!titles.some((title) => /\btests?\b/i.test(title)) &&
+		!(isSmallGreenfieldRepo(input) && draftCoversTests(draft, testScript))
+	) {
 		missing.push({ title: "Tests", reason: "package.json declares a test script" });
 	}
 	return missing;

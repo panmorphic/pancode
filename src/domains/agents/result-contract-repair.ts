@@ -78,7 +78,7 @@ export function resultContractShape(contract: ResultContract): string {
 		case "artifact-report":
 			return `{"summary":"optional: what the artifact holds","completion":{"state":"done|partly_done|not_done","limitations":[{"what":"...","why":"blocked_by_policy|missing_access|needs_decision|out_of_scope|out_of_budget|not_reproducible|tool_unavailable|other"}],"unverified":["claims made without a check behind them"],"remaining":["optional, for partly_done"]}}; the artifact you wrote ${contract.path === undefined ? "at the location the task named" : `at ${JSON.stringify(contract.path)}, readable and non-empty on disk,`} is the result, and completion declares whether it is finished`;
 		case "context-handbook":
-			return '{"projectName":"string","identity":"one sentence","conventions":[],"invariants":[],"sections":[{"title":"Architecture","body":"markdown that cites `real/path.ts` tokens"}]}';
+			return '{"projectName":"string","identity":"one sentence","conventions":["string"],"invariants":["string"],"sections":[{"title":"Gotchas","body":"markdown citing `real/path`"}]}; top-level keys are ONLY projectName, identity, conventions, invariants, sections (no top-level title or body); every item in sections must be a {"title":"...","body":"..."} object (or sections: [] when none), never a string';
 		case "code-report":
 			return '{"passed":false,"exitCode":1,"checks":[{"name":"test","passed":false,"evidence":"exit 1"}],"artifactPaths":["/path/command.log"],"outputExcerpt":"..."}';
 	}

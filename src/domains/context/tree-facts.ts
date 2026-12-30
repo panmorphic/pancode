@@ -3,6 +3,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { resolveJsPackageManager as packageManager } from "../../core/js-toolchain.js";
+import { parseTomlDocument, tomlTableAt } from "../../core/toml.js";
 
 /**
  * One value the repository itself declares: the package manager its lockfile
@@ -43,6 +44,16 @@ function readJson(path: string): Record<string, unknown> | null {
 	}
 }
 
+function readToml(path: string): ReturnType<typeof parseTomlDocument> {
+	try {
+		const stats = statSync(path);
+		if (!stats.isFile() || stats.size > 1024 * 1024) return null;
+		return parseTomlDocument(readFileSync(path, "utf8"));
+	} catch {
+		return null;
+	}
+}
+
 const RUNNER_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
 	[/\bvitest\b/, "vitest"],
 	[/\bjest\b/, "jest"],
@@ -62,6 +73,15 @@ export function treeFacts(cwd: string, ciCommands: ReadonlyArray<string> = []): 
 	const facts: TreeFact[] = [];
 	const manifest = readJson(join(cwd, "package.json"));
 	const lockfile = LOCKFILES.find(([file]) => existsSync(join(cwd, file)));
+	let pyprojectLoaded = false;
+	let pyprojectDoc: ReturnType<typeof parseTomlDocument> = null;
+	const pyproject = (): ReturnType<typeof parseTomlDocument> => {
+		if (!pyprojectLoaded) {
+			pyprojectDoc = readToml(join(cwd, "pyproject.toml"));
+			pyprojectLoaded = true;
+		}
+		return pyprojectDoc;
+	};
 	if (manifest !== null || lockfile !== undefined) {
 		const declared = typeof manifest?.packageManager === "string";
 		facts.push({
@@ -69,6 +89,17 @@ export function treeFacts(cwd: string, ciCommands: ReadonlyArray<string> = []): 
 			value: packageManager(cwd),
 			source: declared ? "package.json packageManager" : (lockfile?.[0] ?? "package.json"),
 		});
+	} else if (!existsSync(join(cwd, "package.json"))) {
+		if (existsSync(join(cwd, "uv.lock"))) {
+			facts.push({ key: "package-manager", value: "uv", source: "uv.lock" });
+		} else if (existsSync(join(cwd, "poetry.lock"))) {
+			facts.push({ key: "package-manager", value: "poetry", source: "poetry.lock" });
+		} else {
+			const doc = pyproject();
+			if (doc !== null && tomlTableAt(doc, ["tool", "poetry"]) !== null) {
+				facts.push({ key: "package-manager", value: "poetry", source: "pyproject.toml [tool.poetry]" });
+			}
+		}
 	}
 	const scripts =
 		manifest?.scripts !== null && typeof manifest?.scripts === "object" && !Array.isArray(manifest?.scripts)
@@ -102,6 +133,16 @@ export function treeFacts(cwd: string, ciCommands: ReadonlyArray<string> = []): 
 	if (biome !== undefined && prettier === undefined) facts.push({ key: "formatter", value: "biome", source: biome });
 	if (prettier !== undefined && biome === undefined)
 		facts.push({ key: "formatter", value: "prettier", source: prettier });
+	if (biome === undefined && prettier === undefined) {
+		const doc = pyproject();
+		const ruff =
+			["ruff.toml", ".ruff.toml"].find((file) => existsSync(join(cwd, file))) ??
+			(doc !== null && tomlTableAt(doc, ["tool", "ruff"]) !== null ? "pyproject.toml [tool.ruff]" : undefined);
+		const black =
+			doc !== null && tomlTableAt(doc, ["tool", "black"]) !== null ? "pyproject.toml [tool.black]" : undefined;
+		if (ruff !== undefined && black === undefined) facts.push({ key: "formatter", value: "ruff", source: ruff });
+		if (black !== undefined && ruff === undefined) facts.push({ key: "formatter", value: "black", source: black });
+	}
 	const compilerOptions = readJson(join(cwd, "tsconfig.json"))?.compilerOptions;
 	if (compilerOptions !== null && typeof compilerOptions === "object") {
 		const strict = (compilerOptions as Record<string, unknown>).strict;
@@ -144,7 +185,7 @@ function assertedValue(normalized: string, values: string): string | undefined {
 }
 
 const BRINGS_IN =
-	"add|adds|adding|create|creates|creating|introduce|introduces|reintroduce|restore|install|installs|import|imports|use|uses|using|depend on|require|requires|vendor|bring back|commit|check in";
+	"add|adds|adding|create|creates|creating|introduce|introduces|reintroduce|restore|install|installs|import|imports|use|uses|using|depend on|require|requires|vendor|bring back|commit|check in|run|runs|running|execute|executes|executing|invoke|invokes|invoking|call|calls|calling|start|starts|starting|restart|restarts|restarting|trigger|triggers|triggering";
 
 /** Words that open a new condition, so a negation before them does not govern what follows. */
 const CONDITION_BREAK_RE = /\b(?:without|before|after|from|when|whenever|unless|until|while|if|so|but)\b/;
@@ -167,16 +208,37 @@ export function forbidsCitation(text: string, index: number): boolean {
 	return verb !== null && NEGATION_RE.test(clause.slice(0, verb.index));
 }
 
+const JS_PACKAGE_MANAGERS: ReadonlySet<string> = new Set(["pnpm", "npm", "yarn", "bun"]);
+const PYTHON_PACKAGE_MANAGERS: ReadonlySet<string> = new Set(["uv", "poetry", "pip", "pipenv", "pdm"]);
+const JS_FORMATTERS: ReadonlySet<string> = new Set(["prettier", "biome"]);
+const PYTHON_FORMATTERS: ReadonlySet<string> = new Set(["ruff", "black"]);
+
+const PY_FORMATTER_RE = new RegExp(
+	`${VERB}(black)(?![-\\s]box\\b)\\b|\\b(?:format|formatted)\\s+with\\s+(ruff)\\b|\\b(ruff)\\s+format\\b`,
+	"g",
+);
+
+function assertedPythonFormatter(normalized: string): string | undefined {
+	for (const match of normalized.matchAll(PY_FORMATTER_RE)) {
+		if (!NEGATION_RE.test(clauseBefore(normalized, match.index))) return match[1] ?? match[2] ?? match[3];
+	}
+	return undefined;
+}
+
 /** The tree-fact values a rule asserts, for the keys the table can check. */
 export function factClaims(text: string): Array<{ key: TreeFactKey; value: string }> {
 	const normalized = text.toLowerCase().replace(/`/g, "");
 	const claims: Array<{ key: TreeFactKey; value: string }> = [];
-	const manager = assertedValue(normalized, "pnpm|npm|yarn|bun");
-	if (manager) claims.push({ key: "package-manager", value: manager });
+	const jsManager = assertedValue(normalized, "pnpm|npm|yarn|bun");
+	if (jsManager) claims.push({ key: "package-manager", value: jsManager });
+	const pyManager = assertedValue(normalized, "uv|poetry|pip|pipenv|pdm");
+	if (pyManager) claims.push({ key: "package-manager", value: pyManager });
 	const runner = assertedValue(normalized, "node:test|vitest|jest|mocha|pytest|cargo test|go test");
 	if (runner) claims.push({ key: "test-runner", value: runner });
-	const formatter = assertedValue(normalized, "prettier|biome");
-	if (formatter) claims.push({ key: "formatter", value: formatter });
+	const jsFormatter = assertedValue(normalized, "prettier|biome");
+	if (jsFormatter) claims.push({ key: "formatter", value: jsFormatter });
+	const pyFormatter = assertedPythonFormatter(normalized);
+	if (pyFormatter) claims.push({ key: "formatter", value: pyFormatter });
 	if (/\bstrict(?:\s+mode)?\s+(?:is\s+)?(?:off|disabled)\b|\bstrict"?\s*:\s*false\b|\bnot\s+strict\b/.test(normalized))
 		claims.push({ key: "ts-strict", value: "false" });
 	else if (/\bstrict(?:\s+mode)?\s+(?:is\s+)?(?:on|enabled)\b|\bstrict"?\s*:\s*true\b/.test(normalized))
@@ -184,6 +246,31 @@ export function factClaims(text: string): Array<{ key: TreeFactKey; value: strin
 	const node = /\bnode(?:\.js)?\s*(?:v|>=\s*|version\s+)?(\d{1,2})(?:\.\d+)*\b/.exec(normalized)?.[1];
 	if (node) claims.push({ key: "node-engine", value: node });
 	return claims;
+}
+
+/** JS and Python toolchains share `package-manager` and `formatter` keys without contradicting across ecosystems. */
+function sameToolchainFamily(key: TreeFactKey, claimValue: string, factValue: string): boolean {
+	if (key === "package-manager") {
+		return (
+			(JS_PACKAGE_MANAGERS.has(claimValue) && JS_PACKAGE_MANAGERS.has(factValue)) ||
+			(PYTHON_PACKAGE_MANAGERS.has(claimValue) && PYTHON_PACKAGE_MANAGERS.has(factValue))
+		);
+	}
+	if (key === "formatter") {
+		return (
+			(JS_FORMATTERS.has(claimValue) && JS_FORMATTERS.has(factValue)) ||
+			(PYTHON_FORMATTERS.has(claimValue) && PYTHON_FORMATTERS.has(factValue))
+		);
+	}
+	return true;
+}
+
+/** Whether two asserted claims disagree within the same toolchain family. */
+export function claimsConflict(
+	a: { key: TreeFactKey; value: string },
+	b: { key: TreeFactKey; value: string },
+): boolean {
+	return a.key === b.key && a.value !== b.value && sameToolchainFamily(a.key, a.value, b.value);
 }
 
 /** Whether a claimed value disagrees with a fact of the same key. */
@@ -194,6 +281,7 @@ function claimContradicts(claim: { key: TreeFactKey; value: string }, fact: Tree
 		const minimum = Number(/\d+/.exec(fact.value)?.[0] ?? Number.NaN);
 		return Number.isFinite(minimum) && Number(claim.value) < minimum;
 	}
+	if (!sameToolchainFamily(claim.key, claim.value, fact.value)) return false;
 	return claim.value !== fact.value;
 }
 
