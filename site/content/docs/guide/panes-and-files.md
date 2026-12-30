@@ -108,7 +108,7 @@ This works over SSH too, for example to answer a question from a laptop: `ssh -t
 ## Limits
 
 - The Panes & tabs manager belongs to the PanCode window. In another terminal, use that program's own keys for tabs and splits.
-- On a Mac, version 0.9.21 keeps the window of 0.9.20. Its sidebar has **Projects** and no **Threads** or **Files**, Cmd+T opens a tab in your home folder at once, and there is no window search. `/find` works there.
+- On a Mac, version 0.9.22 keeps the window of 0.9.20. Its sidebar has **Projects** and no **Threads** or **Files**, Cmd+T opens a tab in your home folder at once, and there is no window search. `/find` works there.
 - The search reads only this computer. It looks at what you typed and at the replies, not at tool output.
 - `pancode --persist` keeps a full terminal alive after a lost connection, on Linux with `herdr`. An ordinary terminal ends with its connection.
 - The installer adds a few marked lines to your shell's startup file, so that the window knows each pane's folder. `--no-modify-path` leaves them out, and `pancode uninstall` removes them.
