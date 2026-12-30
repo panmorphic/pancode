@@ -214,14 +214,14 @@ importers:
         version: 8.14.1
     devDependencies:
       '@anthropic-ai/claude-agent-sdk':
-        specifier: 0.3.337
-        version: 0.3.337(@anthropic-ai/sdk@0.129.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.3(zod@4.6.7))(zod@4.6.7)
+        specifier: 0.3.358
+        version: 0.3.358(@anthropic-ai/sdk@0.129.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.3(zod@4.6.7))(zod@4.6.7)
       '@biomejs/biome':
         specifier: 2.5.2
         version: 2.5.2
       '@microsoft/copilot-sdk':
-        specifier: 2.0.8
-        version: 2.0.8
+        specifier: 2.0.16
+        version: 2.0.16
       '@types/node':
         specifier: 24.19.5
         version: 24.19.5
@@ -376,52 +376,52 @@ packages:
   '@antfu/install-pkg@2.1.0':
     resolution: {integrity: sha512-sdg9NxU3zR4Mnawfbc/x6GB5Wf17WYud5qOuEuxXjaKpYpMkISSJEjItGebXJ2bQ4DIcly4NYH23mtkGJjvKUw==}
 
-  '@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.337':
-    resolution: {integrity: sha512-elshmmBZ3tSdCzxf44MX9erd3Xb52+ciPdv0YaxHXzOZjKocsvJNOoVn40DVqpI5D2HYmkqtEGmiYiBUg1EBdg==}
+  '@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.358':
+    resolution: {integrity: sha512-JotRkabD+AyB/ZzADR04TVPAj03CNllYsBbtYiGaPXOHEsY2w/3PVGeeuIaTu14/FPSUwk/ZnqMleAxKaotJ7Q==}
     cpu: [arm64]
     os: [darwin]
 
-  '@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.337':
-    resolution: {integrity: sha512-/7G3trnNXxtNzo32FF4XwYPhonvjf2OZmXj6eCoxT72frsOEYXgYBK6dimH3xVfv4gc2ud+ai/SIqYRmiFJzbg==}
+  '@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.358':
+    resolution: {integrity: sha512-JL6Bu3evsZkuwRsW8B7wLTwZ9Qr2jFcdIqNeT1SDavEIc2Da03N8h9FXgo9Z4igahTg5P90REJ1jjCYbCE5Hew==}
     cpu: [x64]
     os: [darwin]
 
-  '@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.337':
-    resolution: {integrity: sha512-vSseFHOCbto6sk7cnnwMMcfo6ksrVmcdxXbZ+busqNBPSIC3eSdN674jpyoDjXhxBJIE0iyN3JMvoNyBhD8TCQ==}
+  '@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.358':
+    resolution: {integrity: sha512-XuB+eR3DJ521nu+QRzWJ1QRys+TAw2GSUJdiWSBTj5ZuaVGKieMKGkIY3GANNMZkXC/LVyRG4Evib7SZ7KeZ0w==}
     cpu: [arm64]
     os: [linux]
     libc: [musl]
 
-  '@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.337':
-    resolution: {integrity: sha512-BV8IEFrtRf4IfE3iTonXOcSGGb7ofZqDKzXIMFBU+gzfygTTk5lk8nGG00/o2iPoTp/fvjdapfEv9/cF+/ickQ==}
+  '@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.358':
+    resolution: {integrity: sha512-QsDHgSqk7X3BJf5Vuk3qsPPb1LrvL2U3efaSw3fhiFeIB+XZLW+UbVLf3Yn1NiYLw9IAKuDnAtAKi0VjtBqb/g==}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.337':
-    resolution: {integrity: sha512-m2VolTUf6/jwGMwHqzmcaiorfnaNh4c9ju+rLMp5x5BtOL/hjznRSFuI030XBh1/MFCXIwR3vDOq5d0iK00N2g==}
+  '@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.358':
+    resolution: {integrity: sha512-MCNxyiDsqBmsnR3eiM214BrS86P/KbKmCwKYSrok4pIIKuOJNY7ATSrcXqYDsH1ZWZZsi+bOGPPRCX/XV+wXSw==}
     cpu: [x64]
     os: [linux]
     libc: [musl]
 
-  '@anthropic-ai/claude-agent-sdk-linux-x64@0.3.337':
-    resolution: {integrity: sha512-4O0BKnqie2cr4Ey2KT3s5jwt7xHVz+qTWcqSJ8tNyiSr2p0DJbxcoHwT8neP+5+KV75kjN+UixBCpXPdcWe/4w==}
+  '@anthropic-ai/claude-agent-sdk-linux-x64@0.3.358':
+    resolution: {integrity: sha512-bZfCx2UTYBeCTNt/gPRSK+GnlHvqzbtgl0JYMsrWOh5cV71doO4Gg/cC4Qzf3cv+Jzj7Hjg5H4IG/3juMfnGXA==}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.337':
-    resolution: {integrity: sha512-HXPfXw7SbkkXIKk7DwCKkay5CWAr0Nv+MAgylfFnti86plsWMl6wn4NLw/k2fcnRO7kp4XjLXBF3I8vT8R372Q==}
+  '@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.358':
+    resolution: {integrity: sha512-NjBNMjFXdYxfZtuGYUjXtfhHPSl1JdEseScc0irSUEVz7gjFXGHAO/1ISdE4V8IU9ZL+9U1v0R67ydaydA3fZw==}
     cpu: [arm64]
     os: [win32]
 
-  '@anthropic-ai/claude-agent-sdk-win32-x64@0.3.337':
-    resolution: {integrity: sha512-QLeMa2J8jke/8XHxwlmW1GSu9c2IAIqb3ToWhKeV809AyFLhyr2ilFrO6uwbj8E5N1PX9VhFHJYnLAixC9Xnwg==}
+  '@anthropic-ai/claude-agent-sdk-win32-x64@0.3.358':
+    resolution: {integrity: sha512-IXK+3dLxMf/0QEeUo6G8C/It/QGZaaobxDOsBXQkE5xJ3L/e2ZwGPnjDtF4Sow9keeev/kuwEoFsGox7NfZtrw==}
     cpu: [x64]
     os: [win32]
 
-  '@anthropic-ai/claude-agent-sdk@0.3.337':
-    resolution: {integrity: sha512-hYyN5haRBmiYwIoGeOfpZ7NiboSXBk7rK1rUwzIMagiLXqJEiCjIw5ifZzg1OwhFwdSEcPnDJbX5vTuUq7QIyQ==}
+  '@anthropic-ai/claude-agent-sdk@0.3.358':
+    resolution: {integrity: sha512-rvQrBEsWvsh0fBhu0v9gUTtub2UPiw6cJxkrclM8MZrSc9Xzh+7yd9aI1+330vPDDdxZpk65GYoGyCnWIMnKJQ==}
     engines: {node: '>=18.14.0'}
     peerDependencies:
       '@anthropic-ai/sdk': '>=0.93.0'
@@ -791,12 +791,6 @@ packages:
       '@modelcontextprotocol/sdk':
         optional: true
 
-  '@hono/node-server@2.1.13':
-    resolution: {integrity: sha512-/GunSCimhJKMmv3jREzs5qk1DlWxjETtyxlqsQBSEsG7LUUeVpD2VEwrDsCqU4jdedRodnhJpOHW/64iugnQiw==}
-    engines: {node: '>=20'}
-    peerDependencies:
-      hono: ^4 || ^5.0.0-0
-
   '@hono/node-server@2.2.0':
     resolution: {integrity: sha512-eRiJ2DMgLE5RPSUmU/MApJpXf5TqK3RnGdqXldPExzX/90FdXN4o92r4TDSXowMSEJ6HSNJB6XfBiuiGsqdP4g==}
     engines: {node: '>=22.12.0'}
@@ -928,52 +922,52 @@ packages:
   '@mermaid-js/parser@1.2.1':
     resolution: {integrity: sha512-n12NohV3mrUyUL2o93IgG/ifeW9FTyeJn3zDxkhwa8MJ9Fxg3HQMlA3RiGmD/3UnJvheztkjjQAjA2T4LmUcpw==}
 
-  '@microsoft/copilot-sdk-darwin-arm64@2.0.8':
-    resolution: {integrity: sha512-+F1XOGPKUPbGQDVgel9Dx1vzHMC3Y5g4XPv/qLM0Xb+WJcNTeoC/LnCvzkE26Bd2jDQwyP9LTkqFx+sXlJqEIQ==}
+  '@microsoft/copilot-sdk-darwin-arm64@2.0.16':
+    resolution: {integrity: sha512-u4HI+WyZCZh80S/hYpiTzsBZ0yzkjFEz2vhLcCJIYHVZDcJ8QkMmEFlCFnBT5byGc0VctrPBr9wzc3pGBpv4nQ==}
     cpu: [arm64]
     os: [darwin]
 
-  '@microsoft/copilot-sdk-darwin-x64@2.0.8':
-    resolution: {integrity: sha512-NaMdpPTEikOJ2dLnuudqyyO+ebcMztFbHRHSvhgUOfed96IF1JZXeHFSPr1QOa2FZ3eGQHAKABKy5bka5CrDlw==}
+  '@microsoft/copilot-sdk-darwin-x64@2.0.16':
+    resolution: {integrity: sha512-yStb+HwFXHv8p9zAQVKC0wd4syI/7MeKbwxqYUeDffP1wTIN95Q7STb7nJoD3YMsqwPKH+tvEpSIr1H2PrDssQ==}
     cpu: [x64]
     os: [darwin]
 
-  '@microsoft/copilot-sdk-linux-arm64@2.0.8':
-    resolution: {integrity: sha512-EN5dGfNfCu2nmPyAD4Paip1F5+xLUCdv9EKqab5AL09/nnMQdhtfc5zrf0VbikCpjsO8dMjpH7MuhilWdNpTdg==}
+  '@microsoft/copilot-sdk-linux-arm64@2.0.16':
+    resolution: {integrity: sha512-PziGp6fVYlRs9Ab76Ct8zP41QsIdu6IQK+0CVMKEahCSVMG5zwnGgDIFv5RkvzTiWfkk2w3UjGQ6OZBZ9lufgw==}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@microsoft/copilot-sdk-linux-x64@2.0.8':
-    resolution: {integrity: sha512-3U1x8GtDAPhioLD5EXYI2MMaC7uPB1mmlfU2MMpb9N7NqhqZkEV6a4aGFBF+yvT1oDOq8PrhfKhCAmPI+dux/g==}
+  '@microsoft/copilot-sdk-linux-x64@2.0.16':
+    resolution: {integrity: sha512-GOMrPzcwbcKgehRsRuCJXEU1YnMLvYC2RWq9ZYOFnXg2kur0cAkv2uH8a6jRvnOy9Ot3qXiima+gkloNUDARXw==}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@microsoft/copilot-sdk-linuxmusl-arm64@2.0.8':
-    resolution: {integrity: sha512-WHHmr1z1BXOPvgx0uUs08JYZOtiFO9HoYh7+5C/BMqSMYnUIi6H8QEfyE6tVJDROU2tWzu9MM+7WpP8t5FbmAA==}
+  '@microsoft/copilot-sdk-linuxmusl-arm64@2.0.16':
+    resolution: {integrity: sha512-07KjdJHM4VDEQrVIz5IkYaMdVT2N2UUe/xNv8kRaIGKRDxFNDcVlhSL8uXbiCNhJSCgmQ1HRaxKe00N3ZHql7w==}
     cpu: [arm64]
     os: [linux]
     libc: [musl]
 
-  '@microsoft/copilot-sdk-linuxmusl-x64@2.0.8':
-    resolution: {integrity: sha512-HhYd53/ETKWpB0imQx9exMKCKesLhA6ESvOlEIr6UFkVrqjkA1Wh3KD5PH7T9X85s/u8WQ+tOz3wIyFXX5+MEQ==}
+  '@microsoft/copilot-sdk-linuxmusl-x64@2.0.16':
+    resolution: {integrity: sha512-6eEo/cs9Rlgj3mam9BMoC8QfjPaezFAnRdJCz7J6+Y6hthzhxJ8uGCuIPDLMjrAw4PPFSNaTGwFJ0IG3Yeq6+g==}
     cpu: [x64]
     os: [linux]
     libc: [musl]
 
-  '@microsoft/copilot-sdk-win32-arm64@2.0.8':
-    resolution: {integrity: sha512-7JUEpuWVQFs3Dfb9YxktxJJD8vEwybBKc3Qts+DxpBO26K8EUGJz0hxm3A+HTJ6UygadjUOVTN2dBJWM4TEJWw==}
+  '@microsoft/copilot-sdk-win32-arm64@2.0.16':
+    resolution: {integrity: sha512-eS8Zv77URHDB0FncokuCX55U6VKfYxI+QtSS6GDN4Gn53vk43wwGMKlsbaFRRNv3jr7porKR6wM5K8kaHoEiXg==}
     cpu: [arm64]
     os: [win32]
 
-  '@microsoft/copilot-sdk-win32-x64@2.0.8':
-    resolution: {integrity: sha512-C9m/YBG3CqY+zB1CgtsXTJcQdY53V2yAzrxWWe2Pn2RbYqZZPCbQ3QD1tHa6s5P52sURUHGXO7YOR7XYfDWMsg==}
+  '@microsoft/copilot-sdk-win32-x64@2.0.16':
+    resolution: {integrity: sha512-ulFSaRYoaG9iyr80msxvPCkKej4k70KT1eIhuwKYMxiX9RDHI4RaK/M4Wb+JGJVAXOiSZItGe01/+1qYnMevsw==}
     cpu: [x64]
     os: [win32]
 
-  '@microsoft/copilot-sdk@2.0.8':
-    resolution: {integrity: sha512-d0ZVz0Hbtj9Q4ZLW+uIhQjrfYwrJNoXEVINXKhMzBcWm3M06qrsLFszwEokyLBvAHNUVOcNWhIG2AKCukkGP8Q==}
+  '@microsoft/copilot-sdk@2.0.16':
+    resolution: {integrity: sha512-VykrSWFI4f9QJ+u8zR5MD5s4KRxMSz9VQvV9Hs6kBZu1GP+wFXbWEOC5h3qgp8pK6NGFlPHMGUYzeA7oTonxeQ==}
     engines: {node: ^20.19.0 || >=22.12.0}
 
   '@modelcontextprotocol/sdk@1.32.3':
@@ -2946,44 +2940,44 @@ snapshots:
       package-manager-detector: 1.10.0
       tinyexec: 1.5.1
 
-  '@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.337':
+  '@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.358':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.337':
+  '@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.358':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.337':
+  '@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.358':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.337':
+  '@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.358':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.337':
+  '@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.358':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk-linux-x64@0.3.337':
+  '@anthropic-ai/claude-agent-sdk-linux-x64@0.3.358':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.337':
+  '@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.358':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk-win32-x64@0.3.337':
+  '@anthropic-ai/claude-agent-sdk-win32-x64@0.3.358':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk@0.3.337(@anthropic-ai/sdk@0.129.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.3(zod@4.6.7))(zod@4.6.7)':
+  '@anthropic-ai/claude-agent-sdk@0.3.358(@anthropic-ai/sdk@0.129.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.3(zod@4.6.7))(zod@4.6.7)':
     dependencies:
       '@anthropic-ai/sdk': 0.129.0(zod@4.6.7)
       '@modelcontextprotocol/sdk': 1.32.3(zod@4.6.7)
       zod: 4.6.7
     optionalDependencies:
-      '@anthropic-ai/claude-agent-sdk-darwin-arm64': 0.3.337
-      '@anthropic-ai/claude-agent-sdk-darwin-x64': 0.3.337
-      '@anthropic-ai/claude-agent-sdk-linux-arm64': 0.3.337
-      '@anthropic-ai/claude-agent-sdk-linux-arm64-musl': 0.3.337
-      '@anthropic-ai/claude-agent-sdk-linux-x64': 0.3.337
-      '@anthropic-ai/claude-agent-sdk-linux-x64-musl': 0.3.337
-      '@anthropic-ai/claude-agent-sdk-win32-arm64': 0.3.337
-      '@anthropic-ai/claude-agent-sdk-win32-x64': 0.3.337
+      '@anthropic-ai/claude-agent-sdk-darwin-arm64': 0.3.358
+      '@anthropic-ai/claude-agent-sdk-darwin-x64': 0.3.358
+      '@anthropic-ai/claude-agent-sdk-linux-arm64': 0.3.358
+      '@anthropic-ai/claude-agent-sdk-linux-arm64-musl': 0.3.358
+      '@anthropic-ai/claude-agent-sdk-linux-x64': 0.3.358
+      '@anthropic-ai/claude-agent-sdk-linux-x64-musl': 0.3.358
+      '@anthropic-ai/claude-agent-sdk-win32-arm64': 0.3.358
+      '@anthropic-ai/claude-agent-sdk-win32-x64': 0.3.358
 
   '@anthropic-ai/sdk@0.129.0(zod@4.6.7)':
     dependencies:
@@ -3367,10 +3361,6 @@ snapshots:
       - supports-color
       - utf-8-validate
 
-  '@hono/node-server@2.1.13(hono@4.13.27)':
-    dependencies:
-      hono: 4.13.27
-
   '@hono/node-server@2.2.0(hono@4.13.27)':
     dependencies:
       hono: 4.13.27
@@ -3463,49 +3453,49 @@ snapshots:
     dependencies:
       '@chevrotain/types': 11.1.2
 
-  '@microsoft/copilot-sdk-darwin-arm64@2.0.8':
+  '@microsoft/copilot-sdk-darwin-arm64@2.0.16':
     optional: true
 
-  '@microsoft/copilot-sdk-darwin-x64@2.0.8':
+  '@microsoft/copilot-sdk-darwin-x64@2.0.16':
     optional: true
 
-  '@microsoft/copilot-sdk-linux-arm64@2.0.8':
+  '@microsoft/copilot-sdk-linux-arm64@2.0.16':
     optional: true
 
-  '@microsoft/copilot-sdk-linux-x64@2.0.8':
+  '@microsoft/copilot-sdk-linux-x64@2.0.16':
     optional: true
 
-  '@microsoft/copilot-sdk-linuxmusl-arm64@2.0.8':
+  '@microsoft/copilot-sdk-linuxmusl-arm64@2.0.16':
     optional: true
 
-  '@microsoft/copilot-sdk-linuxmusl-x64@2.0.8':
+  '@microsoft/copilot-sdk-linuxmusl-x64@2.0.16':
     optional: true
 
-  '@microsoft/copilot-sdk-win32-arm64@2.0.8':
+  '@microsoft/copilot-sdk-win32-arm64@2.0.16':
     optional: true
 
-  '@microsoft/copilot-sdk-win32-x64@2.0.8':
+  '@microsoft/copilot-sdk-win32-x64@2.0.16':
     optional: true
 
-  '@microsoft/copilot-sdk@2.0.8':
+  '@microsoft/copilot-sdk@2.0.16':
     dependencies:
       koffi: 3.3.8
       lossless-json: 4.3.3
       vscode-jsonrpc: 10.0.0
       zod: 4.6.7
     optionalDependencies:
-      '@microsoft/copilot-sdk-darwin-arm64': 2.0.8
-      '@microsoft/copilot-sdk-darwin-x64': 2.0.8
-      '@microsoft/copilot-sdk-linux-arm64': 2.0.8
-      '@microsoft/copilot-sdk-linux-x64': 2.0.8
-      '@microsoft/copilot-sdk-linuxmusl-arm64': 2.0.8
-      '@microsoft/copilot-sdk-linuxmusl-x64': 2.0.8
-      '@microsoft/copilot-sdk-win32-arm64': 2.0.8
-      '@microsoft/copilot-sdk-win32-x64': 2.0.8
+      '@microsoft/copilot-sdk-darwin-arm64': 2.0.16
+      '@microsoft/copilot-sdk-darwin-x64': 2.0.16
+      '@microsoft/copilot-sdk-linux-arm64': 2.0.16
+      '@microsoft/copilot-sdk-linux-x64': 2.0.16
+      '@microsoft/copilot-sdk-linuxmusl-arm64': 2.0.16
+      '@microsoft/copilot-sdk-linuxmusl-x64': 2.0.16
+      '@microsoft/copilot-sdk-win32-arm64': 2.0.16
+      '@microsoft/copilot-sdk-win32-x64': 2.0.16
 
   '@modelcontextprotocol/sdk@1.32.3(zod@4.6.7)':
     dependencies:
-      '@hono/node-server': 2.1.13(hono@4.13.27)
+      '@hono/node-server': 2.2.0(hono@4.13.27)
       ajv: 8.20.0
       ajv-formats: 3.0.1
       content-type: 1.0.5

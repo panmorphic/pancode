@@ -416,7 +416,7 @@ function validReasoningBlocks(rb: unknown, rText: string, opaque: unknown): bool
 	return opaque === undefined || (bs.length === 1 && (bs[0] as { signature?: unknown }).signature === opaque);
 }
 
-/** The 2.0.8 event types whose data still marks a sub-agent's event with `parentToolCallId` (session-events.d.ts). */
+/** The 2.0.16 event types whose data still marks a sub-agent's event with `parentToolCallId` (session-events.d.ts). */
 const PARENT_MARKED = new Set([
 	"assistant.turn_start",
 	"assistant.turn_end",

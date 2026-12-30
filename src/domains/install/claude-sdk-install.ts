@@ -11,7 +11,7 @@ import {
 import { componentInstallDir, runtimeComponentInstallCommand } from "./components.js";
 
 export const CLAUDE_AGENT_SDK_PACKAGE = "@anthropic-ai/claude-agent-sdk";
-export const CLAUDE_AGENT_SDK_VERSION = "0.3.337";
+export const CLAUDE_AGENT_SDK_VERSION = "0.3.358";
 const CLAUDE_AGENT_SDK_INSTALL_COMMAND = runtimeComponentInstallCommand("claude-sdk");
 
 interface ClaudeSdkInstallOptions {

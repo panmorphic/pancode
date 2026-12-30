@@ -7,7 +7,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { Api, Model, SimpleStreamOptions, Tool } from "@earendil-works/pi-ai";
-import type { Tool as CopilotTool, CreateSessionOptions } from "@microsoft/copilot-sdk";
+import type { Tool as CopilotTool, CreateSessionOptions, ResumeSessionOptions } from "@microsoft/copilot-sdk";
 import { sha256Hex } from "../../../core/hash.js";
 import type { PinnedPromptPrefix } from "../../apis/anthropic-system-split.js";
 import { modelRoute } from "../../apis/route.js";
@@ -202,6 +202,7 @@ export async function openConversationHeld(input: {
 	return opened;
 }
 
+/** Options both a new and a resumed session take; the two differ in what `filesystem.trustWorkingDirectory` allows. */
 export function copilotSessionConfig(
 	sessionId: string,
 	model: string,
@@ -213,7 +214,7 @@ export function copilotSessionConfig(
 	},
 	tools: CopilotTool[],
 	feedback: string,
-): CreateSessionOptions {
+): CreateSessionOptions & ResumeSessionOptions {
 	return {
 		model,
 		clientName: COPILOT_CLIENT_NAME,
@@ -250,7 +251,7 @@ export function copilotSessionConfig(
 	};
 }
 
-/** One block of a replace-mode system message, in the runtime's experimental wire shape (SDK 2.0.8 rpc.d.ts). */
+/** One block of a replace-mode system message, in the runtime's experimental wire shape (SDK 2.0.16 rpc.d.ts). */
 interface SystemBlock {
 	content: string;
 	isStatic?: boolean;

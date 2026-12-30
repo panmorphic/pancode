@@ -9,6 +9,7 @@ import { copilotSignInFinding } from "../../src/cli/doctor-copilot.js";
 import { runPancodeCommand } from "../../src/cli/pancode.js";
 import { COPILOT_HEADLESS_LOGIN_FIX, copilotKeychainAllowed } from "../../src/core/copilot-keychain.js";
 import { resolvePancodeDirs } from "../../src/core/xdg.js";
+import { COPILOT_SDK_VERSION } from "../../src/domains/install/copilot-sdk-install.js";
 import { runDoctorModelChecks } from "../../src/domains/install/doctor/connections.js";
 import { CopilotLoginRequiredError, createCopilotClient } from "../../src/engine/copilot/client.js";
 import type { CopilotSdkModule } from "../../src/engine/copilot/sdk-module.js";
@@ -107,7 +108,7 @@ test("a keychain-only login turns the chat target's Copilot connection row into 
 		resolvePancodeDirs().data,
 		"components",
 		"copilot-sdk",
-		"2.0.8",
+		COPILOT_SDK_VERSION,
 		"node_modules",
 		"@microsoft",
 		"copilot-sdk",
