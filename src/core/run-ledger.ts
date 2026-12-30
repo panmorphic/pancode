@@ -155,7 +155,8 @@ export function readRunLedger(stateDir?: string, waitMs = READ_WAIT_MS): readonl
 /**
  * Store what `plan` makes of the ledger's rows in one transaction: the rows to `put` whole and the ids to `drop`. The
  * plan runs again on the rows as they are under the write lock; one that changes nothing takes no lock and makes no
- * file. Another process's lock is waited for at most `waitMs` in all, the first read included. The rows survive this process being killed at any point; flushRunLedger makes them survive a power cut.
+ * file. Another process's lock is waited for at most `waitMs` in all, the first read included. The rows survive this
+ * process being killed at any point; flushRunLedger makes them survive a power cut.
  */
 export function writeRunLedger(
 	stateDir: string,
