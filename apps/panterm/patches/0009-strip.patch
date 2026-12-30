@@ -2027,10 +2027,10 @@ index 0000000000000000000000000000000000000000..c12567091259b89029cacf6269645a57
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/files.rs b/frontends/rioterm/src/renderer/island/panterm/files.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..39f21ea49e51128157519500d4fbd7204ecbff1e
+index 0000000000000000000000000000000000000000..78694adfd8f3d86bd8fa4d943684ee13ff922d12
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/files.rs
-@@ -0,0 +1,900 @@
+@@ -0,0 +1,980 @@
 +//! The window owns expansion and selection. Each expanded folder owns one
 +//! private question, dropped (and therefore cancelled) when it leaves the tree.
 +use super::{chooser::draw::Canvas, *};
@@ -2046,6 +2046,7 @@ index 0000000000000000000000000000000000000000..39f21ea49e51128157519500d4fbd720
 +const STEP: f32 = 23.0;
 +const FIELD: f32 = 32.0;
 +const MENU_STEP: f32 = 27.0;
++const LIST_MIN: f32 = 4.0 * 33.0;
 +
 +#[derive(Default, PartialEq)]
 +struct Owner {
@@ -2092,21 +2093,72 @@ index 0000000000000000000000000000000000000000..39f21ea49e51128157519500d4fbd720
 +    hover: Option<usize>,
 +    wheel: f32,
 +    menu: Option<Menu>,
-+    drag: Option<f32>,
++    drag: Option<Resize>,
 +    pressed: bool,
++}
++
++struct Resize {
++    grab: f32,
++    from_top: bool,
 +}
 +
 +fn split(height: f32, state: FilesState) -> f32 {
 +    if state.full {
 +        return LIST_TOP.min(height);
 +    }
-+    let available = (height - LIST_TOP - 4.0 * 33.0).max(HEADER);
++    // A short pull from full height can expose fewer than four list rows.
++    let reserve = if state.above_list_min { 0.0 } else { LIST_MIN };
++    let available = (height - LIST_TOP - reserve).max(HEADER);
 +    let wanted = if state.open {
 +        state.height.max(HEADER + STEP * 3.0)
 +    } else {
 +        HEADER
 +    };
 +    (height - wanted.min(available)).max(LIST_TOP).min(height)
++}
++
++#[cfg(test)]
++#[test]
++fn resize_files_from_full_height() {
++    let mut files = Files::default();
++    files.state.full = true;
++    let full = files.state;
++    sidebar_state::edit(|s| s.files = full);
++    let height = 800.0;
++    let y = LIST_TOP + 3.0;
++    assert!(files.resize_grip((50.0, y), 248.0, height));
++    assert!(!files.resize_grip((220.0, y), 248.0, height));
++    assert!(!files.resize_grip((50.0, LIST_TOP + 18.0), 248.0, height));
++    // The synthetic events never reach a device backend.
++    let device_id = unsafe { rio_window::event::DeviceId::dummy() };
++    let button = |state| WindowEvent::MouseInput {
++        device_id,
++        state,
++        button: MouseButton::Left,
++    };
++    let send = |files: &mut Files, event, y| {
++        assert!(files.input(&event, ModifiersState::empty(), (50.0, y), 248.0, height));
++    };
++    send(&mut files, button(ElementState::Pressed), y);
++    send(&mut files, button(ElementState::Released), y);
++    assert_eq!(files.state, full);
++    assert_eq!(sidebar_state::read(|s| s.files), full);
++
++    send(&mut files, button(ElementState::Pressed), y);
++    for delta in [0.0, 1.0, 200.0, 45.0] {
++        let event = WindowEvent::CursorMoved {
++            device_id,
++            position: (50.0, (y + delta) as f64).into(),
++        };
++        send(&mut files, event, y + delta);
++        assert_eq!(files.state.full, delta == 0.0);
++        assert_eq!(files.top(height), LIST_TOP + delta);
++    }
++    send(&mut files, button(ElementState::Released), y + 45.0);
++    assert!(files.drag.is_none());
++    let saved = sidebar_state::read(|s| s.files);
++    assert!(saved.open && !saved.full);
++    assert_eq!(split(height, saved), LIST_TOP + 45.0);
 +}
 +
 +impl Files {
@@ -2136,6 +2188,18 @@ index 0000000000000000000000000000000000000000..39f21ea49e51128157519500d4fbd720
 +
 +    pub(crate) fn top(&self, height: f32) -> f32 {
 +        split(height, self.state)
++    }
++
++    pub(crate) fn resize_grip(
++        &self,
++        (x, y): (f32, f32),
++        width: f32,
++        height: f32,
++    ) -> bool {
++        let top = self.top(height);
++        self.menu.is_none()
++            && (0.0..=width - 32.0).contains(&x)
++            && (top..(top + RESIZE_GRIP).min(height)).contains(&y)
 +    }
 +
 +    fn body(&self, height: f32) -> f32 {
@@ -2569,9 +2633,16 @@ index 0000000000000000000000000000000000000000..39f21ea49e51128157519500d4fbd720
 +        }
 +        match event {
 +            WindowEvent::CursorMoved { .. } => {
-+                if let Some(grab) = self.drag {
++                if let Some(resize) = &self.drag {
++                    if self.state.full && y <= top + resize.grab {
++                        return true;
++                    }
++                    self.focused = false;
++                    self.state.above_list_min =
++                        resize.from_top && y - resize.grab < LIST_TOP + LIST_MIN;
++                    self.state.full = false;
 +                    self.state.height =
-+                        (height - y + grab).clamp(HEADER, height.max(HEADER));
++                        (height - y + resize.grab).clamp(HEADER, height.max(HEADER));
 +                    self.state.open = self.state.height > HEADER + STEP;
 +                } else {
 +                    self.hover = index.filter(|_| inside);
@@ -2583,7 +2654,7 @@ index 0000000000000000000000000000000000000000..39f21ea49e51128157519500d4fbd720
 +                ..
 +            } if self.pressed => {
 +                self.pressed = false;
-+                if self.drag.take().is_some() {
++                if self.drag.take().is_some() && !self.state.full {
 +                    sidebar_state::edit(|s| s.files = self.state);
 +                }
 +            }
@@ -2592,6 +2663,16 @@ index 0000000000000000000000000000000000000000..39f21ea49e51128157519500d4fbd720
 +                button,
 +                ..
 +            } => {
++                if *button == MouseButton::Left && self.resize_grip((x, y), width, height)
++                {
++                    self.focused &= self.state.full;
++                    self.pressed = true;
++                    self.drag = Some(Resize {
++                        grab: y - top,
++                        from_top: self.state.full || self.state.above_list_min,
++                    });
++                    return true;
++                }
 +                self.focused = false;
 +                if !inside {
 +                    return false;
@@ -2600,14 +2681,13 @@ index 0000000000000000000000000000000000000000..39f21ea49e51128157519500d4fbd720
 +                if *button == MouseButton::Right || (y < top + HEADER && x > width - 32.0)
 +                {
 +                    self.menu(index, y, height);
-+                } else if y < top + 6.0 && !self.state.full {
-+                    self.drag = Some(y - top);
 +                } else if y < top + HEADER {
 +                    if x < 30.0 {
 +                        self.focused = !self.state.open && !self.state.full;
 +                        sidebar_state::edit(|s| {
 +                            s.files.open = !(s.files.open || s.files.full);
 +                            s.files.full = false;
++                            s.files.above_list_min = false;
 +                        });
 +                    } else if x < 78.0 {
 +                        sidebar_state::edit(|s| s.files.full = !s.files.full);
@@ -15301,7 +15381,7 @@ index 0000000000000000000000000000000000000000..e0cf222ef9ae9f245de64b7fa4e47a25
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/sidebar_input.rs b/frontends/rioterm/src/screen/panterm/sidebar_input.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..64363ae62add21fede30a2fea70bb2edb6637937
+index 0000000000000000000000000000000000000000..f34c56fdc4c345d3ce50be1e916ac2fb3ec8281e
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/sidebar_input.rs
 @@ -0,0 +1,1545 @@
@@ -15474,7 +15554,7 @@ index 0000000000000000000000000000000000000000..64363ae62add21fede30a2fea70bb2ed
 +                    self.mouse.inside_text_area = false;
 +                    self.mouse.last_cell = None;
 +                    if !custom_cursor {
-+                        window.set_cursor(if point.1 < strip.files.top(height) + 6.0 {
++                        window.set_cursor(if strip.files.resize_grip(point, width, height) {
 +                            CursorIcon::NsResize
 +                        } else { CursorIcon::Pointer });
 +                    }
