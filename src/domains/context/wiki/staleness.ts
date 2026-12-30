@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Panmorphic
 import { realpathSync } from "node:fs";
 import { gitExecFileSync } from "../../../core/internal-git-run.js";
-import { redactSecretString } from "../../../lib/secrets/redaction.js";
+import { redactAllSecrets } from "../../../lib/secrets/redact.js";
 import type { WikiMeta } from "./meta.js";
 import { resolveContainedWikiFile } from "./source-pack.js";
 
@@ -155,6 +155,6 @@ export function wikiPageDiff(cwd: string, gitHead: string, paths: readonly strin
 
 	const trimmed = rawDiff.trimEnd();
 	if (trimmed.length === 0) return null;
-	const redacted = redactSecretString(trimmed);
+	const redacted = redactAllSecrets(trimmed);
 	return truncateUtf8WithMarker(redacted, WIKI_DIFF_MAX_OUTPUT_BYTES, WIKI_DIFF_TRUNCATION_MARKER);
 }
