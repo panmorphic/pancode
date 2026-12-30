@@ -31,11 +31,19 @@ This release is about the PanCode window, the terminal application that the inst
 - Copy and paste work in every text field of the window.
 - Letters in the sidebar and the menus are no longer cut off at some display scales.
 - On Windows, letters no longer go missing in the sidebar and the menus after the window has shown many different ones.
+- On Windows, a window wider than 8192 pixels or a very tall picture no longer closes the window, and neither does a graphics card that drops out while it draws.
+- **Files** on another computer still lists a folder when Git is slow there. It then leaves out the Git marks.
+- One folder of sessions that cannot be read no longer empties **Threads**, and a line cut short by a crash no longer hides a whole conversation from the search.
 
 ### Terminal
 
 - After you send a message, the screen stands still for a shorter moment. The first message of a session gains most.
 - `Alt+I`, the Panes & tabs manager, marks only the pane you are really in.
+- A worker that waits for a free place says when other sessions hold the places, and `Enter` on it no longer offers a way back from details that are not there.
+- A worker stopped at its tool-call limit reads "cut short at its tool-call limit", so you know that its report may be incomplete.
+- `pancode run` no longer ends as failed when a worker reported a check as "not run" and Panos then landed the work and ran that check.
+- "Remember the number 4711 and answer only: noted." is remembered and answered. Before, it was only remembered.
+- A session that PanCode opens by itself names the project settings it ignored because you have not trusted them.
 
 ### Settings
 
