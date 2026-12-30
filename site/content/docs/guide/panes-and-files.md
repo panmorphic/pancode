@@ -9,24 +9,53 @@ PanCode is one program with three faces. They share your models, settings and se
 | You want | Start it with |
 | --- | --- |
 | PanCode in the terminal you have, also over SSH | `pancode` |
-| A window of its own with projects, tabs and splits | The PanCode entry in your app menu |
+| A window of its own with projects, threads, files, tabs and splits | The PanCode entry in your app menu |
 | PanCode in the browser | `pancode gui --open`, or `/web` in a session. See [PanCode on the web and from a phone](/docs/guide/gui.html) |
 
 The PanCode window is a terminal made for PanCode. The installer brings it to Linux x64, WSL 2, Windows x64 and Macs with Apple silicon.
 
 ## The window
 
-It opens with Panos in your home folder. That is the place to ask which project to work on, or for things that belong to no project. The `+` beside a project opens a tab in that project; every tab is a session of its own.
+It opens with Panos in your home folder. That is the place to ask which project to work on, or for things that belong to no project. To work in a project, press Ctrl+Shift+T. A menu asks where the new tab starts: the folder of this tab, home, a recent project, a path you type, or another computer you have set up.
 
 | Key | What it does |
 | --- | --- |
-| Ctrl+Shift+B | Show or hide the sidebar with your projects and tabs |
+| Ctrl+Shift+T | Open a tab where you choose |
+| Ctrl+Shift+B | Show or hide the sidebar |
+| Ctrl+Shift+F | Search conversations, open tabs, threads and file names |
+| Ctrl+Shift+Alt+N | Go to the next session that waits for you |
 | Alt+I | Manage tabs and panes: focus, move, rename, hide, close |
 | Alt+~ | A quick shell beside the conversation |
 
-A badge on a tab says that its session waits for your answer. To have your tabs and sessions back at the next start, set `window.restoreOnLaunch: true` in your user settings.
+To have your tabs back at the next start, set `window.restoreOnLaunch: true` in your user settings. Without it they come back with a **Resume** button and start nothing by themselves.
 
 Panos can use the window too: "run the dev server in a split below" gives you a pane you can see and stop. In `tmux`, `zellij` and `herdr` it can do the same with their panes.
+
+## The sidebar: projects, threads and files
+
+The sidebar lists every tab you have open. **Needs you** at its top names the sessions that wait for your answer and the ones that failed, so you need not look for them.
+
+| Part | Use it to |
+| --- | --- |
+| **Projects** | See your tabs by folder. The `+` beside a project opens a tab in it. |
+| **Threads** | Keep one topic together. A thread is a topic you name, and it holds sessions from any project. Drag a tab onto it, or start a session in it with `+`. |
+| **Files** | See the folder of the tab you are in. Click a file to read it beside the chat. Right-click it for **Mention in the prompt** or **Open in my editor**. |
+
+A switch at the top of the sidebar changes between **Projects** and **Threads**. **Files** stays at the bottom and follows you from tab to tab.
+
+## Example: find what was said and keep the topic together
+
+You worked on rate limits in two repositories and want the place where the retry rule was decided. Press Ctrl+Shift+F and type:
+
+```text
+retry after
+```
+
+**Past conversations** lists the turns where it was said, by you or by Panos. Enter shows the place for reading. Enter again opens that conversation in a tab, at the same place.
+
+To keep that work together, right-click the tab and choose **New thread from this tab**, and name it. Then drag the open tab of the other repository onto the thread. From now on **Threads** shows both under one name.
+
+In another terminal, `/find retry after` runs the same search over conversations, threads and file names.
 
 ## Panels in every terminal
 
@@ -78,7 +107,9 @@ This works over SSH too, for example to answer a question from a laptop: `ssh -t
 
 ## Limits
 
-- The Panes & Tabs manager belongs to the PanCode window. In another terminal, use that program's own keys for tabs and splits.
+- The Panes & tabs manager belongs to the PanCode window. In another terminal, use that program's own keys for tabs and splits.
+- On a Mac, version 0.9.21 keeps the window of 0.9.20. Its sidebar has **Projects** and no **Threads** or **Files**, Cmd+T opens a tab in your home folder at once, and there is no window search. `/find` works there.
+- The search reads only this computer. It looks at what you typed and at the replies, not at tool output.
 - `pancode --persist` keeps a full terminal alive after a lost connection, on Linux with `herdr`. An ordinary terminal ends with its connection.
 - The installer adds a few marked lines to your shell's startup file, so that the window knows each pane's folder. `--no-modify-path` leaves them out, and `pancode uninstall` removes them.
 

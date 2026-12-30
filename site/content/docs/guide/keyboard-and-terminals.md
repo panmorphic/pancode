@@ -62,6 +62,24 @@ interface:
 
 An empty list turns an action's key off. `/help` lists every action with the keys it has now.
 
+## Keys the PanCode window keeps
+
+The PanCode window takes these keys for itself and passes every other key to PanCode.
+
+| Key | On a Mac | What it does |
+| --- | --- | --- |
+| Ctrl+Shift+T | Cmd+T | Opens the menu for a new tab. On a Mac it opens a tab in your home folder at once |
+| Ctrl+Shift+W | Cmd+W | Closes the pane you are in, and the tab when that was its last pane |
+| Ctrl+Shift+B | Ctrl+Shift+B | Shows or hides the sidebar |
+| Ctrl+Shift+F | none, use `/find` | Searches conversations, open tabs, threads and file names |
+| Ctrl+Shift+Alt+N | Ctrl+Shift+Option+N | Goes to the next tab or pane that waits for you |
+| Ctrl+Tab, Ctrl+Shift+Tab | The same | Next and previous tab |
+| Ctrl+Shift+C, Ctrl+Shift+V | Cmd+C, Cmd+V | Copy and paste |
+| Ctrl+=, Ctrl+-, Ctrl+0 | Cmd+=, Cmd+-, Cmd+0 | Larger, smaller and normal text size |
+| F11 | Ctrl+Cmd+F | Fullscreen |
+
+On Windows, Ctrl+V and Shift+Insert paste too.
+
 ## Other keyboard layouts
 
 On a Greek layout the shortcuts follow the position of the key, so Alt and the `μ` key opens the model picker. Text is never rewritten. On other layouts, shortcuts follow the letter.
@@ -74,4 +92,4 @@ In fullscreen, Ctrl+click opens a web link in your browser. Over SSH there is no
 
 - Detection reads environment variables. Over SSH some of them do not arrive, and PanCode then assumes that Alt works. Use Ctrl+G when it does not.
 - `Ctrl+Z` suspends PanCode on Linux and macOS. Windows has no such feature.
-- The window's own shortcuts, such as those for tabs, are in [The PanCode window](/docs/guide/panes-and-files.html).
+- What the sidebar, the new-tab menu and the search of the window do is in [The PanCode window](/docs/guide/panes-and-files.html).
