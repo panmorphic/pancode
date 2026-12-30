@@ -171,7 +171,7 @@
 		"@types/node": "24.19.5",
 		"@vscode/tree-sitter-wasm": "0.3.1",
 		"chalk": "6.0.1",
-		"diff": "9.0.0",
+		"diff": "10.0.1",
 		"entities": "9.0.0",
 		"esbuild": "0.28.2",
 		"marked": "18.4.5",
