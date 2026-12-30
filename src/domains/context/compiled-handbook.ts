@@ -23,9 +23,9 @@ import { sha256Hex } from "../../core/hash.js";
 import { ensureProjectIgnore } from "../../core/project-ignore.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
+import { sourceWorkerUrl } from "../../core/source-worker-url.js";
 import type { ProjectPromptContext } from "./contract.js";
 import { renderPromptContext } from "./prompt-context.js";
-import { sourceWorkerUrl } from "./source-worker-url.js";
 
 export interface CompiledProjectHandbook {
 	/** Absolute path of the cached Markdown; the prompt cites it as the handbook's path. */

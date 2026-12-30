@@ -118,10 +118,10 @@ function writeCache(file: string, body: unknown): void {
 }
 
 /** The listing cache of one `sessions/<bucket>` directory, read once; concurrent writers race harmlessly. */
-export function openListingCache(bucket: string): ListingCache {
+export function openListingCache(bucket: string, root?: string): ListingCache {
 	let file: string;
 	try {
-		file = cacheFile(pancodeCacheDir(), bucket);
+		file = cacheFile(root ?? pancodeCacheDir(), bucket);
 	} catch {
 		// No usable cache root: every listing parses, as it did before the cache.
 		return { get: () => undefined, set() {}, save() {} };

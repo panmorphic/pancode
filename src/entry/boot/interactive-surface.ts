@@ -4,10 +4,10 @@ import { mcpLiveStatuses } from "../../cli/mcp.js";
 import { formatBootTrace } from "../../core/boot-trace.js";
 import { armRestartHandoff } from "../../core/restart-handoff.js";
 import { mainRoute, routeOf, targetWithDefaultModel } from "../../core/route-layers.js";
+import { sourceWorkerUrl } from "../../core/source-worker-url.js";
 import { terminalHost as detectTerminalHost, outerHerdrCoords } from "../../core/terminal-host.js";
 import { pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
 import { onHostLedgerAppend } from "../../domains/agentives/index.js";
-import { sourceWorkerUrl } from "../../domains/context/source-worker-url.js";
 import {
 	createBackgroundCallJournal,
 	createTurnReaderService,
