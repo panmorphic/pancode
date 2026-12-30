@@ -211,7 +211,7 @@ function skillSourceOrigin(skill: Skill): string {
 function skillExecutionFrame(skill: Skill, workspaceRoot: string): string[] {
 	const files =
 		skill.mcp === undefined
-			? `${skill.baseDir} holds only this skill's own resource files; it is never the working directory.`
+			? `Read a file this skill links with read at ${skill.baseDir}/<its path>; that directory holds only the skill's own files and is never the working directory.`
 			: `MCP server ${skill.mcp.serverId} serves this skill's own files; none of them is on disk or in the workspace.`;
 	return [
 		"How to read this skill:",
@@ -1344,8 +1344,7 @@ export function createContextTool(
 				if (!getSettings)
 					return {
 						kind: "error",
-						message:
-							"An authoritative live settings snapshot is unavailable in this run. Ask the user to open /settings or run pancode config inspect; do not infer current limits from defaults.",
+						message: `context: scope=${scope} reads live settings, which this run does not have. Do not infer current limits from defaults; if the task needs one, say so in your result.`,
 					};
 			}
 			if (scope === "settings") {
