@@ -221,12 +221,6 @@ export async function runGatewayDescribe(
 		};
 	}
 	const direct = surfaceSpecPlacement(spec, allowed) === "direct";
-	if (direct && name !== ToolNames.Dispatch && name !== ToolNames.Gateway) {
-		return {
-			kind: "error",
-			message: `gateway: ${directCallGuidance(name)}`,
-		};
-	}
 	const kind = gatewayCapabilityKind(spec.name);
 	const rosters = name === ToolNames.Dispatch ? spec.describeDispatchRosters?.() : undefined;
 	return {
