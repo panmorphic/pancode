@@ -268,7 +268,7 @@ export function createAppStartup(scope: ApplicationScope) {
 					if (selection.session !== deps.session?.current()?.id)
 						return notify("warning", "This tab changed conversations. Search again.");
 					if (scope.overlayLifecycle.getState() !== "closed")
-						return notify("warning", "Close the overlay before jumping to a search result.");
+						return notify("warning", "Close what is open over the chat, then choose the result again.");
 					if (!revealConversation(tui, selection)) notify("warning", "Transcript search is unavailable in this view.");
 				},
 				() => notify("warning", "Could not connect transcript search."),
