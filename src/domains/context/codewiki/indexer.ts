@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Panmorphic
-import { accessSync, constants, readFileSync, statSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { accessSync, constants, readdirSync, readFileSync, statSync } from "node:fs";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { classifyCHeaderLanguage, isAmbiguousHeaderPath } from "../../../core/c-header-language.js";
 import { sha256Hex } from "../../../core/hash.js";
 import { relativePathEscapes } from "../../../core/path-containment.js";
@@ -46,6 +46,11 @@ export interface CodewikiBuildOptions {
 	slicer?: CooperativeSlicer;
 	/** Content digests by path from the caller's bracketing scan: a file matching its indexed hash is not read again. */
 	digests?: ReadonlyMap<string, string>;
+	/**
+	 * Resolve every import again in a sync. An index of another checkout needs it: a file Git ignores there, such as a
+	 * build output, can shadow a target that is indexed here.
+	 */
+	resolveAllEdges?: boolean;
 }
 
 let treeSitterExtractorPromise: Promise<TreeSitterExtractor> | null = null;
@@ -81,6 +86,14 @@ const RESOLUTION_EXTENSIONS = [
 	".rb",
 	".cs",
 ];
+const INDEX_NAMES = uniqueSorted(RESOLUTION_EXTENSIONS.map((ext) => `index${ext}`));
+/** What an import's path may end in on disk, in the order the candidates are tried. */
+const CANDIDATE_SUFFIXES = ["", ...uniqueSorted([...RESOLUTION_EXTENSIONS, ...INDEX_NAMES.map((name) => `/${name}`)])];
+/** The same after a path that lost its `.js`, which may name a TypeScript source. */
+const JS_CANDIDATE_SUFFIXES = uniqueSorted([
+	...CANDIDATE_SUFFIXES.map((suffix) => `.js${suffix}`),
+	...TS_JS_EXTENSIONS,
+]);
 
 function compareStrings(a: string, b: string): number {
 	return a.localeCompare(b);
@@ -879,16 +892,13 @@ function localImportBase(fromDir: string, specifier: string): string | null {
 function candidatePathsForImport(cwd: string, fromRel: string, specifier: string): string[] {
 	const base = localImportBase(dirname(join(cwd, fromRel)), specifier);
 	if (!base) return [];
-	const candidates = [base];
-	for (const ext of RESOLUTION_EXTENSIONS) candidates.push(`${base}${ext}`);
-	for (const ext of RESOLUTION_EXTENSIONS) candidates.push(join(base, `index${ext}`));
-	if (specifier.endsWith(".js")) {
-		const stripped = base.replace(/\.js$/, "");
-		for (const ext of TS_JS_EXTENSIONS) candidates.push(`${stripped}${ext}`);
-	}
-	return uniqueSorted(
-		candidates.map((candidate) => normalizeRel(cwd, candidate)).filter((candidate) => !relativePathEscapes(candidate)),
-	);
+	const rel = normalizeRel(cwd, base);
+	// The workspace itself: only an index file in it stays inside.
+	if (rel === "") return INDEX_NAMES;
+	if (relativePathEscapes(rel)) return [];
+	return specifier.endsWith(".js")
+		? JS_CANDIDATE_SUFFIXES.map((suffix) => rel.slice(0, -".js".length) + suffix)
+		: CANDIDATE_SUFFIXES.map((suffix) => rel + suffix);
 }
 
 /**
@@ -904,6 +914,32 @@ function candidatePathsForImport(cwd: string, fromRel: string, specifier: string
 function createImportResolver(cwd: string) {
 	const candidatesByOrigin = new Map<string, string[]>();
 	const onDisk = new Map<string, boolean>();
+	const listings = new Map<string, ReadonlySet<string> | null>();
+	/** Lower-case names in a directory; null when it cannot be listed. */
+	const namesIn = (dir: string): ReadonlySet<string> | null => {
+		let names = listings.get(dir);
+		if (names === undefined) {
+			names = new Set<string>();
+			if (dirname(dir) === dir || mayExist(dir)) {
+				try {
+					names = new Set(readdirSync(join(cwd, dir)).map((name) => name.toLowerCase()));
+				} catch (error) {
+					const { code } = error as NodeJS.ErrnoException;
+					if (code !== "ENOENT" && code !== "ENOTDIR") names = null;
+				}
+			}
+			listings.set(dir, names);
+		}
+		return names;
+	};
+	/**
+	 * Nearly every candidate names no file, and one listing answers for all of them in a directory. A disk may ignore
+	 * case, and macOS lists an accented name in another form than it was asked for, so only plain names are ruled out.
+	 */
+	const mayExist = (path: string): boolean => {
+		const name = basename(path);
+		return /[^ -~]/.test(name) || namesIn(dirname(path))?.has(name.toLowerCase()) !== false;
+	};
 	const candidatesFor = (fromRel: string, specifier: string): string[] => {
 		// The candidate set is a function of the directory, not the file: every
 		// sibling importing the same specifier resolves through the same list.
@@ -944,11 +980,13 @@ function createImportResolver(cwd: string) {
 	const isFile = (candidate: string): boolean => {
 		const cached = onDisk.get(candidate);
 		if (cached !== undefined) return cached;
-		let exists: boolean;
-		try {
-			exists = statSync(join(cwd, candidate)).isFile();
-		} catch {
-			exists = false;
+		let exists = false;
+		if (mayExist(candidate)) {
+			try {
+				exists = statSync(join(cwd, candidate)).isFile();
+			} catch {
+				// Gone, or a link to nothing.
+			}
 		}
 		onDisk.set(candidate, exists);
 		return exists;
@@ -1017,7 +1055,7 @@ async function buildEdges(
 /**
  * Update edges only for changed files and unchanged files whose resolved targets can shift.
  *
- * Only a full rebuild notices unindexed paths (e.g. gitignored files) shadowing indexed targets.
+ * Only resolving every edge notices unindexed paths (e.g. gitignored files) shadowing indexed targets.
  */
 async function updateEdgesIncremental(
 	cwd: string,
@@ -1320,10 +1358,13 @@ async function updateCodewikiPaths(
 	const keptFiles: BuiltFile[] = codewiki.files
 		.filter((file) => !changedPathSet.has(file.path))
 		.map((file) => ({ file, symbols: symbolsByFileId.get(file.id) ?? [] }));
-	return codewikiFromBuiltFiles(cwd, codewiki.language, [...keptFiles, ...rebuiltFiles], slicer, {
-		previous: codewiki,
-		changedPathSet,
-	});
+	return codewikiFromBuiltFiles(
+		cwd,
+		codewiki.language,
+		[...keptFiles, ...rebuiltFiles],
+		slicer,
+		options.resolveAllEdges ? undefined : { previous: codewiki, changedPathSet },
+	);
 }
 
 /**
@@ -1380,7 +1421,7 @@ export async function syncCodewiki(
 	if (changedPaths.size === 0) {
 		// A fingerprint-domain upgrade also reconciles resolver changes even
 		// when source hashes still match the old artifact.
-		if (!codewiki.files.some((file) => file.lang === "python")) return codewiki;
+		if (!options.resolveAllEdges && !codewiki.files.some((file) => file.lang === "python")) return codewiki;
 		const edges = await buildEdges(cwd, codewiki.files, slicer);
 		return JSON.stringify(edges) === JSON.stringify(codewiki.edges) ? codewiki : { ...codewiki, edges };
 	}
