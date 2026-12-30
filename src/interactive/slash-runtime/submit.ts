@@ -6,6 +6,7 @@
  * records, and the chat admission that expands a line, installs a missing skill and submits it.
  */
 
+import { yieldToInput } from "../../core/timers.js";
 import { WORKER_RESULT_ORIGIN } from "../../core/turn-origin.js";
 import { installSkill } from "../../domains/hub/index.js";
 import { parseSlashCommand } from "../../session-control/slash-commands.js";
@@ -125,6 +126,7 @@ export function createSlashSubmit(scope: Pick<SlashRuntimeScope, "deps" | "cwd" 
 								stamp("preparation-start");
 								await deps.settleVisibleFrame?.("submit-preparing");
 								stamp("preparation-commit");
+								await yieldToInput();
 							},
 						}
 					: {}),
