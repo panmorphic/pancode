@@ -405,29 +405,19 @@ const CI_SETUP_RE =
 /** Leading env assignments prefixed onto a command (`FOO=1 cmd ...`). */
 const LEADING_ENV_ASSIGNMENT_RE = /^(?:[A-Za-z_]\w*=(?:[^\s"';|&]*|'[^']*'|"(?:[^"\\]|\\.)*")\s+)+/;
 /** Leading `env` wrapper prefixed onto a command (`env [FLAGS] [VAR=VAL ...] cmd ...`). */
-const LEADING_ENV_CMD_RE = /^env(?:\s+(?:-[iu0]+|-u\s+\S+|--ignore-environment|--unset(?:=\S+|\s+\S+)|--))*\s+/;
+const LEADING_ENV_CMD_RE = /^env(?:\s+(?:-[i0]+|-u\s+\S+|--ignore-environment|--unset(?:=\S+|\s+\S+)|--))*\s+/;
 /** Global or machine-mutating tool installs that must never be named as verification gates. */
 const GLOBAL_TOOL_INSTALL_RE =
 	/^(?:uv(?:\s+(?:--?[A-Za-z0-9][A-Za-z0-9-]*=\S+|--?[A-Za-z0-9][A-Za-z0-9-]*(?:\s+(?!(?:tool|run)\b)(?:[^\s"'-][^\s"']*|'[^']*'|"(?:[^"\\]|\\.)*"))?))*\s+tool\s+(?:install|upgrade|uninstall)|(?:python3?\s+-m\s+)?pipx\s+(?:install|upgrade|inject)|cargo\s+b?install|go\s+install|yarn\s+global\s+add|(?:npm|pnpm|bun)\s+(?:-g|--global)\s+(?:install|i|add)|npm\s+(?:install|i|add)(?:\s+.*)?\s+(?:-g|--global)|(?:pnpm|bun)\s+add(?:\s+.*)?\s+(?:-g|--global))(?:\s|$)/;
 /** A self-contained single-line POSIX `for` loop (`for f in ...; do ...; done`). */
-const POSIX_FOR_LOOP_RE = /^for\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+[^;]+;\s*do\s+(.+);\s*done$/;
+const POSIX_FOR_LOOP_RE = /^for\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s[^;]+;\s*do\s(.+);\s*done$/;
 /** A line of assignments alone runs nothing; keep env-prefixed commands such as `CI=true npm test` (#82). */
 const CI_ASSIGNMENT_RE = /^(?:[A-Za-z_]\w*=(?:[^\s"';|&]*|'[^']*'|"(?:[^"\\]|\\.)*")(?:\s+|$))+(?:#.*)?$/;
 
-function ciPythonToolRe(tool: "pytest" | "tox"): RegExp {
-	const boundary = `(?:^|[;&|])\\s*(?:(?:do|then|else)\\s+)?`;
-	const envPrefix = `(?:(?:env(?:\\s+(?:-[iu0]+|-u\\s+\\S+|--))*\\s+)|(?:[A-Za-z_]\\w*=(?:[^\\s"';|&]*|'[^']*'|"(?:[^"\\\\]|\\\\.)*")\\s+))*`;
-	const flagWithKnownValue = `(?:--(?:with|with-editable|with-requirements|extra|group|only-group|no-group|package|directory|project|python|env-file|color|cache-dir|index|default-index|name|prefix)|-[pCne])\\s+[^\\s;&|]+`;
-	const genericFlag = `(?:--?[A-Za-z0-9][A-Za-z0-9-]*=[^\\s;&|]+|--?[A-Za-z0-9][A-Za-z0-9-]*(?:\\s+(?!(?:${tool}|python(?:3(?:\\.\\d+)?)?|run)(?=$|\\s|[;&|]))[^\\s;&|-][^\\s;&|]*)?)`;
-	const launcherFlags = `(?:\\s+(?:${flagWithKnownValue}|${genericFlag}))*`;
-	const launcher = `(?:(?:uv|poetry|pipenv|pdm|rye|hatch|conda)${launcherFlags}\\s+run${launcherFlags}(?:\\s+--)?\\s+)?`;
-	const pythonModule = `(?:(?:(?:[^\\s;&|]*\\/)?bin\\/)?python(?:3(?:\\.\\d+)?)?(?:\\s+-[A-Za-z0-9]+(?:\\s+[^\\s;&|-][^\\s;&|]*)?)*\\s+-m\\s+)`;
-	const directBin = `(?:(?:[^\\s;&|]*\\/)?bin\\/)?`;
-	return new RegExp(`${boundary}${envPrefix}${launcher}(?:${pythonModule}${tool}|${directBin}${tool})(?=$|\\s|[;&|])`);
-}
-
-const CI_PYTEST_RE = ciPythonToolRe("pytest");
-const CI_TOX_RE = ciPythonToolRe("tox");
+const PYTHON_LAUNCHERS: ReadonlySet<string> = new Set(["uv", "poetry", "pipenv", "pdm", "rye", "hatch", "conda"]);
+/** Launcher options whose value is the next word, so `uv run --with pytest lint` runs `lint`. */
+const LAUNCHER_VALUE_FLAG_RE =
+	/^(?:--(?:with|with-editable|with-requirements|extra|group|only-group|no-group|package|directory|project|python|env-file|color|cache-dir|index|default-index|name|prefix)|-[pCne])$/;
 const MAX_CI_GATE_COMMANDS = 8;
 
 function stripLeadingEnv(rawSegment: string): string {
@@ -439,9 +429,11 @@ function stripLeadingEnv(rawSegment: string): string {
 	}
 }
 
+/** Whitespace is collapsed first: CI text is untrusted, and the patterns above backtrack over long runs of it. */
 function splitCommandSegments(command: string): string[] {
 	return command
-		.split(/\s*(?:&&|\|\||[;|])\s*/)
+		.replace(/\s+/g, " ")
+		.split(/ ?(?:&&|\|\||[;&|]) ?/)
 		.map(stripLeadingEnv)
 		.filter((segment) => segment.length > 0);
 }
@@ -451,6 +443,22 @@ function isGlobalToolInstall(command: string): boolean {
 		if (GLOBAL_TOOL_INSTALL_RE.test(segment)) return true;
 	}
 	return false;
+}
+
+/** Whether a command runs `tool` itself, from a `bin/` directory, as a Python module or through a launcher. */
+function runsPythonTool(command: string, tool: "pytest" | "tox"): boolean {
+	return splitCommandSegments(command).some((segment) => {
+		const words = segment.split(" ");
+		let at = 0;
+		if (PYTHON_LAUNCHERS.has(words[0] ?? "")) {
+			at = words.indexOf("run") + 1;
+			if (at === 0) return false;
+			while (words[at]?.startsWith("-")) at += LAUNCHER_VALUE_FLAG_RE.test(words[at] ?? "") ? 2 : 1;
+		}
+		const program = `/${words[at] ?? ""}`;
+		if (program === `/${tool}` || program.endsWith(`/bin/${tool}`)) return true;
+		return /\/python(?:3(?:\.\d+)?)?$/.test(program) && words[words.indexOf("-m", at) + 1] === tool;
+	});
 }
 
 /**
@@ -556,8 +564,8 @@ export function verificationSection(cwd: string, tomlFiles: TomlFileReader): Pan
 	}
 	if (existsSync(resolve(cwd, "go.mod"))) lines.push("Go validation commands: `go build ./...` and `go test ./...`.");
 	const ci = ciGateLines(cwd);
-	const ciCoversPytest = ci.commands.some((cmd) => CI_PYTEST_RE.test(cmd));
-	const ciCoversTox = ci.commands.some((cmd) => CI_TOX_RE.test(cmd));
+	const ciCoversPytest = ci.commands.some((cmd) => runsPythonTool(cmd, "pytest"));
+	const ciCoversTox = ci.commands.some((cmd) => runsPythonTool(cmd, "tox"));
 	const pythonLines = pythonVerificationLines(cwd, tomlFiles).filter((line) => {
 		if (ciCoversPytest && /`[^`]*\bpytest\b[^`]*`/.test(line)) return false;
 		if (ciCoversTox && /`[^`]*\btox\b[^`]*`/.test(line)) return false;

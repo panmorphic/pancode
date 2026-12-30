@@ -31,87 +31,7 @@ import { HANDBOOK_TARGETS, type PancodeMdSection } from "./pancode-md.js";
 import { claimsConflict, contradictingFact, factClaims, forbidsCitation, treeFacts } from "./tree-facts.js";
 
 const RULE_LANGUAGE_RE = /\b(?:never|must|forbidden|required|do not|don't|preserve|only|ask the user before)\b/i;
-const PROHIBITIVE_POLARITY_RE =
-	/\b(?:never|not|cannot|no|neither|nor|avoid(?:s|ing)?|forbid(?:s|den|ding)?|prohibit(?:s|ed|ing)?|disallow(?:s|ed|ing)?|ban(?:s|ned|ning)?|refrain)\b|\b(?:don|doesn|didn|isn|aren|wasn|weren|shouldn|mustn|won|wouldn|can|couldn)['’]t\b/i;
 const MAX_UNVERIFIABLE_RULES = 6;
-
-interface GeneratedRuleEntry {
-	text: string;
-	sentences: ReadonlyArray<{ text: string; normalized: string }>;
-	tokens: ReadonlySet<string>;
-	bareWords: ReadonlySet<string>;
-}
-
-function siblingRuleTokens(rule: string): ReadonlySet<string> {
-	return new Set([...handbookRuleTokens(rule)].map((token) => token.replace(/^(`[a-z_$][\w$.]*)\(\)$/, "$1")));
-}
-
-function isNegativePolarity(text: string): boolean {
-	return PROHIBITIVE_POLARITY_RE.test(text.replace(/`[^`\n]*`/g, " "));
-}
-
-function samePolarity(a: string, b: string): boolean {
-	return isNegativePolarity(a) === isNegativePolarity(b);
-}
-
-function sharesCitationsAndProse(
-	unitTokens: ReadonlySet<string>,
-	compatible: ReadonlyArray<ReadonlySet<string>>,
-): boolean {
-	const unitCitations = [...unitTokens].filter((token) => token.startsWith("`"));
-	if (unitCitations.length < 2) return false;
-	const unitProse = [...unitTokens].filter((token) => !token.startsWith("`"));
-	if (unitProse.length === 0) return false;
-	return compatible.some((other) => {
-		const sharedCitations = unitCitations.filter((token) => other.has(token));
-		if (sharedCitations.length < 2) return false;
-		const otherProse = [...other].filter((token) => !token.startsWith("`"));
-		if (otherProse.length === 0) return false;
-		const smaller = unitProse.length <= otherProse.length ? unitProse : otherProse;
-		const larger = new Set(unitProse.length <= otherProse.length ? otherProse : unitProse);
-		return smaller.filter((token) => larger.has(token)).length / smaller.length >= 0.35;
-	});
-}
-
-function draftCoversRule(
-	line: string,
-	rawSentences: ReadonlyArray<string>,
-	generatedEntries: ReadonlyArray<GeneratedRuleEntry>,
-): boolean {
-	if (
-		rawSentences.every((rawSentence) => {
-			const normalized = normalizeHandbookRule(rawSentence);
-			return generatedEntries.some((entry) =>
-				entry.sentences.some(
-					(draftSentence) => samePolarity(rawSentence, draftSentence.text) && draftSentence.normalized.includes(normalized),
-				),
-			);
-		})
-	) {
-		return true;
-	}
-	const unitTokens = siblingRuleTokens(line);
-	const identifiers = [...unitTokens].filter((token) => /^`[a-z_$][\w$]*$/.test(token));
-	const compatible = generatedEntries
-		.filter((entry) => sameRuleIds(line, entry.text) && samePolarity(line, entry.text))
-		.flatMap((entry) => {
-			const bareCitations = identifiers.filter((token) => !entry.tokens.has(token) && entry.bareWords.has(token.slice(1)));
-			if (bareCitations.length === 0) return [entry.tokens];
-			// Compare the draft with those words quoted too, without counting them as both citation and prose.
-			const cited = new Set(entry.tokens);
-			for (const token of bareCitations) {
-				cited.delete(token.slice(1));
-				cited.add(token);
-			}
-			return [entry.tokens, cited];
-		});
-	if (compatible.length === 0) return false;
-	return (
-		restatesHandbookRule(unitTokens, compatible) ||
-		rewordedRule(unitTokens, compatible, 0.55) !== undefined ||
-		sharesCitationsAndProse(unitTokens, compatible)
-	);
-}
 
 /**
  * Root handbooks are authored policy, but a sibling handbook may be stale or
@@ -128,24 +48,15 @@ export function authoredProjectRules(
 	options: { verifiedOnly?: boolean } = {},
 ): PancodeMdSection[] {
 	const normalize = normalizeHandbookRule;
-	const generatedRules = [
-		...output.invariants,
-		...output.conventions,
-		...(output.sections ?? []).flatMap((section) => handbookBlocks(section.body)),
-	];
-	const generatedEntries: GeneratedRuleEntry[] = generatedRules.map((text) => ({
-		text,
-		sentences: text.split(/(?<=[.!?])\s+(?=[A-Z])/).map((sentence) => ({
-			text: sentence,
-			normalized: normalize(sentence),
-		})),
-		tokens: siblingRuleTokens(text),
-		bareWords: new Set(
-			normalize(text)
-				.toLowerCase()
-				.match(/`[^`\n]+`|[\w$]+/g),
-		),
-	}));
+	// Only a draft rule equal to the authored one stands in for it. A looser match lets an inverted, narrowed or
+	// unrelated rule replace a safety rule, and a repeated rule costs less than a lost one.
+	const drafted = new Set(
+		[
+			...output.invariants,
+			...output.conventions,
+			...(output.sections ?? []).flatMap((section) => handbookBlocks(section.body)),
+		].map(normalize),
+	);
 	const facts = treeFacts(input.cwd, input.enforcement?.ciCommands ?? []);
 	const units: Array<{ line: string; file: string; at: number; operating: boolean; key: string; order: number }> = [];
 	const sourcesByKey = new Map<string, Set<string>>();
@@ -219,12 +130,11 @@ export function authoredProjectRules(
 		const verified =
 			citations.length > 0 ? unforbidden.some((token) => groundedToken(token, corpus)) : grounded.length > 0;
 		const line = grounded.length > 0 ? grounded.replace(/\s*\n\s*/g, " ") : unit.line;
-		const rawSentences = line.split(/(?<=[.!?])\s+(?=[A-Z])/);
 		if (seen.has(unit.key)) {
 			record(unit, citations, verified ? "verified" : "unverifiable", "an earlier unit states it", false);
 			continue;
 		}
-		if (draftCoversRule(line, rawSentences, generatedEntries)) {
+		if (drafted.has(normalize(line))) {
 			seen.add(unit.key);
 			record(unit, citations, verified ? "verified" : "unverifiable", "the draft already states it", true);
 			continue;
