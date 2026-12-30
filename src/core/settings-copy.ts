@@ -991,6 +991,14 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 			always: "reserve the rightmost column for the scrollbar",
 		},
 	},
+	"interface.smoothText": {
+		label: "Smooth text",
+		description: "Show replies and thinking at a steady pace in PanTerm instead of in bursts.",
+	},
+	"interface.smoothScroll": {
+		label: "Smooth scroll",
+		description: "Glide between rows when scrolling or following new lines in PanTerm's fullscreen transcript.",
+	},
 	"interface.desktopNotifications": {
 		label: "Desktop notifications",
 		description:

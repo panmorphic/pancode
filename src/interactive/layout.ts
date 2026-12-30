@@ -59,7 +59,7 @@ interface LayoutParts {
 interface LayoutOptions {
 	mode?: TuiMode;
 	fullscreenScrollbar?: ScrollViewScrollbar;
-	onTranscript?: (view: ScrollView) => void;
+	onTranscript?: (view: TranscriptScrollView) => void;
 	onOpenLink?: (url: string) => void;
 	requestContentRender?: () => void;
 	/** Terminal height. With it the bottom-region manager keeps to the transcript's budget and folds on a short screen. */
@@ -329,6 +329,9 @@ class TranscriptScrollView extends ScrollView {
 	/** The transcript, which can have newer rows to lay out for the place this view is at. */
 	chat: TranscriptComponent | undefined;
 	private covered = 0;
+	get isCovered(): boolean {
+		return this.covered > 0;
+	}
 	/** The operator scrolled, so nothing lies over the content until the composer is back at rest. */
 	private reached = false;
 	private requestRender: () => void = () => {};

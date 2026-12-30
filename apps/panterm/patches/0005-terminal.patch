@@ -72,18 +72,19 @@ index 799da186cf0f15d73e014155d6119b62af7f3cad..53ac7262aab648fde9a206c1da1a5981
      }
  }
 diff --git a/rio-vt/src/ansi/mode.rs b/rio-vt/src/ansi/mode.rs
-index 93a829025b73752121255ace4b9b4a3be9d06797..30bcc4ad906e3a17b0db3cabff6d55865304babe 100644
+index 93a829025b73752121255ace4b9b4a3be9d06797..f42b35b0b2f05c58617f46f383e49c7074619fb6 100644
 --- a/rio-vt/src/ansi/mode.rs
 +++ b/rio-vt/src/ansi/mode.rs
-@@ -72,6 +72,7 @@ impl PrivateMode {
+@@ -72,6 +72,8 @@ impl PrivateMode {
              2004 => Self::Named(NamedPrivateMode::BracketedPaste),
              2026 => Self::Named(NamedPrivateMode::SyncUpdate),
              2027 => Self::Named(NamedPrivateMode::GraphemeCluster),
 +            7701 => Self::Named(NamedPrivateMode::RefreshRateReport),
++            7702 => Self::Named(NamedPrivateMode::SmoothScroll),
              _ => Self::Unknown(mode),
          }
      }
-@@ -143,6 +144,12 @@ pub enum NamedPrivateMode {
+@@ -143,6 +145,14 @@ pub enum NamedPrivateMode {
      /// width-bearing codepoint. Queryable via DECRQM, which is how
      /// applications detect support. Default: reset.
      GraphemeCluster = 2027,
@@ -93,23 +94,26 @@ index 93a829025b73752121255ace4b9b4a3be9d06797..30bcc4ad906e3a17b0db3cabff6d5586
 +    /// immediately and again whenever the window's monitor refresh rate
 +    /// changes (`0` if unknown). Reset (`CSI ? 7701 l`) stops reporting.
 +    RefreshRateReport = 7701,
++    /// PanTerm: animate scroll regions on the alternate screen.
++    SmoothScroll = 7702,
  }
 
  /// Mode for clearing line.
 diff --git a/rio-vt/src/crosswords/mod.rs b/rio-vt/src/crosswords/mod.rs
-index 610719b934c606f864ef68f8821518dd1873a4b5..b241dbb11122942937cacdbd81b1e1b101dd9af5 100644
+index 610719b934c606f864ef68f8821518dd1873a4b5..0cd6f8d2fbfa5e258803807d522b6d1840d71c9d 100644
 --- a/rio-vt/src/crosswords/mod.rs
 +++ b/rio-vt/src/crosswords/mod.rs
-@@ -116,6 +116,8 @@ bitflags! {
+@@ -116,6 +116,9 @@ bitflags! {
          /// DEC private mode 69 (DECLRMM): `CSI Pl ; Pr s` sets the left
          /// and right margins instead of saving the cursor.
          const LEFT_RIGHT_MARGIN       = 1 << 26;
 +        /// PanTerm DEC private mode 7701: monitor refresh-rate reporting.
 +        const REFRESH_RATE_REPORT     = 1 << 27;
++        const SMOOTH_SCROLL           = 1 << 30;
          const MOUSE_MODE = Self::MOUSE_REPORT_CLICK.bits() | Self::MOUSE_MOTION.bits() | Self::MOUSE_DRAG.bits() | Self::MOUSE_REPORT_X10.bits();
          const KITTY_KEYBOARD_PROTOCOL = Self::DISAMBIGUATE_ESC_CODES.bits()
                                        | Self::REPORT_EVENT_TYPES.bits()
-@@ -585,6 +587,7 @@ where
+@@ -585,6 +588,7 @@ where
      semantic_escape_chars: String,
      pub grid: Grid<Square>,
      inactive_grid: Grid<Square>,
@@ -117,7 +121,7 @@ index 610719b934c606f864ef68f8821518dd1873a4b5..b241dbb11122942937cacdbd81b1e1b1
      scroll_region: Range<Line>,
      /// The left and right margins (DECSLRM), as the columns between them
      /// (end exclusive). The whole width unless DECLRMM is set. Shared by
-@@ -723,7 +726,6 @@ impl<U: EventListener> Crosswords<U> {
+@@ -723,7 +727,6 @@ impl<U: EventListener> Crosswords<U> {
          let cols = dimensions.columns();
          let rows = dimensions.screen_lines();
          let grid = Grid::new(rows, cols, scrollback_history_limit);
@@ -125,7 +129,7 @@ index 610719b934c606f864ef68f8821518dd1873a4b5..b241dbb11122942937cacdbd81b1e1b1
 
          let scroll_region = Line(0)..Line(rows as i32);
          let semantic_escape_chars = String::from(",│`|:\"' ()[]{}<>\t\0");
-@@ -737,7 +739,10 @@ impl<U: EventListener> Crosswords<U> {
+@@ -737,7 +740,10 @@ impl<U: EventListener> Crosswords<U> {
              semantic_escape_chars,
              selection: None,
              grid,
@@ -137,7 +141,7 @@ index 610719b934c606f864ef68f8821518dd1873a4b5..b241dbb11122942937cacdbd81b1e1b1
              active_charset: CharsetIndex::default(),
              scroll_region,
              horizontal_margins: 0..cols,
-@@ -1176,7 +1181,9 @@ impl<U: EventListener> Crosswords<U> {
+@@ -1176,7 +1182,9 @@ impl<U: EventListener> Crosswords<U> {
          self.grid.track_reflow_remap = active_has_placements;
          self.inactive_grid.track_reflow_remap = inactive_has_placements;
          self.grid.resize(!is_alt, num_lines, num_cols);
@@ -148,9 +152,11 @@ index 610719b934c606f864ef68f8821518dd1873a4b5..b241dbb11122942937cacdbd81b1e1b1
          self.grid.track_reflow_remap = false;
          self.inactive_grid.track_reflow_remap = false;
          let active_remap = self.grid.reflow_remap.take();
-@@ -3694,6 +3701,11 @@ impl<U: EventListener> Crosswords<U> {
+@@ -3693,7 +3701,13 @@ impl<U: EventListener> Crosswords<U> {
+     }
 
      pub fn swap_alt(&mut self) {
++        self.mode.remove(Mode::SMOOTH_SCROLL);
          if !self.mode.contains(Mode::ALT_SCREEN) {
 +            if !self.alt_initialized {
 +                self.inactive_grid =
@@ -160,10 +166,15 @@ index 610719b934c606f864ef68f8821518dd1873a4b5..b241dbb11122942937cacdbd81b1e1b1
              // Set alt screen cursor to the current primary screen cursor.
              self.inactive_grid.cursor = self.grid.cursor.clone();
 
-@@ -4285,6 +4297,14 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -4285,6 +4299,19 @@ impl<U: EventListener> Handler for Crosswords<U> {
                  self.mode.insert(Mode::SYNC_UPDATE);
                  self.sync_update_started = Some(crate::time::Instant::now());
              }
++            NamedPrivateMode::SmoothScroll => {
++                if self.mode.contains(Mode::ALT_SCREEN) {
++                    self.mode.insert(Mode::SMOOTH_SCROLL);
++                }
++            }
 +            NamedPrivateMode::RefreshRateReport => {
 +                self.mode.insert(Mode::REFRESH_RATE_REPORT);
 +                self.ui_query_sent();
@@ -175,27 +186,31 @@ index 610719b934c606f864ef68f8821518dd1873a4b5..b241dbb11122942937cacdbd81b1e1b1
          }
      }
 
-@@ -4371,6 +4391,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -4371,6 +4398,10 @@ impl<U: EventListener> Handler for Crosswords<U> {
              NamedPrivateMode::BlinkingCursor => {}
              NamedPrivateMode::GraphemeCluster => self.mode.remove(Mode::GRAPHEME_CLUSTER),
              NamedPrivateMode::SyncUpdate => self.end_sync_update(),
++            NamedPrivateMode::SmoothScroll => self.mode.remove(Mode::SMOOTH_SCROLL),
 +            NamedPrivateMode::RefreshRateReport => {
 +                self.mode.remove(Mode::REFRESH_RATE_REPORT);
 +            }
          }
      }
 
-@@ -4432,6 +4455,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -4432,6 +4463,12 @@ impl<U: EventListener> Handler for Crosswords<U> {
                  NamedPrivateMode::SyncUpdate => {
                      self.mode.contains(Mode::SYNC_UPDATE).into()
                  }
++                NamedPrivateMode::SmoothScroll => {
++                    self.mode.contains(Mode::SMOOTH_SCROLL).into()
++                }
 +                NamedPrivateMode::RefreshRateReport => {
 +                    self.mode.contains(Mode::REFRESH_RATE_REPORT).into()
 +                }
                  NamedPrivateMode::ColumnMode => ModeState::NotSupported,
              },
              PrivateMode::Unknown(_) => ModeState::NotSupported,
-@@ -4951,8 +4977,10 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -4951,8 +4988,10 @@ impl<U: EventListener> Handler for Crosswords<U> {
      }
 
      fn set_progress_report(&mut self, report: crate::event::ProgressReport) {
@@ -208,7 +223,7 @@ index 610719b934c606f864ef68f8821518dd1873a4b5..b241dbb11122942937cacdbd81b1e1b1
      }
 
      fn set_program_status(&mut self, status: crate::event::ProgramStatus) {
-@@ -5650,8 +5678,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -5650,8 +5689,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
      #[inline]
      fn report_version(&mut self) {
          trace!("Reporting terminal version (XTVERSION)");
@@ -220,7 +235,7 @@ index 610719b934c606f864ef68f8821518dd1873a4b5..b241dbb11122942937cacdbd81b1e1b1
          self.reply(text);
      }
 
-@@ -13658,17 +13687,17 @@ mod tests {
+@@ -13658,17 +13698,17 @@ mod tests {
          // Verify the event is PtyWrite with the correct format
          match &captured_events[0] {
              RioEvent::PtyWrite(_route_id, text) => {
@@ -243,10 +258,24 @@ index 610719b934c606f864ef68f8821518dd1873a4b5..b241dbb11122942937cacdbd81b1e1b1
                  assert_eq!(
                      text, &expected,
                      "XTVERSION response should match expected format"
-@@ -15609,6 +15638,81 @@ mod tests {
+@@ -15609,6 +15649,95 @@ mod tests {
          assert!(!cw.mode().contains(Mode::GRAPHEME_CLUSTER));
      }
 
++    #[test]
++    fn smooth_scroll_belongs_to_one_alt_screen() {
++        let mut cw = new_term(20, 8);
++        let mut parser = crate::performer::handler::Processor::default();
++        parser.advance(&mut cw, b"\x1b[?7702h\x1b[?1049h");
++        assert!(!cw.mode().contains(Mode::SMOOTH_SCROLL));
++        parser.advance(&mut cw, b"\x1b[?7702h");
++        assert!(cw.mode().contains(Mode::SMOOTH_SCROLL));
++        parser.advance(&mut cw, b"\x1b[?7702l");
++        assert!(!cw.mode().contains(Mode::SMOOTH_SCROLL));
++        parser.advance(&mut cw, b"\x1b[?7702h\x1b[?1049l");
++        assert!(!cw.mode().contains(Mode::SMOOTH_SCROLL));
++    }
++
 +    #[test]
 +    fn mode_7701_refresh_rate_report_plumbing() {
 +        use crate::ansi::mode::{NamedPrivateMode, PrivateMode};
@@ -325,7 +354,7 @@ index 610719b934c606f864ef68f8821518dd1873a4b5..b241dbb11122942937cacdbd81b1e1b1
      /// Identical extras content interns into one slot: the u16 id
      /// space stops being a per-occurrence budget.
      #[test]
-@@ -17070,6 +17174,7 @@ mod tests {
+@@ -17070,6 +17199,7 @@ mod tests {
                  .iter()
                  .filter_map(|e| match e {
                      RioEvent::ColorRequest(..) => Some("color"),
@@ -333,7 +362,7 @@ index 610719b934c606f864ef68f8821518dd1873a4b5..b241dbb11122942937cacdbd81b1e1b1
                      RioEvent::TextAreaSizeRequest(..) => Some("size"),
                      RioEvent::ClipboardLoad(..) => Some("clipboard"),
                      RioEvent::GlyphProtocolQuery { .. } => Some("glyph"),
-@@ -17114,6 +17219,7 @@ mod tests {
+@@ -17114,6 +17244,7 @@ mod tests {
          // answer and the routed DA are two things to pass back.
          for (query, kind) in [
              (&b"\x1b[14t"[..], "size"),
@@ -341,7 +370,7 @@ index 610719b934c606f864ef68f8821518dd1873a4b5..b241dbb11122942937cacdbd81b1e1b1
              (&b"\x1b[?2;1;0S"[..], "size"),
              (&b"\x1b]52;c;?\x1b\\"[..], "clipboard"),
          ] {
-@@ -17277,7 +17383,10 @@ mod tests {
+@@ -17277,7 +17408,10 @@ mod tests {
          queued.extend(sunk.lock().unwrap().drain(..));
          assert_eq!(queued.len(), 2);
          assert_eq!(queued[0], "\x1b[?62;4;6;21;22;52c");

@@ -25,6 +25,8 @@ describe("settings, system and connections HTTP", { concurrency: 2 }, () => {
 		const HIDDEN = [
 			"interface.mode",
 			"interface.frameRate",
+			"interface.smoothText",
+			"interface.smoothScroll",
 			"interface.fullscreenScrollbar",
 			"interface.terminalProgress",
 			"interface.keybindings",
