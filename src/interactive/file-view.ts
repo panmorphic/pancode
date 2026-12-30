@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Panmorphic
 /** Internal, read-only PanTerm pane. No session, prompt history or agent tools. */
-import { constants, lstatSync, unlinkSync } from "node:fs";
+import { constants } from "node:fs";
 import { open, stat } from "node:fs/promises";
-import { createServer } from "node:net";
-import { basename, isAbsolute } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
+import { resolvePackageRoot } from "../core/package-root.js";
 import { shellQuote } from "../core/shell-quote.js";
 import { fromPlainTextDiff } from "../core/views/diff-model.js";
 import { projectDiff } from "../core/views/diff-presentation.js";
 import { stripTerminalSequences, truncateToWidth } from "../engine/tui.js";
 import { imageCellRows } from "../lib/image/cell-image.js";
-import { PANTERM_PANE_ENV } from "../lib/panterm/control.js";
-import { type FileSelection, fileViewSocket } from "../lib/panterm/file-view.js";
+import { openPantermTab, PANTERM_PANE_ENV } from "../lib/panterm/control.js";
+import { type FileSelection, listenView, replaceView, type ViewSelection } from "../lib/panterm/file-view.js";
+import { openThreadTab, pantermTabLaunch } from "../lib/panterm/thread-tabs.js";
+import { ConversationView } from "./conversation-view.js";
 import { type FileView, fileViewFromBytes, lastFileViewTop, renderFileView, VIEW_BYTES } from "./file-viewer.js";
 import { renderDiffViewModel } from "./renderers/diff.js";
 import { pancodeTheme, SGR_RESET } from "./theme/index.js";
@@ -20,6 +22,7 @@ const { stdin, stdout } = process;
 const theme = pancodeTheme();
 let controller = new AbortController();
 let file: FileView | undefined;
+let conversation: ConversationView | undefined;
 let image: Buffer | undefined;
 let diff = "";
 let label = "";
@@ -65,6 +68,9 @@ async function paint() {
 	const out = [theme.style("selectedOption", clip(label), { bold: true })];
 	if (notice) {
 		out.push(theme.fg("annotation", clip(notice)));
+	} else if (conversation) {
+		out.push(...conversation.render(width, rows - 1));
+		out[0] = theme.style("selectedOption", clip(`Conversation   ${conversation.position}`), { bold: true });
 	} else if (image) {
 		const pixels = await imageCellRows(image, { maxColumns: width, maxRows: rows - 1, depth: "truecolor" }).catch(
 			() => null,
@@ -86,11 +92,40 @@ async function paint() {
 		}
 	}
 	while (out.length < rows) out.push("");
-	out.push(theme.fg("annotation", clip(`Read only   ${diff ? `d ${changesOnly ? "File" : "Changes"}   ` : ""}q Close`)));
+	out.push(
+		theme.fg(
+			"annotation",
+			clip(
+				conversation
+					? "Enter Open   n/p Hits   Esc Close"
+					: `Read only   ${diff ? `d ${changesOnly ? "File" : "Changes"}   ` : ""}q Close`,
+			),
+		),
+	);
 	stdout.write(`\x1b[H\x1b[2J ${out.map(clip).join(`${SGR_RESET}\r\n `)}${SGR_RESET}`);
 }
 
-async function select(selection: FileSelection) {
+async function select(selection: ViewSelection) {
+	if ("turn" in selection) {
+		controller.abort();
+		controller = new AbortController();
+		const { signal } = controller;
+		label = "Conversation";
+		notice = "Loading…";
+		conversation = undefined;
+		void paint();
+		try {
+			const view = await ConversationView.open(selection, signal);
+			if (signal.aborted) return;
+			conversation = view;
+			notice = "";
+		} catch {
+			if (signal.aborted) return;
+			notice = "Cannot read this conversation";
+		}
+		void paint();
+		return;
+	}
 	const { path, host, mark } = selection;
 	if (
 		typeof path !== "string" ||
@@ -103,6 +138,7 @@ async function select(selection: FileSelection) {
 	controller = new AbortController();
 	const { signal } = controller;
 	top = 0;
+	conversation = undefined;
 	file = undefined;
 	image = undefined;
 	changesOnly = false;
@@ -139,39 +175,48 @@ async function select(selection: FileSelection) {
 	}
 }
 
-function receive(text: string) {
-	try {
-		void select(JSON.parse(text));
-	} catch {
-		// Ignore an incomplete replacement from a closing source.
-	}
+async function resume(view: ConversationView) {
+	const hit = view.location;
+	let paneId: string | undefined;
+	const result = await openThreadTab(
+		{ sessionId: hit.session, threadId: null, home: hit.cwd, title: "" },
+		{
+			openTab: async (launch) => {
+				// This process is the viewer, not the CLI entry the usual tab launch inherits.
+				const attach = launch.args?.at(-2) === "attach";
+				const cli = pantermTabLaunch(
+					attach ? ["session", "attach", hit.session] : ["--resume", hit.session],
+					{ cwd: hit.cwd, title: "" },
+					{
+						env: process.env,
+						platform: process.platform,
+						execPath: process.execPath,
+						entryScript: join(resolvePackageRoot(), "dist", "cli", "index.js"),
+					},
+				);
+				const opened = await openPantermTab({ ...launch, ...cli });
+				if (opened.ok && !attach) paneId = opened.paneId;
+				return opened;
+			},
+		},
+	);
+	if (!result.ok) throw new Error(result.error);
+	if (paneId) await replaceView(`chat:${paneId}`, hit, 120);
 }
 
 const pane = process.env[PANTERM_PANE_ENV];
 if (pane && stdin.isTTY && stdout.isTTY && process.argv[2]) {
-	const server = createServer((socket) => {
-		let text = "";
-		socket.setEncoding("utf8");
-		socket.setTimeout(2000, () => socket.destroy());
-		socket.on("data", (chunk) => {
-			text += chunk;
-			if (text.length > 32768) socket.destroy();
-		});
-		socket.on("error", () => socket.destroy());
-		socket.on("end", () => receive(text));
-	});
-	server.on("error", () => {
-		notice = "Cannot connect the file view";
-		void paint();
-	});
-	const address = fileViewSocket(pane);
-	// A window exclusively owns its control channel, but a crashed window
-	// can leave its pane's socket behind when the next one reuses the id.
-	if (process.platform !== "win32" && lstatSync(address, { throwIfNoEntry: false })?.isSocket()) unlinkSync(address);
-	server.listen(address);
+	const close = listenView(
+		pane,
+		(selection) => void select(selection),
+		() => {
+			notice = "Cannot connect the file view";
+			void paint();
+		},
+	);
 	const stop = () => {
 		controller.abort();
-		server.close();
+		close();
 		stdin.pause();
 	};
 	process.once("SIGHUP", stop);
@@ -179,7 +224,14 @@ if (pane && stdin.isTTY && stdout.isTTY && process.argv[2]) {
 	stdin.once("end", stop);
 	stdin.setRawMode(true);
 	stdout.write("\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h");
-	receive(Buffer.from(process.argv[2], "base64url").toString());
+	if (process.argv[2] !== "conversation") {
+		try {
+			const selection = JSON.parse(Buffer.from(process.argv[2], "base64url").toString());
+			if (selection && typeof selection === "object") void select(selection);
+		} catch {
+			// An invalid launch can still accept a replacement from the window.
+		}
+	}
 	stdout.on("resize", () => void paint());
 	stdin.on("data", (input: Buffer) => {
 		const key = input.toString();
@@ -187,6 +239,20 @@ if (pane && stdin.isTTY && stdout.isTTY && process.argv[2]) {
 			stdin.setRawMode(false);
 			stop();
 			stdout.write("\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l");
+			return;
+		}
+		if (conversation) {
+			const view = conversation;
+			notice = "";
+			if (key === "\r")
+				void resume(view).catch(() => {
+					if (view === conversation) {
+						notice = "Could not open this conversation";
+						void paint();
+					}
+				});
+			else view.input(key);
+			void paint();
 			return;
 		}
 		if (key === "d" && diff) {

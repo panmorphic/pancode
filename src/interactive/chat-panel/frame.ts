@@ -877,7 +877,18 @@ export function createChatFrame(scope: ChatPanelScope) {
 		const entry = transcript[entryAtRow(frameLayout, row)?.entry ?? -1];
 		if (entry?.role === "user") scope.prompts.act(entry, action);
 	};
-	return { renderFrame, render, resumePrerender, askedAbove, rowsLag, layAhead, promptAction, ...scrollback.api };
+	const rowsFor = (index: number) => entryRows(frameLayout, index);
+	return {
+		renderFrame,
+		render,
+		resumePrerender,
+		askedAbove,
+		rowsLag,
+		layAhead,
+		promptAction,
+		rowsFor,
+		...scrollback.api,
+	};
 }
 
 interface RegularScrollbackFrame {

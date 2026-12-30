@@ -18,10 +18,13 @@ import { keepVerifiedPackages } from "../../core/verified-tree.js";
 import { findResumablePlans } from "../../domains/dispatch/fleet-resume.js";
 import { updateChecksDisabled } from "../../domains/install/index.js";
 import { loadApiClient } from "../../engine/agent.js";
+import { isPantermControlAvailable, PANTERM_PANE_ENV } from "../../lib/panterm/control.js";
+import { listenView } from "../../lib/panterm/file-view.js";
 import { subscribeExtensionObservations } from "../../tools/extension-observations.js";
 import { warmTranscriptRender } from "../chat-panel.js";
 import { appendNotice } from "../command-output.js";
 import { keepUnsentText } from "../kept-draft.js";
+import { revealConversation } from "../layout.js";
 import { projectShadowNotice } from "../project-shadow-notice.js";
 import { registerReportDraftReview } from "../report-draft-review.js";
 import { REPORT_OFFER_AWAY_MS, REPORT_OFFER_NOTICE_KEY, REPORT_OFFER_TTL_MS } from "./overlays.js";
@@ -239,6 +242,23 @@ export function createAppStartup(scope: ApplicationScope) {
 	);
 	void shell.nextCommittedFrame().then((frame) => {
 		if (startupAbort.signal.aborted) return;
+		const pane = process.env[PANTERM_PANE_ENV];
+		if (pane && isPantermControlAvailable()) {
+			const close = listenView(
+				`chat:${pane}`,
+				(selection) => {
+					if (
+						"turn" in selection &&
+						selection.session === deps.session?.current()?.id &&
+						typeof selection.text === "string" &&
+						scope.overlayLifecycle.getState() === "closed"
+					)
+						revealConversation(tui, selection);
+				},
+				() => notify("warning", "Could not connect transcript search."),
+			);
+			getTerminationCoordinator().onDrain(close);
+		}
 		// One task per loop iteration, so a key typed after the first frame waits for one of them at most.
 		const afterPaint = (task: () => void): void => void runInOwnTurn(task);
 		afterPaint(pollResumablePlans);

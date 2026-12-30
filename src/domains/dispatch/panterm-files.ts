@@ -2,9 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Panmorphic
 
 import { stat } from "node:fs/promises";
-import { connect } from "node:net";
 import { isAbsolute, join, posix, relative } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { SHARE_ENV, Worker } from "node:worker_threads";
 import { resolveExternalEditor } from "../../core/external-editor.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
@@ -14,7 +12,7 @@ import { terminalBackground } from "../../core/terminal-background.js";
 import { readSessionMeta } from "../../engine/session.js";
 import { focusPantermTab, listPantermSurfaces, placePantermPane, sendPantermText } from "../../lib/panterm/control.js";
 import type { PantermListQuery, PantermListRow } from "../../lib/panterm/control-types.js";
-import { fileViewSocket, type ViewSelection } from "../../lib/panterm/file-view.js";
+import { replaceView, type ViewSelection } from "../../lib/panterm/file-view.js";
 import { pantermTabLaunch } from "../../lib/panterm/thread-tabs.js";
 import { findExecutableOnPath } from "../../lib/programs/resolve.js";
 import { sourceWorkerUrl } from "../context/index.js";
@@ -72,23 +70,6 @@ async function showFolder(folder: string) {
 	});
 }
 
-async function replace(pane: string, file: ViewSelection): Promise<void> {
-	const delivered = () =>
-		new Promise<boolean>((resolve) => {
-			const socket = connect(fileViewSocket(pane));
-			socket.once("connect", () => socket.end(JSON.stringify(file)));
-			socket.once("error", () => resolve(false));
-			socket.once("close", (error) => resolve(!error));
-			socket.setTimeout(1000, () => socket.destroy(new Error("File view busy")));
-		});
-	// A second click may arrive before Node has started listening in the new pane.
-	for (let i = 0; i < 20; i++) {
-		if (await delivered()) return;
-		await delay(50);
-	}
-	throw new Error("The file view is unavailable. Close it and try again.");
-}
-
 export async function openBeside(place: { pane?: string; session: string }, file: ViewSelection): Promise<void> {
 	const listed = await listPantermSurfaces();
 	if (!listed.ok) throw new Error(listed.error);
@@ -97,19 +78,19 @@ export async function openBeside(place: { pane?: string; session: string }, file
 	const pane = place.pane ?? active?.tag?.split("/file-view/")[1] ?? active?.id;
 	const owner = listed.surfaces.find((s) => s.id === pane && s.kind === "pane");
 	if (!owner || !pane) throw new Error("No active pane");
-	if ("turn" in file && file.session === place.session) return replace(`chat:${pane}`, file);
+	if ("turn" in file && file.session === place.session) return replaceView(`chat:${pane}`, file);
 	const tag = `${place.session || pane}/file-view/${pane}`;
 	const view = listed.surfaces.find(
 		(s) => s.kind === "pane" && s.tag?.endsWith(`/file-view/${pane}`) && s.tabId === owner.tabId,
 	);
 	if (view) {
-		await replace(view.id, file);
+		await replaceView(view.id, file);
 		if ("turn" in file) await focusPantermTab(view.id);
 		return;
 	}
 	const entry = join(resolvePackageRoot(), "dist", "interactive", "file-view.js");
 	const launch = pantermTabLaunch(
-		[entry, Buffer.from(JSON.stringify(file)).toString("base64url")],
+		[entry, "turn" in file ? "conversation" : Buffer.from(JSON.stringify(file)).toString("base64url")],
 		{ cwd: "", title: "" },
 		{ env: process.env, platform: process.platform, execPath: process.execPath },
 	);
@@ -121,6 +102,7 @@ export async function openBeside(place: { pane?: string; session: string }, file
 		launch: { ...launch, tag, env: { PANCODE_THEME: terminalBackground() ?? "dark" } },
 	});
 	if (!opened.ok) throw new Error(opened.error);
+	if ("turn" in file) await replaceView(opened.paneId, file);
 }
 
 export function fileLists(open: (place: { host: string; cwd: string }) => Promise<void>, warn: (text: string) => void) {
