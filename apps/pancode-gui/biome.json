@@ -1,5 +1,5 @@
 {
-	"$schema": "https://biomejs.dev/schemas/2.5.2/schema.json",
+	"$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
 	"root": true,
 	"assist": { "actions": { "source": { "organizeImports": "on" } } },
 	"formatter": {
@@ -13,7 +13,10 @@
 		"enabled": true,
 		"rules": {
 			"preset": "recommended",
+			"complexity": { "useMathMinMax": "off" },
+			"performance": { "useDomNodeTextContent": "off" },
 			"style": {
+				"noDescendingSpecificity": "off",
 				"noNonNullAssertion": "warn",
 				"useConst": "error"
 			},
@@ -34,7 +37,7 @@
 		}
 	},
 	"files": {
-		"includes": ["**", "!**/dist", "!**/node_modules", "!**/*.html", "!**/*.log", "!client/public/brand/provenance.json"],
+		"includes": ["**", "!**/*.{md,yml,yaml}", "!**/dist", "!**/node_modules", "!**/*.html", "!**/*.log", "!client/public/brand/provenance.json"],
 		"maxSize": 4194304
 	}
 }

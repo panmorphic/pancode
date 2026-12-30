@@ -480,8 +480,9 @@ function readSlab(array: ZarrArray, slab: Hyperslab): Scalar[] {
 	if (perDim.some((list) => list.length === 0)) return out;
 	const which = new Array<number>(rank).fill(0);
 	for (;;) {
-		const coords = which.map((at, dim) => (perDim[dim]?.[at] as [number, Array<[number, number]>])[0]);
-		const lists = which.map((at, dim) => (perDim[dim]?.[at] as [number, Array<[number, number]>])[1]);
+		const touched = perDim.map((list, dim) => list[which[dim] as number] as [number, Array<[number, number]>]);
+		const coords = touched.map(([chunk]) => chunk);
+		const lists = touched.map(([, pairs]) => pairs);
 		const bytes = decodeChunk(array, coords);
 		const inner = new Array<number>(rank).fill(0);
 		for (;;) {

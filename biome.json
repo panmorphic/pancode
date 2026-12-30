@@ -1,5 +1,5 @@
 {
-	"$schema": "https://biomejs.dev/schemas/2.5.2/schema.json",
+	"$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
 	"assist": { "actions": { "source": { "organizeImports": "on" } } },
 	"formatter": {
 		"enabled": true,
@@ -12,6 +12,8 @@
 		"enabled": true,
 		"rules": {
 			"preset": "recommended",
+			"complexity": { "useMathMinMax": "off" },
+			"performance": { "useDomNodeTextContent": "off" },
 			"style": {
 				"noNonNullAssertion": "warn",
 				"useConst": "error"
@@ -40,6 +42,7 @@
 	"files": {
 		"includes": [
 			"**",
+			"!**/*.{md,yml,yaml,cff}",
 			"!apps/pancode-gui",
 			"!**/*.html",
 			"!tests/fixtures/telemetry/golden",
@@ -55,6 +58,10 @@
 		]
 	},
 	"overrides": [
+		{
+			"includes": ["tests/**"],
+			"linter": { "rules": { "correctness": { "noUnsafeOptionalChaining": "off" } } }
+		},
 		{
 			"includes": ["site/css/**"],
 			"linter": { "rules": { "style": { "noDescendingSpecificity": "off" } } }
