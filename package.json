@@ -177,7 +177,7 @@
 		"marked": "18.4.5",
 		"node-pty": "1.1.0",
 		"ollama": "0.6.4",
-		"rollup": "4.71.1",
+		"rollup": "5.2.1",
 		"smol-toml": "1.9.1",
 		"transcribe-cpp": "0.6.0",
 		"tree-sitter-wasms": "0.1.13",
