@@ -42,7 +42,7 @@ export function register<R extends Route>(app: Hono, hub: EventHub, route: R, ha
 		}
 		const query: Record<string, unknown> = {};
 		for (const [key, values] of Object.entries(context.req.queries())) {
-			if (values.length !== 1) throw new AppProblem("validation", `Duplicate query parameter: ${key}`);
+			if (values?.length !== 1) throw new AppProblem("validation", `Duplicate query parameter: ${key}`);
 			query[key] = values[0];
 			// TypeBox's integer conversion truncates decimal strings. HTTP cursors and
 			// limits must reject lossy conversion before schema validation.

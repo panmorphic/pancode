@@ -287,7 +287,7 @@ importers:
     dependencies:
       '@hono/node-server':
         specifier: 2.2.0
-        version: 2.2.0(hono@4.13.27)
+        version: 2.2.0(hono@5.0.6)
       '@tanstack/react-query':
         specifier: 5.109.0
         version: 5.109.0(@types/react@19.3.4)(react@19.3.1)
@@ -295,8 +295,8 @@ importers:
         specifier: 3.5.2
         version: 3.5.2
       hono:
-        specifier: 4.13.27
-        version: 4.13.27
+        specifier: 5.0.6
+        version: 5.0.6
       katex:
         specifier: 0.19.4
         version: 0.19.4
@@ -2101,6 +2101,10 @@ packages:
     resolution: {integrity: sha512-5C6wX4P3eIpQpE7bLNu5ED904q9OrKPP4DkXBlu/PAW20332ttTi/bbZF9j5PC60g7jkSxe6BOzkB6XLciq2mQ==}
     engines: {node: '>=16.9.0'}
 
+  hono@5.0.6:
+    resolution: {integrity: sha512-1mYlei4WmYX7vg/+hN1Ok4MLmC2U6quQBOG4xBfwVIuAzmfWMckdF8N7oNqRNZrsGLF7iuhMvvxt660gf/C5SQ==}
+    engines: {node: '>=22.12.0'}
+
   http-errors@2.0.1:
     resolution: {integrity: sha512-4FbRdAX+bSdmo4AUFuS0WNiPz8NgFt+r8ThgNWmlrjQjt1Q7ZR9+zTlce2859x4KSXrwIsaeTqDoKQmtP8pLmQ==}
     engines: {node: '>= 0.8'}
@@ -3191,6 +3195,10 @@ snapshots:
   '@hono/node-server@2.2.0(hono@4.13.27)':
     dependencies:
       hono: 4.13.27
+
+  '@hono/node-server@2.2.0(hono@5.0.6)':
+    dependencies:
+      hono: 5.0.6
 
   '@iconify/types@2.0.0': {}
 
@@ -4305,6 +4313,8 @@ snapshots:
       function-bind: 1.1.2
 
   hono@4.13.27: {}
+
+  hono@5.0.6: {}
 
   http-errors@2.0.1:
     dependencies:
