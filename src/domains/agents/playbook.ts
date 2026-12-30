@@ -1015,9 +1015,18 @@ export function builtinPlaybooksDir(): string {
 	return join(resolvePackageRoot(), "src", "domains", "agents", "playbooks");
 }
 
-/** A builtin playbook is package bytes, so its frontmatter comes from the build's parse (src/core/packaged-yaml.ts). */
+const parsedPlaybooks = new Map<string, { stamp: string; playbook: Playbook }>();
+
+/** Only the parse is reusable. Resolve plugin paths and check the current command registry on every listing. */
 function readPlaybookFile(path: string, source: PlaybookSource): Playbook {
-	return parsePlaybook(readFileSync(path, "utf8"), path, source === "builtin" ? parsePackagedYaml : undefined);
+	const s = statSync(path, { bigint: true });
+	const stamp = `${source}:${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`;
+	const cached = parsedPlaybooks.get(path);
+	if (cached?.stamp === stamp) return structuredClone(cached.playbook);
+	const playbook = parsePlaybook(readFileSync(path, "utf8"), path, source === "builtin" ? parsePackagedYaml : undefined);
+	if (parsedPlaybooks.size >= 256) parsedPlaybooks.clear();
+	parsedPlaybooks.set(path, { stamp, playbook: structuredClone(playbook) });
+	return playbook;
 }
 
 export function resolvePlaybookReferences(

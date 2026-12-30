@@ -16,6 +16,7 @@ import { getTerminationCoordinator } from "../../core/termination.js";
 import { runInOwnTurn } from "../../core/timers.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { keepVerifiedPackages } from "../../core/verified-tree.js";
+import { listPlaybooks } from "../../domains/agents/index.js";
 import { findResumablePlans } from "../../domains/dispatch/fleet-resume.js";
 import { updateChecksDisabled } from "../../domains/install/index.js";
 import { loadApiClient } from "../../engine/agent.js";
@@ -216,6 +217,9 @@ export function createAppStartup(scope: ApplicationScope) {
 		const known = deps.providers.knowledgeBase?.lookup(main.model, runtime.id) ?? null;
 		loadApiClient(runtime.synthesizeModel(connection, main.model, known).api);
 		if (deps.toolRegistry?.get(ToolNames.Bash)) void readyForCommand();
+		void runInOwnTurn(() => listPlaybooks(startupWorkspace)).catch(() => {
+			// The prompt retries discovery with the current project and plugins.
+		});
 	};
 	const sessionId = () => deps.session?.current()?.id ?? deps.chat.getSessionId();
 	const pollResumablePlans = () =>
