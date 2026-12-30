@@ -21,6 +21,7 @@ import { withoutRepositoryEnv } from "../../core/internal-git.js";
 import { gitExecFileAsync } from "../../core/internal-git-run.js";
 import { repositoryIdentity, repositoryRoot } from "../../core/project-root.js";
 import { safeResourceWriteAsync } from "../../core/safe-resource-write.js";
+import { sourceWorkerUrl } from "../../core/source-worker-url.js";
 import { enumerateWorkspaceFilesAsync } from "../../core/workspace-files.js";
 import { captureProjectSurface } from "../../core/workspace-trust.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
@@ -32,7 +33,6 @@ import type {
 	SisterCompileResult,
 	SisterCompileWorkerMessage,
 } from "./sister-repository-compile.js";
-import { sourceWorkerUrl } from "./source-worker-url.js";
 
 /** The handbook text a sister-repository run receives, and how it was chosen. */
 export interface SisterRepositoryRules {

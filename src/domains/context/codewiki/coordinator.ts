@@ -4,9 +4,9 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { Worker } from "node:worker_threads";
+import { sourceWorkerUrl } from "../../../core/source-worker-url.js";
 import { withStateFileLock } from "../../../core/state-file-lock.js";
 import type { Fingerprint } from "../fingerprint.js";
-import { sourceWorkerUrl } from "../source-worker-url.js";
 import type { ReadWikiSnapshotOptions, WikiGitState, WikiIntegrityIssue, WikiSnapshot } from "../wiki/reader-types.js";
 import { codemapPath, codewikiArtifactSummary, readCodewiki, writeCodewiki } from "./artifact.js";
 import type {

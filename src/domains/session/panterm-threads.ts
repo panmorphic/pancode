@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Panmorphic
 import { SHARE_ENV, Worker } from "node:worker_threads";
+import { sourceWorkerUrl } from "../../core/source-worker-url.js";
 import { createSessionAsync, readSessionMeta } from "../../engine/session.js";
 import type { PantermListQuery, PantermListRow } from "../../lib/panterm/control-types.js";
 import { openThreadTab } from "../../lib/panterm/thread-tabs.js";
@@ -20,16 +21,19 @@ type Action =
 	| { op: "open" | "parked" | "settled" | "start"; target: TopicRef }
 	| { op: "resume"; session: string };
 
-export function threadLists(owner: Owner, warn: (text: string) => void, workerUrl: URL) {
+export function threadLists(owner: Owner, warn: (text: string) => void) {
 	const lists = new Map<string, PantermListQuery>();
 	let worker: Worker | undefined;
 
 	function receive({ seq, rows }: { seq?: string; rows: PantermListRow[] }) {
 		if (seq) void lists.get(seq)?.replace(rows);
-		else for (const question of lists.values()) void question.replace(rows);
+		else for (const question of lists.values()) if (question.kind !== "search") void question.replace(rows);
 	}
 
 	function start() {
+		const workerUrl = import.meta.url.endsWith(".ts")
+			? sourceWorkerUrl(new URL("./panterm-thread-rows.ts", import.meta.url))
+			: new URL("./session/thread-rows.js", import.meta.url);
 		const source = new Worker(workerUrl, { execArgv: [], env: SHARE_ENV });
 		source.on("message", receive);
 		source.once("error", () => {
@@ -86,10 +90,14 @@ export function threadLists(owner: Owner, warn: (text: string) => void, workerUr
 	return {
 		query(question: PantermListQuery) {
 			lists.set(question.seq, question);
-			if (worker) worker.postMessage({ seq: question.seq });
+			if (question.kind === "search") {
+				worker ??= start();
+				worker.postMessage({ seq: question.seq, search: JSON.parse(question.place) });
+			} else if (worker) worker.postMessage({ seq: question.seq });
 			else worker = start();
 		},
 		cancel(seq: string) {
+			if (lists.get(seq)?.kind === "search") worker?.postMessage({ seq, cancel: true });
 			if (!lists.delete(seq) || lists.size || !worker) return;
 			worker.off("message", receive);
 			void worker.terminate();

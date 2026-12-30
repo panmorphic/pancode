@@ -8,6 +8,22 @@ import { fromArgsOrUsage, usageError } from "./usage-error.js";
 
 export const SESSION_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 	{
+		name: "find",
+		rank: 2,
+		acp: false,
+		description: "Find text in conversations, threads and project file names",
+		group: "Session",
+		kinds: ["find"],
+		args: { positionals: [{ name: "text", required: false, rest: true }] },
+		fromArgs(parsed) {
+			if (parsed.error) return { kind: "usage-error", command: "find", reason: parsed.error };
+			return { kind: "find", text: parsed.rest?.trim() ?? "" };
+		},
+		handle(command, ctx) {
+			if (command.kind === "find") ctx.openFind?.(command.text);
+		},
+	},
+	{
 		name: "resume",
 		rank: 1,
 		acp: false,

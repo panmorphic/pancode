@@ -44,8 +44,10 @@ import type { ChatPanel } from "./chat-panel.js";
 import { rehydrateChatPanelFromTurns } from "./chat-renderer.js";
 import { emitCommandNotice } from "./command-fallbacks.js";
 import { openElsewhereNotice } from "./goal-actions.js";
+import { revealConversation } from "./layout.js";
 import type { OverlayTransitions } from "./overlay-transitions.js";
 import { openCwdFallbackOverlay } from "./overlays/cwd-fallback.js";
+import { openFindOverlay } from "./overlays/find.js";
 import { openHandoffReviewOverlay } from "./overlays/handoff-review.js";
 import { openMessagePickerOverlay } from "./overlays/message-picker.js";
 import { type OpenSessionOverlayDeps, openSessionOverlay } from "./overlays/session-selector.js";
@@ -101,6 +103,7 @@ export interface OverlaySessionLifecycleDeps {
 interface OverlaySessionLifecycle {
 	/** Resume `target` (an id, unique id prefix or exact name) directly, or open the picker. */
 	openResume(target?: string): void;
+	openFind(text: string): void;
 	/** A session resumed at boot whose directory is gone offers Continue / Fork here, as `/resume` does (C199). */
 	probeBootResumeCwd(): void;
 	openTree(): void;
@@ -712,6 +715,27 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 
 	return {
 		openResume: (target) => openResume(target),
+		openFind(text) {
+			const { session, transitions, tui } = deps;
+			if (!session || transitions.state !== "closed") return;
+			transitions.state = "find";
+			transitions.handle = openFindOverlay(tui, text, {
+				current: () => session.current(),
+				close: () => transitions.close(),
+				warn: (message) => deps.notify("warning", message),
+				resume: async (id, location) => {
+					const before = session.current()?.id ?? null;
+					const meta = sessionMetaById(id);
+					if (!meta) return deps.notify("warning", "This conversation is no longer available.");
+					if (before !== id) {
+						await resumeSession(session, id, before, { sessions: [meta], unreadable: [] });
+						probeResumedCwd(session, before);
+					}
+					if (location && session.current()?.id === id && transitions.state === "closed") revealConversation(tui, location);
+				},
+			});
+			deps.requestRender();
+		},
 		probeBootResumeCwd: () => {
 			if (deps.session) probeResumedCwd(deps.session, null);
 		},

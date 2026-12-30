@@ -371,6 +371,7 @@ const entries = {
 	"gui/ops-worker": "apps/pancode-gui/server/worker/ops-main.ts",
 	"worker/entry": "src/worker/entry.ts",
 	"session/thread-rows": "src/domains/session/panterm-thread-rows.ts",
+	"session/find": "src/domains/session/find-worker.ts",
 	"boot/git-hooks-baseline-worker": "src/entry/boot/git-hooks-baseline-worker.ts",
 	"codewiki/build-worker": "src/domains/context/codewiki/build-worker.ts",
 	"context/handbook-compile-worker": "src/domains/context/handbook-compile-worker.ts",

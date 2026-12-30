@@ -6,6 +6,7 @@ import { compileGlobRegex } from "../../core/glob.js";
 import { sha256Hex } from "../../core/hash.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
 import { resolveReadPath } from "../../core/path-utils.js";
+import { emptySearchText } from "../../core/search-ignore.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { byteLength, utf8Prefix } from "../../core/truncate-utf8.js";
 import { isRecord } from "../../core/type-guards.js";
@@ -29,7 +30,6 @@ import {
 	type WikiSnapshotPage,
 } from "../../domains/context/index.js";
 import type { BuiltinToolSurface } from "../builtin-tool-catalog.js";
-import { emptySearchText } from "../ignore-policy.js";
 import {
 	commitObservationReservation,
 	finalizeObservation,

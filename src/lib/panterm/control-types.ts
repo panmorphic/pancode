@@ -75,6 +75,8 @@
  * an `append` page of the same replacement.
  * Thread actions are JSON. Only an owner action (seq `0`, sent directly to the registered pane) can move
  * the pane's current session, and must name the session the window saw.
+ * `search` takes {text,cwd,session}. Each replacement has up to 60 rows grouped by state
+ * (here, thread, said, file); the id is opaque and only actionable on this question.
  * Replies are JSON arrays of PantermListRow, at most 512 rows in a 1 MiB frame. No control characters.
  * Only a current question accepts replacements. Questions, actions and rows never enter surface snapshots or events.
  * Replies use separate one-shot connections so the Windows relay never needs a bidirectional stream.

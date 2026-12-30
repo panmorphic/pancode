@@ -7,7 +7,7 @@ import {
 	type GitHooksFingerprint,
 	type GitHooksMemory,
 } from "../../core/sandbox/git-hooks-fingerprint.js";
-import { sourceWorkerUrl } from "../../domains/context/source-worker-url.js";
+import { sourceWorkerUrl } from "../../core/source-worker-url.js";
 
 /** The hooks git could run when the session started, and the listings behind that answer, still keyed by stat. */
 export interface GitHooksBaseline {

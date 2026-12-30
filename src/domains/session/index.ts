@@ -75,6 +75,7 @@ export {
 	verifiedSkillContextCheckpoint,
 	withProviderCheckpointMeasurements,
 } from "./entries.js";
+export { type ConversationHit, type FindQuery, findConversations } from "./find.js";
 export { runHeadlessCompaction } from "./headless-compact.js";
 export { sessionActivityAt } from "./home-entries.js";
 export {

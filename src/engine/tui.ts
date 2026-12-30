@@ -78,6 +78,7 @@ export function createAgentProgress(terminal: AgentProgressSink): {
 // Values come from pi-tui's modules, never its root barrel: the barrel re-exports the Markdown renderer, whose
 // marked parser and LaTeX tables would otherwise be evaluated before the instant shell's first frame. The renderer
 // lives in ./tui-markdown.ts for the surfaces that draw Markdown.
+export { findAltScreenSearchMatches } from "@earendil-works/pi-tui/dist/alt-screen-search.js";
 export { CombinedAutocompleteProvider } from "@earendil-works/pi-tui/dist/autocomplete.js";
 export {
 	colorToOklch,
@@ -110,6 +111,7 @@ export { TuiAltScreen } from "@earendil-works/pi-tui/dist/tui-alt-screen.js";
 export { TuiMainScreen } from "@earendil-works/pi-tui/dist/tui-main-screen.js";
 export {
 	extractAnsiCode,
+	sliceByColumn,
 	stripTerminalSequences,
 	truncateToWidth,
 	visibleWidth,

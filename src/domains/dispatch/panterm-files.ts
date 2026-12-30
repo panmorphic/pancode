@@ -2,9 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Panmorphic
 
 import { stat } from "node:fs/promises";
-import { connect } from "node:net";
 import { isAbsolute, join, posix, relative } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { SHARE_ENV, Worker } from "node:worker_threads";
 import { resolveExternalEditor } from "../../core/external-editor.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
@@ -12,9 +10,9 @@ import { launchDetached, runCommandVector } from "../../core/safe-exec.js";
 import { shellLikeArgv } from "../../core/shell-argv.js";
 import { terminalBackground } from "../../core/terminal-background.js";
 import { readSessionMeta } from "../../engine/session.js";
-import { listPantermSurfaces, placePantermPane, sendPantermText } from "../../lib/panterm/control.js";
+import { focusPantermTab, listPantermSurfaces, placePantermPane, sendPantermText } from "../../lib/panterm/control.js";
 import type { PantermListQuery, PantermListRow } from "../../lib/panterm/control-types.js";
-import { type FileSelection, fileViewSocket } from "../../lib/panterm/file-view.js";
+import { replaceView, type ViewSelection } from "../../lib/panterm/file-view.js";
 import { pantermTabLaunch } from "../../lib/panterm/thread-tabs.js";
 import { findExecutableOnPath } from "../../lib/programs/resolve.js";
 import { sourceWorkerUrl } from "../context/index.js";
@@ -72,48 +70,39 @@ async function showFolder(folder: string) {
 	});
 }
 
-async function replace(pane: string, file: FileSelection): Promise<void> {
-	const delivered = () =>
-		new Promise<boolean>((resolve) => {
-			const socket = connect(fileViewSocket(pane));
-			socket.once("connect", () => socket.end(JSON.stringify(file)));
-			socket.once("error", () => resolve(false));
-			socket.once("close", (error) => resolve(!error));
-			socket.setTimeout(1000, () => socket.destroy(new Error("File view busy")));
-		});
-	// A second click may arrive before Node has started listening in the new pane.
-	for (let i = 0; i < 20; i++) {
-		if (await delivered()) return;
-		await delay(50);
-	}
-	throw new Error("The file view is unavailable. Close it and try again.");
-}
-
-async function openBeside(place: FilePlace, row: PantermListRow): Promise<void> {
-	const file = { host: place.host, path: row.id, mark: row.right };
-	const tag = `${place.session || place.pane}/file-view/${place.pane}`;
+export async function openBeside(place: { pane?: string; session: string }, file: ViewSelection): Promise<void> {
 	const listed = await listPantermSurfaces();
 	if (!listed.ok) throw new Error(listed.error);
-	const owner = listed.surfaces.find((s) => s.id === place.pane && s.kind === "pane");
-	if (!owner) return;
+	const tab = listed.surfaces.find((s) => s.kind === "tab" && s.focused);
+	const active = listed.surfaces.find((s) => s.kind === "pane" && s.tabId === tab?.id && s.focused);
+	const pane = place.pane ?? active?.tag?.split("/file-view/")[1] ?? active?.id;
+	const owner = listed.surfaces.find((s) => s.id === pane && s.kind === "pane");
+	if (!owner || !pane) throw new Error("No active pane");
+	if ("turn" in file && file.session === place.session) return replaceView(`chat:${pane}`, file);
+	const tag = `${place.session || pane}/file-view/${pane}`;
 	const view = listed.surfaces.find(
-		(s) => s.kind === "pane" && s.tag?.endsWith(`/file-view/${place.pane}`) && s.tabId === owner.tabId,
+		(s) => s.kind === "pane" && s.tag?.endsWith(`/file-view/${pane}`) && s.tabId === owner.tabId,
 	);
-	if (view) return replace(view.id, file);
+	if (view) {
+		await replaceView(view.id, file);
+		if ("turn" in file) await focusPantermTab(view.id);
+		return;
+	}
 	const entry = join(resolvePackageRoot(), "dist", "interactive", "file-view.js");
 	const launch = pantermTabLaunch(
-		[entry, Buffer.from(JSON.stringify(file)).toString("base64url")],
+		[entry, "turn" in file ? "conversation" : Buffer.from(JSON.stringify(file)).toString("base64url")],
 		{ cwd: "", title: "" },
 		{ env: process.env, platform: process.platform, execPath: process.execPath },
 	);
 	const opened = await placePantermPane({
 		source: "new",
 		where: "right",
-		target: place.pane,
-		focus: false,
+		target: pane,
+		focus: "turn" in file,
 		launch: { ...launch, tag, env: { PANCODE_THEME: terminalBackground() ?? "dark" } },
 	});
 	if (!opened.ok) throw new Error(opened.error);
+	if ("turn" in file) await replaceView(opened.paneId, file);
 }
 
 export function fileLists(open: (place: { host: string; cwd: string }) => Promise<void>, warn: (text: string) => void) {
@@ -132,6 +121,11 @@ export function fileLists(open: (place: { host: string; cwd: string }) => Promis
 		source.on("message", ({ seq, rows }: { seq: string; rows: PantermListRow[] }) => {
 			const listing = listings.get(seq);
 			if (!listing) return;
+			if (listing.question.kind === "search") {
+				listing.rows = rows;
+				void listing.question.replace(rows);
+				return;
+			}
 			listing.member = namedThread(listing.place);
 			listing.rows = rows.map((row) => ({
 				...row,
@@ -162,7 +156,9 @@ export function fileLists(open: (place: { host: string; cwd: string }) => Promis
 			}
 			if (verb === "show" && !place.host && (await stat(row.id)).isDirectory()) await showFolder(row.id);
 		} else if (verb === "open") {
-			opening = opening.then(() => openBeside(place, row)).catch(() => warn("Could not open the file view."));
+			opening = opening
+				.then(() => openBeside(place, { host: place.host, path: row.id, mark: row.right }))
+				.catch(() => warn("Could not open the file view."));
 		} else if (verb === "mention") {
 			const local = place.host ? posix.relative(place.cwd || "/", row.id) : relative(place.cwd, row.id);
 			const name = !place.cwd || local.startsWith("..") ? row.id : local;
@@ -186,7 +182,7 @@ export function fileLists(open: (place: { host: string; cwd: string }) => Promis
 			clearTimeout(idle);
 			worker ??= start();
 			listings.set(question.seq, { question, place, member: null, rows: [] });
-			worker.postMessage({ seq: question.seq, place });
+			worker.postMessage({ seq: question.seq, place, search: question.kind === "search" });
 		},
 		cancel(seq: string) {
 			if (!listings.delete(seq)) return;
