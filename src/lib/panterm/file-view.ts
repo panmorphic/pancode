@@ -70,7 +70,7 @@ export async function replaceView(pane: string, file: ViewSelection, attempts = 
 }
 
 /** Replacements go directly to the view, never through terminal input, titles, tags or replay. */
-export function fileViewSocket(pane: string): string {
+function fileViewSocket(pane: string): string {
 	const key = createHash("sha256").update(`${process.env[PANTERM_CONTROL_ENV]}:${pane}`).digest("hex").slice(0, 20);
 	return process.platform === "win32"
 		? `\\\\.\\pipe\\pancode-files-${key}`

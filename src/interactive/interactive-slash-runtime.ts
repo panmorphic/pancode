@@ -231,6 +231,7 @@ export interface InteractiveSlashRuntimeDeps {
 	openCollectives?: () => void;
 	openContests?: SlashCommandContext["openContests"];
 	openResume: (target?: string) => void;
+	openFind?: (text: string) => void;
 	startNewSession: () => void;
 	openTree: () => void;
 	openRewind?: () => void;

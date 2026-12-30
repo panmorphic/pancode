@@ -239,6 +239,7 @@ type SlashCommandVariant =
 	| { kind: "settings"; area?: SettingsAreaId }
 	/** `target` is an id, unique id prefix, or exact name; absent opens the picker. */
 	| { kind: "resume"; target?: string }
+	| { kind: "find"; text: string }
 	| { kind: "rename"; name?: string }
 	| { kind: "new" }
 	| { kind: "tree" }
@@ -717,6 +718,7 @@ interface SessionCommandContext {
 	) => void;
 	/** Resume `target` (an id, unique id prefix or exact name) directly, or open the picker. */
 	openResume?: (target?: string) => void;
+	openFind?: (text: string) => void;
 	renameSession?: (name?: string) => void;
 	startNewSession?: () => void;
 	openTree?: () => void;

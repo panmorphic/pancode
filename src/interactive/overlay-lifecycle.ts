@@ -206,6 +206,7 @@ export interface OverlayLifecycleController {
 	openRoutesOverlayState(initialRole?: string): void;
 	openSettingsOverlayState(section?: SettingsSectionId, rowId?: SettingsCenterRowId): void;
 	openResumeOverlayState(target?: string): void;
+	openFindOverlayState(text: string): void;
 	/** After a boot resume, offer Continue / Fork here when the session's directory is gone (C199). */
 	probeBootResumeCwdState(): void;
 	openTreeOverlayState(): void;
@@ -861,6 +862,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		openRoutesOverlayState: overlayModelSelectors.openRoutesOverlayState,
 		openSettingsOverlayState: overlayModelSelectors.openSettingsOverlayState,
 		openResumeOverlayState: overlaySessions.openResume,
+		openFindOverlayState: overlaySessions.openFind,
 		probeBootResumeCwdState: overlaySessions.probeBootResumeCwd,
 		openTreeOverlayState: overlaySessions.openTree,
 		openMessagePickerOverlayState: overlaySessions.openMessagePicker,

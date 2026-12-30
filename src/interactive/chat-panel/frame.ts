@@ -379,6 +379,35 @@ function createIdleLayout(scope: ChatPanelScope) {
 	return { scheduleRelayout, scheduleNear, schedulePrerender, resumePrerender };
 }
 
+function frameNavigation(scope: ChatPanelScope, layout: () => readonly PlacedPiece[]) {
+	let walked = { from: -1, entry: undefined as TranscriptEntry | undefined, asked: -1 };
+	const askedAbove = (view: TranscriptViewport): string | null => {
+		const frameLayout = layout();
+		const last = frameLayout.at(-1);
+		if (last === undefined) return null;
+		const total = last.start + last.rows.length;
+		const bottom = Math.min(total, total - view.fromEnd);
+		const from = entryAtRow(frameLayout, bottom - 1)?.entry ?? -1;
+		// A walk stops where the one before it began, so a long turn is not walked again for every row it grows.
+		const known = scope.transcript[walked.from] === walked.entry ? walked : null;
+		let index = from;
+		for (; index >= 0; index--) {
+			if (known && index === known.from) index = known.asked;
+			if (scope.transcript[index]?.role === "user") break;
+		}
+		walked = { from, entry: scope.transcript[from], asked: index };
+		const entry = scope.transcript[index];
+		const rows = entryRows(frameLayout, index);
+		if (entry?.role !== "user" || rows === null) return null;
+		return rows.end <= total - view.fromEnd - view.rows ? entry.text : null;
+	};
+	const promptAction: ChatPanel["promptAction"] = (row, action) => {
+		const entry = scope.transcript[entryAtRow(layout(), row)?.entry ?? -1];
+		if (entry?.role === "user") scope.prompts.act(entry, action);
+	};
+	return { askedAbove, promptAction, rowsFor: (index: number) => entryRows(layout(), index) };
+}
+
 export function createChatFrame(scope: ChatPanelScope) {
 	const { options, transcript, entryRenderCache, runs, liveReplayBlocks, now, currentDetail } = scope;
 	const { syncSkin, rememberRender } = scope.cache;
@@ -408,27 +437,6 @@ export function createChatFrame(scope: ChatPanelScope) {
 	/** Where the last frame's pieces sit, so a re-layout can find the entries around the viewport. */
 	let frameLayout: readonly PlacedPiece[] = [];
 	const scrollback = createRegularScrollback(scope, () => frameLayout);
-	/** The last walk back to the operator's message: from which entry, and where it ended. */
-	let walked = { from: -1, entry: undefined as TranscriptEntry | undefined, asked: -1 };
-	const askedAbove = (view: TranscriptViewport): string | null => {
-		const last = frameLayout.at(-1);
-		if (last === undefined) return null;
-		const total = last.start + last.rows.length;
-		const bottom = Math.min(total, total - view.fromEnd);
-		const from = entryAtRow(frameLayout, bottom - 1)?.entry ?? -1;
-		// A walk stops where the one before it began, so a long turn is not walked again for every row it grows.
-		const known = scope.transcript[walked.from] === walked.entry ? walked : null;
-		let index = from;
-		for (; index >= 0; index--) {
-			if (known && index === known.from) index = known.asked;
-			if (scope.transcript[index]?.role === "user") break;
-		}
-		walked = { from, entry: scope.transcript[from], asked: index };
-		const entry = scope.transcript[index];
-		const rows = entryRows(frameLayout, index);
-		if (entry?.role !== "user" || rows === null) return null;
-		return rows.end <= total - view.fromEnd - view.rows ? entry.text : null;
-	};
 	/** Whether rows of an earlier layout lie within `ahead` rows of the viewport. */
 	const rowsLag = (view: TranscriptViewport, ahead = 0): boolean => {
 		const job = scope.relayout;
@@ -873,20 +881,13 @@ export function createChatFrame(scope: ChatPanelScope) {
 		return cachedLines;
 	};
 
-	const promptAction: ChatPanel["promptAction"] = (row, action) => {
-		const entry = transcript[entryAtRow(frameLayout, row)?.entry ?? -1];
-		if (entry?.role === "user") scope.prompts.act(entry, action);
-	};
-	const rowsFor = (index: number) => entryRows(frameLayout, index);
 	return {
 		renderFrame,
 		render,
 		resumePrerender,
-		askedAbove,
 		rowsLag,
 		layAhead,
-		promptAction,
-		rowsFor,
+		...frameNavigation(scope, () => frameLayout),
 		...scrollback.api,
 	};
 }

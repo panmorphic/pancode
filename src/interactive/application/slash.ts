@@ -288,6 +288,7 @@ export function createAppSlash(scope: ApplicationScope) {
 			scope.overlayLifecycle.openSettingsOverlayState(area);
 		},
 		openResume: (target) => scope.overlayLifecycle.openResumeOverlayState(target),
+		openFind: (text) => scope.overlayLifecycle.openFindOverlayState(text),
 		startNewSession: () => void scope.startNewSession(),
 		openTree: () => scope.overlayLifecycle.openTreeOverlayState(),
 		openRewind: () => scope.overlayLifecycle.openRewindOverlayState(),

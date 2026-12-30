@@ -261,7 +261,9 @@ function transcriptDocument(
 				chat.invalidate();
 			}
 			const nextHeader = banner.render(width);
-			const regions = chat.renderRegions?.(width, view()?.transcriptViewport());
+			// A resume normally lays out just the tail first. A jump needs the target's actual rows now.
+			const viewport = view();
+			const regions = chat.renderRegions?.(width, viewport?.pendingHit ? undefined : viewport?.transcriptViewport());
 			const nextSource = regions ?? chat.render(width);
 			const headerRows = header.length;
 			const fresh = nextSource !== source;
