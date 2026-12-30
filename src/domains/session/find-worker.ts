@@ -41,12 +41,13 @@ function directories(dir: string): string[] {
 	}
 }
 
-function ledgers(buckets: string[]): Ledger[] {
+function ledgers(buckets: string[], here = false): Ledger[] {
 	const files: Ledger[] = [];
 	for (const bucket of buckets) {
 		for (const id of directories(join(root, bucket))) {
 			if (cancelled()) return [];
 			if ("read" in request && id !== request.read) continue;
+			if ("session" in request && (id === request.session) !== here) continue;
 			const path = join(bucket, id, "current.jsonl");
 			try {
 				const stat = lstatSync(join(root, path));
@@ -56,14 +57,19 @@ function ledgers(buckets: string[]): Ledger[] {
 			}
 		}
 	}
-	const rank = (file: Ledger) => Number("session" in request && file.id !== request.session);
-	return files.sort((a, b) => rank(a) - rank(b) || b.stat.mtimeMs - a.stat.mtimeMs);
+	return files.sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs);
 }
 
 function* pages() {
 	const current = cwdHash(request.cwd);
 	const buckets = directories(root);
-	for (const group of [buckets.filter((b) => b === current), buckets.filter((b) => b !== current)]) {
+	const local = buckets.filter((b) => b === current);
+	const others = buckets.filter((b) => b !== current);
+	if ("session" in request && request.session) {
+		const here = ledgers(local, true);
+		yield here.length ? here : ledgers(others, true);
+	}
+	for (const group of [local, others]) {
 		const files = ledgers(group);
 		for (let i = 0; i < files.length; ) {
 			const limit = i === 0 ? 2 : i === 2 ? 32 : 192;
@@ -199,7 +205,7 @@ async function scan(rg: string, files: Ledger[], pattern: string) {
 async function find() {
 	const rg = findExecutableOnPath("rg");
 	const needle = "text" in request ? oneLine(request.text).toLowerCase() : "";
-	if ("text" in request && (!needle || needle.length > 160)) return;
+	if ("text" in request && (!needle || needle.length > 160)) return parentPort?.postMessage([]);
 	// Filter on the ledger envelope, never on a role quoted inside a tool result.
 	const literal = JSON.stringify(needle)
 		.slice(1, -1)
@@ -212,7 +218,8 @@ async function find() {
 	let first = true;
 	for (const page of pages()) {
 		if (cancelled()) return;
-		const records = rg ? await scan(rg, page, pattern) : null;
+		const here = first && "session" in request && !!request.session;
+		const records = rg && !here ? await scan(rg, page, pattern) : null;
 		const hits: ConversationHit[] = [];
 		for (const file of page) {
 			if (cancelled() || !left) break;
@@ -241,7 +248,7 @@ async function find() {
 					});
 					if (!current) left--;
 				}
-				if (first || !rg) {
+				if (!here && (first || !rg)) {
 					first = false;
 					parentPort?.postMessage(hits.splice(0));
 				}
@@ -249,7 +256,9 @@ async function find() {
 				// A damaged ledger or a concurrent removal must not hide other conversations.
 			}
 		}
-		if (hits.length) parentPort?.postMessage(hits);
+		// An empty first batch releases name results when this conversation has no match.
+		if (here || hits.length) parentPort?.postMessage(hits);
+		first = false;
 		if (!left || cancelled()) return;
 	}
 }

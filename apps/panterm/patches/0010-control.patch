@@ -2261,10 +2261,10 @@ index 0000000000000000000000000000000000000000..3385b40047937553439b66453ad7964f
 +}
 diff --git a/frontends/rioterm/src/panterm_control/lists.rs b/frontends/rioterm/src/panterm_control/lists.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..a7923efe04546d8784b5481e51e53ee05ba01616
+index 0000000000000000000000000000000000000000..f0e40d20a90950a3f09d3a63e44b211d852691dd
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_control/lists.rs
-@@ -0,0 +1,239 @@
+@@ -0,0 +1,242 @@
 +//! Private list traffic never enters the surface event hub. The source reads
 +//! a normal stream; replacements arrive as one-shot requests, including on WSL.
 +use super::*;
@@ -2460,6 +2460,9 @@ index 0000000000000000000000000000000000000000..a7923efe04546d8784b5481e51e53ee0
 +                };
 +                if !list.replace(rows) {
 +                    continue;
++                }
++                if list.finish_find_enter() {
++                    strip.close_chooser();
 +                }
 +            } else {
 +                continue;

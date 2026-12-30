@@ -263,13 +263,13 @@ export function createAppStartup(scope: ApplicationScope) {
 			const close = listenView(
 				`chat:${pane}`,
 				(selection) => {
-					if (
-						"turn" in selection &&
-						selection.session === deps.session?.current()?.id &&
-						typeof selection.text === "string" &&
-						scope.overlayLifecycle.getState() === "closed"
-					)
-						revealConversation(tui, selection);
+					if (!("turn" in selection) || typeof selection.text !== "string")
+						return notify("warning", "Invalid transcript search result.");
+					if (selection.session !== deps.session?.current()?.id)
+						return notify("warning", "This tab changed conversations. Search again.");
+					if (scope.overlayLifecycle.getState() !== "closed")
+						return notify("warning", "Close what is open over the chat, then choose the result again.");
+					if (!revealConversation(tui, selection)) notify("warning", "Transcript search is unavailable in this view.");
 				},
 				() => notify("warning", "Could not connect transcript search."),
 			);
