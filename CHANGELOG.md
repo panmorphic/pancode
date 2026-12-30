@@ -1,13 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.9.22 - 2026-12-30
 
 ### What's new
 
 - **PanCode stays quick while many workers run.** Starting a large group of workers no longer freezes the screen for seconds, and a session that keeps workers busy for a long time no longer takes more and more memory.
 - **A new Git worktree is ready at once.** The first code search in a fresh worktree starts from the index of your main checkout, so you and your workers no longer wait for a full one. A first index of a large project is faster too.
-- **Several models can write your wiki together.** `pancode context wiki --targets` takes a list of models and gives each its own pages, and `--concurrency` sets how many pages are written at once. An update shows the writer what changed in the sources of a page, and the run names each stage it finishes.
-- **`/context init` knows more kinds of projects.** It recognises uv, poetry, ruff and black, takes the spelling of a Python or Rust project's name from its README.
+- **Several models can write your wiki together.** `pancode context wiki --targets` takes a list of models and gives each its own pages. When one of them fails, another takes over its page. `--concurrency` sets how many pages are written at once. An update shows the writer what changed in the sources of a page, and the run names each stage it finishes.
+- **`/context init` knows more kinds of projects.** It recognises uv, poetry, ruff and black, and takes the spelling of a Python or Rust project's name from its README.
 - **Diagrams in the web app follow your theme.** They change colour at once when you switch between light and dark, also the entity diagrams, pie charts and Gantt charts that had fixed colours before.
 - **Newer parts inside.** PanCode brings Node.js 24.24.0 with its December security fixes, and the current Claude and Copilot components.
 
@@ -16,6 +16,7 @@
 - **Your list of worker runs starts empty.** PanCode keeps it in a new file, `runs.db`, and does not read the old `runs.json`. Conversations, usage and costs stay as they are.
 - **Close every PanCode session before you upgrade,** and let running workers finish first. A session of an older version and a session of this one do not see each other's runs.
 - When every session runs this version, you can delete `runs.json` in PanCode's state folder, which is `~/.local/state/pancode` on Linux. If you go back to 0.9.21, that version reads it again, so keep it until you are sure.
+- From the command line, `pancode context wiki` now writes three pages at once when the model is not local. `--concurrency 1` brings back one at a time.
 - On a Mac the window stays the one of 0.9.20, as in 0.9.21.
 - We did not try this version on a Mac or on Windows before the release, and not with the home folder on a network drive. On a Mac or on Windows, do not run PanCode on two computers at the same time with one shared home folder: the new run list is not made for that there. If something breaks, `/report` reaches us.
 
@@ -30,6 +31,7 @@
 - In a linked worktree, `code_nav` parses only the files that differ from the main checkout. The main checkout is only read.
 - The wiki plan is made by an agent of its own, `wiki-planner`, that writes it in one step.
 - Wiki pages may cite several ranges of a file at once, such as `path:1-3,8`.
+- Passwords and keys in your source files are masked more thoroughly before a wiki writer sees them.
 - `/context init` warns when it leaves out instruction files of other agents because Git does not track them.
 - The handbook no longer has the section "Agent context interop", and leaves out commands that install tools for the whole computer.
 

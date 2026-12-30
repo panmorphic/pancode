@@ -97,7 +97,8 @@ code_nav({mode:"wiki", query:"architecture"})   wiki pages
 `pancode context wiki` has workers write Markdown pages about the project under `.pancode/wiki/`: one planning turn by `wiki-planner`, then one dispatch per page. `--preview` shows pages, model, likely time and cost without a model call.
 
 - In a session: `/context wiki generate|update|continue|stop`. It shows the preview first; add `--confirm` to run. `stop` keeps finished pages in `.pancode/wiki-staging-*`, and `continue` resumes.
-- `--targets <connection/model[:slots],...>` has several models write pages at the same time, each as many as its slots say: 1 by default for a local model, 3 for any other. `--concurrency <n>` (1 to 200) sets how many pages are written at once in all. Both exist on the command line only; in a session one page is written at a time.
+- From the command line, a local model writes one page at a time and any other three. `--concurrency <n>` (1 to 200) changes that for a model that is not local. In a session, one page is written at a time.
+- `--targets <connection/model[:slots],...>` spreads the pages over several models, each as many at once as its slots say: by default 1 for a local model and 3 for any other. A model whose provider fails gets no more pages, and another one takes the page. When none is left, the run stops and the other pages stay pending. Without `--targets`, the models of the route are tried in order.
 - An update shows the writer what changed in the page's sources, at most 12 KiB of the Git diff for each page, with secrets masked.
 - The run names each stage it finishes: `indexed`, `planned`, `written`, `assembled`, `published`.
 - Other CLI flags: `--update`, `--retry-pending`, `--replan`, `--status`, `--side`, `--pages`, `--max-pages`, `--depth auto|simple|medium|detailed`.

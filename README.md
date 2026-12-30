@@ -99,10 +99,10 @@ npm install -g @panmorphic/pancode
 
 After updating an npm installation, run `pancode upgrade --post-install` to refresh installed components and extension permissions.
 
-From source, build the v0.9.21 release:
+From source, build the v0.9.22 release:
 
 ```bash
-git clone --branch v0.9.21 https://github.com/panmorphic/pancode.git
+git clone --branch v0.9.22 https://github.com/panmorphic/pancode.git
 cd pancode
 corepack enable pnpm
 pnpm run install:local
@@ -168,7 +168,7 @@ The window is a terminal made for PanCode. Open **PanCode** from your app launch
 | Reuse or take back a request | Each of your messages sits in a frame with its number and time. Click `copy`, `rewind` or `fork` on the frame. |
 | Read a long reply | Replies appear at an even pace instead of in bursts, and scrolling glides. |
 
-The installer brings the window to Linux x64 with glibc 2.28 or newer, Windows x64, WSL x64, and Apple Silicon Macs. On a Mac, 0.9.21 keeps the window of 0.9.20. Its sidebar has **Projects** but no **Threads** and no **Files**, it has no window search and no gliding scroll, and <kbd>Cmd</kbd>+<kbd>T</kbd> opens a tab in your home folder at once. `/find`, the frames and the even pace work there.
+The installer brings the window to Linux x64 with glibc 2.28 or newer, Windows x64, WSL x64, and Apple Silicon Macs. On a Mac, 0.9.22 keeps the window of 0.9.20. Its sidebar has **Projects** but no **Threads** and no **Files**, it has no window search and no gliding scroll, and <kbd>Cmd</kbd>+<kbd>T</kbd> opens a tab in your home folder at once. `/find`, the frames and the even pace work there.
 
 Guide: [The PanCode window, panes and files](docs/guide/panes-and-files.md) · [Window shortcuts](docs/guide/keyboard-and-terminals.md#pancode-window-shortcuts).
 
