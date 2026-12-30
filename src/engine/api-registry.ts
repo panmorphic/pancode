@@ -69,8 +69,9 @@ interface CompatUniverse {
 	streamSimple(model: Model<Api>, context: Context, options?: SimpleStreamOptions): AssistantMessageEventStream;
 }
 
-/** The module each API streams through, which a call otherwise loads on its first request. */
+/** What each API streams through, which a call otherwise loads or starts on its first request. */
 const API_MODULES: Partial<Record<string, () => Promise<unknown>>> = {
+	"copilot-sdk": async () => (await import("./copilot/stream/open.js")).warmCopilotRuntime(),
 	"anthropic-messages": () => import("@earendil-works/pi-ai/api/anthropic-messages"),
 	"google-generative-ai": () => import("@earendil-works/pi-ai/api/google-generative-ai"),
 	"openai-codex-responses": () => import("@earendil-works/pi-ai/api/openai-codex-responses"),
@@ -78,7 +79,7 @@ const API_MODULES: Partial<Record<string, () => Promise<unknown>>> = {
 	"openai-responses": () => import("@earendil-works/pi-ai/api/openai-responses"),
 };
 
-/** Load what a call over `api` needs before there is one. A module that does not load is reported by the call. */
+/** Load what a call over `api` needs before there is one. The call tries again what failed here, and reports it. */
 export async function preloadApi(api: string): Promise<void> {
 	await API_MODULES[api]?.().catch(() => undefined);
 }
