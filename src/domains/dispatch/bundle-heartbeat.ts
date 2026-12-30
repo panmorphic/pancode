@@ -109,8 +109,9 @@ export function createHeartbeatWatch(rt: DispatchRuntime) {
 	 */
 	/**
 	 * A live worker's spend never writes runs.db: each write stores the whole row and wakes every board, while every
-	 * reader in another process folds spend from the run's journal and this process reads its meters. The tick still carries spend into the in-memory row, which any lifecycle write takes along. Only
-	 * a heartbeat transition writes here, so a sibling's `fleet status` sees a stale or dead row (FL-24).
+	 * reader in another process folds spend from the run's journal and this process reads its meters. The tick still
+	 * carries spend into the in-memory row, which any lifecycle write takes along. Only a heartbeat transition writes
+	 * here, so a sibling's `fleet status` sees a stale or dead row (FL-24).
 	 */
 	let heartbeatLedgerWrite: Promise<void> | null = null;
 	let heartbeatTransitionPending = false;

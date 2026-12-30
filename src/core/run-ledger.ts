@@ -5,6 +5,7 @@
  * cap, what a valid row is) live in domains/dispatch/state.ts.
  */
 import { accessSync, closeSync, constants, existsSync, openSync, statSync, utimesSync } from "node:fs";
+import type { FileHandle } from "node:fs/promises";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -56,16 +57,22 @@ let connection: Connection | null = null;
 
 /**
  * The write-ahead log needs memory shared by every process that has the ledger open, which a network file system does
- * not give two hosts, so only a new ledger on a file system this kernel serves itself gets it. Every other ledger uses
- * the rollback journal: slower to write, and correct wherever file locks work.
+ * not give two hosts, so on Linux only a new ledger on a file system the kernel serves itself gets it. Every other one
+ * there uses the rollback journal: slower to write, and correct wherever file locks work. macOS and Windows do not tell
+ * the two kinds apart here, so there every new ledger gets the log, one in a network home included.
  */
-function openDatabase(path: string, empty: boolean): { db: DatabaseSync; frozen: boolean } {
+function openDatabase(path: string, empty: boolean, waitMs: number): { db: DatabaseSync; frozen: boolean } {
 	const sqlite = loadSqlite();
 	if (sqlite === null) throw new Error("this Node.js has no node:sqlite");
 	const local = process.platform !== "linux" || kernelFilesystem(path) !== null;
-	const db = new sqlite.DatabaseSync(path, { timeout: READ_WAIT_MS });
+	const db = new sqlite.DatabaseSync(path, { timeout: waitMs });
 	try {
-		if (empty || !local) db.exec(`PRAGMA journal_mode = ${local ? "WAL" : "DELETE"}`);
+		try {
+			if (empty || !local) db.exec(`PRAGMA journal_mode = ${local ? "WAL" : "DELETE"}`);
+		} catch (error) {
+			// SQLite never waits here. A process that holds a still empty ledger is making this same switch.
+			if (!empty || !runLedgerBusy(error)) throw error;
+		}
 		// NORMAL leaves the log's flush to flushRunLedger, off the main thread.
 		db.exec(`PRAGMA synchronous = NORMAL;
 			CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, row TEXT NOT NULL) STRICT`);
@@ -81,15 +88,18 @@ function openDatabase(path: string, empty: boolean): { db: DatabaseSync; frozen:
 	}
 }
 
-/** The open connection to the file now at `path`; null without one. */
-function connect(path: string): Connection | null {
+/** The open connection to the file now at `path`, waiting `waitMs` for a lock from here on; null without a file. */
+function connect(path: string, waitMs: number): Connection | null {
 	const stat = statSync(path, { throwIfNoEntry: false });
 	if (stat === undefined) return null;
 	const file = `${stat.dev}:${stat.ino}`;
-	if (connection?.path === path && connection.file === file) return connection;
+	if (connection?.path === path && connection.file === file) {
+		connection.db.exec(`PRAGMA busy_timeout = ${waitMs}`);
+		return connection;
+	}
 	connection?.db.close();
 	connection = null;
-	const { db, frozen } = openDatabase(path, stat.size === 0);
+	const { db, frozen } = openDatabase(path, stat.size === 0, waitMs);
 	// A frozen connection never sees a later write, so the next read opens the file again.
 	connection = { path, file: frozen ? null : file, db, revision: -1, rows: [] };
 	return connection;
@@ -114,10 +124,10 @@ function refresh(held: Connection): readonly StoredRun[] {
  * The ledger's rows in ring order, or null without a ledger; the same array comes back until some process writes. A
  * reader that uses more of a row than this passes them to validatedRunRows (domains/dispatch/state.ts) first.
  */
-export function readRunLedger(stateDir?: string): readonly StoredRun[] | null {
+export function readRunLedger(stateDir?: string, waitMs = READ_WAIT_MS): readonly StoredRun[] | null {
 	const path = runLedgerPath(stateDir);
 	try {
-		const held = connect(path);
+		const held = connect(path, waitMs);
 		return held && refresh(held);
 	} catch (error) {
 		if (runLedgerBusy(error)) throw error;
@@ -142,36 +152,32 @@ export function readRunLedger(stateDir?: string): readonly StoredRun[] | null {
 	}
 }
 
-/** What one write changes: rows to store whole, and ids to remove. */
-interface RunLedgerChange {
-	put: ReadonlyArray<StoredRun>;
-	drop: ReadonlyArray<string>;
-}
-
 /**
- * Store what `plan` makes of the ledger's rows in one transaction, waiting at most `waitMs` for another process's. The
+ * Store what `plan` makes of the ledger's rows in one transaction: the rows to `put` whole and the ids to `drop`. The
  * plan runs again on the rows as they are under the write lock; one that changes nothing takes no lock and makes no
- * file. The rows survive this process being killed at any point; flushRunLedger makes them survive a power cut.
+ * file. Another process's lock is waited for at most `waitMs` in all, the first read included. The rows survive this process being killed at any point; flushRunLedger makes them survive a power cut.
  */
 export function writeRunLedger(
 	stateDir: string,
 	waitMs: number,
-	plan: (rows: readonly StoredRun[]) => RunLedgerChange,
+	plan: (rows: readonly StoredRun[]) => { put: ReadonlyArray<StoredRun>; drop: ReadonlyArray<string> },
 ): void {
-	const idle = plan(readRunLedger(stateDir) ?? []);
+	const until = performance.now() + waitMs;
+	const left = (): number => Math.max(0, Math.ceil(until - performance.now()));
+	const idle = plan(readRunLedger(stateDir, waitMs) ?? []);
 	if (idle.put.length + idle.drop.length === 0) return;
 	const path = runLedgerPath(stateDir);
 	try {
 		// SQLite gives its sidecar files the mode of the database.
-		if (!existsSync(path)) closeSync(openSync(path, "wx", 0o600));
+		closeSync(openSync(path, "wx", 0o600));
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
 	}
-	const held = connect(path);
+	const held = connect(path, left());
 	if (held === null) throw new Error(`run ledger ${path} was removed while it was written`);
 	const { db } = held;
 	try {
-		db.exec(`PRAGMA busy_timeout = ${waitMs}; BEGIN IMMEDIATE`);
+		db.exec("BEGIN IMMEDIATE");
 		const { put, drop } = plan(refresh(held));
 		const revision = held.revision + 1;
 		const store = db.prepare(
@@ -180,32 +186,28 @@ export function writeRunLedger(
 		for (const row of put) store.run(row.id, revision, JSON.stringify(row));
 		const remove = db.prepare("DELETE FROM runs WHERE id = ?");
 		for (const id of drop) remove.run(id);
-		db.exec(`PRAGMA user_version = ${revision}; COMMIT`);
+		db.exec(`PRAGMA user_version = ${revision}; PRAGMA busy_timeout = ${left()}; COMMIT`);
 	} catch (error) {
 		if (db.isTransaction) db.exec("ROLLBACK");
 		throw error;
-	} finally {
-		db.exec(`PRAGMA busy_timeout = ${READ_WAIT_MS}`);
 	}
 	// SQLite's own writes reach a directory watch before the commit is visible, so this one tells subscribeRunRegistry.
 	const now = new Date();
 	utimesSync(path, now, now);
 }
 
-/** Wait until every committed row is on the disk. The log is the only file a commit leaves unflushed. */
+/** Wait until the write-ahead log, and with it every committed row, is on the disk. */
 export async function flushRunLedger(stateDir: string): Promise<void> {
-	let log: Awaited<ReturnType<typeof open>>;
+	let log: FileHandle | undefined;
 	try {
 		// Windows FlushFileBuffers requires a handle opened with write access.
 		log = await open(`${runLedgerPath(stateDir)}-wal`, "r+");
-	} catch (error) {
-		// No log: a rollback-journal commit is on the disk already, or nothing was ever written.
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-		throw error;
-	}
-	try {
 		await log.datasync();
+	} catch (error) {
+		// No log: nothing was ever written, or the ledger uses the rollback journal. That commit has flushed its rows, but
+		// NORMAL does not flush the directory its journal is deleted from, so a power cut can still undo the last one.
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 	} finally {
-		await log.close();
+		await log?.close();
 	}
 }
