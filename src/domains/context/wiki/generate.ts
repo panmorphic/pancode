@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Panmorphic
 import { copyFileSync, existsSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { makeDirectorySync } from "../../../core/make-directory.js";
 import { ensureProjectIgnore } from "../../../core/project-ignore.js";
 import { StateFileLockTimeoutError, withStateFileLock } from "../../../core/state-file-lock.js";
@@ -17,7 +17,15 @@ import { indexProgressSink } from "../progress.js";
 import { readPancodeState, updatePancodeState } from "../state.js";
 import { assembleWikiTree, pageSourceIndex } from "./assemble.js";
 import { inspectWikiPageEvidence } from "./evidence.js";
-import { isGeneratedWikiFile, listWikiPagesInDir, WIKI_PLAN_FILE, wikiDir, wikiMarkdownFilesInDir } from "./layout.js";
+import {
+	isGeneratedWikiFile,
+	listWikiPagesInDir,
+	WIKI_INDEX,
+	WIKI_PLAN_FILE,
+	WIKI_QUICKSTART,
+	wikiDir,
+	wikiMarkdownFilesInDir,
+} from "./layout.js";
 import {
 	computeWikiContentHash,
 	computeWikiContentHashOfDir,
@@ -25,10 +33,12 @@ import {
 	readWikiMeta,
 	readWikiMetaInDir,
 	type WikiMeta,
+	type WikiWriterPool,
 	wikiMetaPath,
 	writeWikiMeta,
 	writeWikiMetaInDir,
 } from "./meta.js";
+import { createWikiMilestoneTracker, type WikiMilestoneTracker } from "./milestones.js";
 import type { ResolvedWikiDepth } from "./plan.js";
 import {
 	planWikiGeneration,
@@ -37,7 +47,14 @@ import {
 	type WikiPlan,
 	type WikiPlanPage,
 } from "./plan.js";
-import { MAX_PAGE_ATTEMPTS, readWikiPlanFile, unclaimedCandidates, writeWikiPlanFile } from "./plan-store.js";
+import {
+	MAX_PAGE_ATTEMPTS,
+	readWikiPlanFile,
+	sanitizeWikiPlan,
+	unclaimedCandidates,
+	validateWikiPlanAnchors,
+	writeWikiPlanFile,
+} from "./plan-store.js";
 import type { WikiGenerateMode } from "./prompts.js";
 import { captureWikiSourceContent, type WikiSourceContent, wikiSourcesMatch } from "./source-content.js";
 import { changedPathsSince } from "./staleness.js";
@@ -78,6 +95,11 @@ export interface WikiGenerateInput {
 	onlyPages?: ReadonlyArray<string>;
 	/** Indexed areas no existing page covers, offered to a planning pass. */
 	unclaimedAreas: ReadonlyArray<WikiPlanPage>;
+	/**
+	 * Validate the settled plan after planning/resume and anchor filtering,
+	 * before final checkpointing, `--pages` validation, or page dispatch.
+	 */
+	preparePlan?: (plan: WikiPlan, pool?: WikiWriterPool) => WikiPlan;
 	gitHead?: string | null;
 	progress?: BootstrapProgressSink;
 	signal?: AbortSignal;
@@ -508,13 +530,391 @@ export async function runWikiGenerate(
 	}
 }
 
+class WikiMilestoneGateError extends Error {
+	constructor(
+		readonly milestone: "planned",
+		message: string,
+	) {
+		super(message);
+	}
+}
+
+function areaCoverageCounts(candidate: WikiPlan, baseline: WikiPlan): { covered: number; required: number } {
+	const requiredOwners = baseline.pages.filter((page) => page.path !== "architecture.md");
+	if (requiredOwners.length === 0) {
+		const surviving = new Set(candidate.pages.map((page) => page.path));
+		const covered = baseline.pages.filter((page) => surviving.has(page.path)).length;
+		return { covered, required: baseline.pages.length };
+	}
+	const trim = (source: string): string => source.replace(/\/+$/, "");
+	const claims = candidate.pages
+		.filter((page) => page.path !== "architecture.md")
+		.flatMap((page) => page.sources.map(trim));
+	const surviving = new Set(candidate.pages.map((page) => page.path));
+	let covered = 0;
+	for (const page of requiredOwners) {
+		if (page.sources.length === 0) {
+			if (surviving.has(page.path)) covered += 1;
+			continue;
+		}
+		const matched = page.sources.some((source) => {
+			const path = trim(source);
+			return claims.some((claim) => claim === path || path.startsWith(`${claim}/`));
+		});
+		if (matched) covered += 1;
+	}
+	return { covered, required: requiredOwners.length };
+}
+
+function hasRequiredRealAnchors(plan: WikiPlan, legacyAnchorless: ReadonlySet<string>): boolean {
+	return plan.pages.every(
+		(page) => page.path === "architecture.md" || page.sources.length > 0 || legacyAnchorless.has(page.path),
+	);
+}
+
+function planShapeSignature(plan: WikiPlan): string {
+	return JSON.stringify(
+		plan.pages.map((page) => ({
+			path: page.path,
+			sources: [...page.sources].sort(),
+		})),
+	);
+}
+
+function retiredPagesFrom(trustedSeed: WikiPlan, surviving: ReadonlySet<string>, extra?: readonly string[]): string[] {
+	return [
+		...new Set([
+			...(trustedSeed.retiredPages ?? []),
+			...(extra ?? []),
+			...trustedSeed.pages.filter((page) => !surviving.has(page.path)).map((page) => page.path),
+		]),
+	].filter((path) => !surviving.has(path));
+}
+
+function mergeTrustedPlan(
+	anchored: WikiPlan,
+	trustedSeed: WikiPlan,
+	coverageBaseline: WikiPlan,
+	trustProposedProgress: boolean,
+): WikiPlan | null {
+	const checked = sanitizeWikiPlan(anchored, coverageBaseline, { trustStatus: false });
+	if (checked === null) return null;
+	if (trustProposedProgress) {
+		const retained = sanitizeWikiPlan(anchored, undefined, { trustStatus: true });
+		if (retained === null) return null;
+		const surviving = new Set(retained.pages.map((page) => page.path));
+		const retiredPages = retiredPagesFrom(trustedSeed, surviving, retained.retiredPages);
+		return {
+			...retained,
+			...(trustedSeed.depth !== undefined ? { depth: trustedSeed.depth } : {}),
+			...(trustedSeed.requestedDepth !== undefined ? { requestedDepth: trustedSeed.requestedDepth } : {}),
+			...(trustedSeed.sourceContent !== undefined ? { sourceContent: trustedSeed.sourceContent } : {}),
+			...(trustedSeed.sourceTreeHash !== undefined ? { sourceTreeHash: trustedSeed.sourceTreeHash } : {}),
+			...(trustedSeed.sourceGitHead !== undefined ? { sourceGitHead: trustedSeed.sourceGitHead } : {}),
+			...(retiredPages.length > 0 ? { retiredPages } : {}),
+		};
+	}
+	const priorByPath = new Map(trustedSeed.pages.map((page) => [page.path, page] as const));
+	const pages: WikiPlanPage[] = checked.pages.map((page) => {
+		const prior = priorByPath.get(page.path);
+		if (!prior) return page;
+		const sameSpec =
+			prior.title === page.title &&
+			prior.intent === page.intent &&
+			JSON.stringify([...prior.sources].sort()) === JSON.stringify([...page.sources].sort());
+		const status = sameSpec ? prior.status : "pending";
+		const dependencies = prior.dependencies ?? [];
+		return {
+			path: page.path,
+			title: page.title,
+			intent: page.intent,
+			sources: page.sources,
+			...(dependencies.length > 0 ? { dependencies } : {}),
+			status,
+			attempts: sameSpec ? prior.attempts : 0,
+			...(sameSpec && prior.status !== "written" && prior.lastFailure ? { lastFailure: prior.lastFailure } : {}),
+			...(status === "written" && prior.completedAfterCap === true ? { completedAfterCap: true as const } : {}),
+			...(status !== "written" && prior.refreshPending === true ? { refreshPending: true } : {}),
+			...(sameSpec && prior.limitation ? { limitation: prior.limitation } : {}),
+		};
+	});
+	const surviving = new Set(pages.map((page) => page.path));
+	const retiredPages = retiredPagesFrom(trustedSeed, surviving);
+	return {
+		version: 1,
+		...(trustedSeed.depth !== undefined ? { depth: trustedSeed.depth } : {}),
+		...(trustedSeed.requestedDepth !== undefined ? { requestedDepth: trustedSeed.requestedDepth } : {}),
+		...(trustedSeed.sourceContent !== undefined ? { sourceContent: trustedSeed.sourceContent } : {}),
+		...(trustedSeed.sourceTreeHash !== undefined ? { sourceTreeHash: trustedSeed.sourceTreeHash } : {}),
+		...(trustedSeed.sourceGitHead !== undefined ? { sourceGitHead: trustedSeed.sourceGitHead } : {}),
+		...(retiredPages.length > 0 ? { retiredPages } : {}),
+		overview: checked.overview,
+		pages,
+	};
+}
+
+type PlannedGateResult =
+	| { ok: true; plan: WikiPlan; fellBack: boolean; covered: number; required: number }
+	| { ok: false; covered: number; required: number; diagnostic: string };
+
+function evaluatePlannedGate(input: {
+	proposed: WikiPlan;
+	trustedSeed: WikiPlan;
+	coverageBaseline: WikiPlan;
+	legacyAnchorless: ReadonlySet<string>;
+	cwd: string;
+	trustProposedProgress: boolean;
+}): PlannedGateResult {
+	const anchoredProposed = validateWikiPlanAnchors(input.proposed, input.cwd, () => undefined);
+	if (anchoredProposed.pages.length > 0) {
+		const merged = mergeTrustedPlan(
+			anchoredProposed,
+			input.trustedSeed,
+			input.coverageBaseline,
+			input.trustProposedProgress,
+		);
+		if (merged !== null && hasRequiredRealAnchors(merged, input.legacyAnchorless)) {
+			const counts = areaCoverageCounts(merged, input.coverageBaseline);
+			return { ok: true, plan: merged, fellBack: false, ...counts };
+		}
+	}
+	const anchoredSeed = validateWikiPlanAnchors(input.trustedSeed, input.cwd, () => undefined);
+	if (anchoredSeed.pages.length > 0) {
+		const fallback = mergeTrustedPlan(anchoredSeed, anchoredSeed, input.coverageBaseline, false);
+		if (fallback !== null && hasRequiredRealAnchors(fallback, input.legacyAnchorless)) {
+			const counts = areaCoverageCounts(fallback, input.coverageBaseline);
+			return { ok: true, plan: fallback, fellBack: true, ...counts };
+		}
+	}
+	const counts = areaCoverageCounts(anchoredProposed, input.coverageBaseline);
+	return {
+		ok: false,
+		...counts,
+		diagnostic:
+			`wiki plan failed coverage gate (${counts.covered}/${counts.required} required areas covered); ` +
+			"rerun with `pancode context wiki --replan` to rebuild the plan",
+	};
+}
+
+function revalidateWrittenPages(input: {
+	checkpoint: WikiPlan;
+	stagingDir: string;
+	cwd: string;
+	sourceContent: WikiSourceContent;
+	currentContent: WikiSourceContent;
+	sourceTreeHash: string;
+	sourceGitHead: string | undefined;
+}): { workedPlan: WikiPlan; writtenCount: number; totalCount: number } {
+	const citedSources = pageSourceIndex(input.stagingDir, input.cwd);
+	const workedPlan: WikiPlan = {
+		...input.checkpoint,
+		sourceTreeHash: input.sourceTreeHash,
+		sourceContent: input.sourceContent,
+		pages: input.checkpoint.pages.map((page) => {
+			if (page.status !== "written") {
+				const dependencies = [...new Set([...(page.dependencies ?? []), ...(citedSources.get(page.path) ?? [])])];
+				return { ...page, dependencies };
+			}
+			const evidence = inspectWikiPageEvidence({
+				pagePath: page.path,
+				outputDir: input.stagingDir,
+				sourceRoot: input.cwd,
+				plan: input.checkpoint,
+			});
+			const dependencies = [
+				...new Set([
+					...(page.dependencies ?? []),
+					...(citedSources.get(page.path) ?? []),
+					...(evidence.dependencies ?? evidence.resolvedDependencies ?? []),
+				]),
+			];
+			const stable = wikiSourcesMatch(input.sourceContent, input.currentContent, [...page.sources, ...dependencies]);
+			if (!stable) {
+				const { completedAfterCap: _cap, ...rest } = page;
+				return {
+					...rest,
+					dependencies,
+					status: "pending" as const,
+					attempts: 0,
+					refreshPending: true,
+					...(!evidence.ok
+						? {
+								lastFailure: {
+									phase: "validation" as const,
+									detail: `evidence check failed: ${evidence.reasons.join("; ")}`.slice(0, 500),
+								},
+							}
+						: {}),
+				};
+			}
+			if (!evidence.ok) {
+				const { completedAfterCap: _cap, ...rest } = page;
+				return {
+					...rest,
+					dependencies,
+					status: "pending" as const,
+					lastFailure: {
+						phase: "validation" as const,
+						detail: `evidence check failed: ${evidence.reasons.join("; ")}`.slice(0, 500),
+					},
+				};
+			}
+			const { refreshPending: _cleared, ...rest } = page;
+			return { ...rest, dependencies };
+		}),
+	};
+	if (input.sourceGitHead) workedPlan.sourceGitHead = input.sourceGitHead;
+	else delete workedPlan.sourceGitHead;
+	const writtenCount = workedPlan.pages.filter((page) => page.status === "written").length;
+	return { workedPlan, writtenCount, totalCount: workedPlan.pages.length };
+}
+
+function isNonemptyFile(filePath: string): boolean {
+	try {
+		const stat = statSync(filePath);
+		return stat.isFile() && stat.size > 0;
+	} catch {
+		return false;
+	}
+}
+
+function verifyAssembledStaging(
+	stagingDir: string,
+	report: ReturnType<typeof assembleWikiTree>,
+	finalPlan: WikiPlan,
+): {
+	ok: boolean;
+	validArtifacts: number;
+	requiredArtifacts: number;
+	stagedPages: ReturnType<typeof listWikiPagesInDir>;
+	problems: string[];
+} {
+	const problems: string[] = [];
+	const allMarkdown = new Set(wikiMarkdownFilesInDir(stagingDir));
+	const contentFiles = [...allMarkdown].filter((relPath) => !isGeneratedWikiFile(relPath));
+	const stagedPages = listWikiPagesInDir(stagingDir);
+	const stagedPagePaths = new Set(stagedPages.map((page) => page.path));
+
+	const requiredNavigation = new Set<string>([WIKI_QUICKSTART, WIKI_INDEX]);
+	for (const relPath of contentFiles) {
+		let section = posix.dirname(relPath);
+		while (section !== "." && section.length > 0) {
+			requiredNavigation.add(`${section}/${WIKI_INDEX}`);
+			section = posix.dirname(section);
+		}
+	}
+
+	let validArtifacts = 0;
+	for (const navPath of requiredNavigation) {
+		if (allMarkdown.has(navPath) && isNonemptyFile(join(stagingDir, navPath))) {
+			validArtifacts += 1;
+		} else {
+			problems.push(`assembled wiki is missing required navigation artifact ${navPath}`);
+		}
+	}
+
+	const issuesByPage = new Map<string, number>();
+	for (const issue of report.issues) {
+		issuesByPage.set(issue.page, (issuesByPage.get(issue.page) ?? 0) + 1);
+	}
+
+	const planByPath = new Map<string, WikiPlanPage>();
+	let duplicatePaths = false;
+	let generatedInPlan = false;
+	for (const page of finalPlan.pages) {
+		if (planByPath.has(page.path)) duplicatePaths = true;
+		if (isGeneratedWikiFile(page.path)) generatedInPlan = true;
+		planByPath.set(page.path, page);
+	}
+	if (duplicatePaths) problems.push("assembled plan contains duplicate page entries");
+	if (generatedInPlan) problems.push("assembled plan includes a generated navigation file");
+
+	const writtenPages = finalPlan.pages.filter((page) => page.status === "written");
+	for (const page of writtenPages) {
+		const present = allMarkdown.has(page.path) && !isGeneratedWikiFile(page.path) && stagedPagePaths.has(page.path);
+		const unresolved = issuesByPage.get(page.path) ?? 0;
+		if (present && unresolved === 0) {
+			validArtifacts += 1;
+		} else {
+			problems.push(
+				!present
+					? `written wiki page ${page.path} is missing from assembled staging`
+					: `written wiki page ${page.path} still has ${unresolved} unresolved issue${unresolved === 1 ? "" : "s"}`,
+			);
+		}
+	}
+
+	for (const relPath of contentFiles) {
+		const entry = planByPath.get(relPath);
+		if (!entry) {
+			problems.push(`retained wiki draft ${relPath} is missing from the reconciled plan`);
+		}
+	}
+
+	const expectedStagedCount = contentFiles.length + (allMarkdown.has(WIKI_QUICKSTART) ? 1 : 0);
+	const pendingCount = finalPlan.pages.filter((page) => page.status !== "written").length;
+	if (
+		stagedPages.length !== expectedStagedCount ||
+		report.pages.length !== stagedPages.length ||
+		writtenPages.length + pendingCount !== finalPlan.pages.length ||
+		writtenPages.length > contentFiles.length
+	) {
+		problems.push("assembled wiki inventory counts are inconsistent with the reconciled plan");
+	}
+
+	const requiredArtifacts = requiredNavigation.size + writtenPages.length;
+	return {
+		ok: problems.length === 0 && validArtifacts === requiredArtifacts,
+		validArtifacts,
+		requiredArtifacts,
+		stagedPages,
+		problems,
+	};
+}
+
+function recordActiveFailure(
+	milestones: WikiMilestoneTracker,
+	requiredAreas: number,
+	checkpoint: WikiPlan,
+	detail: string,
+): void {
+	const active = milestones.next();
+	if (active === "planned") {
+		milestones.record("planned", { ok: false, count: 0, total: requiredAreas, detail });
+	} else if (active === "written") {
+		const written = checkpoint.pages.filter((page) => page.status === "written").length;
+		milestones.record("written", {
+			ok: false,
+			count: Math.min(written, checkpoint.pages.length),
+			total: checkpoint.pages.length,
+			detail,
+		});
+	} else if (active === "assembled") {
+		milestones.record("assembled", { ok: false, count: 0, total: 1, detail });
+	} else if (active === "published") {
+		milestones.record("published", { ok: false, count: 0, total: 1, detail });
+	}
+}
+
 async function generateLocked(input: RunWikiGenerateInput, cwd: string): Promise<RunWikiGenerateResult> {
 	recoverPublication(cwd);
+	const milestones = createWikiMilestoneTracker(input.onProgress);
 	const existingMeta = readWikiMeta(cwd);
 	const mode = input.mode ?? (existingMeta ? "update" : "init");
 	progress(input, { phase: "codewiki", status: "started", message: "loading codewiki for wiki generation" });
-	const { codewiki, fingerprint } = await loadOrBuildCodewiki(cwd, input.onProgress);
+	let codewiki: Codewiki;
+	let fingerprint: Fingerprint;
+	try {
+		const loaded = await loadOrBuildCodewiki(cwd, input.onProgress);
+		codewiki = loaded.codewiki;
+		fingerprint = loaded.fingerprint;
+	} catch (err) {
+		const detail = err instanceof Error ? err.message : String(err);
+		milestones.record("indexed", { ok: false, count: 0, total: 0, detail });
+		throw err;
+	}
 	const sourceTreeHash = fingerprint.treeHash;
+	const indexedTotal = codewiki.files.length;
 	progress(input, {
 		phase: "codewiki",
 		status: "completed",
@@ -522,6 +922,7 @@ async function generateLocked(input: RunWikiGenerateInput, cwd: string): Promise
 		current: indexedSourceFileCount(codewiki),
 		total: indexedSourceFileCount(codewiki),
 	});
+	milestones.record("indexed", { ok: true, count: indexedTotal, total: indexedTotal });
 
 	const staging = adoptOrCreateStaging(cwd);
 	const stagedPlan = staging.adopted ? readWikiPlanFile(staging.dir) : null;
@@ -561,10 +962,11 @@ async function generateLocked(input: RunWikiGenerateInput, cwd: string): Promise
 	});
 	if (input.retryPending && !resolved.resumed && !existingMeta?.plan) {
 		if (!staging.adopted) removeDir(staging.dir);
-		return failed(
-			["no saved wiki plan to retry; run `pancode context wiki` first"],
-			listWikiPagesInDir(wikiDir(cwd)).length,
-		);
+		const problem = "no saved wiki plan to retry; run `pancode context wiki` first";
+		const required = areaCoverageCounts(generation.plan, generation.plan).required;
+		milestones.record("planned", { ok: false, count: 0, total: required, detail: problem });
+		progress(input, { phase: "done", status: "failed", message: "wiki generation failed", detail: problem });
+		return failed([problem], listWikiPagesInDir(wikiDir(cwd)).length);
 	}
 	if (depthChanged) {
 		resolved.plan = {
@@ -575,6 +977,17 @@ async function generateLocked(input: RunWikiGenerateInput, cwd: string): Promise
 	}
 	resolved.plan.depth = generation.depth;
 	resolved.plan.requestedDepth = generation.requestedDepth;
+	const coverageBaseline: WikiPlan =
+		!savedPlan || depthChanged || input.replan
+			? generation.plan
+			: {
+					...resolved.plan,
+					pages: [
+						...resolved.plan.pages,
+						...resolved.unclaimedAreas.filter((area) => !resolved.plan.pages.some((existing) => existing.path === area.path)),
+					],
+				};
+	const requiredAreas = areaCoverageCounts(coverageBaseline, coverageBaseline).required;
 	const owed = resolved.plan.pages.filter((page) => page.status !== "written").length;
 	progress(input, {
 		phase: "codewiki",
@@ -597,14 +1010,50 @@ async function generateLocked(input: RunWikiGenerateInput, cwd: string): Promise
 
 	if (!input.generate) {
 		const problem = "wiki generation requires a model runtime";
+		milestones.record("planned", { ok: false, count: 0, total: requiredAreas, detail: problem });
 		progress(input, { phase: "generate", status: "failed", message: problem });
 		progress(input, { phase: "done", status: "failed", message: "wiki generation failed" });
 		return failed([problem], listWikiPagesInDir(wikiDir(cwd)).length);
 	}
 
+	const legacyAnchorless = new Set(
+		resolved.plan.pages.filter((page) => page.sources.length === 0).map((page) => page.path),
+	);
 	const alreadyWrittenBeforeRun = new Set(
 		resolved.plan.pages.filter((page) => page.status === "written").map((page) => page.path),
 	);
+
+	let approvedPlan: WikiPlan | undefined;
+	let observedWriterPool: WikiWriterPool | undefined;
+	const preparePlan = (proposed: WikiPlan, pool?: WikiWriterPool): WikiPlan => {
+		if (pool !== undefined) observedWriterPool = pool;
+		if (milestones.has("planned") && approvedPlan !== undefined) return approvedPlan;
+		const gate = evaluatePlannedGate({
+			proposed,
+			trustedSeed: resolved.plan,
+			coverageBaseline,
+			legacyAnchorless,
+			cwd,
+			trustProposedProgress: false,
+		});
+		if (!gate.ok) {
+			milestones.record("planned", {
+				ok: false,
+				count: gate.covered,
+				total: gate.required,
+				detail: gate.diagnostic,
+			});
+			throw new WikiMilestoneGateError("planned", gate.diagnostic);
+		}
+		milestones.record("planned", {
+			ok: true,
+			count: gate.covered,
+			total: gate.required,
+			...(gate.fellBack ? { detail: "rejected unusable plan revision; using validated trusted seed" } : {}),
+		});
+		approvedPlan = gate.plan;
+		return gate.plan;
+	};
 
 	const stoppedResult = (): RunWikiGenerateResult => {
 		const checkpoint = readWikiPlanFile(staging.dir) ?? resolved.plan;
@@ -613,6 +1062,7 @@ async function generateLocked(input: RunWikiGenerateInput, cwd: string): Promise
 			(page) => page.status === "written" && !alreadyWrittenBeforeRun.has(page.path),
 		).length;
 		const pending = checkpoint.pages.length - written;
+		recordActiveFailure(milestones, requiredAreas, checkpoint, "wiki generation stopped");
 		progress(input, {
 			phase: "done",
 			status: "completed",
@@ -640,13 +1090,15 @@ async function generateLocked(input: RunWikiGenerateInput, cwd: string): Promise
 			resumed:
 				!input.replan &&
 				!depthChanged &&
-				(resolved.resumed || continuing || (savedPlan !== undefined && resolved.unclaimedAreas.length === 0)),
+				resolved.unclaimedAreas.length === 0 &&
+				(resolved.resumed || continuing || savedPlan !== undefined),
 			...(input.retryPending ? { retryPending: true } : {}),
 			...(input.replan ? { replan: true } : {}),
 			...(input.onlyPages ? { onlyPages: input.onlyPages } : {}),
 			...(input.maxPages !== undefined ? { maxPages: input.maxPages } : {}),
 			...(input.signal ? { signal: input.signal } : {}),
 			unclaimedAreas: resolved.unclaimedAreas,
+			preparePlan,
 			...(input.decisions ? { decisions: input.decisions } : {}),
 			gitHead: existingMeta?.gitHead ?? null,
 			...(input.onProgress ? { progress: input.onProgress } : {}),
@@ -660,6 +1112,10 @@ async function generateLocked(input: RunWikiGenerateInput, cwd: string): Promise
 		// staging tree is kept rather than deleted: its finished pages and its
 		// plan are what the next run resumes from instead of restarting.
 		const problem = err instanceof Error ? err.message : String(err);
+		if (!(err instanceof WikiMilestoneGateError)) {
+			const checkpoint = readWikiPlanFile(staging.dir) ?? resolved.plan;
+			recordActiveFailure(milestones, requiredAreas, checkpoint, problem);
+		}
 		progress(input, { phase: "generate", status: "failed", message: "wiki generator failed", detail: problem });
 		progress(input, {
 			phase: "done",
@@ -672,42 +1128,119 @@ async function generateLocked(input: RunWikiGenerateInput, cwd: string): Promise
 	if (input.signal?.aborted) return stoppedResult();
 	progress(input, { phase: "generate", status: "completed", message: "wiki generator completed" });
 
-	const checkpoint = readWikiPlanFile(staging.dir) ?? resolved.plan;
+	let checkpoint = readWikiPlanFile(staging.dir) ?? resolved.plan;
+	if (!milestones.has("planned")) {
+		const gate = evaluatePlannedGate({
+			proposed: checkpoint,
+			trustedSeed: resolved.plan,
+			coverageBaseline,
+			legacyAnchorless,
+			cwd,
+			trustProposedProgress: true,
+		});
+		if (!gate.ok) {
+			milestones.record("planned", {
+				ok: false,
+				count: gate.covered,
+				total: gate.required,
+				detail: gate.diagnostic,
+			});
+			progress(input, {
+				phase: "done",
+				status: "failed",
+				message: "wiki generation failed",
+				detail: gate.diagnostic,
+			});
+			return failed([gate.diagnostic], listWikiPagesInDir(wikiDir(cwd)).length);
+		}
+		milestones.record("planned", {
+			ok: true,
+			count: gate.covered,
+			total: gate.required,
+			...(gate.fellBack ? { detail: "rejected unusable checkpoint plan; using validated trusted seed" } : {}),
+		});
+		checkpoint = gate.plan;
+	} else if (approvedPlan !== undefined && planShapeSignature(checkpoint) !== planShapeSignature(approvedPlan)) {
+		const recheck = evaluatePlannedGate({
+			proposed: checkpoint,
+			trustedSeed: approvedPlan,
+			coverageBaseline,
+			legacyAnchorless,
+			cwd,
+			trustProposedProgress: true,
+		});
+		if (!recheck.ok || recheck.fellBack) {
+			const problem =
+				"wiki checkpoint plan shape diverged from the validated plan after preparePlan; rerun with `pancode context wiki --replan`";
+			milestones.record("written", {
+				ok: false,
+				count: 0,
+				total: checkpoint.pages.length,
+				detail: problem,
+			});
+			progress(input, { phase: "done", status: "failed", message: "wiki generation failed", detail: problem });
+			return failed([problem], listWikiPagesInDir(wikiDir(cwd)).length);
+		}
+		checkpoint = recheck.plan;
+	}
+
 	// Replanning explicitly retires old planned publications. Other writer
 	// additions remain available, including pages linked by completed work.
 	for (const path of checkpoint.retiredPages ?? []) rmSync(join(staging.dir, path), { force: true });
 	// Capture citation evidence before assembly removes missing paths from
 	// routing metadata. Failed refreshes and no-op runs must retain it.
-	const citedSources = pageSourceIndex(staging.dir, cwd);
 	const currentContent = captureWikiSourceContent(cwd);
-	const workedPlan: WikiPlan = {
-		...checkpoint,
-		sourceTreeHash,
+	const { workedPlan, writtenCount, totalCount } = revalidateWrittenPages({
+		checkpoint,
+		stagingDir: staging.dir,
+		cwd,
 		sourceContent,
-		pages: checkpoint.pages.map((page) => {
-			const dependencies = [...new Set([...(page.dependencies ?? []), ...(citedSources.get(page.path) ?? [])])];
-			const stable = wikiSourcesMatch(sourceContent, currentContent, [...page.sources, ...dependencies]);
-			if (page.status === "written" && !stable) {
-				return {
-					...page,
-					dependencies,
-					status: "pending" as const,
-					attempts: 0,
-					refreshPending: true,
-				};
-			}
-			if (page.status === "written" && page.refreshPending !== undefined) {
-				const { refreshPending: _cleared, ...rest } = page;
-				return { ...rest, dependencies };
-			}
-			return { ...page, dependencies };
-		}),
-	};
-	if (sourceGitHead) workedPlan.sourceGitHead = sourceGitHead;
-	else delete workedPlan.sourceGitHead;
-	const report = assembleWikiTree({ dir: staging.dir, sourceRoot: cwd, plan: workedPlan });
-	const finalPlan = reconcilePlan(workedPlan, staging.dir);
-	delete finalPlan.retiredPages;
+		currentContent,
+		sourceTreeHash,
+		sourceGitHead,
+	});
+	milestones.record("written", {
+		ok: totalCount > 0 && writtenCount === totalCount,
+		count: writtenCount,
+		total: totalCount,
+	});
+
+	let report: ReturnType<typeof assembleWikiTree>;
+	let finalPlan: WikiPlan;
+	let assembly: ReturnType<typeof verifyAssembledStaging>;
+	try {
+		report = assembleWikiTree({ dir: staging.dir, sourceRoot: cwd, plan: workedPlan });
+		finalPlan = reconcilePlan(workedPlan, staging.dir);
+		delete finalPlan.retiredPages;
+		assembly = verifyAssembledStaging(staging.dir, report, finalPlan);
+	} catch (err) {
+		const problem = `wiki assembly failed: ${err instanceof Error ? err.message : String(err)}`;
+		recordActiveFailure(milestones, requiredAreas, workedPlan, problem);
+		progress(input, { phase: "done", status: "failed", message: "wiki assembly failed", detail: problem });
+		return failed([problem], listWikiPagesInDir(wikiDir(cwd)).length);
+	}
+	if (!assembly.ok) {
+		const detail = assembly.problems.join("; ");
+		milestones.record("assembled", {
+			ok: false,
+			count: assembly.validArtifacts,
+			total: assembly.requiredArtifacts,
+			detail,
+		});
+		progress(input, {
+			phase: "done",
+			status: "failed",
+			message: "wiki assembly check failed",
+			detail,
+		});
+		return failed(assembly.problems, listWikiPagesInDir(wikiDir(cwd)).length);
+	}
+	milestones.record("assembled", {
+		ok: true,
+		count: assembly.validArtifacts,
+		total: assembly.requiredArtifacts,
+	});
+
 	const pendingCount = finalPlan.pages.filter((page) => page.status !== "written").length;
 	const writtenThisRun = finalPlan.pages.filter(
 		(page) => page.status === "written" && !alreadyWrittenBeforeRun.has(page.path),
@@ -722,8 +1255,22 @@ async function generateLocked(input: RunWikiGenerateInput, cwd: string): Promise
 			(pendingCount > 0 ? `; ${pendingCount} page${pendingCount === 1 ? "" : "s"} still to write` : ""),
 	});
 
-	const afterHash = computeWikiContentHashOfDir(staging.dir);
-	const stagedPages = listWikiPagesInDir(staging.dir);
+	const failPublication = (problemsList: string[], message = "wiki publication failed"): RunWikiGenerateResult => {
+		const detail = problemsList.join("; ");
+		recordActiveFailure(milestones, requiredAreas, finalPlan, detail);
+		progress(input, { phase: "done", status: "failed", message, detail });
+		return failed(problemsList, listWikiPagesInDir(wikiDir(cwd)).length);
+	};
+
+	let afterHash: string;
+	let sameLiveContent: boolean;
+	try {
+		afterHash = computeWikiContentHashOfDir(staging.dir);
+		sameLiveContent = afterHash === beforeHash && existingMeta !== null && computeWikiContentHash(cwd) === beforeHash;
+	} catch (err) {
+		return failPublication([`wiki publication failed: ${err instanceof Error ? err.message : String(err)}`]);
+	}
+	const stagedPages = assembly.stagedPages;
 	// Unresolved references are reported, not fatal. They are repaired in the
 	// pages' marker comments and dropped from the routing metadata, so they
 	// reach the operator and the next update run without costing this one.
@@ -733,6 +1280,7 @@ async function generateLocked(input: RunWikiGenerateInput, cwd: string): Promise
 	const pendingPublishedPage = finalPlan.pages.some(
 		(page) => page.status !== "written" && stagedPages.some((available) => available.path === page.path),
 	);
+	const prospectiveMilestones = milestones.prospective("published", { ok: true, count: 1, total: 1 });
 	const meta: WikiMeta = {
 		version: 1,
 		updatedAt: unchanged ? existingMeta.updatedAt : new Date().toISOString(),
@@ -754,6 +1302,8 @@ async function generateLocked(input: RunWikiGenerateInput, cwd: string): Promise
 			pagesWritten: finalPlan.pages.length - pendingCount,
 		},
 		plan: finalPlan,
+		milestones: prospectiveMilestones,
+		...(observedWriterPool !== undefined ? { writerPool: observedWriterPool } : {}),
 	};
 
 	const done = (status: "generated" | "noop"): RunWikiGenerateResult => ({
@@ -768,10 +1318,19 @@ async function generateLocked(input: RunWikiGenerateInput, cwd: string): Promise
 	// .pancode/wiki: only what the harness staged and assembled is trusted. When
 	// the assembled tree matches the live wiki byte for byte there is nothing
 	// to swap, so metadata is refreshed in place.
-	if (afterHash === beforeHash && computeWikiContentHash(cwd) === beforeHash && existingMeta) {
-		writeWikiMeta(cwd, meta);
-		rmSync(join(wikiDir(cwd), WIKI_PLAN_FILE), { force: true });
-		removeDir(staging.dir);
+	if (sameLiveContent) {
+		try {
+			writeWikiMeta(cwd, meta);
+			const verified = readWikiMeta(cwd);
+			if (verified === null || verified.contentHash !== afterHash) {
+				throw new Error("wiki metadata verification failed after no-op refresh");
+			}
+			rmSync(join(wikiDir(cwd), WIKI_PLAN_FILE), { force: true });
+			removeDir(staging.dir);
+		} catch (err) {
+			return failPublication([`wiki metadata refresh failed: ${err instanceof Error ? err.message : String(err)}`]);
+		}
+		milestones.record("published", { ok: true, count: 1, total: 1 });
 		progress(input, {
 			phase: "state",
 			status: "completed",
@@ -782,22 +1341,41 @@ async function generateLocked(input: RunWikiGenerateInput, cwd: string): Promise
 		return done("noop");
 	}
 
-	// Keep the checkpoint until the complete publication is prepared. A crash
-	// during either rename can then recover the last good content/metadata pair.
-	writeWikiPlanFile(staging.dir, finalPlan);
-	writeWikiMetaInDir(staging.dir, meta);
-	progress(input, { phase: "state", status: "running", message: "promoting wiki" });
-	const promoted = promoteStaging(cwd, staging.dir);
-	if (!promoted.ok) {
-		progress(input, {
-			phase: "done",
-			status: "failed",
-			message: "wiki promotion failed",
-			detail: promoted.problems.join("; "),
-		});
-		return failed(promoted.problems, listWikiPagesInDir(wikiDir(cwd)).length);
+	let stagedVerified: boolean;
+	try {
+		// Keep the checkpoint until the complete publication is prepared. A crash
+		// during either rename can then recover the last good content/metadata pair.
+		writeWikiPlanFile(staging.dir, finalPlan);
+		writeWikiMetaInDir(staging.dir, meta);
+		const stagedMeta = readWikiMetaInDir(staging.dir);
+		stagedVerified =
+			stagedMeta !== null &&
+			stagedMeta.contentHash === afterHash &&
+			computeWikiContentHashOfDir(staging.dir) === afterHash;
+	} catch (err) {
+		return failPublication([`wiki publication failed: ${err instanceof Error ? err.message : String(err)}`]);
 	}
-	rmSync(join(wikiDir(cwd), WIKI_PLAN_FILE), { force: true });
+	if (!stagedVerified) {
+		return failPublication(
+			["staged wiki metadata or content hash verification failed before promotion"],
+			"wiki promotion failed",
+		);
+	}
+	progress(input, { phase: "state", status: "running", message: "promoting wiki" });
+	let promoted: PromoteResult;
+	try {
+		promoted = promoteStaging(cwd, staging.dir);
+		if (promoted.ok) rmSync(join(wikiDir(cwd), WIKI_PLAN_FILE), { force: true });
+	} catch (err) {
+		return failPublication(
+			[`wiki promotion failed: ${err instanceof Error ? err.message : String(err)}`],
+			"wiki promotion failed",
+		);
+	}
+	if (!promoted.ok) {
+		return failPublication(promoted.problems, "wiki promotion failed");
+	}
+	milestones.record("published", { ok: true, count: 1, total: 1 });
 	progress(input, { phase: "state", status: "completed", message: "wiki metadata written" });
 	progress(input, {
 		phase: "done",

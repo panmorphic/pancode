@@ -7,7 +7,8 @@ import { gitExecFileSync } from "../../../core/internal-git-run.js";
 import { safeResourceWrite } from "../../../core/safe-resource-write.js";
 import { isRecord } from "../../../core/type-guards.js";
 import { type WikiPage, wikiDir, wikiMarkdownFilesInDir } from "./layout.js";
-import { isWikiDepth, type ResolvedWikiDepth, type WikiDepth, type WikiPlan } from "./plan.js";
+import { WIKI_MILESTONE_ORDER, type WikiMilestone } from "./milestones.js";
+import { isWikiDepth, MAX_PLAN_PAGES, type ResolvedWikiDepth, type WikiDepth, type WikiPlan } from "./plan.js";
 import { sanitizeWikiPlan, withoutStaleCapMarkers } from "./plan-store.js";
 
 /**
@@ -26,6 +27,11 @@ export interface WikiMetaGeneration {
 	pagesWritten: number;
 }
 
+export interface WikiWriterPool {
+	concurrency: number;
+	targets: readonly { connection: string; model: string; slots: number; thinkingLevel?: string }[];
+}
+
 export interface WikiMeta {
 	version: 1;
 	updatedAt: string;
@@ -41,6 +47,10 @@ export interface WikiMeta {
 	 * still owed without re-deriving either.
 	 */
 	plan?: WikiPlan;
+	/** Ordered milestone diagnostics observed when this publication was produced. */
+	milestones?: readonly WikiMilestone[];
+	/** Resolved writer-pool capacity for the invocation that produced this publication. */
+	writerPool?: WikiWriterPool;
 }
 
 type WikiMetaValidation = { ok: true; value: WikiMeta } | { ok: false; problems: string[] };
@@ -53,8 +63,79 @@ function stringValue(value: unknown): string | null {
 	return typeof value === "string" && value.trim().length > 0 ? value : null;
 }
 
+const MAX_MILESTONE_COUNT = 1_000_000;
+const MAX_IDENTIFIER_CHARS = 200;
+const MAX_THINKING_LEVEL_CHARS = 64;
+
 function nonNegativeSafeInteger(value: unknown): value is number {
 	return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function boundedIdentifier(value: unknown, maxChars = MAX_IDENTIFIER_CHARS): string | null {
+	if (typeof value !== "string") return null;
+	const trimmed = value.trim();
+	if (trimmed.length === 0 || trimmed.length > maxChars || /[\p{Cc}\p{Cf}]/u.test(trimmed)) return null;
+	return trimmed;
+}
+
+function parseMilestones(value: unknown): readonly WikiMilestone[] | undefined {
+	if (!Array.isArray(value) || value.length !== WIKI_MILESTONE_ORDER.length) return undefined;
+	const parsed: WikiMilestone[] = [];
+	for (let index = 0; index < WIKI_MILESTONE_ORDER.length; index += 1) {
+		const entry = value[index];
+		const expected = WIKI_MILESTONE_ORDER[index];
+		if (!isRecord(entry) || expected === undefined || entry.name !== expected) return undefined;
+		const { ok, count, total } = entry;
+		if (
+			typeof ok !== "boolean" ||
+			!nonNegativeSafeInteger(count) ||
+			!nonNegativeSafeInteger(total) ||
+			count > total ||
+			total > MAX_MILESTONE_COUNT
+		) {
+			return undefined;
+		}
+		parsed.push({ name: expected, ok, count, total });
+	}
+	return parsed;
+}
+
+function parseWriterPool(value: unknown): WikiWriterPool | undefined {
+	if (!isRecord(value)) return undefined;
+	const { concurrency, targets } = value;
+	if (
+		!nonNegativeSafeInteger(concurrency) ||
+		concurrency < 1 ||
+		concurrency > MAX_PLAN_PAGES ||
+		!Array.isArray(targets) ||
+		targets.length === 0 ||
+		targets.length > MAX_PLAN_PAGES
+	) {
+		return undefined;
+	}
+	const parsedTargets: Array<{ connection: string; model: string; slots: number; thinkingLevel?: string }> = [];
+	for (const entry of targets) {
+		if (!isRecord(entry)) return undefined;
+		const connection = boundedIdentifier(entry.connection);
+		const model = boundedIdentifier(entry.model);
+		const slots = entry.slots;
+		if (connection === null || model === null || !nonNegativeSafeInteger(slots) || slots < 1 || slots > MAX_PLAN_PAGES) {
+			return undefined;
+		}
+		let thinkingLevel: string | undefined;
+		if (entry.thinkingLevel !== undefined) {
+			const parsedThinking = boundedIdentifier(entry.thinkingLevel, MAX_THINKING_LEVEL_CHARS);
+			if (parsedThinking === null) return undefined;
+			thinkingLevel = parsedThinking;
+		}
+		parsedTargets.push({
+			connection,
+			model,
+			slots,
+			...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
+		});
+	}
+	return { concurrency, targets: parsedTargets };
 }
 
 /**
@@ -144,6 +225,8 @@ function validateWikiMeta(value: unknown): WikiMetaValidation {
 	if (problems.length > 0) return { ok: false, problems };
 	const generation = parseGeneration(value.generation);
 	const plan = sanitizeWikiPlan(value.plan, undefined, { trustStatus: true });
+	const milestones = parseMilestones(value.milestones);
+	const writerPool = parseWriterPool(value.writerPool);
 	return {
 		ok: true,
 		value: {
@@ -156,6 +239,8 @@ function validateWikiMeta(value: unknown): WikiMetaValidation {
 			pages: normalizePages(value.pages as WikiPage[]),
 			...(generation !== undefined ? { generation } : {}),
 			...(plan !== null ? { plan } : {}),
+			...(milestones !== undefined ? { milestones } : {}),
+			...(writerPool !== undefined ? { writerPool } : {}),
 		},
 	};
 }
@@ -182,6 +267,8 @@ export function writeWikiMeta(cwd: string, meta: WikiMeta): void {
 }
 
 export function writeWikiMetaInDir(dir: string, meta: WikiMeta): void {
+	const milestones = parseMilestones(meta.milestones);
+	const writerPool = parseWriterPool(meta.writerPool);
 	const normalized: WikiMeta = {
 		version: 1,
 		updatedAt: meta.updatedAt,
@@ -192,6 +279,8 @@ export function writeWikiMetaInDir(dir: string, meta: WikiMeta): void {
 		pages: normalizePages(meta.pages),
 		...(meta.generation !== undefined ? { generation: { ...meta.generation } } : {}),
 		...(meta.plan !== undefined ? { plan: withoutStaleCapMarkers(meta.plan) } : {}),
+		...(milestones !== undefined ? { milestones } : {}),
+		...(writerPool !== undefined ? { writerPool } : {}),
 	};
 	safeResourceWrite(join(dir, "meta.json"), `${JSON.stringify(normalized)}\n`, { encoding: "utf8" });
 }

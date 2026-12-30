@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Panmorphic
 /** Mechanical publication checks; these do not prove a claim or that a writer read its source. */
 
-import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, posix, relative, resolve } from "node:path";
 import type { Tokens } from "marked";
 import { parse } from "yaml";
@@ -69,6 +69,74 @@ const SOURCE_EXTENSION =
 	/\.(?:[cm]?[jt]sx?|py|rs|go|c|h|cpp|hpp|java|rb|sh|json|ya?ml|toml|md|txt|ini|cfg|xml|html|css|sql)$/i;
 const RELEVANCE_SLACK = 2;
 const MAX_RELEVANCE_FLAGS = 32;
+
+const URI_EXAMPLE_RE =
+	/^(?:(?:[a-z_][a-z\d_]*=)?(?:[a-z][a-z\d+.-]*:\/\/\S*|"[a-z][a-z\d+.-]*:\/\/[^"]*"|'[a-z][a-z\d+.-]*:\/\/[^']*')|"(?:[a-z_][a-z\d_]*=)?[a-z][a-z\d+.-]*:\/\/[^"]*"|'(?:[a-z_][a-z\d_]*=)?[a-z][a-z\d+.-]*:\/\/[^']*')$/i;
+const ROOT_WEB_OR_TMP_EXAMPLE_RE =
+	/^\/(?:assets|icons|static|images|img|fonts|media|public|css|js|tmp)(?:\/[^/:?#\\]+)+\.[\w-]+$/i;
+const SYSTEMD_USER_UNIT_EXAMPLE_RE =
+	/^(?:\/(?:etc|usr\/lib|lib)\/|\.config\/)?systemd\/user\/(?:[^/:?#\\]+\/)*[^/:?#\\]+\.(?:service|socket|timer|target|path|mount|automount|swap|slice|scope|conf)$/i;
+const LINE_RANGE_SUFFIX_RE =
+	/^([^:#]+)((?::\d+(?:[-\u2013\u2014]\d+)?(?:,\d+(?:[-\u2013\u2014]\d+)?)*)|(?:#L\d+(?:[-\u2013\u2014]L?\d+)?(?:,L?\d+(?:[-\u2013\u2014]L?\d+)?)*))(.*)$/;
+
+/**
+ * Filter inline-only prose examples before reference insertion. Never exempts
+ * anchored paths (`:`/`#`), traversal (`..`), UNC paths, or backslashes on the
+ * path branch, and is never applied to frontmatter declarations.
+ */
+function isIgnoredInlineExample(cited: string): boolean {
+	if (/\s/.test(cited)) return true;
+	if (URI_EXAMPLE_RE.test(cited)) return true;
+	if (/[:#\\]/.test(cited) || cited.startsWith("//") || cited.split("/").includes("..")) return false;
+	return (
+		/^(?:~\/|\$|<)/.test(cited) ||
+		/^\/[^/:?#\\]+\.[\w-]+$/.test(cited) ||
+		ROOT_WEB_OR_TMP_EXAMPLE_RE.test(cited) ||
+		SYSTEMD_USER_UNIT_EXAMPLE_RE.test(cited)
+	);
+}
+
+/**
+ * Normalize Unicode en-dashes and em-dashes in numeric line-range suffixes
+ * (`:digits...` / `#Ldigits...`) to ASCII `-`, leaving filenames and non-numeric
+ * tails untouched.
+ */
+function normalizeLineRangeSuffix(reference: string): string {
+	const match = LINE_RANGE_SUFFIX_RE.exec(reference);
+	if (!match) return reference;
+	const [, path = "", suffix = "", tail = ""] = match;
+	if (!/[\u2013\u2014]/.test(suffix)) return reference;
+	return `${path}${suffix.replace(/[\u2013\u2014]/g, "-")}${tail}`;
+}
+
+/**
+ * True only for simple repository-relative bare directory names (with an
+ * optional single trailing slash) that resolve to an ordinary directory inside
+ * the real repository root, with no dot/traversal segments, symlinks, absolute
+ * prefixes, wildcards, or line/symbol anchors.
+ */
+export function isBareWikiDirectory(sourceRoot: string, cited: string): boolean {
+	if (cited.length === 0 || cited !== cited.trim() || isAbsolute(cited) || /[:#\\*?{}<>[\]]/.test(cited)) {
+		return false;
+	}
+	const trimmed = cited.endsWith("/") ? cited.slice(0, -1) : cited;
+	if (trimmed.length === 0 || trimmed.endsWith("/")) return false;
+	const segments = trimmed.split("/");
+	if (segments.some((segment) => segment.length === 0 || segment.startsWith("."))) return false;
+	try {
+		const root = realpathSync(sourceRoot);
+		let current = root;
+		for (const segment of segments) {
+			current = resolve(current, segment);
+			const entry = lstatSync(current);
+			if (entry.isSymbolicLink() || !entry.isDirectory()) return false;
+		}
+		const real = realpathSync(current);
+		return real !== root && isSameOrDescendant(real, root) && statSync(real).isDirectory();
+	} catch {
+		return false;
+	}
+}
 
 function escapeRegexText(value: string): string {
 	return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -286,10 +354,9 @@ export function validateWikiPageEvidence(input: WikiPageEvidenceInput): WikiPage
 		fail("Close the YAML frontmatter with a standalone --- line before the page body.");
 	}
 
-	const declaredReferences = new Set([...metadata.sources, ...metadata.tests]);
-	const references = new Set(declaredReferences);
+	const rawDeclaredReferences = new Set([...metadata.sources, ...metadata.tests]);
 	const bodyReferences = new Set<string>();
-	for (const reference of references) {
+	for (const reference of rawDeclaredReferences) {
 		if (/[:#]/.test(reference))
 			fail(`Use a plain file path in sources/tests: ${JSON.stringify(reference)}; put line/symbol citations in the body.`);
 	}
@@ -298,7 +365,7 @@ export function validateWikiPageEvidence(input: WikiPageEvidenceInput): WikiPage
 	for (const token of inspection.citations) {
 		const cited = token.text;
 		citationTokens.set(cited, [...(citationTokens.get(cited) ?? []), token]);
-		if (/\s/.test(cited)) continue;
+		if (isIgnoredInlineExample(cited)) continue;
 		// A filename extension distinguishes a file citation from a symbol or a
 		// recorded decision ref. Include extensionless conventional repo files.
 		const pathLike = cited.includes("/") && /\.[\w-]+(?=[:#]|$)/.test(cited);
@@ -306,16 +373,12 @@ export function validateWikiPageEvidence(input: WikiPageEvidenceInput): WikiPage
 			/^[^/:#]+\.(?:[cm]?[jt]sx?|py|rs|go|c|h|cpp|hpp|java|rb|sh|json|ya?ml|toml|md|txt|ini|cfg|xml|html|css|sql)(?=[:#]|$)/i.test(
 				cited,
 			);
-		if (
-			!/^(?:[a-z_][a-z\d_]*=)?[a-z][a-z\d+.-]*:\/\//i.test(cited) &&
-			(pathLike || rootFile || /^(?:Makefile|Dockerfile|LICENSE)(?=[:#]|$)/.test(cited))
-		) {
-			references.add(cited);
+		if (pathLike || rootFile || /^(?:Makefile|Dockerfile|LICENSE)(?=[:#]|$)/.test(cited)) {
 			bodyReferences.add(cited);
 		}
 	}
 
-	if (references.size > 512) {
+	if (new Set([...rawDeclaredReferences, ...bodyReferences]).size > 512) {
 		fail("Page exceeds the 512-reference evidence-check limit; split or shorten it before retrying.");
 		return {
 			ok: false,
@@ -338,6 +401,12 @@ export function validateWikiPageEvidence(input: WikiPageEvidenceInput): WikiPage
 			...(coverageGaps.length > 0 ? { validationKind: "coverage" } : {}),
 		};
 	}
+	const declaredReferences = new Set<string>();
+	for (const reference of rawDeclaredReferences) {
+		if (isBareWikiDirectory(root, reference)) continue;
+		declaredReferences.add(reference);
+	}
+	const references = new Set([...declaredReferences, ...bodyReferences]);
 	const dependencies = new Set<string>();
 	const resolvedCitations: Record<string, string> = {};
 	const declaredFiles = new Set<string>();
@@ -517,26 +586,32 @@ export function validateWikiPageEvidence(input: WikiPageEvidenceInput): WikiPage
 	const failCitation = (reference: string, reason: string): void => {
 		fail(reason);
 		// Never demote declared evidence or turn a containment failure into an example.
-		if (!declaredReferences.has(reference) && !isAbsolute(reference) && !reference.split(/[\\/]/).includes(".."))
+		if (
+			!declaredReferences.has(reference) &&
+			!isAbsolute(reference) &&
+			!reference.startsWith("\\\\") &&
+			!reference.split(/[\\/]/).includes("..")
+		)
 			invalidInlineCitations.add(reference);
 	};
 	for (const reference of references) {
 		const label = JSON.stringify(reference);
+		const normalizedRef = bodyReferences.has(reference) ? normalizeLineRangeSuffix(reference) : reference;
 		const match =
-			/^([^:#]+)(?:(?::(\d+)(?:-(\d+))?)|(?:#L(\d+)(?:-L?(\d+))?))?(?::([A-Za-z_$][\w$.-]*)|((?:::[A-Za-z_][\w$.-]*)+))?$/.exec(
-				reference,
+			/^([^:#]+)(?:(?::(\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*))|(?:#L(\d+(?:-L?\d+)?(?:,L?\d+(?:-L?\d+)?)*)))?(?::([A-Za-z_$][\w$.-]*)|((?:::[A-Za-z_][\w$.-]*)+))?$/.exec(
+				normalizedRef,
 			);
 		if (!match) {
 			failCitation(reference, `Repair citation ${label}: use path, path:line[-end], path#Lline[-Lend], or path::Name.`);
 			continue;
 		}
 		const cited = match[1] ?? "";
+		const lineSpec = match[2] ?? match[3];
 		const mention = !declaredReferences.has(reference) && reference === cited;
 		try {
 			if (
 				!declaredReferences.has(reference) &&
-				match[2] === undefined &&
-				match[4] === undefined &&
+				lineSpec === undefined &&
 				verifiedTestSelector(cited) &&
 				groundedLayout(cited)
 			)
@@ -580,8 +655,7 @@ export function validateWikiPageEvidence(input: WikiPageEvidenceInput): WikiPage
 			}
 			const canonical = relative(root, real).split("\\").join("/");
 			dependencies.add(canonical);
-			const startText = match[2] ?? match[4];
-			if (startText !== undefined) {
+			if (lineSpec !== undefined) {
 				if (stat.size > 4 * 1024 * 1024) {
 					fail(`Cannot check lines in ${label}: file exceeds 4 MiB; cite the file and symbol without a line range.`);
 					continue;
@@ -600,17 +674,26 @@ export function validateWikiPageEvidence(input: WikiPageEvidenceInput): WikiPage
 					linesByFile.set(real, lines);
 					textLinesByFile.set(real, text.split("\n"));
 				}
-				const start = Number(startText);
-				const end = Number(match[3] ?? match[5] ?? startText);
-				if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || end < start || end > lines) {
+				const ranges = lineSpec.split(",").map((segment) => {
+					const [rawStart, rawEnd] = segment.split("-");
+					const start = Number((rawStart ?? "").replace(/^L/, ""));
+					const end = rawEnd !== undefined ? Number(rawEnd.replace(/^L/, "")) : start;
+					return { start, end };
+				});
+				if (
+					ranges.some(
+						({ start, end }) =>
+							!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || end < start || end > lines,
+					)
+				) {
 					fail(
 						`Repair line range in ${label}: the current file has ${lines} lines; use an existing ordered range starting at 1.`,
 					);
 					continue;
 				}
 				if (bodyReferences.has(reference) && relevanceFlags.length < MAX_RELEVANCE_FLAGS) {
-					const tail = match[6] !== undefined ? `:${match[6]}` : (match[7] ?? "");
-					const symbol = (match[6] ?? match[7]?.split("::").pop() ?? "").replace(/[.-]+$/, "");
+					const tail = match[4] !== undefined ? `:${match[4]}` : (match[5] ?? "");
+					const symbol = (match[4] ?? match[5]?.split("::").pop() ?? "").replace(/[.-]+$/, "");
 					const own = identifierFromSpan(symbol);
 					const tokens = citationTokens.get(reference) ?? [];
 					const bound = own
@@ -629,8 +712,12 @@ export function validateWikiPageEvidence(input: WikiPageEvidenceInput): WikiPage
 						// The last segment alone decides: it is a whole-word match for the dotted form as well.
 						const name = identifier.split(".").pop() ?? identifier;
 						const word = new RegExp(`(?<![\\w$])${escapeRegexText(name)}(?![\\w$])`);
-						const near = (fileLines ?? []).slice(Math.max(0, start - 1 - RELEVANCE_SLACK), end + RELEVANCE_SLACK);
-						if (near.some((line) => word.test(line))) continue;
+						const foundNear = ranges.some(({ start, end }) =>
+							(fileLines ?? [])
+								.slice(Math.max(0, start - 1 - RELEVANCE_SLACK), end + RELEVANCE_SLACK)
+								.some((line) => word.test(line)),
+						);
+						if (foundNear) continue;
 						const where: number[] = [];
 						for (let index = 0; index < (fileLines?.length ?? 0) && where.length < 8; index++) {
 							if (word.test(fileLines?.[index] ?? "")) where.push(index + 1);
@@ -643,8 +730,9 @@ export function validateWikiPageEvidence(input: WikiPageEvidenceInput): WikiPage
 					}
 				}
 			}
-			if (bodyReferences.has(reference) && canonical !== cited) {
-				resolvedCitations[reference] = `${canonical}${reference.slice(cited.length)}`;
+			const canonicalRef = `${canonical}${normalizedRef.slice(cited.length)}`;
+			if (bodyReferences.has(reference) && canonicalRef !== reference) {
+				resolvedCitations[reference] = canonicalRef;
 			}
 		} catch {
 			fail(`Cannot inspect ${label}; restore readable repository evidence or remove the unsupported reference.`);

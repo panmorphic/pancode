@@ -5,9 +5,9 @@
  * planning and page-writing dispatches.
  */
 
-import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, posix } from "node:path";
-import { isSameOrDescendant } from "../../../core/path-containment.js";
+import { relativeWithin } from "../../../core/path-containment.js";
 import { redactSecretString } from "../../../lib/secrets/redaction.js";
 import type { Codewiki, CodewikiFile } from "../codewiki/schema.js";
 import type { ResolvedWikiDepth, WikiPlanPage } from "./plan.js";
@@ -38,9 +38,9 @@ const MAX_IMPORTED_DEP_CHARS = 6_000;
 const MIN_FILE_BUDGET = 2_000;
 
 const PAGE_SOURCE_BUDGETS: Record<ResolvedWikiDepth, number> = {
-	simple: 30_000,
-	medium: 44_000,
-	detailed: 56_000,
+	simple: 60_000,
+	medium: 72_000,
+	detailed: 84_000,
 };
 
 const ARCH_ROLE_PRIORITY: Record<CodewikiFile["role"], number> = {
@@ -53,7 +53,8 @@ const ARCH_ROLE_PRIORITY: Record<CodewikiFile["role"], number> = {
 const SCHEMA_MODEL_CONFIG_RE =
 	/(?:^|[/_.-])(?:schema|schemas|model|models|config|configs|settings|types|constants|options|params|contracts?)(?:[/_.-]|\.[^.]+$|$)/i;
 
-const SECRET_FILENAME_RE = /(?:^\.env|\.pem$|\.key$|secret|credential|^id_rsa|^id_ed25519)/i;
+const SECRET_FILENAME_RE = /(?:^\.env|\.(?:pem|key|p12|pfx|jks|keystore)$|secret|credential|^id_rsa|^id_ed25519)/i;
+const WINDOWS_DRIVE_RE = /^[A-Za-z]:/;
 
 const GENERIC_STEMS = new Set(["index", "main", "init", "__init__", "mod", "lib", "utils", "types"]);
 
@@ -81,35 +82,79 @@ const PRIMARY_MANIFEST_ORDER = [
 ] as const;
 
 function normalizeRelPath(relPath: string): string {
-	return relPath.replace(/\\/g, "/").replace(/^\.\//, "");
+	return relPath.replace(/\\/g, "/").replace(/^(?:\.\/)+/, "");
 }
 
 function isSecretFilename(filePath: string): boolean {
 	return SECRET_FILENAME_RE.test(basename(filePath));
 }
 
-function readContainedTextFile(cwd: string, relPath: string, maxBytes = MAX_FILE_BYTES): string | null {
-	if (!relPath || isAbsolute(relPath) || relPath.startsWith("/") || relPath.startsWith("\\")) return null;
+function hasDisallowedRepoSegment(segments: readonly string[]): boolean {
+	return segments.some((segment) => {
+		if (segment.length === 0 || segment === "." || segment === "..") return true;
+		const lower = segment.toLowerCase();
+		return lower === ".git" || lower === ".pancode";
+	});
+}
+
+interface ContainedWikiFile {
+	/** Normalized repository-relative POSIX path. */
+	normalized: string;
+	/** Resolved realpath of the regular file inside the repository root. */
+	realPath: string;
+}
+
+function hasControlChar(value: string): boolean {
+	for (let i = 0; i < value.length; i += 1) {
+		const code = value.charCodeAt(i);
+		if (code <= 0x1f || code === 0x7f) return true;
+	}
+	return false;
+}
+
+/**
+ * Validate that a repository-relative path points to a contained, non-secret
+ * regular file inside `cwd` (rejecting absolute paths, traversal, `.git`,
+ * `.pancode`, directories, and escaping or secret symlink targets).
+ */
+export function resolveContainedWikiFile(cwd: string, relPath: string, rootReal?: string): ContainedWikiFile | null {
+	if (!relPath || hasControlChar(relPath)) return null;
+	if (isAbsolute(relPath) || relPath.startsWith("/") || relPath.startsWith("\\") || WINDOWS_DRIVE_RE.test(relPath)) {
+		return null;
+	}
 	const normalized = normalizeRelPath(relPath);
 	if (normalized.length === 0) return null;
-	const segments = normalized.split("/");
-	if (segments.some((segment) => segment === "..")) return null;
+	if (hasDisallowedRepoSegment(normalized.split("/"))) return null;
 	if (isSecretFilename(normalized)) return null;
 
-	let rootReal: string;
+	let resolvedRoot: string;
 	let targetReal: string;
 	try {
-		rootReal = realpathSync(cwd);
-		targetReal = realpathSync(join(cwd, normalized));
+		resolvedRoot = rootReal ?? realpathSync(cwd);
+		targetReal = realpathSync(join(resolvedRoot, normalized));
 	} catch {
 		return null;
 	}
-	if (!isSameOrDescendant(targetReal, rootReal)) return null;
+	const targetRel = relativeWithin(targetReal, resolvedRoot);
+	if (targetRel === null || targetRel.length === 0) return null;
+	if (hasDisallowedRepoSegment(targetRel.replace(/\\/g, "/").split("/"))) return null;
 	if (isSecretFilename(targetReal)) return null;
+
+	try {
+		if (!statSync(targetReal).isFile()) return null;
+	} catch {
+		return null;
+	}
+	return { normalized, realPath: targetReal };
+}
+
+function readContainedTextFile(cwd: string, relPath: string, maxBytes = MAX_FILE_BYTES): string | null {
+	const resolved = resolveContainedWikiFile(cwd, relPath);
+	if (!resolved) return null;
 
 	let fd: number | undefined;
 	try {
-		fd = openSync(targetReal, constants.O_RDONLY | constants.O_NONBLOCK);
+		fd = openSync(resolved.realPath, constants.O_RDONLY | constants.O_NONBLOCK);
 		const stat = fstatSync(fd);
 		if (!stat.isFile()) return null;
 		const toRead = Math.min(stat.size, maxBytes);

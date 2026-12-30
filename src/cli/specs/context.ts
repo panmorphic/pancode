@@ -92,6 +92,12 @@ export const leaves = [
 			connection: { kind: "value", value: "id" },
 			model: { kind: "value", value: "id" },
 			thinking: { kind: "value", choices: ["off", "low", "medium", "high"] },
+			targets: {
+				kind: "value",
+				value: "conn/model[:slots],...",
+				conflicts: ["--connection", "--model", "--side"],
+			},
+			concurrency: { kind: "count", min: 1, max: 200 },
 		},
 		effects: ["read", "write-local", "network", "model"],
 	}),

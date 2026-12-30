@@ -22,7 +22,8 @@ const HELP = `Usage:
   pancode ${leafSpec(contextLeaves, "context refresh").usage}
   pancode context wiki [--preview] [--update|--retry-pending] [--replan] [--status] [--side]
                     [--depth auto|simple|medium|detailed] [--pages <path,path>] [--max-pages <N>]
-                    [--connection <id>] [--model <id>] [--thinking off|low|medium|high]
+                    [--connection <id>] [--model <id>] [--targets <conn/model[:slots],...>]
+                    [--concurrency <N>] [--thinking off|low|medium|high]
   pancode context reset [--all] [--yes|-y]
   pancode ${leafSpec(contextLeaves, "context index").usage}
   pancode ${leafSpec(contextLeaves, "context map").usage}
@@ -439,6 +440,8 @@ async function runWikiCommand(args: string[]): Promise<number> {
 		model,
 		thinking: thinkingLevel,
 		"max-pages": maxPages,
+		targets: rawTargets,
+		concurrency,
 	} = command.flags;
 	const onlyPages = command.flags.pages
 		?.split(",")
@@ -446,6 +449,17 @@ async function runWikiCommand(args: string[]): Promise<number> {
 		.filter((path) => path.length > 0);
 	if (onlyPages?.length === 0) return command.usageError("--pages takes comma-separated plan page paths");
 	if (command.flags.status) return runWikiStatusCommand();
+	const { modelWikiGenerate, parseWikiTargets, resolveDocumenterModelId, resolveWikiPreflightCli } = await import(
+		"./wiki-generate.js"
+	);
+	let targets: ReturnType<typeof parseWikiTargets> | undefined;
+	if (rawTargets !== undefined) {
+		try {
+			targets = parseWikiTargets(rawTargets);
+		} catch (err) {
+			return command.usageError(err instanceof Error ? err.message : String(err));
+		}
+	}
 	const { connectionFlagProblem } = await import("./lib/connection-flag.js");
 	const problem = await connectionFlagProblem(connection);
 	if (problem !== null) return command.usageError(problem);
@@ -455,21 +469,30 @@ async function runWikiCommand(args: string[]): Promise<number> {
 		...(model !== undefined ? { model } : {}),
 		...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
 		...(useSideRoute ? { useSideRoute: true } : {}),
+		...(targets !== undefined ? { targets } : {}),
+		...(concurrency !== undefined ? { concurrency } : {}),
 	};
 	const context = await import("../domains/context/index.js");
-	const { modelWikiGenerate, resolveDocumenterModelId, resolveWikiPreflightCli } = await import("./wiki-generate.js");
 	const existingMeta = context.readWikiMeta(cwd);
 	const preflightAction = retryPending ? "continue" : forceUpdate || existingMeta ? "update" : "generate";
-	const preflight = await resolveWikiPreflightCli({
-		cwd,
-		action: preflightAction,
-		depth,
-		...(replan ? { replan: true } : {}),
-		...(retryPending ? { retryPending: true } : {}),
-		...(onlyPages ? { onlyPages } : {}),
-		...(maxPages !== undefined ? { maxPages } : {}),
-		route,
-	});
+	let preflight: Awaited<ReturnType<typeof resolveWikiPreflightCli>>;
+	try {
+		preflight = await resolveWikiPreflightCli({
+			cwd,
+			action: preflightAction,
+			depth,
+			...(replan ? { replan: true } : {}),
+			...(retryPending ? { retryPending: true } : {}),
+			...(onlyPages ? { onlyPages } : {}),
+			...(maxPages !== undefined ? { maxPages } : {}),
+			route,
+		});
+	} catch (err) {
+		const message = err instanceof Error ? err.message : String(err);
+		if (targets !== undefined) return command.usageError(message);
+		process.stderr.write(`pancode context wiki failed: ${message}\n`);
+		return 1;
+	}
 	process.stdout.write(`${context.formatWikiPreflight(preflight)}\n`);
 	if (preview) return 0;
 	if (preflight.status !== "ready") {

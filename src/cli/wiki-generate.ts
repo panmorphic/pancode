@@ -3,6 +3,7 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { performance } from "node:perf_hooks";
+import type { PancodeSettings } from "../core/defaults.js";
 import { loadDomains } from "../core/domain-loader.js";
 import { formatElapsed } from "../core/format-time.js";
 import { sha256Hex } from "../core/hash.js";
@@ -10,7 +11,7 @@ import { makeDirectorySync } from "../core/make-directory.js";
 import { asDirectoryPathBoundary } from "../core/path-boundary.js";
 import { toPosixPath } from "../core/path-utils.js";
 import { routeOf, targetWithDefaultModel } from "../core/route-layers.js";
-import { agentRole, type RoleSpec } from "../core/routes.js";
+import { agentRole, formatRouteTarget, type RoleSpec } from "../core/routes.js";
 import { cloneRunToolBudgetEnvelope, formatEffectiveBudget } from "../core/run-budget-envelope.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
 import type { Fact, FactSum } from "../core/telemetry/fact.js";
@@ -41,7 +42,8 @@ import { pageSourceIndex } from "../domains/context/wiki/assemble.js";
 import { inspectWikiPageEvidence } from "../domains/context/wiki/evidence.js";
 import type { WikiGenerate, WikiGenerateInput } from "../domains/context/wiki/generate.js";
 import { WIKI_PLAN_FILE } from "../domains/context/wiki/layout.js";
-import type { WikiDepth, WikiPlan, WikiPlanPage } from "../domains/context/wiki/plan.js";
+import type { WikiWriterPool } from "../domains/context/wiki/meta.js";
+import { MAX_PLAN_PAGES, type WikiDepth, type WikiPlan, type WikiPlanPage } from "../domains/context/wiki/plan.js";
 import {
 	MAX_PAGE_ATTEMPTS,
 	pendingPages,
@@ -61,7 +63,7 @@ import { DISPATCH_INTENT_PATH_LIST_CAP } from "../domains/dispatch/index.js";
 import { declaredScopeIntent } from "../domains/dispatch/intent.js";
 import { callLevelUpstreamResponses, type RunResult } from "../domains/dispatch/types.js";
 import type { JobSpec } from "../domains/dispatch/validation.js";
-import { canonicalizeWireModelId } from "../domains/providers/index.js";
+import { canonicalizeWireModelId, getRuntimeRegistry, type ProvidersContract } from "../domains/providers/index.js";
 import { ProvidersDomainModule } from "../domains/providers/module.js";
 import { runsCost, runsTotal } from "../domains/telemetry/read-model-cost.js";
 import { wrapTextWithAnsi } from "../engine/text-wrap.js";
@@ -77,19 +79,26 @@ import { armInternalDispatchDeadline, eventPayloadString } from "./internal-disp
  */
 const UNRESOLVED_DOCUMENTER_MODEL = "unresolved-documenter-connection";
 
-/** The agent recipe that plans and writes pages. */
+/** The agent recipe that writes pages. */
 const WIKI_AGENT_ID = "wiki-writer";
+/** The write-once agent recipe that revises the staged wiki plan. */
+const WIKI_PLANNER_AGENT_ID = "wiki-planner";
 
 /** Planning estimates inform progress, never admission or execution limits. */
 const PAGE_ESTIMATE_MS = 6 * 60 * 1000;
 const PLAN_ESTIMATE_MS = 8 * 60 * 1000;
 const RUN_ESTIMATE_MS = 60 * 60 * 1000;
+const MAX_TARGET_IDENTIFIER_CHARS = 200;
+
+type WikiModelTargetSpec = { connection: string; model: string; slots?: number };
 
 export interface WikiModelRoute {
 	connection?: string;
 	model?: string;
 	thinkingLevel?: ThinkingLevel;
 	useSideRoute?: boolean;
+	targets?: readonly WikiModelTargetSpec[];
+	concurrency?: number;
 }
 
 export interface ModelWikiGenerateOptions {
@@ -102,10 +111,111 @@ export interface ModelWikiGenerateOptions {
 	signal?: AbortSignal;
 }
 
+interface ResolvedWikiPoolTarget {
+	connection: string;
+	model: string;
+	thinkingLevel?: ThinkingLevel;
+	slots: number;
+	explicitSlots: boolean;
+	isLocal: boolean;
+	routeTarget: string;
+}
+
+interface ResolvedWikiPool {
+	targets: readonly ResolvedWikiPoolTarget[];
+	concurrency: number;
+	record: WikiWriterPool;
+	primary: ResolvedWikiPoolTarget;
+	heterogeneous: boolean;
+}
+
+type WikiPoolResolution =
+	| { status: "routed"; pool: ResolvedWikiPool }
+	| { status: "off" }
+	| { status: "unavailable"; reason: string }
+	| { status: "unrouted"; reason: string };
+
+type WikiDispatchRoute = { kind: "pooled"; target: ResolvedWikiPoolTarget } | { kind: "legacy"; route: WikiModelRoute };
+
 /**
- * The one place an operator's exact wiki route reaches a dispatch. The planner
- * and every page writer are pinned identically, so a wiki never silently mixes
- * models across its own pages.
+ * Parse `--targets conn/model[:slots],...`. Splits on the first slash only and treats only a
+ * terminal numeric `:slots` suffix as a slot count, preserving nested model paths and nonnumeric
+ * model tags (such as `:exacto` or `:8b`).
+ */
+export function parseWikiTargets(text: string): NonNullable<WikiModelRoute["targets"]> {
+	if (text.length === 0) {
+		throw new Error("--targets requires a comma-separated list of conn/model[:slots] entries");
+	}
+	if (/[\s\p{Cc}\p{Cf}]/u.test(text)) {
+		throw new Error("--targets must not contain whitespace or control characters");
+	}
+	const parts = text.split(",");
+	if (parts.length > MAX_PLAN_PAGES) {
+		throw new Error(`--targets accepts at most ${MAX_PLAN_PAGES} entries`);
+	}
+	const seen = new Set<string>();
+	const parsed: WikiModelTargetSpec[] = [];
+	for (const part of parts) {
+		if (part.length === 0) {
+			throw new Error("--targets contains an empty entry");
+		}
+		const slash = part.indexOf("/");
+		if (slash <= 0 || slash === part.length - 1) {
+			throw new Error(`invalid --targets entry '${part}': expected conn/model[:slots]`);
+		}
+		const connection = part.slice(0, slash);
+		if (connection.includes(":") || connection.length > MAX_TARGET_IDENTIFIER_CHARS) {
+			throw new Error(`invalid connection '${connection}' in --targets entry '${part}'`);
+		}
+		const rest = part.slice(slash + 1);
+		let model = rest;
+		let slots: number | undefined;
+		const colon = rest.lastIndexOf(":");
+		if (colon !== -1) {
+			const suffix = rest.slice(colon + 1);
+			if (suffix.length === 0) {
+				throw new Error(`invalid --targets entry '${part}': trailing ':' with no slot count`);
+			}
+			if (/^[+-]?\d+(?:\.\d+)?$/u.test(suffix)) {
+				if (!/^[1-9]\d*$/u.test(suffix)) {
+					throw new Error(
+						`invalid --targets slot count in '${part}': slots must be a whole number from 1 to ${MAX_PLAN_PAGES}`,
+					);
+				}
+				const count = Number(suffix);
+				if (!Number.isSafeInteger(count) || count < 1 || count > MAX_PLAN_PAGES) {
+					throw new Error(`invalid --targets slot count in '${part}': slots must be from 1 to ${MAX_PLAN_PAGES}`);
+				}
+				model = rest.slice(0, colon);
+				slots = count;
+			}
+		}
+		if (
+			model.length === 0 ||
+			model.startsWith("/") ||
+			model.endsWith("/") ||
+			model.length > MAX_TARGET_IDENTIFIER_CHARS
+		) {
+			throw new Error(`invalid model in --targets entry '${part}': expected conn/model[:slots]`);
+		}
+		const key = `${connection}\0${model}`;
+		if (seen.has(key)) {
+			throw new Error(`duplicate --targets entry '${connection}/${model}'`);
+		}
+		seen.add(key);
+		parsed.push({
+			connection,
+			model,
+			...(slots !== undefined ? { slots } : {}),
+		});
+	}
+	return parsed;
+}
+
+/**
+ * The one place an operator's exact wiki route reaches a dispatch. Unpooled
+ * injected dispatches keep their legacy pin fields, while pooled runs use a
+ * single explicit `JobSpec.route` with `failover: "none"`.
  */
 function routeFields(route: WikiModelRoute): Pick<JobSpec, "connection" | "model" | "thinkingLevel"> {
 	return {
@@ -113,6 +223,373 @@ function routeFields(route: WikiModelRoute): Pick<JobSpec, "connection" | "model
 		...(route.model !== undefined ? { model: route.model } : {}),
 		...(route.thinkingLevel !== undefined ? { thinkingLevel: route.thinkingLevel } : {}),
 	};
+}
+
+function dispatchRouteFields(
+	dispatchRoute: WikiDispatchRoute,
+): Pick<JobSpec, "route" | "failover" | "connection" | "model" | "thinkingLevel"> {
+	if (dispatchRoute.kind === "pooled") {
+		return {
+			route: dispatchRoute.target.routeTarget,
+			failover: "none",
+		};
+	}
+	return routeFields(dispatchRoute.route);
+}
+
+function formatWikiPoolSummary(pool: ResolvedWikiPool): string {
+	const entries = pool.targets.map((target) => `${target.routeTarget} [${target.slots}]`).join(", ");
+	return pool.targets.length > 1
+		? `pool (${entries}; concurrency ${pool.concurrency})`
+		: `${entries} (concurrency ${pool.concurrency})`;
+}
+
+function validateWikiConcurrency(concurrency: number | undefined): number | undefined {
+	if (concurrency === undefined) return undefined;
+	if (!Number.isSafeInteger(concurrency) || concurrency < 1 || concurrency > MAX_PLAN_PAGES) {
+		throw new Error(`wiki concurrency must be a whole number from 1 to ${MAX_PLAN_PAGES}`);
+	}
+	return concurrency;
+}
+
+function finalizeWikiPool(
+	rawTargets: ResolvedWikiPoolTarget[],
+	requestedConcurrency: number | undefined,
+): ResolvedWikiPool {
+	const targets = rawTargets.map((target) => ({ ...target }));
+	let sumCaps = targets.reduce((sum, target) => sum + target.slots, 0);
+	if (requestedConcurrency !== undefined && requestedConcurrency > sumCaps) {
+		const unslottedLocal = targets.filter((target) => !target.explicitSlots && target.isLocal);
+		if (unslottedLocal.length > 0) {
+			let extra = requestedConcurrency - sumCaps;
+			let cursor = 0;
+			while (extra > 0) {
+				if (unslottedLocal.every((target) => target.slots >= MAX_PLAN_PAGES)) break;
+				const candidate = unslottedLocal[cursor % unslottedLocal.length];
+				if (!candidate) break;
+				if (candidate.slots < MAX_PLAN_PAGES) {
+					candidate.slots += 1;
+					sumCaps += 1;
+					extra -= 1;
+				}
+				cursor += 1;
+			}
+		}
+	}
+	const concurrency = Math.max(1, Math.min(requestedConcurrency ?? sumCaps, sumCaps, MAX_PLAN_PAGES));
+	const primary = targets[0] as ResolvedWikiPoolTarget;
+	const record: WikiWriterPool = {
+		concurrency,
+		targets: targets.map((target) => ({
+			connection: target.connection,
+			model: target.model,
+			slots: target.slots,
+			...(target.thinkingLevel !== undefined ? { thinkingLevel: target.thinkingLevel } : {}),
+		})),
+	};
+	return {
+		targets,
+		concurrency,
+		record,
+		primary,
+		heterogeneous: targets.length > 1,
+	};
+}
+
+function buildResolvedPoolTarget(input: {
+	connection: string;
+	model: string;
+	thinkingLevel: ThinkingLevel | undefined;
+	explicitSlots: number | undefined;
+	isLocal: boolean;
+}): ResolvedWikiPoolTarget {
+	const slots = input.explicitSlots ?? (input.isLocal ? 1 : 3);
+	return {
+		connection: input.connection,
+		model: input.model,
+		...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
+		slots,
+		explicitSlots: input.explicitSlots !== undefined,
+		isLocal: input.isLocal,
+		routeTarget: formatRouteTarget({
+			connection: input.connection,
+			model: input.model,
+			thinkingLevel: input.thinkingLevel ?? null,
+		}),
+	};
+}
+
+function resolveInjectedExplicitPool(route: WikiModelRoute | undefined): ResolvedWikiPool | undefined {
+	if (route?.targets === undefined) return undefined;
+	const requestedConcurrency = validateWikiConcurrency(route.concurrency);
+	if (route.targets.length === 0) {
+		throw new Error("--targets requires at least one conn/model target");
+	}
+	const seen = new Set<string>();
+	const resolved: ResolvedWikiPoolTarget[] = [];
+	for (const entry of route.targets) {
+		if (!entry.connection || !entry.model) {
+			throw new Error("--targets entries require both connection and model");
+		}
+		if (
+			entry.slots !== undefined &&
+			(!Number.isSafeInteger(entry.slots) || entry.slots < 1 || entry.slots > MAX_PLAN_PAGES)
+		) {
+			throw new Error(`--targets slots must be a whole number from 1 to ${MAX_PLAN_PAGES}`);
+		}
+		const key = `${entry.connection}\0${entry.model}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		resolved.push(
+			buildResolvedPoolTarget({
+				connection: entry.connection,
+				model: entry.model,
+				thinkingLevel: route.thinkingLevel,
+				explicitSlots: entry.slots,
+				isLocal: true,
+			}),
+		);
+	}
+	if (resolved.length === 0) {
+		throw new Error("--targets requires at least one valid conn/model target");
+	}
+	return finalizeWikiPool(resolved, requestedConcurrency);
+}
+
+/**
+ * Shared writer-pool resolver for preflight, model-id lookup, and dispatch host boot.
+ * Explicit `route.targets` win; a single `--connection`/`--model` override disables pooling;
+ * otherwise all resolved `routeOf(settings, role).targets` form the pool.
+ */
+function resolveWikiPool(
+	settings: Readonly<PancodeSettings>,
+	providers: Pick<ProvidersContract, "getConnection" | "list">,
+	route: WikiModelRoute = {},
+): WikiPoolResolution {
+	const requestedConcurrency = validateWikiConcurrency(route.concurrency);
+	const statuses = providers.list();
+	const lookupStatus = (connectionId: string) => statuses.find((entry) => entry.connection.id === connectionId);
+	const unavailabilityReason = (connectionId: string): string | null => {
+		const connection = providers.getConnection(connectionId);
+		const status = lookupStatus(connectionId);
+		if (!connection && !status) {
+			return `unknown connection '${connectionId}'; \`pancode connections\` lists the configured ones`;
+		}
+		if (status !== undefined) {
+			if (!status.available) {
+				const detail = status.reason ? `: ${status.reason}` : "";
+				return `connection '${connectionId}' cannot run${detail}; run \`pancode doctor\``;
+			}
+			if (status.health?.status === "down") {
+				const detail = status.health.lastError ? `: ${status.health.lastError}` : "";
+				return `connection '${connectionId}' is down${detail}; run \`pancode doctor\``;
+			}
+		}
+		return null;
+	};
+	const isLocalEndpointFor = (connectionId: string): boolean => {
+		const connection = providers.getConnection(connectionId);
+		const status = lookupStatus(connectionId);
+		const runtime = status?.runtime ?? (connection ? getRuntimeRegistry().get(connection.runtime) : undefined);
+		return (
+			runtime?.tier === "local-native" ||
+			isLocalConnection(
+				connection
+					? { provider: connection.runtime, ...(connection.url !== undefined ? { baseUrl: connection.url } : {}) }
+					: undefined,
+			)
+		);
+	};
+
+	if (route.targets !== undefined) {
+		if (route.targets.length === 0) {
+			throw new Error("--targets requires at least one conn/model target");
+		}
+		const seen = new Set<string>();
+		const resolved: ResolvedWikiPoolTarget[] = [];
+		for (const entry of route.targets) {
+			if (!entry.connection || !entry.model) {
+				throw new Error("--targets entries require both connection and model");
+			}
+			if (
+				entry.slots !== undefined &&
+				(!Number.isSafeInteger(entry.slots) || entry.slots < 1 || entry.slots > MAX_PLAN_PAGES)
+			) {
+				throw new Error(`--targets slots must be a whole number from 1 to ${MAX_PLAN_PAGES}`);
+			}
+			const connection = providers.getConnection(entry.connection);
+			const status = lookupStatus(entry.connection);
+			if (!connection && !status) {
+				throw new Error(`unknown connection '${entry.connection}'; \`pancode connections\` lists the configured ones`);
+			}
+			if (status !== undefined && !status.available) {
+				throw new Error(`connection '${entry.connection}' cannot run: ${status.reason}; run \`pancode doctor\``);
+			}
+			const wireModel = status ? canonicalizeWireModelId(status, entry.model) : entry.model;
+			const key = `${entry.connection}\0${wireModel}`;
+			if (seen.has(key)) continue;
+			seen.add(key);
+			resolved.push(
+				buildResolvedPoolTarget({
+					connection: entry.connection,
+					model: wireModel,
+					thinkingLevel: route.thinkingLevel,
+					explicitSlots: entry.slots,
+					isLocal: isLocalEndpointFor(entry.connection),
+				}),
+			);
+		}
+		if (resolved.length === 0) {
+			throw new Error("--targets resolved no usable targets");
+		}
+		return { status: "routed", pool: finalizeWikiPool(resolved, requestedConcurrency) };
+	}
+
+	const role = route.useSideRoute ? SIDE_ROUTE_ROLE : agentRole(WIKI_AGENT_ID, "balanced");
+	const resolution = routeOf(settings, role);
+	const unconfiguredRouteReason = route.useSideRoute
+		? "side route has no configured targets"
+		: `no wiki writer route configured for '${role.id}'`;
+
+	if (route.connection !== undefined || route.model !== undefined) {
+		if (route.connection === undefined && resolution.status === "off") {
+			return { status: "off" };
+		}
+		let connectionId: string;
+		let baseResolved: ReturnType<typeof targetWithDefaultModel> | null = null;
+		if (route.connection !== undefined) {
+			const unavailable = unavailabilityReason(route.connection);
+			if (unavailable !== null) return { status: "unavailable", reason: unavailable };
+			connectionId = route.connection;
+		} else {
+			if (resolution.status !== "routed" || resolution.targets.length === 0) {
+				return { status: "unrouted", reason: unconfiguredRouteReason };
+			}
+			const seenUnavailable = new Set<string>();
+			const unavailableReasons: string[] = [];
+			for (const rawTarget of resolution.targets) {
+				const candidate = targetWithDefaultModel(settings, rawTarget);
+				const unavailable = unavailabilityReason(candidate.connection);
+				if (unavailable !== null) {
+					if (!seenUnavailable.has(candidate.connection)) {
+						seenUnavailable.add(candidate.connection);
+						unavailableReasons.push(unavailable);
+					}
+					continue;
+				}
+				baseResolved = candidate;
+				break;
+			}
+			if (!baseResolved) {
+				const reason =
+					unavailableReasons.length === 1
+						? (unavailableReasons[0] as string)
+						: `all configured wiki writer targets are unavailable: ${unavailableReasons.join("; ")}`;
+				return { status: "unavailable", reason };
+			}
+			connectionId = baseResolved.connection;
+		}
+		const connection = providers.getConnection(connectionId);
+		const status = lookupStatus(connectionId);
+		const requestedModel =
+			route.model ??
+			(route.connection !== undefined ? connection?.defaultModel : (baseResolved?.model ?? connection?.defaultModel)) ??
+			null;
+		if (!requestedModel) {
+			return {
+				status: "unrouted",
+				reason: `connection '${connectionId}' has no default model; pass --model or configure defaultModel`,
+			};
+		}
+		const wireModel = status ? canonicalizeWireModelId(status, requestedModel) : requestedModel;
+		const thinkingLevel =
+			route.thinkingLevel !== undefined
+				? route.thinkingLevel
+				: route.connection === undefined
+					? (baseResolved?.thinkingLevel ?? undefined)
+					: undefined;
+		return {
+			status: "routed",
+			pool: finalizeWikiPool(
+				[
+					buildResolvedPoolTarget({
+						connection: connectionId,
+						model: wireModel,
+						thinkingLevel,
+						explicitSlots: undefined,
+						isLocal: isLocalEndpointFor(connectionId),
+					}),
+				],
+				requestedConcurrency,
+			),
+		};
+	}
+
+	if (resolution.status === "off") return { status: "off" };
+	if (resolution.status !== "routed" || resolution.targets.length === 0) {
+		return { status: "unrouted", reason: unconfiguredRouteReason };
+	}
+
+	const seen = new Set<string>();
+	const resolved: ResolvedWikiPoolTarget[] = [];
+	const seenUnavailable = new Set<string>();
+	const unavailableReasons: string[] = [];
+	const seenMissingModel = new Set<string>();
+	const missingModelReasons: string[] = [];
+	for (const rawTarget of resolution.targets) {
+		const withDefault = targetWithDefaultModel(settings, rawTarget);
+		const unavailable = unavailabilityReason(withDefault.connection);
+		if (unavailable !== null) {
+			if (!seenUnavailable.has(withDefault.connection)) {
+				seenUnavailable.add(withDefault.connection);
+				unavailableReasons.push(unavailable);
+			}
+			continue;
+		}
+		const connection = providers.getConnection(withDefault.connection);
+		const status = lookupStatus(withDefault.connection);
+		const requestedModel = withDefault.model ?? connection?.defaultModel ?? null;
+		if (!requestedModel) {
+			if (!seenMissingModel.has(withDefault.connection)) {
+				seenMissingModel.add(withDefault.connection);
+				missingModelReasons.push(`connection '${withDefault.connection}' has no default model`);
+			}
+			continue;
+		}
+		const wireModel = status ? canonicalizeWireModelId(status, requestedModel) : requestedModel;
+		const key = `${withDefault.connection}\0${wireModel}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		const thinkingLevel =
+			route.thinkingLevel !== undefined ? route.thinkingLevel : (withDefault.thinkingLevel ?? undefined);
+		resolved.push(
+			buildResolvedPoolTarget({
+				connection: withDefault.connection,
+				model: wireModel,
+				thinkingLevel,
+				explicitSlots: undefined,
+				isLocal: isLocalEndpointFor(withDefault.connection),
+			}),
+		);
+	}
+	if (resolved.length === 0) {
+		if (unavailableReasons.length > 0 && missingModelReasons.length === 0) {
+			const reason =
+				unavailableReasons.length === 1
+					? (unavailableReasons[0] as string)
+					: `all configured wiki writer targets are unavailable: ${unavailableReasons.join("; ")}`;
+			return { status: "unavailable", reason };
+		}
+		const reasons = [...unavailableReasons, ...missingModelReasons];
+		return {
+			status: "unrouted",
+			reason:
+				reasons.length > 0
+					? `wiki writer route '${role.id}' resolved no usable targets: ${reasons.join("; ")}`
+					: `wiki writer route '${role.id}' resolved no usable targets`,
+		};
+	}
+	return { status: "routed", pool: finalizeWikiPool(resolved, requestedConcurrency) };
 }
 
 const BLOCK_REASON_MAX_CHARS = 80;
@@ -514,7 +991,7 @@ async function runWikiDispatch(input: {
 	artifactPath?: string;
 	planner?: boolean;
 	repairSources?: readonly string[];
-	route: WikiModelRoute;
+	route: WikiDispatchRoute;
 	deadline: WikiDeadline | undefined;
 	signal?: AbortSignal;
 	/** Liveness signal while the dispatch runs, already throttled by the caller. */
@@ -529,12 +1006,17 @@ async function runWikiDispatch(input: {
 		const stagingRoot = toPosixPath(relative(input.cwd, input.outputDir));
 		if (!stagingRoot) throw new Error("wiki staging directory must be below the repository root");
 		// The repository is readable; each page writer gets only its own artifact
-		// path so parallel writers hold disjoint write roots, while an unbound
-		// planner gets the staging directory. Declare those paths directly so
-		// absolute filenames in prompt prose cannot become prose-inferred scope
-		// tokens (including a sentence-ending period).
+		// path so parallel writers hold disjoint write roots, while the planner
+		// writes only the staged `_plan.json` file (without artifactPath/resultContractOverride).
+		// Declare those paths directly so absolute filenames in prompt prose cannot
+		// become prose-inferred scope tokens (including a sentence-ending period).
 		const repair = input.repairSources !== undefined;
-		const writeRoots = input.artifactPath ? [input.artifactPath] : [asDirectoryPathBoundary(stagingRoot)];
+		const planWritePath = toPosixPath(relative(input.cwd, join(input.outputDir, WIKI_PLAN_FILE)));
+		const writeRoots = input.artifactPath
+			? [input.artifactPath]
+			: input.planner
+				? [planWritePath]
+				: [asDirectoryPathBoundary(stagingRoot)];
 		const scope = declaredScopeIntent({
 			readRoots: repair && input.artifactPath ? repairReadRoots(input.artifactPath, input.repairSources ?? []) : ["."],
 			writeRoots,
@@ -543,7 +1025,7 @@ async function runWikiDispatch(input: {
 		if (input.artifactPath) makeDirectorySync(dirname(join(input.cwd, input.artifactPath)));
 		handle = await input.dispatch.dispatch({
 			intent: scope.intent,
-			agentId: repair ? "wiki-repair" : WIKI_AGENT_ID,
+			agentId: repair ? "wiki-repair" : input.planner ? WIKI_PLANNER_AGENT_ID : WIKI_AGENT_ID,
 			executionRole: "builder",
 			rootsInPlace: true,
 			task: input.task,
@@ -555,7 +1037,7 @@ async function runWikiDispatch(input: {
 			// Wiki pages are generated context too; stable local sampling reduces variation between refreshes.
 			sampling: "deterministic",
 			noSkills: true,
-			...routeFields(input.route),
+			...dispatchRouteFields(input.route),
 			// `git` cannot answer anything for this dispatch. The prompt already
 			// embeds `git status` and `git log` verbatim, and the staging dir is
 			// under the gitignored `.pancode/`, so `op=diff` cannot see the pages this
@@ -563,9 +1045,9 @@ async function runWikiDispatch(input: {
 			denyTools: repair
 				? ALL_TOOL_NAMES.filter((tool) => tool !== ToolNames.Read && tool !== ToolNames.Grep && tool !== ToolNames.Edit)
 				: input.planner
-					? [ToolNames.Git, ToolNames.Tasks, ToolNames.Grep, ToolNames.Find, ToolNames.Ls, ToolNames.CodeNav]
+					? ALL_TOOL_NAMES.filter((tool) => tool !== ToolNames.Write && tool !== ToolNames.Read)
 					: [ToolNames.Git, ToolNames.Tasks],
-			...(repair ? { budget: { toolCalls: 10 } } : input.planner ? { budget: { toolCalls: 2 } } : {}),
+			...(repair ? { budget: { toolCalls: 10 } } : input.planner ? { budget: { toolCalls: 1 } } : {}),
 			// Only an explicit caller deadline constrains admission; recipe estimates
 			// must not become assignment deadlines or restart for each page.
 			...(input.deadline ? { assignmentDeadlineAt: input.deadline.at } : {}),
@@ -710,7 +1192,7 @@ function wikiDispatchReport(outcome: WikiDispatchOutcome) {
 async function runPlanPhase(
 	dispatch: DispatchContract,
 	input: WikiGenerateInput,
-	route: WikiModelRoute,
+	route: WikiDispatchRoute,
 	deadline: WikiDeadline | undefined,
 	receipts: WikiReceipts,
 	signal?: AbortSignal,
@@ -774,7 +1256,7 @@ async function runPagePhase(
 	input: WikiGenerateInput,
 	plan: WikiPlan,
 	page: WikiPlanPage,
-	route: WikiModelRoute,
+	route: WikiDispatchRoute,
 	position: { index: number; total: number },
 	deadline: WikiDeadline | undefined,
 	receipts: WikiReceipts,
@@ -851,6 +1333,8 @@ async function runPagePhase(
 					seeded,
 					...(seeded && diagnostic ? { diagnostics: diagnostic.allReasons ?? diagnostic.reasons } : {}),
 					...(plan.sourceContent ? { sourceContent: plan.sourceContent } : {}),
+					gitHead: input.gitHead ?? null,
+					diffPaths: sources,
 				}),
 		route,
 		deadline,
@@ -996,6 +1480,7 @@ async function runPagePhase(
 	const next = commitPage(nextPage, baseline);
 	const note = written && limitation ? `limitation: ${limitation}; ` : "";
 	const relevance = evidence?.relevance ? `; ${redactSecretString(evidence.relevance.summary)}` : "";
+	const targetNote = route.kind === "pooled" ? `; target=${route.target.routeTarget}` : "";
 	input.progress?.({
 		phase: "generate",
 		status: "completed",
@@ -1003,7 +1488,7 @@ async function runPagePhase(
 		current: position.index,
 		total: position.total,
 		// The non-gating relevance note rides the progress line only; it never enters lastFailure or retries.
-		detail: `${repair ? "repair; " : ""}${note}${detail}${usage}${relevance}`,
+		detail: `${repair ? "repair; " : ""}${note}${detail}${usage}${targetNote}${relevance}`,
 	});
 	if (
 		!repair &&
@@ -1047,12 +1532,12 @@ async function generateWikiWithDocumenter(
 	route: WikiModelRoute = {},
 	deadline?: WikiDeadline,
 	signal?: AbortSignal,
-	pageConcurrency = 1,
+	pool?: ResolvedWikiPool,
 ): Promise<void> {
 	signal?.throwIfAborted();
 	const startedAtClock = performance.now();
-	const checkAnchors = (plan: WikiPlan): WikiPlan =>
-		validateWikiPlanAnchors(plan, input.cwd, (page, sources) =>
+	const checkAnchors = (candidate: WikiPlan): WikiPlan =>
+		validateWikiPlanAnchors(candidate, input.cwd, (page, sources) =>
 			input.progress?.({
 				phase: "generate",
 				status: "completed",
@@ -1060,65 +1545,88 @@ async function generateWikiWithDocumenter(
 				detail: sources.map((source) => JSON.stringify(source)).join(", "),
 			}),
 		);
+	const planFilePath = join(input.outputDir, WIKI_PLAN_FILE);
+	let planSnapshot: Buffer | null = null;
+	try {
+		planSnapshot = readFileSync(planFilePath);
+	} catch {
+		planSnapshot = null;
+	}
+	const restorePlanSnapshot = (): void => {
+		try {
+			if (planSnapshot !== null) writeFileSync(planFilePath, planSnapshot);
+			else rmSync(planFilePath, { force: true });
+		} catch {
+			// best-effort restore of trusted checkpoint
+		}
+	};
+	const applyPreparePlan = (candidate: WikiPlan): WikiPlan => {
+		if (!input.preparePlan) return candidate;
+		try {
+			return pool ? input.preparePlan(candidate, pool.record) : input.preparePlan(candidate);
+		} catch (error) {
+			restorePlanSnapshot();
+			throw error;
+		}
+	};
+
 	let plan = checkAnchors(input.plan);
-	if (
+	let planPrepared = false;
+	const allCurrent =
 		!input.replan &&
 		input.mode === "update" &&
 		input.unclaimedAreas.length === 0 &&
-		plan.pages.every((page) => page.status === "written")
-	) {
-		input.progress?.({
-			phase: "generate",
-			status: "running",
-			message: "all wiki evidence is current; no model dispatch needed",
-		});
-		return;
+		plan.pages.every((page) => page.status === "written");
+	if (allCurrent) {
+		plan = applyPreparePlan(plan);
+		planPrepared = true;
+		writeWikiPlanFile(input.outputDir, plan);
+		if (plan.pages.every((page) => page.status === "written")) {
+			input.progress?.({
+				phase: "generate",
+				status: "running",
+				message: "all wiki evidence is current; no model dispatch needed",
+			});
+			return;
+		}
 	}
-	const routeDetail = [
+
+	const legacyRouteDetail = [
 		route.connection,
 		route.model,
 		route.thinkingLevel ? `thinking=${route.thinkingLevel}` : undefined,
 	]
 		.filter((value): value is string => value !== undefined)
 		.join("/");
+	const dispatchDetail = pool ? formatWikiPoolSummary(pool) : legacyRouteDetail;
 	input.progress?.({
 		phase: "generate",
 		status: "running",
 		message: "dispatching wiki writers",
-		detail: `one page per dispatch${routeDetail ? `; ${routeDetail}` : ""}`,
+		detail: `one page per dispatch${dispatchDetail ? `; ${dispatchDetail}` : ""}`,
 	});
 
 	// Keep page paths stable while updating their source evidence. Only new
 	// areas, a changed depth, or --replan need the repository-wide planner.
-	if (!input.resumed) {
-		const planFilePath = join(input.outputDir, WIKI_PLAN_FILE);
-		let planSnapshot: Buffer | null = null;
-		try {
-			planSnapshot = readFileSync(planFilePath);
-		} catch {
-			planSnapshot = null;
-		}
-		const restorePlanSnapshot = (): void => {
+	if (!planPrepared) {
+		if (!input.resumed) {
+			const plannerRoute: WikiDispatchRoute = pool ? { kind: "pooled", target: pool.primary } : { kind: "legacy", route };
 			try {
-				if (planSnapshot !== null) writeFileSync(planFilePath, planSnapshot);
-				else rmSync(planFilePath, { force: true });
-			} catch {
-				// best-effort restore of trusted checkpoint
+				plan = checkAnchors(await runPlanPhase(dispatch, { ...input, plan }, plannerRoute, deadline, receipts, signal));
+			} catch (error) {
+				if (signal?.aborted) restorePlanSnapshot();
+				throw error;
 			}
-		};
-		try {
-			plan = checkAnchors(await runPlanPhase(dispatch, { ...input, plan }, route, deadline, receipts, signal));
-		} catch (error) {
-			if (signal?.aborted) restorePlanSnapshot();
-			throw error;
+			if (signal?.aborted) {
+				restorePlanSnapshot();
+				signal.throwIfAborted();
+			}
 		}
-		if (signal?.aborted) {
-			restorePlanSnapshot();
-			signal.throwIfAborted();
-		}
+		signal?.throwIfAborted();
+		plan = applyPreparePlan(plan);
+		planPrepared = true;
+		writeWikiPlanFile(input.outputDir, plan);
 	}
-	signal?.throwIfAborted();
-	writeWikiPlanFile(input.outputDir, plan);
 
 	const onlyPages = input.onlyPages ? new Set(input.onlyPages) : null;
 	if (onlyPages) {
@@ -1141,16 +1649,22 @@ async function generateWikiWithDocumenter(
 		});
 		return;
 	}
+	const effectiveWidth = pool ? pool.concurrency : 1;
+	const workerCount = Math.max(1, Math.min(effectiveWidth, queue.length));
 	// Say the shape of the wait before starting it. A 20-page wiki is 20 model
 	// runs and can legitimately take most of an hour, which is longer than any
 	// default command timeout an operator is likely to have wrapped around it.
 	{
-		const estimateMs = Math.min(RUN_ESTIMATE_MS, queue.length * PAGE_ESTIMATE_MS);
+		const estimateMs = Math.min(RUN_ESTIMATE_MS, Math.ceil(queue.length / workerCount) * PAGE_ESTIMATE_MS);
 		input.progress?.({
 			phase: "generate",
 			status: "running",
 			message: `${queue.length} page${queue.length === 1 ? "" : "s"} to write, one model run each`,
-			detail: `estimate ${Math.round(estimateMs / 60000)}m; activity summaries every ${Math.round(HEARTBEAT_MS / 1000)}s; finished pages are kept if the run stops early${deadline ? `; explicit deadline ${new Date(deadline.at).toISOString()}` : "; healthy work may continue beyond estimates"}`,
+			detail:
+				`estimate ${Math.round(estimateMs / 60000)}m` +
+				`${pool ? `; ${formatWikiPoolSummary(pool)}` : ""}` +
+				`; activity summaries every ${Math.round(HEARTBEAT_MS / 1000)}s; finished pages are kept if the run stops early` +
+				`${deadline ? `; explicit deadline ${new Date(deadline.at).toISOString()}` : "; healthy work may continue beyond estimates"}`,
 		});
 	}
 	const commitPage = (updatedPage: WikiPlanPage, baseline: NonNullable<WikiPlan["sourceContent"]>): WikiPlan => {
@@ -1162,15 +1676,40 @@ async function generateWikiWithDocumenter(
 		writeWikiPlanFile(input.outputDir, plan);
 		return plan;
 	};
-	const workerCount = Math.max(1, Math.min(pageConcurrency, queue.length));
+	const inFlight = pool ? pool.targets.map(() => 0) : [];
+	let targetCursor = 0;
+	const claimTarget = (): { index: number; target: ResolvedWikiPoolTarget } | null => {
+		if (!pool) return null;
+		const total = pool.targets.length;
+		for (let offset = 0; offset < total; offset += 1) {
+			const idx = (targetCursor + offset) % total;
+			const target = pool.targets[idx];
+			const active = inFlight[idx] ?? 0;
+			if (target && active < target.slots) {
+				inFlight[idx] = active + 1;
+				targetCursor = (idx + 1) % total;
+				return { index: idx, target };
+			}
+		}
+		return null;
+	};
+	const releaseTarget = (index: number): void => {
+		const active = inFlight[index];
+		if (active !== undefined && active > 0) inFlight[index] = active - 1;
+	};
+
 	let nextIndex = 0;
 	let deadlineLogged = false;
+	const fatal: { current: { error: unknown } | null } = { current: null };
 	const runWorker = async (): Promise<void> => {
 		while (true) {
-			signal?.throwIfAborted();
+			if (fatal.current !== null) return;
+			if (signal?.aborted) {
+				fatal.current ??= { error: signal.reason ?? new Error("wiki generation stopped") };
+				return;
+			}
 			const index = nextIndex;
 			if (index >= queue.length) return;
-			nextIndex += 1;
 			if (deadline && deadline.remainingMs() <= 0) {
 				if (!deadlineLogged) {
 					deadlineLogged = true;
@@ -1185,27 +1724,50 @@ async function generateWikiWithDocumenter(
 				return;
 			}
 			const page = queue[index];
-			if (!page) return;
+			if (!page) {
+				nextIndex += 1;
+				return;
+			}
 			const current = plan.pages.find((entry) => entry.path === page.path) ?? page;
-			if (current.status === "written" || (!input.retryPending && current.attempts >= MAX_PAGE_ATTEMPTS)) continue;
-			await runPagePhase(
-				dispatch,
-				input,
-				plan,
-				current,
-				route,
-				{
-					index: index + 1,
-					total: queue.length,
-				},
-				deadline,
-				receipts,
-				commitPage,
-				signal,
-			);
+			if (current.status === "written" || (!input.retryPending && current.attempts >= MAX_PAGE_ATTEMPTS)) {
+				nextIndex += 1;
+				continue;
+			}
+			const claimed = claimTarget();
+			if (pool && claimed === null) return;
+			nextIndex += 1;
+			const pageRoute: WikiDispatchRoute = claimed
+				? { kind: "pooled", target: claimed.target }
+				: { kind: "legacy", route };
+			try {
+				await runPagePhase(
+					dispatch,
+					input,
+					plan,
+					current,
+					pageRoute,
+					{
+						index: index + 1,
+						total: queue.length,
+					},
+					deadline,
+					receipts,
+					commitPage,
+					signal,
+				);
+			} catch (error) {
+				fatal.current ??= { error };
+				return;
+			} finally {
+				if (claimed) releaseTarget(claimed.index);
+			}
 		}
 	};
 	await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+	if (fatal.current !== null) {
+		signal?.throwIfAborted();
+		throw fatal.current.error;
+	}
 }
 
 const SIDE_ROUTE_ROLE: RoleSpec = {
@@ -1220,8 +1782,7 @@ const SIDE_ROUTE_ROLE: RoleSpec = {
 
 async function loadWikiDispatch(route: WikiModelRoute = {}): Promise<{
 	dispatch: DispatchContract;
-	effectiveRoute: WikiModelRoute;
-	pageConcurrency: number;
+	pool: ResolvedWikiPool;
 	stop(): Promise<void>;
 }> {
 	const host = await bootDispatchHost({
@@ -1245,27 +1806,26 @@ async function loadWikiDispatch(route: WikiModelRoute = {}): Promise<{
 		throw new Error(`pancode context wiki: ${refusal}`);
 	}
 	const providers = host.loaded.getContract("providers");
-	const role = route.useSideRoute ? SIDE_ROUTE_ROLE : agentRole(WIKI_AGENT_ID, "balanced");
-	const resolution = routeOf(host.settings, role);
-	const first = resolution.targets[0];
-	const resolved = first ? targetWithDefaultModel(host.settings, first) : null;
-	const connectionId = route.connection ?? resolved?.connection ?? null;
-	const effectiveRoute: WikiModelRoute = route.useSideRoute
-		? {
-				...route,
-				...(route.connection === undefined && resolved?.connection ? { connection: resolved.connection } : {}),
-				...(route.model === undefined && resolved?.model ? { model: resolved.model } : {}),
-			}
-		: route;
-	const connection = connectionId && providers ? providers.getConnection(connectionId) : undefined;
-	const pageConcurrency = isLocalConnection(
-		connection
-			? { provider: connection.runtime, ...(connection.url !== undefined ? { baseUrl: connection.url } : {}) }
-			: undefined,
-	)
-		? 1
-		: 3;
-	return { dispatch, effectiveRoute, pageConcurrency, stop };
+	if (!providers) {
+		await stop();
+		throw new Error("wiki writer providers unavailable");
+	}
+	let resolved: WikiPoolResolution;
+	try {
+		resolved = resolveWikiPool(host.settings, providers, route);
+	} catch (err) {
+		await stop();
+		throw err;
+	}
+	if (resolved.status === "off") {
+		await stop();
+		throw new Error("wiki writer route is disabled (off)");
+	}
+	if (resolved.status !== "routed") {
+		await stop();
+		throw new Error(resolved.reason);
+	}
+	return { dispatch, pool: resolved.pool, stop };
 }
 
 /**
@@ -1278,18 +1838,8 @@ export async function resolveDocumenterModelId(route: WikiModelRoute = {}): Prom
 		const config = loaded.getContract("config");
 		const providers = loaded.getContract("providers");
 		if (!config || !providers) return UNRESOLVED_DOCUMENTER_MODEL;
-		const settings = config.get();
-		const role = route.useSideRoute ? SIDE_ROUTE_ROLE : agentRole(WIKI_AGENT_ID, "balanced");
-		const resolution = routeOf(settings, role);
-		const first = resolution.targets[0];
-		const resolved = first ? targetWithDefaultModel(settings, first) : null;
-		const connectionId = route.connection ?? resolved?.connection ?? null;
-		if (!connectionId) return UNRESOLVED_DOCUMENTER_MODEL;
-		const connection = providers.getConnection(connectionId);
-		const requestedModel = route.model ?? resolved?.model ?? connection?.defaultModel ?? null;
-		if (!requestedModel) return UNRESOLVED_DOCUMENTER_MODEL;
-		const status = providers.list().find((entry) => entry.connection.id === connectionId);
-		return status ? canonicalizeWireModelId(status, requestedModel) : requestedModel;
+		const resolved = resolveWikiPool(config.get(), providers, route);
+		return resolved.status === "routed" ? resolved.pool.primary.model : UNRESOLVED_DOCUMENTER_MODEL;
 	} catch {
 		return UNRESOLVED_DOCUMENTER_MODEL;
 	} finally {
@@ -1318,27 +1868,61 @@ export async function resolveWikiPreflightCli(input: {
 		if (!config || !providers) {
 			throw new Error("wiki preflight requires config and providers domains");
 		}
+		const settings = config.get();
+		const resolved = resolveWikiPool(settings, providers, input.route);
+		if (resolved.status === "off") {
+			throw new Error("wiki writer route is disabled (off)");
+		}
+		if (resolved.status === "unavailable") {
+			throw new Error(resolved.reason);
+		}
+		const pool = resolved.status === "routed" ? resolved.pool : undefined;
 		const preflightInput: ComputeWikiPreflightInput = {
 			cwd: input.cwd,
 			action: input.action,
-			settings: config.get(),
+			settings,
 			providers,
 			...(input.depth !== undefined ? { depth: input.depth } : {}),
 			...(input.replan ? { replan: true } : {}),
 			...(input.retryPending ? { retryPending: true } : {}),
 			...(input.onlyPages ? { onlyPages: input.onlyPages } : {}),
 			...(input.maxPages !== undefined ? { maxPages: input.maxPages } : {}),
-			...(input.route
+			...(pool !== undefined ? { concurrency: pool.concurrency } : {}),
+			...(pool !== undefined
 				? {
 						route: {
-							...(input.route.connection !== undefined ? { connection: input.route.connection } : {}),
-							...(input.route.model !== undefined ? { model: input.route.model } : {}),
-							...(input.route.useSideRoute ? { useSideRoute: true } : {}),
+							connection: pool.primary.connection,
+							model: pool.primary.model,
+							...(input.route?.useSideRoute ? { useSideRoute: true } : {}),
 						},
+					}
+				: input.route
+					? {
+							route: {
+								...(input.route.connection !== undefined ? { connection: input.route.connection } : {}),
+								...(input.route.model !== undefined ? { model: input.route.model } : {}),
+								...(input.route.useSideRoute ? { useSideRoute: true } : {}),
+							},
+						}
+					: {}),
+		};
+		const preview = computeWikiPreflight(preflightInput);
+		if (pool === undefined) return preview;
+		const showPoolDetails =
+			pool.heterogeneous || input.route?.targets !== undefined || input.route?.concurrency !== undefined;
+		if (!showPoolDetails) return preview;
+		return {
+			...preview,
+			routeLabel: formatWikiPoolSummary(pool),
+			pageConcurrency: pool.concurrency,
+			...(pool.heterogeneous
+				? {
+						likelyTime: `${preview.likelyTime} (estimate; heterogeneous pool)`,
+						likelyCost: "not priced",
+						pricing: null,
 					}
 				: {}),
 		};
-		return computeWikiPreflight(preflightInput);
 	} finally {
 		await loaded.stop();
 	}
@@ -1422,19 +2006,28 @@ export function modelWikiGenerate(options: ModelWikiGenerateOptions = {}): WikiG
 		const receipts: WikiReceipts = [];
 		try {
 			if (options.dispatch) {
-				await generateWikiWithDocumenter(options.dispatch, input, receipts, options.route, deadline, callerSignal, 1);
+				const injectedPool = resolveInjectedExplicitPool(options.route);
+				await generateWikiWithDocumenter(
+					options.dispatch,
+					input,
+					receipts,
+					options.route,
+					deadline,
+					callerSignal,
+					injectedPool,
+				);
 				return;
 			}
-			const { dispatch, effectiveRoute, pageConcurrency, stop } = await loadWikiDispatch(options.route);
+			const { dispatch, pool, stop } = await loadWikiDispatch(options.route);
 			await withWikiDispatchLifecycle({ dispatch, stop }, (lifecycleSignal) =>
 				generateWikiWithDocumenter(
 					dispatch,
 					input,
 					receipts,
-					effectiveRoute,
+					options.route,
 					deadline,
 					combineAbortSignals(lifecycleSignal, callerSignal),
-					pageConcurrency,
+					pool,
 				),
 			);
 		} finally {

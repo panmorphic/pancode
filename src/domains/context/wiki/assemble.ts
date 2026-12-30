@@ -19,7 +19,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, posix, relative } from "node:path";
 import { makeDirectorySync } from "../../../core/make-directory.js";
 import type { WikiLinkInventory } from "./evidence.js";
-import { repairWikiLinks, validateWikiPageEvidence, wikiLinkInventory } from "./evidence.js";
+import { isBareWikiDirectory, repairWikiLinks, validateWikiPageEvidence, wikiLinkInventory } from "./evidence.js";
 import type { WikiPageMetadata } from "./frontmatter.js";
 import { readWikiPage, resolveSourcePath } from "./frontmatter.js";
 import {
@@ -95,10 +95,14 @@ function repairPage(
 	const filePath = join(dir, relPath);
 	const original = readText(filePath);
 	const parsed = readWikiPage({ pagePath: relPath, content: original, sourceRoot });
+	const metadata: WikiPageMetadata = {
+		...parsed.metadata,
+		sources: parsed.metadata.sources.filter((cited) => !isBareWikiDirectory(sourceRoot, cited)),
+		tests: parsed.metadata.tests.filter((cited) => !isBareWikiDirectory(sourceRoot, cited)),
+	};
 	let body = stripRepairNotes(parsed.body);
 	const issues: WikiPageIssue[] = [];
-	for (const gap of parsed.metadata.coverage_gaps ?? [])
-		issues.push({ page: relPath, kind: "coverage", reference: gap });
+	for (const gap of metadata.coverage_gaps ?? []) issues.push({ page: relPath, kind: "coverage", reference: gap });
 	const evidence = validateWikiPageEvidence({ pagePath: relPath, content: original, sourceRoot });
 	const resolvedCitations = evidence.resolvedCitations ?? {};
 	const citations = repairWikiCitations(body, resolvedCitations);
@@ -106,7 +110,7 @@ function repairPage(
 	for (const diagnostic of citations.diagnostics) issues.push({ page: relPath, kind: "repair", reference: diagnostic });
 	const reported = new Set([
 		...citations.diagnostics,
-		...(parsed.metadata.coverage_gaps ?? []).map((gap) => `Coverage gap: ${gap}`),
+		...(metadata.coverage_gaps ?? []).map((gap) => `Coverage gap: ${gap}`),
 	]);
 	for (const diagnostic of evidence.allReasons ?? evidence.reasons) {
 		if (!reported.has(diagnostic)) issues.push({ page: relPath, kind: "citation", reference: diagnostic });
@@ -118,9 +122,9 @@ function repairPage(
 	for (const diagnostic of links.diagnostics ?? [])
 		issues.push({ page: relPath, kind: "repair", reference: diagnostic });
 
-	const rebuilt = `${renderWikiPage(parsed.metadata, links.body)}${renderRepairNote(issues)}`;
+	const rebuilt = `${renderWikiPage(metadata, links.body)}${renderRepairNote(issues)}`;
 	if (rebuilt !== original) writeText(filePath, rebuilt);
-	return { metadata: parsed.metadata, changed: rebuilt !== original, issues };
+	return { metadata, changed: rebuilt !== original, issues };
 }
 
 function linkTo(fromDir: string, target: string): string {
@@ -360,9 +364,10 @@ export function pageSourceIndex(dir: string, sourceRoot: string): Map<string, st
 			content: readText(join(dir, relPath)),
 			sourceRoot,
 		});
+		const declared = [...metadata.sources, ...metadata.tests].filter((cited) => !isBareWikiDirectory(sourceRoot, cited));
 		index.set(relPath, [
 			...new Set(
-				[...metadata.sources, ...metadata.tests, ...unresolvedPaths].map((cited) => {
+				[...declared, ...unresolvedPaths].map((cited) => {
 					const resolved = resolveSourcePath(sourceRoot, cited);
 					return resolved ? relative(sourceRoot, resolved).replace(/\\/g, "/") : cited;
 				}),
