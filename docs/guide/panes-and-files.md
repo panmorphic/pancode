@@ -18,17 +18,19 @@ On Windows and WSL, closing a window whose tab still runs a command hides it to 
 | `pancode` in a plain terminal, in a project folder | A session in that folder. |
 | `pancode` in a plain terminal, in your home or a system folder | The Home list: recent projects and sessions, a folder to open, a new project, or **Start here**. `interface.home: off` skips the list and asks for confirmation of the folder instead. |
 
-Clicking `+` in the top strip, `+ New` in the sidebar, or pressing `Ctrl+Shift+T` (`Cmd+T` on macOS) opens the [new-tab menu](#opening-a-tab-somewhere-else) instead of starting straight in home.
+On Linux, Windows and WSL, clicking `+` in the top strip, `+ New` in the sidebar, or pressing `Ctrl+Shift+T` opens the [new-tab menu](#opening-a-tab-somewhere-else) instead of starting straight in home.
 
 ## Window sidebar
 
-`Ctrl+Shift+B` or the sidebar icon at the left of the top bar shows or collapses the sidebar in any PanCode window at least 640 px wide; narrower windows show only the top tab strip and keep your saved sidebar state. The **Workspace** header has a search button (`Ctrl+Shift+F`), `+ New` (`+` below 220 px), and a **Projects** / **Threads** switch below it. Visibility, width, islands, collapsed projects, active view and **Files** layout are saved between launches.
+On macOS, 0.9.21 runs in the 0.9.20 PanCode window (macOS window builds ship on `x.y.0` releases): `Cmd+T` opens a tab in your home folder at once, and the sidebar has **Projects** and islands only. **Threads**, **Files**, window search and gliding scroll are unavailable on macOS; `/find`, the prompt frame and smooth reply pacing work.
+
+`Ctrl+Shift+B` or the sidebar icon at the left of the top bar shows or collapses the sidebar in any PanCode window at least 640 px wide; narrower windows show only the top tab strip and keep your saved sidebar state. The **Workspace** header has a search button (`Ctrl+Shift+F`), `+ New` (`+` below 220 px), and a **Projects** / **Threads** switch below it. Visibility, width, islands, collapsed projects, active view and **Files** state are saved between launches.
 
 ### Projects and islands
 
 **Projects** groups open tabs by folder, by SSH host id for remote tabs, or under **No folder** when a tab has no reported path. When two open folders share a basename, their labels add parent segments until unique. Click a project row to collapse or expand it, or click its `+` button (local folders only) to open a tab in that folder. Drag tabs to reorder them within the same project (pinned tabs stay separate from unpinned ones), and drag projects to reorder them.
 
-**Islands** group projects into named sections below **Projects**. Create an island with **New island** in the [new-tab menu](#opening-a-tab-somewhere-else). Drag a project onto an island (or **Drop a project here** on an empty island) to move it in; drag it up onto the **Move out of island** bar at the top of the sidebar to return it to **Projects**. Right-clicking an island offers **Rename**, **Color** (`Azure`, `Amber`, `Violet`, `Leaf`, `Red`, `Neutral`), **Icon** (`Cube`, `Code`, `Book`, `Flask`, `Star`, `Globe`), **Move Up**, **Move Down**, **Collapse** or **Expand**, and **Delete Island**, which returns its projects to **Projects**. Right-clicking a project offers **Move to Island**, **Move Up**, **Move Down**, **Collapse** or **Expand**, and **New Tab** (or **New workspace tab** for a remote host or **No folder**).
+**Islands** group projects into named sections below **Projects**. Create one with **New island** in the [new-tab menu](#opening-a-tab-somewhere-else). Drag a project onto an island (or **Drop a project here** on an empty island) to move it in, or up onto the **Move out of island** bar at the top of the sidebar to return it to **Projects**. Right-clicking an island offers **Rename**, **Color**, **Icon**, **Move Up**, **Move Down**, **Collapse** or **Expand**, and **Delete Island** (which returns its projects to **Projects**). Right-clicking a project offers **Move to Island**, **Move Up**, **Move Down**, **Collapse** or **Expand**, and **New Tab** (or **New workspace tab** for a remote host or **No folder**).
 
 Collapsed islands, projects and tab groups show urgency badges (`!`, `✗`, `●`) and their tab count, capped at `99+`.
 
@@ -36,45 +38,47 @@ Collapsed islands, projects and tab groups show urgency badges (`!`, `✗`, `●
 
 A thread is a named group of conversations across one or more folders on this computer, stored in `<state>/threads/<id>.json`. The **Threads** view lists threads you named, gave a goal, or gave at least two sessions; open tabs outside any listed thread appear under **Not in a thread**. Threads with a waiting tab sort first, and each band orders by last activity. Under each thread, open tabs appear first, then closed sessions active within the last 7 days; older closed sessions appear only during **Search older threads**.
 
-- **Make a thread.** Click `+` on the **Threads** header, choose **New thread** in the [new-tab menu](#opening-a-tab-somewhere-else), or right-click a local PanCode tab and choose **New thread from this tab**. The first two create an empty thread homed in the active tab's folder and switch the sidebar to **Threads**; the third also assigns that tab's session to the thread, starting a session if the tab has none yet.
-- **Fill a thread.** Click `+` on a thread row to start a session in its first folder, drag a local PanCode tab onto a thread row in **Threads**, or right-click a local PanCode tab and choose **Move to thread**. Clicking a closed session row resumes it in a tab (or focuses its tab if already open). Clicking a thread row away from `+` does nothing. To attach another folder to a named thread, right-click that folder in [Files](#files-in-the-sidebar) and choose **Add folder to thread**.
-- **Rename, park, settle and reopen.** Right-click a thread row for **Rename**, **Park**, **Settle** and **Reopen** (the current state is omitted). **Park** moves the thread into the collapsed **Parked** section at the bottom, unless one of its live tabs is waiting, in which case it stays in the active list; a parked thread with a non-waiting live tab moves into **Parked** with that tab. **Settle** hides a thread with no live tabs from both the active list and **Parked**; find it again with **Search older threads** or [Search](#searching-everything-with-ctrlshiftf-and-find). **Search older threads** at the bottom filters threads and all their closed sessions by title, note or session name as you type (`Esc` or clicking outside clears the filter).
-- **Leave a thread.** Right-click the tab and choose **Take out of thread**, or in **Threads** drag the tab onto the **Not in a thread** header.
+- **Make a thread.** Click `+` on **Threads**, choose **New thread** in the [new-tab menu](#opening-a-tab-somewhere-else), or right-click a local PanCode tab and choose **New thread from this tab**.
+- **Where a new thread starts.** The first two create an empty thread in the active tab's folder and switch to **Threads**; **New thread from this tab** assigns that tab's session, starting one if needed.
+- **Fill a thread.** Click `+` on a thread row to start a session in its first folder, drag a local PanCode tab onto a thread row, or right-click a local PanCode tab and choose **Move to thread**.
+- **Open or attach.** Click a closed session row to resume or focus it; clicking a thread row away from `+` does nothing. To attach another folder to a named thread, right-click it in [Files](#files-in-the-sidebar) and choose **Add folder to thread**.
+- **Rename, park, settle and reopen.** Right-click a thread row for **Rename**, **Park**, **Settle** and **Reopen** (the current state is omitted).
+- **Parked and settled threads.** **Park** moves a thread (and any non-waiting live tab in it) into the collapsed **Parked** section, unless a live tab is waiting. **Settle** hides a thread with no live tabs from both lists until searched.
+- **Older threads and sessions.** **Search older threads** at the bottom filters threads and closed sessions by title, note or session name as you type; `Esc` or clicking outside clears it.
+- **Leave a thread.** Right-click the tab and choose **Take out of thread**, or in **Threads** drag the tab onto **Not in a thread**.
 
 Thread actions apply only to local PanCode session tabs, not to remote SSH tabs.
 
 ### Needs you and hidden tabs
 
-**Needs you** appears at the top of the sidebar whenever any visible or hidden tab is `waiting for input` or `failed`. Each card shows the tab title and either the prompt line it waits on (`Respond to the prompt` when none is reported) or `exit code <n>` for a failed child process. Clicking a card unhides the tab if hidden and focuses that pane. `Ctrl+Shift+Alt+N` (or the waiting chip in the top bar) jumps to the next waiting tab or pane from anywhere in the window.
+**Needs you** appears at the top of the sidebar whenever any visible or hidden tab is `waiting for input` or `failed`. Each card shows the tab title and either the prompt line it waits on (`Respond to the prompt` when none is reported) or `exit code <n>`. Clicking a card unhides the tab if hidden and focuses that pane. `Ctrl+Shift+Alt+N` (or the waiting chip in the top bar) jumps to the next waiting tab or pane from anywhere in the window.
 
-**Hidden** appears at the bottom of the open sidebar while any tab is hidden, with their count; clicking a row restores that tab and focuses it. When the sidebar is collapsed, the top strip shows the hidden-tab count badge instead, and clicking it lists hidden tabs to restore. See [Hidden tabs](#hidden-tabs) for hiding and closing them.
+**Hidden** appears at the bottom of the open sidebar while any tab is hidden; clicking a row restores and focuses that tab. When the sidebar is collapsed, the top strip shows the hidden-tab count badge instead, and clicking it lists hidden tabs to restore. See [Hidden tabs](#hidden-tabs) for hiding and closing them.
 
 ### What the sidebar width decides
 
-Drag the sidebar's right edge (6 px grip) between 188 px and 360 px (default 248 px); `Esc` cancels a drag.
+Drag the sidebar's right edge between 188 px and 360 px (default 248 px); `Esc` cancels a drag.
 
 | Sidebar width | What changes |
 | --- | --- |
-| Under 220 px | Header button shortens to `+`; **Needs you** detail wraps to two lines; tab state ages are hidden; row padding narrows. |
+| Under 220 px | Header button shortens to `+`; **Needs you** detail wraps to two lines; tab state ages are hidden. |
 | 220 px to 319 px | Header button shows `+ New`; **Needs you** detail stays on one line; non-idle tabs show state ages (`1m`, `2h`); **Files** header shows only the folder name. |
 | 320 px to 360 px | Tab rows add state words (`Idle`, `Working`, `Waiting`, `Done`, `Failed`) beside any age; expanded projects show their tab count; **Files** header shows the full path, left-truncated when needed. |
 
-In **Threads**, closed session rows show their activity age (`s`, `m`, `h`, `d`) when the row has more than 160 px of label room.
-
 ### Saved tabs
 
-The PanCode window saves its open tabs, splits, split shares, titles, colours, pins, groups and non-board floating panes between launches (up to 128 tabs, 16 panes per tab and 1 MiB). Hidden tabs are not saved; plain commands, shells and views are saved as inactive placeholders that do not run again by themselves.
+The PanCode window saves its open tabs, splits, titles, colours, pins, groups and non-board floating panes between launches, up to 128 tabs. Hidden tabs are not saved; plain commands, shells and views are saved as inactive placeholders that do not run again by themselves.
 
-With the default `window.restoreOnLaunch: false` (user settings only), saved tabs reopen with a **Resume** pill and start nothing until you click one or press `Enter` (`↑` and `↓` step between saved tabs; remote tabs offer **Reconnect (Enter)** and failed ones **Retry (Enter)**). Manually resuming a tab whose session is already open in this window focuses that pane and discards a saved tab that held only duplicates. With `window.restoreOnLaunch: true`, the window resumes the previously active saved tab first and then two remaining saved tabs per redraw.
+With the default `window.restoreOnLaunch: false` (user settings only), saved tabs reopen with a **Resume** pill and start nothing until you click one or press `Enter` (`↑` and `↓` step between saved tabs; remote tabs offer **Reconnect (Enter)** and failed ones **Retry (Enter)**). Manually resuming a tab whose session is already open in this window focuses that pane and discards a saved tab that held only duplicates. With `window.restoreOnLaunch: true`, the window resumes the previously active saved tab first and then the remaining saved tabs.
 
 ## Opening a tab somewhere else
 
-`Ctrl+Shift+T` (`Cmd+T` on macOS), `+ New` in the sidebar and `+` in the top strip open the **New tab** menu to start a session in another folder, at a typed path, or on another computer, or to create an island or thread.
+`Ctrl+Shift+T`, `+ New` in the sidebar and `+` in the top strip open the **New tab** menu to start a session in another folder, at a typed path, or on another computer, or to create an island or thread.
 
-- **Folders.** The root list shows **Start here** (the active tab's folder and **Home** `~`) and **Recent projects** (up to 440 recent projects). Typing filters by name or path. `Enter` or a click opens a PanCode tab there; `→` or clicking the right edge of a row browses inside the folder, and `←` goes up one folder.
-- **Typing a path.** Starting with `/`, `~/`, `~\` or a Windows drive letter (`C:\...`, mapped to `/mnt/<drive>/...` on WSL) lists up to 510 matching subdirectories. When no existing folder matches a path that does not exist yet, **Not there yet** offers **Create `<path>`**, which creates the directory and opens a tab there.
-- **Other computers.** Lists up to 64 SSH hosts from your user settings' `fleet.hosts` (never a project file's `fleet.hosts`) with status `ready`, `not reached` or `checking…`, and the setup command `pancode fleet hosts add <id> --host <host>`. `Enter` opens a remote PanCode tab on that host; `→` browses its home folder, recent sessions (up to 64) and subdirectories over SSH (`←` returns to the root list, and typing `/` or `~/` browses remote paths or creates a missing folder). A remote tab runs inside a `tmux -L pancode` session on that host and keeps running when you close the tab.
-- **New island and New thread.** **New island** opens the sidebar's island-name editor, or prompts in the menu and shows the sidebar when collapsed. **New thread** prompts for a name in the menu, creates an empty thread in the active tab's folder, and opens the sidebar in **Threads**.
+- **Folders.** The root list shows **Start here** (the active tab's folder and **Home** `~`) and **Recent projects**; typing filters by name or path. `Enter` opens a tab, `→` (or clicking the right edge) browses inside, and `←` goes up.
+- **Typing a path.** Start with `/`, `~/`, `~\` or a Windows drive letter (`C:\...`, mapped to `/mnt/<drive>/...` on WSL) to browse subdirectories. When no existing folder matches a missing path, **Not there yet** offers **Create `<path>`**.
+- **Other computers.** Lists SSH hosts from your user `fleet.hosts` (never a project file's) with status (`ready`, `not reached`, `checking…`) and the `pancode fleet hosts add <id> --host <host>` hint. `Enter` opens a remote PanCode tab in a `tmux -L pancode` session that keeps running when closed; `→` browses remote folders and sessions over SSH.
+- **New island and New thread.** **New island** opens the sidebar's island-name editor (or prompts in the menu when collapsed). **New thread** prompts for a name, creates an empty thread in the active tab's folder, and opens **Threads**.
 
 | Key | What it does |
 | --- | --- |
@@ -83,23 +87,23 @@ With the default `window.restoreOnLaunch: false` (user settings only), saved tab
 | `→` | Look inside the selected folder or computer |
 | `←` | Go up one folder, or back from a computer to the root list |
 | `Backspace` | Delete one character |
-| `Ctrl+V` (`Cmd+V` on macOS), `Shift+Insert` | Paste into the filter or name field |
-| `Esc`, `Ctrl+Shift+T` (`Cmd+T` on macOS) | Close the menu |
+| `Ctrl+V`, `Shift+Insert` | Paste into the filter or name field |
+| `Esc`, `Ctrl+Shift+T` | Close the menu |
 
 ## Files in the sidebar
 
 **Files** sits collapsed at the bottom of the sidebar and follows the folder (and SSH host, if any) of the active pane. When the active pane is a file view or another non-PanCode pane in the same tab, **Files** follows that tab's PanCode session pane; when no PanCode session is connected, it shows `Start a session to see files`.
 
-Click `›` or `⌄` at the left of the header to open or collapse **Files**, or drag its top border to resize its height (default 218 px, leaving at least 4 tab rows above it). Click **Files** in the header to toggle full sidebar height and show the filter box, `↑` to go to the parent folder, and `…` (or right-click the header or empty space) to toggle **Show hidden files** / **Hide hidden files**.
+Click `›` or `⌄` at the left of the header to open or collapse **Files**, or drag its top border to resize it. Click **Files** in the header to toggle full sidebar height and show the filter box, `↑` to go to the parent folder, and `…` (or right-click the header or empty space) to toggle **Show hidden files** / **Hide hidden files**.
 
-Clicking a folder expands or collapses it in place. Clicking a file opens a read-only viewer pane to the right of the active pane (reusing an existing viewer pane in that tab) and leaves keyboard focus in your session. Rows show Git status marks (`M`, `A`, `D`, `U`, `?`, `!`) on the right, and `↗` for symlinks that resolve outside the folder (or remote symlinks).
+Clicking a folder expands or collapses it in place. Clicking a file opens a read-only viewer pane to the right of the active pane (reusing an existing viewer pane in that tab) and leaves keyboard focus in your session. Rows show Git status marks (`M`, `A`, `D`, `U`, `?`, `!`) and `↗` for symlinks that resolve outside the folder (or remote symlinks).
 
 ### Files right-click menus
 
 | Target | Menu items |
 | --- | --- |
 | Folder | **New session here**; **Show in file manager** (local folders only); **Add folder to thread** (when the active local session is in a named thread); **Copy path** |
-| File | **Mention in the prompt** (when the followed pane is a PanCode session; pastes `@<path> ` into the composer); **Open beside**; **Open in my editor** (local files only, when `$VISUAL` or `$EDITOR` is set; opens in a split to the right); **Copy path** |
+| File | **Mention in the prompt** (when the followed pane is a PanCode session; pastes `@<path> ` into the composer); **Open beside**; **Open in my editor** (local files only, opens in a split to the right using `$VISUAL`, `$EDITOR`, VS Code's command inside VS Code, `nano` or `vi`; omitted only when none is found); **Copy path** |
 | Header (`…`) or empty space | **Show hidden files** or **Hide hidden files** |
 
 ### Files keys and limits
@@ -112,7 +116,7 @@ Click a folder, the middle of the **Files** header, or empty space in **Files** 
 | `Enter` | Expand or collapse a folder, or open a file beside |
 | `→` | Expand a folder, or move to its first child |
 | `←` | Collapse an expanded folder, move to the parent folder in the tree, or go up one directory at the root |
-| Typing, `Backspace`, `Ctrl+V` (`Cmd+V` on macOS), `Shift+Insert` | Filter open folders (up to 256 bytes) |
+| Typing, `Backspace`, `Ctrl+V`, `Shift+Insert` | Filter open folders |
 | `Esc` | Clear the filter and leave **Files** focus |
 
 In a **Files** right-click menu, `↑` `↓` move, `Enter` chooses and `Esc` closes.
@@ -120,28 +124,28 @@ In a **Files** right-click menu, `↑` `↓` move, `Enter` chooses and `Esc` clo
 | Key in the read-only viewer pane | What it does |
 | --- | --- |
 | `↑` `↓`, `j` `k`, `PgUp` `PgDn`, mouse wheel | Scroll |
-| `d` | Switch between the file (with **Git changes** at the bottom when a diff exists and at least 9 rows fit) and changes only |
+| `d` | Switch between the file (with **Git changes** at the bottom when a diff exists) and changes only |
 | `q`, `Esc`, `Ctrl+C` | Close the viewer pane |
 
-Limits: each folder lists at most 500 entries (`500 of <N>. Type to filter`). The viewer pane refuses files larger than 512 KiB (`Over 512 KiB, not shown`), displays PNG, JPEG, WebP and GIF images up to 512 KiB, refuses binary files (a NUL byte in the first 8 KiB), and cuts lines at 1,000 characters. Local folders poll every 850 ms while focused (15 s unfocused), Git status every 3 s or slower (15 s unfocused), and remote SSH folders every 5 s or slower (15 s unfocused); polling pauses while the window is hidden.
+Limits: each folder lists at most 500 entries (`500 of <N>. Type to filter`). The viewer pane refuses files over 512 KiB (`Over 512 KiB, not shown`), displays PNG, JPEG, WebP and GIF images up to 512 KiB, and refuses binary files.
 
 ## Searching everything with Ctrl+Shift+F and /find
 
-`Ctrl+Shift+F` (also `Cmd+Shift+F` on macOS) or the search icon in the sidebar header searches open tabs, conversations, threads and project files from the PanCode window. `/find [text]` runs the same search in any terminal, without open tabs. Both search only this computer; from a remote SSH tab, `Ctrl+Shift+F` matches only **Open tabs**, and without a connected PanCode session it shows `Tabs only. No PanCode session is connected.`.
+`Ctrl+Shift+F` or the search icon in the sidebar header searches other open tabs, conversations, threads and project files from the PanCode window. `/find [text]` runs the same search in any terminal, without open tabs. Both search only this computer; from a remote SSH tab, `Ctrl+Shift+F` matches only **Open tabs**, and without a connected PanCode session it shows `Tabs only. No PanCode session is connected.`.
 
-Empty groups are omitted:
+**This conversation** arrives in the first set of results. Pressing `Enter` before that first answer waits for a hit in **This conversation** and never opens a file or thread. Empty groups are omitted:
 
 1. **This conversation**: up to 6 matching turns from the current session.
-2. **Open tabs** (`Ctrl+Shift+F` only): tabs in this window whose title or folder matches, active folder first.
+2. **Open tabs** (`Ctrl+Shift+F` only): other tabs in this window whose title or folder matches, active folder first (the tab in view is left out).
 3. **Threads**: up to 12 non-archived named, goal or multi-session threads whose title matches, current folder first.
 4. **Past conversations**: up to 30 matching turns from other conversations on this computer, current project first and newest first.
-5. **Files in this project**: up to 12 matching file paths under the active folder (using `rg`, or a built-in walk that respects `.gitignore`, `.ignore`, `.rgignore` and generated-directory exclusions; 2 s timeout).
+5. **Files in this project**: up to 12 matching file paths under the active folder (using `rg`, or a built-in walk that respects `.gitignore`, `.ignore`, `.rgignore` and generated-directory exclusions).
 
 **What counts as said.** Matching is a case-insensitive literal substring search over collapsed whitespace (queries up to 160 characters; uses `rg`, falling back to a Node scan when `rg` is missing). Only what you typed (without injected `<system-reminder>` or `[Skill request]` preambles, synthetic nudges, scheduled jobs or worker-result frames) and assistant reply text are searched. Tool output, thinking blocks, system prompts and agent-launched sessions are excluded, and secrets are redacted.
 
 | Group | `Enter` in `Ctrl+Shift+F` | `Enter` in `/find` |
 | --- | --- | --- |
-| **This conversation** | Jumps the fullscreen transcript to that turn and highlights the match (`go there`); does nothing in regular mode. | Jumps to that turn in fullscreen mode; in regular mode opens a read-only conversation preview in the overlay. |
+| **This conversation** | Jumps the fullscreen transcript to that turn and highlights the match (`go there`). When it cannot be shown, a one-line notice says why (regular mode, an overlay open over the chat, conversation changed, or hit gone). | Jumps to that turn in fullscreen mode; in regular mode opens a read-only conversation preview in the overlay. |
 | **Open tabs** | Switches to that tab (`go to tab`). | Not listed in `/find`. |
 | **Threads** | Focuses the thread's open tab, resumes its live or newest session in a tab, or starts a session in an empty thread (`open`). | Resumes its live or newest session in this terminal; refuses if live elsewhere, and warns if the thread has no saved conversation. |
 | **Past conversations** | Opens a focused read-only conversation viewer pane to the right (`read`). `n`/`N`/`p` cycle hits, `↑`/`↓`/`j`/`k`/`PgUp`/`PgDn` scroll, `Esc`/`q` close; `Enter` focuses its open tab, attaches when live with `/attach`, or resumes in a new tab and jumps to the hit. | Opens the read-only conversation preview in the overlay (`n`/`N`/`p` cycle hits, `Esc` returns to the selected row). `Enter` in the preview resumes that session in this terminal (refusing if live elsewhere) and jumps to the hit. |
