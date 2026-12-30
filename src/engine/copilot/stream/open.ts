@@ -204,18 +204,24 @@ export async function openConversationHeld(input: {
 
 /**
  * Start the runtime before there is a call, and have it connect to GitHub. The first session waits about 350 ms for
- * those connections and nothing else opens them, so one is created and dropped. It calls no model.
+ * those connections and nothing else opens them, so one is created and dropped. It calls no model. This settles once
+ * the runtime is up, so whoever stops it again does not wait for GitHub.
  */
 export async function warmCopilotRuntime(): Promise<void> {
 	const client = await copilotClient();
+	// A session that cannot be created is reported by the call that needs one.
+	void openAndDropSession(client).catch(() => undefined);
+}
+
+async function openAndDropSession(client: Awaited<ReturnType<typeof copilotClient>>): Promise<void> {
 	const sessionId = randomUUID();
 	const blank = { systemPrompt: "", reasoningEffort: undefined, contextTier: "default" as const };
-	const session = await client.createSession({
-		sessionId,
-		...copilotSessionConfig(sessionId, undefined, blank, [], ""),
-	});
-	await session.disconnect();
-	await removeCopilotSessionRecords(sessionId);
+	try {
+		const config = copilotSessionConfig(sessionId, undefined, blank, [], "");
+		await (await client.createSession({ sessionId, ...config })).disconnect();
+	} finally {
+		await removeCopilotSessionRecords(sessionId);
+	}
 }
 
 /** Options both a new and a resumed session take; the two differ in what `filesystem.trustWorkingDirectory` allows. */

@@ -84,11 +84,6 @@ export async function preloadApi(api: string): Promise<void> {
 	await API_MODULES[api]?.().catch(() => undefined);
 }
 
-/** Stop the runtime `preloadApi` started for Copilot, unless a call holds it. */
-export async function endCopilotPreload(): Promise<void> {
-	(await import("./copilot/client.js")).restartIdleCopilotClient();
-}
-
 const registry = new Map<Api, RegistryEntry>();
 const builtinInstances = new Map<Api, EngineRegisteredApiProvider>();
 let compatUniverse: CompatUniverse | undefined;

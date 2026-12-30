@@ -43,7 +43,8 @@ process.env.AI_AGENT = AI_AGENT_NAME;
 // inherit the unfiltered environment and write into PanCode's cache.
 deleteInjectedCompileCacheFrom(process.env);
 
-import { endCopilotPreload, preloadApi } from "../engine/api-registry.js";
+import { copilotSdkRestartIdle } from "../engine/ai.js";
+import { preloadApi } from "../engine/api-registry.js";
 import {
 	setModelLoadReportSink,
 	setProtectedModelsProvider,
@@ -533,8 +534,11 @@ async function main(): Promise<number> {
 		stopHeartbeat();
 		return 2;
 	}
-	// A warm worker was started for the last run's API. A Copilot runtime this run does not stream through ends here.
-	if (api === "copilot-sdk" && runtime.apiFamily !== api) void preloaded?.then(endCopilotPreload);
+	// A warm worker was started for the last run's API. A Copilot runtime this run does not stream through ends here;
+	// where its module does not load, none was started.
+	if (api === "copilot-sdk" && runtime.apiFamily !== api) {
+		void preloaded?.then(copilotSdkRestartIdle).catch(() => undefined);
+	}
 	try {
 		validateRehydratedWorkerRuntime(spec, runtime);
 	} catch (err) {
