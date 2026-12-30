@@ -236,9 +236,7 @@ function writeRootUnansweredDetail(
 }
 
 type WriteRootGrantVerdict =
-	| { kind: "grant" }
-	| { kind: "ask-operator"; reason: string }
-	| { kind: "deny"; reason: string };
+	{ kind: "grant" } | { kind: "ask-operator"; reason: string } | { kind: "deny"; reason: string };
 
 /**
  * Who may widen a write root. At the operator's yolo, contained or not, the main agent's approval stands; below it an

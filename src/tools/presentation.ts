@@ -99,15 +99,7 @@ export function toolPresentationPolicy(toolName: string): ToolPresentationPolicy
  * call outside PanCode each look different at a glance, with or without color.
  */
 export type ToolClass =
-	| "observe"
-	| "search"
-	| "knowledge"
-	| "mutate"
-	| "execute"
-	| "network"
-	| "delegate"
-	| "interaction"
-	| "external";
+	"observe" | "search" | "knowledge" | "mutate" | "execute" | "network" | "delegate" | "interaction" | "external";
 
 /** A call's arguments as the row composer sees them: always an object. */
 type ToolRowArgs = Readonly<Record<string, unknown>>;

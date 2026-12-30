@@ -352,8 +352,7 @@ export type HypothesisTestRecord = HypothesisTestRecordV1;
 
 /** The run a check-start record binds: a main-thread verify call, or a worker run's host verification. */
 export type CheckRunIdentity =
-	| { channel: "verify"; sessionId: string | null; toolCallId: string }
-	| { channel: "host-verification"; runId: string };
+	{ channel: "verify"; sessionId: string | null; toolCallId: string } | { channel: "host-verification"; runId: string };
 
 /**
  * The hypothesis revisions one run of a check was bound to as it started (#406), appended under the log's lock before

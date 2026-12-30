@@ -1210,8 +1210,7 @@ export function parseMcpConfigText(text: string, input: McpConfigTextInput): Mcp
 }
 
 type BoundedFileRead =
-	| { ok: true; text: string }
-	| { ok: false; reason: "missing" | "oversized" | "unreadable"; message: string };
+	{ ok: true; text: string } | { ok: false; reason: "missing" | "oversized" | "unreadable"; message: string };
 
 /**
  * Read a regular file of at most `maxBytes` as UTF-8. The read stops one byte

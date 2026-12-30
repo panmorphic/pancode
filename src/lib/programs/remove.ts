@@ -81,9 +81,7 @@ interface ProgramRemoveResult {
 }
 
 type TrustedToolDirResult =
-	| { kind: "ok"; realRoot: string; realToolDir: string }
-	| { kind: "missing" }
-	| { kind: "untrusted"; error: string };
+	{ kind: "ok"; realRoot: string; realToolDir: string } | { kind: "missing" } | { kind: "untrusted"; error: string };
 
 function errCode(error: unknown): string | undefined {
 	return (error as NodeJS.ErrnoException | null)?.code;

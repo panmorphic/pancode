@@ -482,10 +482,7 @@ export function clampIndex(index: number, count: number): number {
 }
 
 export type PaletteKeyAction =
-	| { readonly kind: "move"; readonly index: number }
-	| { readonly kind: "pick" }
-	| { readonly kind: "dismiss" }
-	| null;
+	{ readonly kind: "move"; readonly index: number } | { readonly kind: "pick" } | { readonly kind: "dismiss" } | null;
 
 /**
  * What a key does while a list is open. The arrows wrap around and Tab picks; Enter picks only when

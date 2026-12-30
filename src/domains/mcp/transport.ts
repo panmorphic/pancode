@@ -19,8 +19,7 @@ export type McpOutboundMessage = Parameters<typeof encodeJsonRpcMessage>[0];
  * report, never for another signal.
  */
 export type McpTeardownOutcome =
-	| { complete: true }
-	| { complete: false; reason: "group-survived-sigkill"; pgid: number; boundMs: number };
+	{ complete: true } | { complete: false; reason: "group-survived-sigkill"; pgid: number; boundMs: number };
 
 export type McpSendOutcome =
 	| { kind: "queued" }

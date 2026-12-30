@@ -58,17 +58,7 @@ function grammarAssetPath(file: string): string {
 }
 
 type GrammarName =
-	| "typescript"
-	| "tsx"
-	| "javascript"
-	| "python"
-	| "go"
-	| "rust"
-	| "c"
-	| "cpp"
-	| "java"
-	| "ruby"
-	| "c_sharp";
+	"typescript" | "tsx" | "javascript" | "python" | "go" | "rust" | "c" | "cpp" | "java" | "ruby" | "c_sharp";
 
 const WASM_BY_GRAMMAR: Record<GrammarName, string> = {
 	typescript: "tree-sitter-typescript.wasm",

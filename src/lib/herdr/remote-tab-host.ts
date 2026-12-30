@@ -156,11 +156,7 @@ export interface RemoteTabCreateOptions {
 }
 
 type RemoteTabCreateErrorCode =
-	| "unsupported-platform"
-	| "invalid-target"
-	| "herdr-unavailable"
-	| "socket-path-too-long"
-	| "failed";
+	"unsupported-platform" | "invalid-target" | "herdr-unavailable" | "socket-path-too-long" | "failed";
 
 export type RemoteTabCreateResult =
 	| ({

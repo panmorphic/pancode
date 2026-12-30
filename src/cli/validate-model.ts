@@ -25,8 +25,7 @@ interface ValidateModelInput {
 }
 
 type ValidateModelResult =
-	| { ok: true; warning?: string }
-	| { ok: false; reason: string; knownModels: ReadonlyArray<string> };
+	{ ok: true; warning?: string } | { ok: false; reason: string; knownModels: ReadonlyArray<string> };
 
 const SAMPLE_SIZE = 10;
 

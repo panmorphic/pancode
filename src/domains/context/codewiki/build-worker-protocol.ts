@@ -52,14 +52,11 @@ export interface WikiReadWorkerRequest {
 }
 
 export type WikiReadWorkerResponse =
-	| { ok: true; snapshot: WikiSnapshot }
-	| { ok: false; error: string; stack?: string };
+	{ ok: true; snapshot: WikiSnapshot } | { ok: false; error: string; stack?: string };
 
 /** What a build worker starts with: a one-shot build, a read-only wiki snapshot, or a resident nav worker. */
 export type CodewikiBuildWorkerData =
-	| { resident: true }
-	| { request: CodewikiBuildWorkerRequest }
-	| { wikiRead: WikiReadWorkerRequest };
+	{ resident: true } | { request: CodewikiBuildWorkerRequest } | { wikiRead: WikiReadWorkerRequest };
 
 export type NavWorkerArtifactSummary = Pick<CodewikiArtifactRef, "needsBackfill" | "loc">;
 
@@ -106,8 +103,7 @@ export interface NavWorkerOutcome {
 export type NavWorkerCall = { id: number; request: NavWorkerRequest };
 
 export type NavWorkerResponse =
-	| { id: number; ok: true; result: NavWorkerOutcome }
-	| { id: number; ok: false; error: string; stack?: string };
+	{ id: number; ok: true; result: NavWorkerOutcome } | { id: number; ok: false; error: string; stack?: string };
 
 export interface CodewikiBuildWorkerResult {
 	codewiki: Codewiki;

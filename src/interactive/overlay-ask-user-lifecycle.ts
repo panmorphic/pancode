@@ -101,9 +101,7 @@ export interface AskUserClosedQuestion {
 }
 
 type AskUserRemoteAnswerOutcome =
-	| { status: "resolved"; answers: ReadonlyArray<string> }
-	| { status: "stale" }
-	| { status: "refused"; detail: string };
+	{ status: "resolved"; answers: ReadonlyArray<string> } | { status: "stale" } | { status: "refused"; detail: string };
 
 function notifyListeners<T>(listeners: ReadonlySet<(value: T) => void>, value: T): void {
 	for (const listener of listeners) {

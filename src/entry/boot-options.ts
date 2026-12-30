@@ -38,9 +38,7 @@ export interface HeadlessRunDeadline {
 
 /** The session an interactive boot opens on: one id, the latest with a model turn, or the `/resume` picker. */
 export type StartupResume =
-	| { kind: "id"; id: string; fork?: boolean }
-	| { kind: "latest"; fork?: boolean }
-	| { kind: "picker" };
+	{ kind: "id"; id: string; fork?: boolean } | { kind: "latest"; fork?: boolean } | { kind: "picker" };
 
 export type StartupAttach = "observe" | "approve" | "pair";
 

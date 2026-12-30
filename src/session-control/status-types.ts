@@ -41,14 +41,7 @@ export interface ModelRequestFacts extends ModelAdmissionFacts {
 export type { RetryWaitCause } from "../domains/session/retry.js";
 export type OverlayPhase = "retrying" | "compacting" | "stuck";
 export type TurnStopReason =
-	| "stop"
-	| "length"
-	| "toolUse"
-	| "error"
-	| "aborted"
-	| "cancelled"
-	| "generation_guard"
-	| "no_answer";
+	"stop" | "length" | "toolUse" | "error" | "aborted" | "cancelled" | "generation_guard" | "no_answer";
 export type ReasoningTokenProvenance = "provider" | "estimated" | "mixed";
 
 export interface RetryOverlay {

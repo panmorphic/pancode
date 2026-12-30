@@ -170,8 +170,7 @@ export function workerAskedByModel(
 }
 
 export type WorkerStreamChange =
-	| { kind: "created"; entry: WorkerEntryState }
-	| { kind: "updated"; entry: WorkerEntryState };
+	{ kind: "created"; entry: WorkerEntryState } | { kind: "updated"; entry: WorkerEntryState };
 
 interface WorkerStreamOptions {
 	/**

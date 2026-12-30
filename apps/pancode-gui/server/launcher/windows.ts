@@ -165,14 +165,7 @@ type MenuOwnerRecord = {
 };
 type Manifest = NativeManifest | WslManifest;
 export type WindowsLauncherState =
-	| "unsupported"
-	| "absent"
-	| "installed"
-	| "stale"
-	| "missing"
-	| "invalid"
-	| "unreadable"
-	| "modified";
+	"unsupported" | "absent" | "installed" | "stale" | "missing" | "invalid" | "unreadable" | "modified";
 
 function rollbackRoleForPath(filePath: string): string {
 	const base = basename(filePath).toLowerCase();
@@ -416,8 +409,7 @@ function pinMatchesTarget(
 }
 
 type PinSnapshotResult =
-	| { ok: true; pins: Map<string, { path: string; prior: CapturedFile }> }
-	| { ok: false; reason: string };
+	{ ok: true; pins: Map<string, { path: string; prior: CapturedFile }> } | { ok: false; reason: string };
 
 async function snapshotMatchingPins(
 	pinFolderLocal: string,

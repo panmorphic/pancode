@@ -164,8 +164,7 @@ export interface ExtensionReloadCandidate {
 }
 
 export type ExtensionReloadPrepareResult =
-	| { status: "prepared"; candidate: ExtensionReloadCandidate }
-	| ExtensionReloadRejection;
+	{ status: "prepared"; candidate: ExtensionReloadCandidate } | ExtensionReloadRejection;
 
 export interface ExtensionReloadCommitted {
 	status: "committed";

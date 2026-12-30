@@ -48,13 +48,7 @@ export interface OfferSession {
 }
 
 type OfferRefusal =
-	| "setting-off"
-	| "first-session"
-	| "offered-this-session"
-	| "within-seven-days"
-	| "declined"
-	| "turn-running"
-	| "away";
+	"setting-off" | "first-session" | "offered-this-session" | "within-seven-days" | "declined" | "turn-running" | "away";
 
 /** Refusals a candidate can outlive: it waits for the next idle, attended moment in the same session. */
 export const WAITING_REFUSALS: ReadonlySet<OfferRefusal> = new Set(["turn-running", "away"]);

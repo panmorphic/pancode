@@ -17,9 +17,7 @@ import type { ClaimRecord } from "./types.js";
  *   run sealed before its checks' verdicts were kept.
  */
 export type ClaimSealBinding =
-	| { state: "verified"; runId: string }
-	| { state: "unverified"; reason: string }
-	| { state: "unbound"; reason: string };
+	{ state: "verified"; runId: string } | { state: "unverified"; reason: string } | { state: "unbound"; reason: string };
 
 type SealedCheck = NonNullable<
 	Extract<NonNullable<SettledRunRecord["result"]>, { state: "resolved" }>["value"]["hostVerification"]

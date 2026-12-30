@@ -4,16 +4,7 @@ import type { AgentRole } from "./telemetry/enums.js";
 
 /** Side role ids from `SIDE_ROLES` (`src/core/routes.ts`) that a surface may route through. */
 export type SideSurfaceRole =
-	| "memory"
-	| "compaction"
-	| "judge"
-	| "triage"
-	| "title"
-	| "suggest"
-	| "vision"
-	| "decide"
-	| "embed"
-	| "comms";
+	"memory" | "compaction" | "judge" | "triage" | "title" | "suggest" | "vision" | "decide" | "embed" | "comms";
 
 /**
  * Every model call made beside the main agent names the surface that made it. The id rides `call.started` as

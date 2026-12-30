@@ -30,8 +30,7 @@ export interface TurnEndTerminal {
 
 /** The final reply text by ledger reference (never a copy), or none and why. */
 export type TurnEndReply =
-	| { readonly kind: "ref"; readonly turnId: string }
-	| { readonly kind: "none"; readonly reason: string };
+	{ readonly kind: "ref"; readonly turnId: string } | { readonly kind: "none"; readonly reason: string };
 
 /** Why a settled turn carries no author-supplied completion claim. */
 export type TurnEndNoClaimReason = "watched" | "not_given" | "unavailable" | "fixed_surface";

@@ -34,13 +34,7 @@ const MAX_SETTLED_RESERVATIONS = 64;
 const DEFAULT_RESERVATION_TTL_MS = 15 * 60_000;
 
 export type ReservationTopology =
-	| "parallel"
-	| "detached"
-	| "sequential"
-	| "pipeline"
-	| "review"
-	| "compete"
-	| "council";
+	"parallel" | "detached" | "sequential" | "pipeline" | "review" | "compete" | "council";
 type ReservationMemberStatus = "held" | "consumed" | "released";
 export type ReservationStatus = "active" | "released" | "rolled_back" | "expired";
 

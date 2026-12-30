@@ -235,20 +235,9 @@ export interface ContextWikiLandingOfferPayload {
 }
 
 export type ContextActivityKind =
-	| "context-init"
-	| "context-clear"
-	| "context-refresh"
-	| "context-recall"
-	| "compaction";
+	"context-init" | "context-clear" | "context-refresh" | "context-recall" | "compaction";
 export type ContextActivityPhase =
-	| "scan"
-	| "codewiki"
-	| "generate"
-	| "pancode-md"
-	| "state"
-	| "compact"
-	| "summarize"
-	| "done";
+	"scan" | "codewiki" | "generate" | "pancode-md" | "state" | "compact" | "summarize" | "done";
 
 /** Structured progress for context operations, rendered above the composer. */
 export interface ContextActivityPayload {
@@ -589,8 +578,7 @@ export interface ConfigSessionChangePayload extends ConfigChangePayload {
  * event exists so nothing writes an inspected Error over the live frame.
  */
 export type ConfigReloadFailedPayload =
-	| { message: string; headline: string; file: string; keys: string[] }
-	| { message: null };
+	{ message: string; headline: string; file: string; keys: string[] } | { message: null };
 
 // ---------------------------------------------------------------------------
 // Safety and permissions

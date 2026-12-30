@@ -402,11 +402,7 @@ export function projectTrustCardReviewLines(file: { path: string; text: string }
 }
 
 type ProjectTrustCardOutcome =
-	| "trusted"
-	| "skipped"
-	| "quit"
-	| "none"
-	| { kind: "partial"; result: TrustProjectCardResult };
+	"trusted" | "skipped" | "quit" | "none" | { kind: "partial"; result: TrustProjectCardResult };
 
 type CardChoice = "review" | "trust" | "skip";
 

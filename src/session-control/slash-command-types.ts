@@ -52,15 +52,7 @@ export type ContextWikiAction =
 
 /** Actions supported by `/voice` in the interactive terminal. */
 export type VoiceSlashAction =
-	| "menu"
-	| "status"
-	| "start"
-	| "stop"
-	| "cancel"
-	| "models"
-	| "words"
-	| "phone"
-	| "settings";
+	"menu" | "status" | "start" | "stop" | "cancel" | "models" | "words" | "phone" | "settings";
 
 /**
  * Put a finished worker run's answer into the main agent's context. Bare
@@ -68,8 +60,7 @@ export type VoiceSlashAction =
  */
 type ShareCommandVariant = { kind: "share"; runId?: string };
 type ArchiveCommandVariant =
-	| { kind: "archive-export"; path: string }
-	| { kind: "archive-import"; path: string; dryRun: boolean; force: boolean };
+	{ kind: "archive-export"; path: string } | { kind: "archive-import"; path: string; dryRun: boolean; force: boolean };
 
 type ReportCommandVariant =
 	| { kind: "report"; report: SlashReportKind; summary?: string; bundle?: BundleRequest }

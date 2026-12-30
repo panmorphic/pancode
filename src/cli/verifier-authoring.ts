@@ -134,12 +134,10 @@ export type VerifierRevision =
 	| { kind: "remove"; id: string };
 
 type VerifierDraftValidation =
-	| { ok: true; text: string; checks: AuthoringCheck[] }
-	| { ok: false; reason: string; text: string };
+	{ ok: true; text: string; checks: AuthoringCheck[] } | { ok: false; reason: string; text: string };
 
 type VerifierRevisionResult =
-	| { ok: true; draft: VerifierDraft; diagnostics: string[] }
-	| { ok: false; draft: VerifierDraft; reason: string };
+	{ ok: true; draft: VerifierDraft; diagnostics: string[] } | { ok: false; draft: VerifierDraft; reason: string };
 
 type VerifierAuthoringDecision =
 	| { kind: "confirm"; dryRunCheckIds?: string[] }

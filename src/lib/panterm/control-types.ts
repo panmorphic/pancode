@@ -364,14 +364,7 @@ export type PantermEvent =
  * - `failed`: anything else (malformed frame, relay died, spawn error).
  */
 export type PantermControlErrorKind =
-	| "unavailable"
-	| "not-running"
-	| "timeout"
-	| "not-found"
-	| "not-executable"
-	| "noexec"
-	| "refused"
-	| "failed";
+	"unavailable" | "not-running" | "timeout" | "not-found" | "not-executable" | "noexec" | "refused" | "failed";
 
 export interface PantermControlFailure {
 	readonly ok: false;

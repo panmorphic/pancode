@@ -175,14 +175,7 @@ export interface QueuedTurnDelivery {
 
 /** Why an entry left the queue without being delivered by the engine. */
 export type QueueRemovalReason =
-	| "removed"
-	| "sent-now"
-	| "to-editor"
-	| "restored"
-	| "cancelled"
-	| "resubmitted"
-	| "taken"
-	| "withdrawn";
+	"removed" | "sent-now" | "to-editor" | "restored" | "cancelled" | "resubmitted" | "taken" | "withdrawn";
 
 /** Where a delivered entry was handed to the engine. */
 type QueueDeliveryPoint = "finish-turn" | "prepare-next-turn" | "prompt";

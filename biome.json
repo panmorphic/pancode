@@ -59,6 +59,10 @@
 	},
 	"overrides": [
 		{
+			"includes": ["hub/packs/plugins/hpc/src/modules/locate.ts", "hub/packs/plugins/science-data/src/net.ts"],
+			"formatter": { "enabled": false }
+		},
+		{
 			"includes": ["tests/**"],
 			"linter": { "rules": { "correctness": { "noUnsafeOptionalChaining": "off" } } }
 		},

@@ -159,8 +159,7 @@ export interface InlineOutputSchema {
 
 /** Which keyed run to read. The key reads its status; the result takes the handle its submitter was given. */
 export type RunLookup =
-	| { readonly want: "status"; readonly key: string }
-	| { readonly want: "status" | "result"; readonly handle: string };
+	{ readonly want: "status"; readonly key: string } | { readonly want: "status" | "result"; readonly handle: string };
 
 function parseRunLookup(flag: "--status" | "--result", value: string, alone: boolean, parsed: RunCliArgs): void {
 	const handle = /^handle:([0-9a-f]{32}\.[0-9a-f]{32})$/u.exec(value)?.[1];

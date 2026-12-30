@@ -289,9 +289,7 @@ export async function sendReport(
 type GhOptions = { timeoutMs: number; env: Record<string, string> };
 
 type LastAttempt =
-	| { status: "filed"; url: string; number: number }
-	| { status: "unfiled" }
-	| { status: "unknown"; reason: string };
+	{ status: "filed"; url: string; number: number } | { status: "unfiled" } | { status: "unknown"; reason: string };
 
 /**
  * For a report left `sending`, whether its last create reached GitHub. A filed one is recorded `sent`; when GitHub

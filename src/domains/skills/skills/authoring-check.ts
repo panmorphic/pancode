@@ -98,8 +98,7 @@ function frontmatterSpecWarnings(raw: string): string[] {
 }
 
 type SkillVerification =
-	| { status: "valid"; date: string; ageDays: number; stale: boolean }
-	| { status: "invalid"; value: string };
+	{ status: "valid"; date: string; ageDays: number; stale: boolean } | { status: "invalid"; value: string };
 
 /** The skill's `metadata.pancode-verified-at`, read against the clock. Absent means it never claimed one. */
 export function skillVerification(

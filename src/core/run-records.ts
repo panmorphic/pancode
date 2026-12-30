@@ -84,13 +84,7 @@ const RUN_RECORDS_ORPHAN_AFTER_MS = 24 * 60 * 60 * 1000;
  * wait; leaderExit keeps the process outcome and exitCode reports failure.
  */
 export type RunOutcome =
-	| "succeeded"
-	| "failed"
-	| "timed-out"
-	| "aborted"
-	| "spawn-failed"
-	| "cleanup-incomplete"
-	| "pipe-drain-incomplete";
+	"succeeded" | "failed" | "timed-out" | "aborted" | "spawn-failed" | "cleanup-incomplete" | "pipe-drain-incomplete";
 
 type RunOutputStatus = "created" | "modified" | "unchanged" | "absent";
 

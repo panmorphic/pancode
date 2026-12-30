@@ -37,7 +37,15 @@
 		}
 	},
 	"files": {
-		"includes": ["**", "!**/*.{md,yml,yaml}", "!**/dist", "!**/node_modules", "!**/*.html", "!**/*.log", "!client/public/brand/provenance.json"],
+		"includes": [
+			"**",
+			"!**/*.{md,yml,yaml}",
+			"!**/dist",
+			"!**/node_modules",
+			"!**/*.html",
+			"!**/*.log",
+			"!client/public/brand/provenance.json"
+		],
 		"maxSize": 4194304
 	}
 }

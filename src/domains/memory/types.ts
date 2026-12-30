@@ -47,11 +47,7 @@ export type OperatorStatedKind = (typeof OPERATOR_STATED_KINDS)[number];
 export const MEMORY_DISTILLED_FROM_MAX = 16;
 
 export type MemoryProvenanceSourceKind =
-	| "evidence"
-	| "task-bank-entry"
-	| "handoff-snapshot"
-	| "operator-stated"
-	| "distilled";
+	"evidence" | "task-bank-entry" | "handoff-snapshot" | "operator-stated" | "distilled";
 
 export interface MemoryDistilledSource {
 	id: string;
@@ -194,8 +190,7 @@ export interface MemoryValidationIssue {
 }
 
 export type MemoryRecordValidationResult =
-	| { valid: true; record: MemoryRecord }
-	| { valid: false; issues: MemoryValidationIssue[] };
+	{ valid: true; record: MemoryRecord } | { valid: false; issues: MemoryValidationIssue[] };
 
 export interface MemoryProposalResult {
 	record: MemoryRecord;

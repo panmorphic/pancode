@@ -112,8 +112,7 @@ export interface MailTaskView {
 
 /** Result of discovering allowed sessions on one registered fleet host (`list` with `to: "@<hostId>"`). */
 export type RemoteListResult =
-	| { ok: true; hostId: string; sessions: RemoteSessionCard[] }
-	| { ok: false; hostId: string; reason: string };
+	{ ok: true; hostId: string; sessions: RemoteSessionCard[] } | { ok: false; hostId: string; reason: string };
 
 /** Result of fetching or watching a remote direct child's task/tool view (`status` with remote `to`). */
 export type RemoteWatchResult =

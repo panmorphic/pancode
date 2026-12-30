@@ -76,8 +76,7 @@ interface AcpWorkerAskPort {
 }
 
 type DirectDecisionOutcome =
-	| { readonly ok: true }
-	| { readonly ok: false; readonly code: string; readonly reason: string };
+	{ readonly ok: true } | { readonly ok: false; readonly code: string; readonly reason: string };
 
 type PendingPermissionDecision = (optionId: string, decidedBy?: string) => Promise<DirectDecisionOutcome>;
 

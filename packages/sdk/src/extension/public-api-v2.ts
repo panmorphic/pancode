@@ -411,8 +411,7 @@ export interface InterviewAnswer {
  * step gated by an approval interview can still end the chain.
  */
 export type InterviewNext =
-	| { step: InterviewStep; total?: number }
-	| ({ done: true; pipelineDone?: boolean } & ExtensionOutputV2);
+	{ step: InterviewStep; total?: number } | ({ done: true; pipelineDone?: boolean } & ExtensionOutputV2);
 
 /**
  * What a handler returns. `text` is always the headless fallback. The fields

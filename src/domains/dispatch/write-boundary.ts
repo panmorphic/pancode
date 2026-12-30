@@ -364,10 +364,7 @@ export interface WriteBoundaryAttribution {
 }
 
 export type WriteBoundaryAttributionDowngradeReason =
-	| "opaque_tool_ran"
-	| "incomplete_tool_telemetry"
-	| "code_step_untracked"
-	| "write_record_unavailable";
+	"opaque_tool_ran" | "incomplete_tool_telemetry" | "code_step_untracked" | "write_record_unavailable";
 
 /** Why one step could not offer a closed write record. */
 export interface WriteBoundaryAttributionDowngrade {

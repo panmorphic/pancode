@@ -65,10 +65,7 @@ const SUBSCRIPTION_RUNTIME_IDS: ReadonlySet<string> = new Set([
 ]);
 
 type SubscriptionRuntimeHint =
-	| string
-	| { id?: string | undefined; tier?: string | undefined; auth?: string | undefined }
-	| null
-	| undefined;
+	string | { id?: string | undefined; tier?: string | undefined; auth?: string | undefined } | null | undefined;
 
 /** True when a runtime is backed by a subscription seat or OAuth plan rather than per-token billing. */
 export function isSubscriptionRuntime(runtime: SubscriptionRuntimeHint): boolean {

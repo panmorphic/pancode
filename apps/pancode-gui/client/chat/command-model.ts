@@ -5,8 +5,7 @@ import type { CommandDescriptor, CommandRequest } from "../../contracts/steering
 export type CommandFields = Readonly<Record<string, string | boolean>>;
 export type CommandPlan = { readonly request: CommandRequest; readonly description: string };
 export type CommandPlanResult =
-	| { readonly plan: CommandPlan; readonly error?: never }
-	| { readonly error: string; readonly plan?: never };
+	{ readonly plan: CommandPlan; readonly error?: never } | { readonly error: string; readonly plan?: never };
 
 const invalid = (error: string): CommandPlanResult => ({ error });
 const fieldValue = (fields: CommandFields, key: string): string => {

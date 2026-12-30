@@ -322,8 +322,7 @@ export const JSONL_SELECT_MAX_LIMIT = 1000;
 const SELECT_LINE_BUDGET_CHARS = 1_048_576;
 
 export type JsonlSelectedRecord =
-	| { line: number; value: JsonValue; truncated: boolean }
-	| { line: number; error: string };
+	{ line: number; value: JsonValue; truncated: boolean } | { line: number; error: string };
 
 export interface JsonlSelectResult {
 	ok: true;

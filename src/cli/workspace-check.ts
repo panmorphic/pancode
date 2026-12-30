@@ -44,11 +44,7 @@ function workspaceHeading(
 }
 
 type AfterSetupChoice =
-	| { kind: "open"; dir: string }
-	| { kind: "enter" }
-	| { kind: "create" }
-	| { kind: "stay" }
-	| { kind: "exit" };
+	{ kind: "open"; dir: string } | { kind: "enter" } | { kind: "create" } | { kind: "stay" } | { kind: "exit" };
 
 async function promptAfterSetupWorkspace(
 	canonical: string,

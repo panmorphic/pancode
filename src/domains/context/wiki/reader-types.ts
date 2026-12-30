@@ -142,5 +142,4 @@ export interface ReadWikiSnapshotOptions {
 }
 
 export type WikiPageResolution =
-	| { ok: true; page: WikiSnapshotPage }
-	| { ok: false; kind: "not-found" | "ambiguous"; matches: WikiSnapshotPage[] };
+	{ ok: true; page: WikiSnapshotPage } | { ok: false; kind: "not-found" | "ambiguous"; matches: WikiSnapshotPage[] };

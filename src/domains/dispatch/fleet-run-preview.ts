@@ -126,8 +126,7 @@ export interface FleetRunPreview {
 }
 
 export type FleetRunPreviewResult =
-	| { ok: true; preview: FleetRunPreview }
-	| { ok: false; name: string; diagnostics: ReadonlyArray<string> };
+	{ ok: true; preview: FleetRunPreview } | { ok: false; name: string; diagnostics: ReadonlyArray<string> };
 
 /** Everything the projection needs from the running process. */
 export interface FleetRunPreviewInput {

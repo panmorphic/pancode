@@ -4,8 +4,7 @@ import type { SessionMeta, UnreadableSession } from "../../domains/session/contr
 import { fuzzyMatch } from "../../engine/tui.js";
 
 export type PickerSessionEntry =
-	| { kind: "session"; meta: SessionMeta }
-	| { kind: "unreadable"; session: UnreadableSession };
+	{ kind: "session"; meta: SessionMeta } | { kind: "unreadable"; session: UnreadableSession };
 
 /**
  * Match tiers, best first. Each token is scored by the best field it matches;

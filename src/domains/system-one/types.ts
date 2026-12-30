@@ -160,15 +160,7 @@ export interface AskOptions {
 }
 
 export type CallOutcome =
-	| "answered"
-	| "failed"
-	| "timeout"
-	| "canceled"
-	| "overflow"
-	| "breaker-open"
-	| "unsupported"
-	| "flow-denied"
-	| "busy";
+	"answered" | "failed" | "timeout" | "canceled" | "overflow" | "breaker-open" | "unsupported" | "flow-denied" | "busy";
 
 /** One route's part in an ask. */
 export interface RouteAttempt {

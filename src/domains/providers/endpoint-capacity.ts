@@ -20,11 +20,7 @@ import type { RuntimeDescriptor } from "./types/runtime-descriptor.js";
  * newer.
  */
 export type EndpointCapacitySource =
-	| "override"
-	| "discovered"
-	| "discovered-prior"
-	| "local-native-default"
-	| "runtime-default";
+	"override" | "discovered" | "discovered-prior" | "local-native-default" | "runtime-default";
 
 const COPILOT_SDK_RUNTIME = "copilot-sdk";
 const COPILOT_SDK_KEY_PREFIX = `${COPILOT_SDK_RUNTIME}://`;

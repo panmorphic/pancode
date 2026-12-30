@@ -72,9 +72,7 @@ export interface RawProposal {
 const DECLARED_FILE_CAP_BYTES = 1024 * 1024;
 
 type RegularFileRead =
-	| { ok: true; text: string }
-	| { ok: false; reason: "not-regular" }
-	| { ok: false; reason: "too-large"; size: number };
+	{ ok: true; text: string } | { ok: false; reason: "not-regular" } | { ok: false; reason: "too-large"; size: number };
 
 /**
  * Read a file only if it is a regular file under the cap. The open is
@@ -258,8 +256,7 @@ export function pythonInterpreter(workspaceRoot: string, launcher: string[]): st
 }
 
 type CleanRunArgvResolution =
-	| { ok: true; argv: string[]; interpreter?: string }
-	| { ok: false; reason: string; provisionCommand?: string[] };
+	{ ok: true; argv: string[]; interpreter?: string } | { ok: false; reason: string; provisionCommand?: string[] };
 
 /**
  * The argv a clean-environment check runs when its command names `python` or
@@ -707,8 +704,7 @@ export function discoverTaskRunnerEntriesAtRoot(workspaceRoot: string, diagnosti
 }
 
 type PackageJsonParse =
-	| { ok: true; scripts: Record<string, unknown>; dependencies: ReadonlySet<string> }
-	| { ok: false; reason: string };
+	{ ok: true; scripts: Record<string, unknown>; dependencies: ReadonlySet<string> } | { ok: false; reason: string };
 
 /** A package.json without scripts is ordinary, not a defect worth a diagnostic. */
 export const PACKAGE_JSON_NO_SCRIPTS = "package.json has no scripts object";

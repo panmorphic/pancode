@@ -24,12 +24,7 @@ export type SemanticKind = "boolean" | "exclusive" | "ordinal" | "independent";
  * name the readout a profile declares for its family.
  */
 export type ReadoutKind =
-	| "server"
-	| "softmax-binary"
-	| "softmax-exclusive"
-	| "sigmoid-independent"
-	| "ordinal-expectation"
-	| "categorical";
+	"server" | "softmax-binary" | "softmax-exclusive" | "sigmoid-independent" | "ordinal-expectation" | "categorical";
 
 /** How a question becomes what a model family reads. A new wording contract is a new renderer. */
 export type RendererId = "systemone-v1" | "julia-compact-v1" | "gliner-label-v1" | "llm-prompt";

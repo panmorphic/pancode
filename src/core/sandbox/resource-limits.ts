@@ -459,9 +459,7 @@ interface ResourceScope {
 }
 
 type ResourceScopePlan =
-	| { kind: "none" }
-	| { kind: "refused"; message: string }
-	| { kind: "scoped"; scope: ResourceScope };
+	{ kind: "none" } | { kind: "refused"; message: string } | { kind: "scoped"; scope: ResourceScope };
 
 /**
  * Impure: wrap one planned spawn (the sandbox launcher or the direct command) in a scope with these ceilings, or

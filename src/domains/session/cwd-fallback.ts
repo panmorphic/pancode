@@ -46,8 +46,7 @@ const defaultFsProbe: FsProbe = {
  *     symlink target that is not a directory.
  */
 type ResolveSessionCwdResult =
-	| { ok: true; cwd: string }
-	| { ok: false; reason: "no-cwd" | "missing" | "not-a-directory" };
+	{ ok: true; cwd: string } | { ok: false; reason: "no-cwd" | "missing" | "not-a-directory" };
 
 /**
  * Check whether a resumed session's recorded cwd still points at a live

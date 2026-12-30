@@ -160,8 +160,7 @@ export function resolveChatLinkAt(
 }
 
 type ChatLinkOpenResult =
-	| { ok: true; url: string }
-	| { ok: false; reason: "unsafe" | "no-browser" | "launch-failed"; url: string };
+	{ ok: true; url: string } | { ok: false; reason: "unsafe" | "no-browser" | "launch-failed"; url: string };
 
 export function openChatLink(
 	rawUrl: string,

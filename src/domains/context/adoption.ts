@@ -15,16 +15,7 @@ import type { TreeFact } from "./tree-facts.js";
 import { contradictingFact, factClaims, treeFacts } from "./tree-facts.js";
 
 export type AdoptionProvider =
-	| "claude-code"
-	| "agents"
-	| "codex"
-	| "gemini"
-	| "cursor"
-	| "copilot"
-	| "opencode"
-	| "windsurf"
-	| "cline"
-	| "aider";
+	"claude-code" | "agents" | "codex" | "gemini" | "cursor" | "copilot" | "opencode" | "windsurf" | "cline" | "aider";
 export type AdoptionScope = "project" | "global";
 export type AdoptionSourceKind = "instructions" | "settings" | "command" | "agent" | "skill" | "rule";
 

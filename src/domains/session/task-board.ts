@@ -154,8 +154,7 @@ export type TaskBoardMutation =
 	| { op: "drop"; id: string; reason?: string };
 
 export type TaskBoardMutationResult =
-	| { ok: true; board: TaskBoardSnapshot; notes: ReadonlyArray<string> }
-	| { ok: false; message: string };
+	{ ok: true; board: TaskBoardSnapshot; notes: ReadonlyArray<string> } | { ok: false; message: string };
 
 interface PreparedBoardLinkedStep {
 	readonly mutationIndex: number;
@@ -173,8 +172,7 @@ interface PreparedTaskBoardBatch {
 }
 
 type TaskBoardBatchPrepareResult =
-	| { ok: true; prepared: PreparedTaskBoardBatch | null }
-	| { ok: false; failedIndex: number; message: string };
+	{ ok: true; prepared: PreparedTaskBoardBatch | null } | { ok: false; failedIndex: number; message: string };
 
 /**
  * The fields a `taskLedger` entry carries beyond the BaseSessionEntry

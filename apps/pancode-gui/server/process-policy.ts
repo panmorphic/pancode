@@ -1011,8 +1011,7 @@ export type FolderPickerResult =
 	| { status: "cancelled" }
 	| { status: "unavailable"; reason: string };
 export type FolderPickerPlan =
-	| { file: string; argv: string[]; cwd?: string; windows: boolean; cancelCodes: number[] }
-	| { unavailable: string };
+	{ file: string; argv: string[]; cwd?: string; windows: boolean; cancelCodes: number[] } | { unavailable: string };
 
 // The dialog is owned by a hidden topmost form so it opens in front of the browser rather than behind it.
 // Exit 3 is this script's cancel; output is UTF-8 so non-ASCII folder names survive the pipe.

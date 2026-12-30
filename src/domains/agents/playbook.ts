@@ -180,11 +180,7 @@ export interface PlaybookLoopStep {
 }
 
 export type PlaybookStep =
-	| PlaybookAgentStep
-	| PlaybookCodeStep
-	| PlaybookLoopStep
-	| PlaybookGateStep
-	| PlaybookPlanStep;
+	PlaybookAgentStep | PlaybookCodeStep | PlaybookLoopStep | PlaybookGateStep | PlaybookPlanStep;
 
 export interface Playbook {
 	/**

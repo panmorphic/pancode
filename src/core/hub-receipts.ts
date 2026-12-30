@@ -11,14 +11,7 @@ import { pancodeStateDir } from "./xdg.js";
 
 type LifecycleActor = "operator" | "model-confirmed" | "upgrade";
 type LifecycleOperation =
-	| "install"
-	| "update"
-	| "enable"
-	| "disable"
-	| "remove"
-	| "register"
-	| "import"
-	| "share-import";
+	"install" | "update" | "enable" | "disable" | "remove" | "register" | "import" | "share-import";
 export interface LifecycleContext {
 	operation?: LifecycleOperation;
 	operationId?: string;

@@ -161,9 +161,7 @@ interface SourceLookupIndex {
 }
 
 type CurrentFileObservation =
-	| { kind: "hashed"; sha256: string }
-	| { kind: "absent" }
-	| { kind: "unknown"; reason: string };
+	{ kind: "hashed"; sha256: string } | { kind: "absent" } | { kind: "unknown"; reason: string };
 
 interface CurrentSourceObserver {
 	observe: (relPath: string) => CurrentFileObservation;

@@ -456,8 +456,7 @@ export type DraftCandidate = ({ status: "drafted"; text: string } | { status: "f
 };
 
 export type DraftOutcome =
-	| { status: "drafted"; candidates: DraftCandidate[]; aborted: boolean }
-	| { status: "refused"; reason: string };
+	{ status: "drafted"; candidates: DraftCandidate[]; aborted: boolean } | { status: "refused"; reason: string };
 
 export interface HandoffRoundOptions extends SideQuestionOptions {
 	/**

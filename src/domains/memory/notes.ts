@@ -38,9 +38,7 @@ export interface MemoryNoteArgs {
 
 /** What the host bound a note to: a segment that succeeded in this session, or a read it showed the model. */
 export type MemoryNoteEvidence =
-	| { kind: "command"; segment: CommandSegment }
-	| { kind: "source"; path: string; quote: string }
-	| null;
+	{ kind: "command"; segment: CommandSegment } | { kind: "source"; path: string; quote: string } | null;
 
 export interface MemoryNoteWritten {
 	id: string;

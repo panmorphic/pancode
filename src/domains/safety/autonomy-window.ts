@@ -35,9 +35,7 @@ export const EXPLORATION_STALLED_REASON = "exploration_stalled";
 export const BUDGET_ROLL_REASON = "budget-roll";
 /** Typed abort reasons carried on tool-boundary autonomy/budget halts (items 238, 247, 286). */
 export type AutonomyBoundaryAbortReason =
-	| typeof AUTONOMOUS_CAP_REASON
-	| typeof EXPLORATION_STALLED_REASON
-	| typeof BUDGET_ROLL_REASON;
+	typeof AUTONOMOUS_CAP_REASON | typeof EXPLORATION_STALLED_REASON | typeof BUDGET_ROLL_REASON;
 /** A headless run a cap paused exits as a spend ceiling does. */
 export const AUTONOMOUS_CAP_EXIT_CODE = 4;
 /** A headless run the judge's block streak ended exits as a permission refusal does. */
@@ -96,11 +94,7 @@ export interface AutonomyReport {
 }
 
 type AutonomyEventName =
-	| "autonomy.entered"
-	| "autonomy.open_decision"
-	| "autonomy.cap_reached"
-	| "autonomy.resumed"
-	| "autonomy.ended";
+	"autonomy.entered" | "autonomy.open_decision" | "autonomy.cap_reached" | "autonomy.resumed" | "autonomy.ended";
 type AutonomyEmit = <K extends AutonomyEventName>(name: K, payload: EventPayload<K>, sessionId: string | null) => void;
 
 /** What the footer shows of the window at yolo. */

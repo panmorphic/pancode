@@ -102,13 +102,10 @@ export interface AttachActor {
 
 export type AttachApprovalOutcome = { status: "resolved" } | { status: "stale" };
 export type AttachQuestionOutcome =
-	| { status: "resolved"; answers: ReadonlyArray<string> }
-	| { status: "stale" }
-	| { status: "refused"; detail: string };
+	{ status: "resolved"; answers: ReadonlyArray<string> } | { status: "stale" } | { status: "refused"; detail: string };
 /** `turnId` is the session turn that took the text: the one it started, or the running one it steered. */
 export type AttachSayOutcome =
-	| { status: "accepted"; via: string; turnId?: string }
-	| { status: "refused"; detail: string };
+	{ status: "accepted"; via: string; turnId?: string } | { status: "refused"; detail: string };
 
 export interface AttachKeyedBlock {
 	key: string;

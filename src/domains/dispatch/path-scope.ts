@@ -46,11 +46,7 @@ const PARENT_PREFIX_RE = /^(?:\.\.\/)+/u;
 type DispatchPathProvenanceKind = "declared" | "derived" | "inferred";
 type DispatchPathConfidence = "certain" | "high" | "medium" | "low";
 type DispatchPathProvenanceSource =
-	| "intent.read_roots"
-	| "intent.write_roots"
-	| "intent.relevant_paths"
-	| "task"
-	| "briefing";
+	"intent.read_roots" | "intent.write_roots" | "intent.relevant_paths" | "task" | "briefing";
 type DispatchPathProvenanceReason = "explicit_intent" | "task_path_token" | "briefing_path_token";
 
 export interface DispatchPathProvenanceEvidence {

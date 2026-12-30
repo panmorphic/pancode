@@ -59,11 +59,7 @@ export interface ExpiryLeaseInput {
 }
 
 export type SpoolExpiryReason =
-	| "ttl_elapsed"
-	| "clock_unavailable"
-	| "boot_changed"
-	| "clock_rollback"
-	| "invalid_lease";
+	"ttl_elapsed" | "clock_unavailable" | "boot_changed" | "clock_rollback" | "invalid_lease";
 
 export type SpoolExpiryEvaluation =
 	| { state: "active"; expired: false; remainingMs: number; reason: null }

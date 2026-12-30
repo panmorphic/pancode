@@ -83,15 +83,7 @@ import { leaves as sessionLeaves } from "./specs/session.js";
 import { terminalColumns, truncate } from "./text-layout.js";
 
 export type SessionHistoryVerb =
-	| "history"
-	| "show"
-	| "export"
-	| "prompts"
-	| "artifacts"
-	| "rename"
-	| "fork"
-	| "remove"
-	| "compact";
+	"history" | "show" | "export" | "prompts" | "artifacts" | "rename" | "fork" | "remove" | "compact";
 type Verb = SessionHistoryVerb;
 
 /** Every flag of these leaves, typed as their specs parse it. */

@@ -16,9 +16,7 @@ export const PREFIX_HOLD_CAP_MS = 15_000;
 export const PREFIX_HOLD_FLOOR_TOKENS = 20_000;
 
 type PrefixHold =
-	| { role: "leader"; group: DispatchPrefixGroup }
-	| { role: "follower"; leaderRunId: string; heldMs: number }
-	| null;
+	{ role: "leader"; group: DispatchPrefixGroup } | { role: "follower"; leaderRunId: string; heldMs: number } | null;
 
 type PrefixClaim = { role: "leader" | "follower"; group: DispatchPrefixGroup } | null;
 

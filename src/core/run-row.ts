@@ -38,14 +38,7 @@ type RunGlyph =
 
 /** What the worker process did. `partial` kept partial changes as a warning; `blocked` and `guarded` stopped on a policy or a guard, which is a failure here. */
 export type RunOutcome =
-	| "queued"
-	| "running"
-	| "succeeded"
-	| "partial"
-	| "failed"
-	| "blocked"
-	| "guarded"
-	| "cancelled";
+	"queued" | "running" | "succeeded" | "partial" | "failed" | "blocked" | "guarded" | "cancelled";
 
 /** The validation verdict. `self-reported` passed only on the worker's own report; `none` means no check ran. */
 export type RunValidation = "passed" | "failed" | "self-reported" | "none" | "unknown";

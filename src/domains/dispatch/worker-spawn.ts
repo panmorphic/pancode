@@ -216,9 +216,7 @@ export interface SpawnedWorkerDeliveryHandle {
 }
 
 export type BeforeAdmitVerdict =
-	| boolean
-	| { ok: true; deliveryId?: string; attempt?: number }
-	| { ok: false; reason: string };
+	boolean | { ok: true; deliveryId?: string; attempt?: number } | { ok: false; reason: string };
 
 export interface SpawnedWorker {
 	pid: number | null;
@@ -546,9 +544,7 @@ function signalWorkerGroups(
 }
 
 type DeliveryBulkLineResult =
-	| { kind: "passthrough" }
-	| { kind: "pending"; commit: Promise<void> }
-	| { kind: "error"; reason: string };
+	{ kind: "passthrough" } | { kind: "pending"; commit: Promise<void> } | { kind: "error"; reason: string };
 
 /** Stage all stdout lanes, forwarding only committed bulk records to the event consumer. */
 function tryStageDeliveryBulkLine(

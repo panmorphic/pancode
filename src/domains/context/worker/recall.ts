@@ -10,8 +10,7 @@ import { workerObservationsDirectory } from "./observation-retention.js";
 import { contextHash } from "./snapshot.js";
 
 export type WorkerRecallResult =
-	| { error: string }
-	| { body: string; total: number; shown: number; nextOffset?: number };
+	{ error: string } | { body: string; total: number; shown: number; nextOffset?: number };
 export type WorkerRecall = (args: Record<string, unknown>) => WorkerRecallResult;
 
 /**

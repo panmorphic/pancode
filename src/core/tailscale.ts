@@ -52,12 +52,7 @@ const CSI_ESCAPE_RE = new RegExp(`(?:${ESC_CHAR}\\[|${CSI_C1_CHAR})[0-9:;<=>?]*[
 const ESC_SEQUENCE_RE = new RegExp(`${ESC_CHAR}[\\x20-\\x2f]*[\\x30-\\x7e]`, "gu");
 
 export type TailscaleFailureCode =
-	| "missing"
-	| "signed_out"
-	| "https_off"
-	| "operator_required"
-	| "ports_busy"
-	| "invalid";
+	"missing" | "signed_out" | "https_off" | "operator_required" | "ports_busy" | "invalid";
 
 export interface TailscaleStatus {
 	executable: string;
@@ -68,8 +63,7 @@ export interface TailscaleStatus {
 }
 
 export type TailscaleStatusResult =
-	| { ok: true; status: TailscaleStatus }
-	| { ok: false; code: TailscaleFailureCode; reason: string };
+	{ ok: true; status: TailscaleStatus } | { ok: false; code: TailscaleFailureCode; reason: string };
 
 export type TailscaleServePortResult =
 	| { ok: true; port: 443 | 8443 }
