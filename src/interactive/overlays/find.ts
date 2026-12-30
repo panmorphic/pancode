@@ -45,7 +45,7 @@ export function openFindOverlay(tui: TUI, initial: string, deps: FindDeps): Over
 	let reading: ConversationView | undefined;
 	let file: FileView | undefined;
 	let top = 0;
-	let loading = false;
+	let loading: AbortController | undefined;
 	let message = "";
 	let timer: NodeJS.Timeout | undefined;
 
@@ -112,8 +112,9 @@ export function openFindOverlay(tui: TUI, initial: string, deps: FindDeps): Over
 				revealConversation(tui, location);
 				return;
 			}
-			const { signal } = controller;
-			loading = true;
+			const request = new AbortController();
+			loading = request;
+			const { signal } = request;
 			tui.requestRender();
 			try {
 				const view = await ConversationView.open(location, signal);
@@ -121,7 +122,7 @@ export function openFindOverlay(tui: TUI, initial: string, deps: FindDeps): Over
 			} catch {
 				if (!signal.aborted) deps.warn("Could not read this conversation.");
 			} finally {
-				loading = false;
+				if (loading === request) loading = undefined;
 			}
 		}
 		tui.requestRender();
@@ -161,7 +162,15 @@ export function openFindOverlay(tui: TUI, initial: string, deps: FindDeps): Over
 	const box = new FocusBox(body, {
 		inputTarget: input,
 		onInput(data) {
-			if (matchesKey(data, "escape")) return deps.close();
+			if (matchesKey(data, "escape")) {
+				if (!reading && !file && !loading) return deps.close();
+				loading?.abort();
+				loading = undefined;
+				reading = undefined;
+				file = undefined;
+				tui.requestRender();
+				return;
+			}
 			if (loading) return;
 			if (file) {
 				if (matchesKey(data, "down")) top++;
@@ -200,12 +209,14 @@ export function openFindOverlay(tui: TUI, initial: string, deps: FindDeps): Over
 								{ key: "↑↓", verb: "select" },
 								{ key: "Enter", verb: items[selected]?.row.state === "said" ? "read" : "open" },
 							],
+				reading || file || loading ? "back" : "close",
 			)(width),
 	});
 	return {
 		...handle,
 		hide() {
 			clearTimeout(timer);
+			loading?.abort();
 			controller.abort();
 			handle.hide();
 		},
