@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Panmorphic
 import { accessSync, constants, readdirSync, readFileSync, statSync } from "node:fs";
 import { availableParallelism } from "node:os";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { classifyCHeaderLanguage, isAmbiguousHeaderPath } from "../../../core/c-header-language.js";
 import { sha256Hex } from "../../../core/hash.js";
 import { relativePathEscapes } from "../../../core/path-containment.js";
@@ -1181,10 +1181,15 @@ async function buildFiles(
 	return builtFiles;
 }
 
+/** Extensions this parse thread asked for a grammar. It serves one build, so a failed fetch is not repeated per batch. */
+const askedExtensions = new Set<string>();
+
 /** Parse sources another thread read; the parse thread's whole job. */
 export async function parseSources(cwd: string, sources: ReadonlyArray<ParseSource>): Promise<Array<BuiltFile | null>> {
 	const treeSitterExtractor = await loadTreeSitterExtractor();
-	await treeSitterExtractor.ensureGrammarsForPaths(sources.map(({ path }) => path));
+	const paths = sources.map(({ path }) => path).filter((path) => !askedExtensions.has(extname(path)));
+	for (const path of paths) askedExtensions.add(extname(path));
+	await treeSitterExtractor.ensureGrammarsForPaths(paths);
 	return sources.map(({ path, text }) => buildFile(cwd, path, treeSitterExtractor, () => text));
 }
 

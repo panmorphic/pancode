@@ -5,7 +5,8 @@ import { sourceWorkerUrl } from "../../../core/source-worker-url.js";
 import type { CodewikiBuildWorkerData } from "./build-worker-protocol.js";
 
 function buildWorkerUrl(): URL {
-	if (!import.meta.url.endsWith(".ts")) return new URL("./codewiki/build-worker.js", import.meta.url);
+	// Inside a source worker tsx appends a query to this module's URL.
+	if (!new URL(import.meta.url).pathname.endsWith(".ts")) return new URL("./codewiki/build-worker.js", import.meta.url);
 	return sourceWorkerUrl(new URL("./build-worker.ts", import.meta.url));
 }
 
