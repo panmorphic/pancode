@@ -190,11 +190,12 @@ Each entry has exactly one of `id`, `header` and `match`, and a `choice` (a labe
 
 Type `/` at the start of the composer for the command list, or `/help` for commands and keys. `[ ]` marks what you may leave out. Registry: `src/session-control/slash-commands.ts`. An unknown command never reaches the model: `/stauts is not a command. Closest: /status (runs /usage). /help lists them all.` Start with `\/` to send text that begins with a slash. Commands over ACP are in [ACP](../architecture/acp.md).
 
-### Session commands: /new, /resume, /rename, /fork, /tree, /rewind, /handoff, /export, /quit, /restart
+### Session commands: /new, /find, /resume, /rename, /fork, /tree, /rewind, /handoff, /export, /quit, /restart
 
 | Command | What it does |
 | --- | --- |
 | `/new` | Start a fresh session. A running turn is stopped, and queued messages return to the composer. Alias `/clear`. |
+| `/find [text]` | Search conversations, threads and project file names on this computer. See [Searching everything](panes-and-files.md#searching-everything-with-ctrlshiftf-and-find). |
 | `/resume [id\|prefix\|name]` | Open an earlier session. See [Resuming sessions](#resuming-sessions). |
 | `/rename [name]` | Name the session; without a name PanCode proposes one. |
 | `/fork [name]` | Pick an earlier answer and go on from there in a new session. Files stay as they are. |
@@ -417,6 +418,26 @@ safety:
 ### When a model stalls, loops or answers with nothing
 
 PanCode stops a reply that repeats itself and asks the model again to act or answer, at most twice in a turn; another loop ends the turn. A reply that writes out a tool call as text, or is empty, is asked again up to 3 times in a row. A repeated failing call is blocked with its earlier error. Nothing of this needs a setting.
+
+## Prompt frame: number, copy, rewind and fork
+
+Each committed prompt you send appears in a rounded frame headed `You #N · HH:MM` on the left (your sequential prompt number in this session and the local time) and `<W> word(s)` on the right (whitespace-separated tokens, so numbers and symbols count as words). Pending or refused drafts, machine-originated rows (worker results and scheduled jobs), screen-reader mode and `/export` or `/views` output are not framed.
+
+In fullscreen mode (`interface.mode: fullscreen`), clickable links appear at the right of the top border. Left-click one directly (no `Ctrl` needed):
+
+| Link | What clicking it does |
+| --- | --- |
+| `copy` | Copies the prompt text to the system clipboard and flashes `copied ✓` for 1.5 seconds. |
+| `rewind` | Opens `/rewind` pre-selected on the workspace snapshot taken before that turn's first file change. |
+| `fork` | Opens `/fork` pre-selected on that prompt's turn. |
+
+Narrow terminals drop header items in order to stay on one line: word count first, then `rewind` and `fork` (keeping `copy`), then the time, then `#N`, then all right-side metadata.
+
+When `rewind` or `fork` is missing:
+
+- `interface.mode: regular` shows the frame with `#N`, time and word count, and no clickable links (`copy`, `rewind` and `fork` require fullscreen mode).
+- `fork` appears only after the prompt has received an assistant reply.
+- `rewind` appears only when this session holds a snapshot for that turn. It is missing while a turn still runs, when the turn changed no workspace files, when `safety.snapshots` is `off`, outside a Git work tree, in a read-only session, after snapshot pruning (only the newest 50 snapshots per session are kept, and snapshot state for sessions idle over 14 days is pruned), on prompts inherited from a parent session before a `/fork`, or when the terminal is too narrow to fit links past `copy`.
 
 ## Output styles
 

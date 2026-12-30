@@ -19,7 +19,7 @@ Use the person's words, answer their question before adding anything, and say pl
 | --- | --- | --- |
 | The screen | The composer, the status line, `?` for keys, `Ctrl+G` for the actions menu, `/` for commands | [Commands and modes](commands-and-modes.md) |
 | Working | Asking in plain words, `@` for a file, `!` for a shell command, stopping a run, `/rewind`, `/views` | [Commands and modes](commands-and-modes.md) |
-| The PanCode window | Its sidebar, the tab and pane manager, the quick shell; only when PanCode runs in that window | [Panes and files](panes-and-files.md) |
+| The PanCode window | The sidebar (Projects, Threads and Files), opening tabs elsewhere, `Ctrl+Shift+F` search, the tab and pane manager, the quick shell; only when PanCode runs in that window | [Panes and files](panes-and-files.md) |
 | Models and settings | `/model`, `/routes`, `/settings`, `/thinking` | [Configuration and connections](configuration-and-connections.md) |
 | Context and sessions | `/context`, `/compact`, `/resume`, `/tree`, `/memory` | [Context continuity](context-continuity.md), [Proactive memory](proactive-memory.md) |
 | Workers | `/run`, `/fleet`, `/tasks`, `/loop` | [Fleet dispatch](fleet-dispatch.md), [Built-in agents](built-in-agents.md) |
