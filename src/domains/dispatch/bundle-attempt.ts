@@ -79,8 +79,6 @@ export function createNativeAttempt(rt: DispatchRuntime) {
 	async function runWithDriver<TState>(attempt: OpenedAttempt, driver: AttemptDriver<TState>) {
 		// Seated before capacity admission, so a request that times out in the queue ends its attempt there.
 		attempt.ledgerSeat = await seatRequest(attempt.req);
-		// Admission and the spawn each hold the main thread for tens of ms, and the workers of a batch come here together.
-		await runInOwnTurn(() => undefined);
 		const signal = attempt.preparation?.signal;
 		let driverState: TState;
 		let launched: LaunchedAttempt | undefined;
@@ -88,14 +86,15 @@ export function createNativeAttempt(rt: DispatchRuntime) {
 		let running: DriverRunningAttempt;
 		try {
 			try {
-				const admitted = await driver.admit(attempt);
+				// Admission and the spawn each hold the main thread for tens of ms, and a batch's workers come here together.
+				const admitted = await runInOwnTurn(() => driver.admit(attempt));
 				driverState = admitted.state;
 				launched = Object.assign(attempt, await acquireAttemptLaunch(rt, attempt, admitted.admission));
 			} catch (error) {
 				throw asDispatchAdmissionError(error, signal?.aborted === true);
 			}
-			await runInOwnTurn(() => undefined);
-			spawned = await driver.spawn(launched, driverState);
+			const acquired = launched;
+			spawned = await runInOwnTurn(() => driver.spawn(acquired, driverState));
 			if (!spawned.heldFollower) attempt.timing.workerSpawnedAt = new Date(rt.core.now()).toISOString();
 			const spawnedAttempt: DriverSpawnedAttempt = Object.assign(
 				launched,

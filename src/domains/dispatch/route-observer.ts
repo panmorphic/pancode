@@ -69,10 +69,10 @@ export interface RouteObserver {
 	/** Lazy, snapshot-consistent route history view shared across one admission or preview pass. */
 	snapshot(): RouteHistorySnapshot;
 	/**
-	 * Fold retained route history off the dispatch path; a first dispatch pays only for what is still cold. `awaited`
-	 * for a dispatch that waits for it, which then goes before background work.
+	 * Fold retained route history off the dispatch path; a first dispatch pays only for what is still cold. A dispatch
+	 * that waits for it asks for it with `background` false, and then goes before background work.
 	 */
-	warmHistory?(stopped: () => boolean, awaited?: boolean): Promise<void>;
+	warmHistory?(stopped: () => boolean, background?: boolean): Promise<void>;
 	/** Journal the admitted route resolution summary as `route.decided`. */
 	record(summary: RouteResolutionSummary, ctx?: TelemetryContext): void;
 }
@@ -128,7 +128,7 @@ export function createRouteObserver(options: CreateRouteObserverOptions): RouteO
 
 	return {
 		snapshot,
-		warmHistory: (stopped, awaited) => sourceCache().warm(stopped, awaited),
+		warmHistory: (stopped, background) => sourceCache().warm(stopped, background),
 		record(summary, ctx) {
 			try {
 				telemetryHub().emit("route.decided", summary, ctx);

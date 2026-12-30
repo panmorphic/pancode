@@ -37,7 +37,7 @@ import {
 	runLedgerPath,
 	writeRunLedger,
 } from "../../core/run-ledger.js";
-import { fsyncMadeDirectories, safeResourceWrite } from "../../core/safe-resource-write.js";
+import { fsyncDirectoryAsync, safeResourceWrite } from "../../core/safe-resource-write.js";
 import { FILE_LOCK_ACQUIRE_TIMEOUT_MS, withStateFileLockSync } from "../../core/state-file-lock.js";
 import { spendSumsOf, unobservedRunUsageFacts } from "../../core/telemetry/pricing.js";
 import { EXECUTION_ROLE_VOCABULARY, gatePositionRole } from "../../core/telemetry/run-vocabulary.js";
@@ -226,26 +226,29 @@ export function readFleetRun(runId: string, stateDir = pancodeStateDir()): Fleet
 
 /**
  * Write the root record with mode 0o600 and return the exact text written,
- * so a digest of it names the bytes on disk. A record written with `durable`
- * false survives this process, and a power cut once flushFleetRun resolves.
+ * so a digest of it names the bytes on disk. A record to be flushed `later`
+ * survives this process, and a power cut once flushFleetRun resolves.
  */
-export function writeFleetRun(record: FleetRunRecord, durable = true): string {
+export function writeFleetRun(record: FleetRunRecord, later = false): string {
 	const text = `${JSON.stringify(record, null, 2)}\n`;
-	safeResourceWrite(fleetRunPath(record.id), text, { mode: 0o600, durable });
+	safeResourceWrite(fleetRunPath(record.id), text, { mode: 0o600, durable: !later || !FLUSHES_LATER });
 	return text;
 }
 
+/** Windows refuses to rename over a file a flush holds open, and the write that waits for it blocks the flush. */
+const FLUSHES_LATER = process.platform !== "win32";
+
 /** Wait, off the main thread, until the root record is on the disk. */
 export async function flushFleetRun(id: string): Promise<void> {
+	if (!FLUSHES_LATER) return;
 	const path = fleetRunPath(id);
-	// Windows FlushFileBuffers requires a handle opened with write access.
-	const file = await open(path, "r+");
+	const file = await open(path, "r");
 	try {
 		await file.sync();
 	} finally {
 		await file.close();
 	}
-	await fsyncMadeDirectories([path]);
+	await fsyncDirectoryAsync(dirname(path));
 }
 
 export function deleteDispatchPlan(id: string): void {

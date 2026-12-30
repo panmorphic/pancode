@@ -430,6 +430,7 @@ interface PreparedPeerLedger {
 	ledger: string;
 	visible: BoardEntry[];
 	context: RenderContext;
+	rendered: RenderedEntries;
 }
 
 function classifySubmissionMap(entries: ReadonlyArray<BoardEntry>): {
@@ -464,6 +465,7 @@ function prepareWorkspacePeers(peers: BoardOptions["workspacePeers"]): PreparedP
 			ledger: peer.ledger,
 			visible: peerVisible,
 			context: buildRenderContext(peerOrdered, peerSubmissions),
+			rendered: new Map(),
 		});
 	}
 	return prepared;
@@ -538,7 +540,7 @@ export function renderLedgerBoard(entries: ReadonlyArray<BoardEntry>, options: B
 		const peerBlocks = peers
 			.filter((peer) => peer.visible.length > 0)
 			.map((peer) =>
-				renderGroups(peer.visible, peer.context, { multiCollective: true, peerLedger: peer.ledger }, rendered),
+				renderGroups(peer.visible, peer.context, { multiCollective: true, peerLedger: peer.ledger }, peer.rendered),
 			)
 			.filter((block) => block.length > 0);
 		const text = [

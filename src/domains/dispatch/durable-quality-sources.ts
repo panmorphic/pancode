@@ -46,7 +46,7 @@ export interface DurableQualitySources {
 export interface DurableQualitySourceCache {
 	read(): DurableQualitySources;
 	/** Fold the route history ahead of the first read; see {@link RouteHistoryFold.warm}. */
-	warm(stopped: () => boolean, awaited?: boolean): Promise<void>;
+	warm(stopped: () => boolean, background?: boolean): Promise<void>;
 	/** The verified source for a settled run, the same object across reads while the run is unchanged. */
 	sourceOf(run: SettledRunFacts): DurableRunSource | null;
 	/** Snapshot-consistent quality-labeled observations for measured ordering and plan-card forecasts. */
@@ -259,7 +259,7 @@ export function createDurableQualitySourceCache(
 
 	return {
 		sourceOf,
-		warm: async (stopped, awaited) => await fold.warm?.(stopped, awaited),
+		warm: async (stopped, background) => await fold.warm?.(stopped, background),
 		read,
 		qualityOf,
 		samplesFor(key, snapshot) {

@@ -186,10 +186,10 @@ export interface RouteHistoryFold {
 	 * synchronous `read` a dispatch makes finds them cached. A cold read parses every
 	 * retained journal on the input thread, 8 to 14 ms a run, before the worker card can
 	 * paint. Warming decides nothing: `read` still revalidates each scope's identity, except
-	 * that one within `CHECK_HOLDS_MS` of a warm takes a sealed run whose directory has not
-	 * changed since as checked: some 10,000 stats the warm made a moment ago.
+	 * that it takes a sealed run a warm checked within `CHECK_HOLDS_MS`, and whose directory
+	 * has not changed since, as checked: some 10,000 stats the warm made a moment ago.
 	 */
-	warm?(stopped: () => boolean, awaited?: boolean): Promise<void>;
+	warm?(stopped: () => boolean, background?: boolean): Promise<void>;
 }
 
 // Fold at most the newest 2,000 telemetry scopes within 30 days. `fleet.history.maxRuns` trims the dispatch ledger,
@@ -434,10 +434,12 @@ export function createRouteHistoryFold(options: { stateDir: string }): RouteHist
 			return null;
 		}
 	};
-	/** The sealed runs the last warm checked, each with its directory's stat, and when it ended. */
-	let checked: { at: number; runs: ReadonlyMap<FoldedScope, string> } = { at: 0, runs: new Map() };
-	const justChecked = (scope: FoldedScope, dir: Stats): boolean =>
-		performance.now() - checked.at < CHECK_HOLDS_MS && checked.runs.get(scope) === statKey(dir);
+	/** The runs the last warm checked: when, and at which stat of the directory. Only a read goes by it, so no warm extends it. */
+	let checked: ReadonlyMap<FoldedScope, { at: number; dir: string }> = new Map();
+	const justChecked = (scope: FoldedScope, dir: Stats): boolean => {
+		const check = checked.get(scope);
+		return check !== undefined && performance.now() - check.at < CHECK_HOLDS_MS && check.dir === statKey(dir);
+	};
 	let version = 0;
 	let last: RouteHistoryRead | null = null;
 	// A scope warmed or taken from the cache file since the last read is a cache hit there, but `last` does not hold it.
@@ -446,11 +448,12 @@ export function createRouteHistoryFold(options: { stateDir: string }): RouteHist
 	 * The fold of a sealed run whose directory, bundle, segments and objects are unchanged since it was folded, in this
 	 * process or by the one that wrote the cache file; undefined when the run must be read from its journal.
 	 */
-	const sealedHit = (runId: string, directory: string, stats: Stats): FoldedScope | undefined => {
+	const sealedHit = (runId: string, directory: string, stats: Stats, reading: boolean): FoldedScope | undefined => {
 		const cached = cache.get(runId);
 		if (cached !== undefined)
 			return cached.sealed !== null &&
-				(justChecked(cached, stats) || cached.sealed.key === sealedKeyOf(directory, stats, cached.sealed.paths))
+				((reading && justChecked(cached, stats)) ||
+					cached.sealed.key === sealedKeyOf(directory, stats, cached.sealed.paths))
 				? cached
 				: undefined;
 		const line = persisted.get(runId);
@@ -555,8 +558,8 @@ export function createRouteHistoryFold(options: { stateDir: string }): RouteHist
 		return bounded;
 	};
 	/** The scope as this fold holds it, folding it only when nothing kept still matches; null when it is not readable. */
-	const foldScope = function* ({ runId, directory, stats }: RunScope): Parts<FoldedScope | null> {
-		const hit = sealedHit(runId, directory, stats);
+	const foldScope = function* ({ runId, directory, stats }: RunScope, reading: boolean): Parts<FoldedScope | null> {
+		const hit = sealedHit(runId, directory, stats, reading);
 		if (hit !== undefined) return hit;
 		// A run scope that is symlinked or leaves the state root is not this host's route history (#434).
 		const identity = withinStateRoot(options.stateDir, directory) ? scopeIdentity(directory) : null;
@@ -566,25 +569,26 @@ export function createRouteHistoryFold(options: { stateDir: string }): RouteHist
 	};
 	const warmParts = function* (stopped: () => boolean): Parts<void> {
 		yield* reading;
-		const runs = new Map<FoldedScope, string>();
+		const runs = new Map<FoldedScope, { at: number; dir: string }>();
 		for (const scope of yield* boundedScopes()) {
 			if (stopped()) return;
-			const folded = yield* foldScope(scope);
-			if (folded !== null) runs.set(folded, statKey(scope.stats));
+			const at = performance.now();
+			const folded = yield* foldScope(scope, false);
+			if (folded !== null) runs.set(folded, { at, dir: statKey(scope.stats) });
 			yield;
 		}
 		persisted = new Map();
-		checked = { at: performance.now(), runs };
+		checked = runs;
 	};
 	return {
-		warm: (stopped, awaited = false) => runInTurns(warmParts(stopped), !awaited),
+		warm: (stopped, background = true) => runInTurns(warmParts(stopped), background),
 		read() {
 			runWhole(reading);
 			const seen = new Set<string>();
 			const resolutions: RouteResolutionHistoryEntry[] = [];
 			const runs: SettledRunFacts[] = [];
 			for (const scope of runWhole(boundedScopes())) {
-				const folded = runWhole(foldScope(scope));
+				const folded = runWhole(foldScope(scope, true));
 				if (folded === null) continue;
 				seen.add(scope.runId);
 				if (folded.run !== null) runs.push(folded.run);
