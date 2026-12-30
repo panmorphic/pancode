@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Panmorphic
 import { type ConversationLine, readConversation } from "../domains/session/find.js";
-import { findAltScreenSearchMatches, sliceByColumn, wrapTextWithAnsi } from "../engine/tui.js";
+import { findAltScreenSearchMatches, sliceByColumn, stripTerminalSequences } from "../engine/tui.js";
 import type { ConversationSelection } from "../lib/panterm/file-view.js";
+import { renderEntryLines } from "./chat-entry-rows.js";
+import { OSC133_PROMPT_START } from "./chat-ink.js";
 import { pancodeTheme, transcriptSearchTheme } from "./theme/index.js";
+import { transcriptDetail } from "./transcript-detail.js";
 
 interface Match {
 	turn: string;
@@ -47,9 +50,27 @@ export class ConversationView {
 		this.width = width;
 		this.rows = [];
 		this.matches = [];
+		const detail = transcriptDetail("standard");
 		for (const line of this.lines) {
-			this.rows.push(theme.style("selectedOption", line.role === "user" ? "You" : "Panos", { bold: true }));
-			const wrapped = wrapTextWithAnsi(line.text, width);
+			const wrapped = renderEntryLines(
+				line.role === "user"
+					? { role: "user", text: line.text, at: 0 }
+					: {
+							role: "assistant",
+							pending: false,
+							isError: false,
+							segments: [{ kind: "text", text: line.text, finalized: true }],
+						},
+				width,
+				0,
+				true,
+				false,
+				false,
+				detail,
+				this.height,
+			);
+			const speaker = wrapped.shift()?.replace(OSC133_PROMPT_START, "");
+			if (speaker) this.rows.push(speaker);
 			const hits = findAltScreenSearchMatches(wrapped, target.text);
 			for (const [occurrence, hit] of hits.entries()) {
 				this.matches.push({ turn: line.turn, occurrence, row: this.rows.length + (hit.segments[0]?.row ?? 0) });
@@ -59,7 +80,7 @@ export class ConversationView {
 					const text = wrapped[row] ?? "";
 					wrapped[row] =
 						sliceByColumn(text, 0, startCol) +
-						mark(sliceByColumn(text, startCol, endCol - startCol)) +
+						mark(stripTerminalSequences(sliceByColumn(text, startCol, endCol - startCol))) +
 						sliceByColumn(text, endCol, width);
 				}
 			}

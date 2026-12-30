@@ -201,6 +201,7 @@ async function resume(view: ConversationView) {
 		},
 	);
 	if (!result.ok) throw new Error(result.error);
+	if (result.tab === "focused") paneId = result.paneId;
 	if (paneId) await replaceView(`chat:${paneId}`, hit, 120);
 }
 
