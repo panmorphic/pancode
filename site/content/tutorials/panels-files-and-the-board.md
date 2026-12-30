@@ -18,8 +18,8 @@ With nothing typed, arrow keys open panels around the composer, and window short
 | Down (empty composer) | Workers: the session's workers, grouped by Needs input, Running and Completed |
 | Right (empty composer) | Tasks: the task board |
 | Up (empty composer) | Your earlier messages |
-| `Ctrl+Shift+B` | Native vertical left sidebar in the PanCode window |
-| `Alt+I` | Panes & Tabs manager in the PanCode window |
+| `Ctrl+Shift+B` | The sidebar of the PanCode window, with your tabs by project or thread and the files of the tab |
+| `Alt+I` | Panes & tabs manager in the PanCode window |
 :::
 
 Only the first press of a held arrow counts, so holding Down while walking back through history stops at the empty draft. With a draft, the arrows move the cursor as usual. **Alt+1** to **Alt+5** jump straight to the chat, the workers, the tasks, the Board and the views, and `?` shows the key card.
@@ -56,6 +56,10 @@ With a file selected, press Right. A read-only viewer opens above your draft and
 ::: result What you get
 The file reference goes into your message only when you complete it. Looking at a file sends nothing to the model.
 :::
+
+From 0.9.21 the PanCode window on Linux and Windows has the same for the mouse. **Files** at the bottom of the sidebar shows the folder of the tab you are in.
+
+Click a file to read it beside the chat while your draft stays as it is. Right-click it and choose **Mention in the prompt** to put the reference into your message.
 
 ## Follow results on the Board
 
