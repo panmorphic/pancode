@@ -198,6 +198,8 @@ interface CompletedRunFacts {
 	 * budget) rather than a safety rule or the operator. A scout that repeated a grep read as a safety refusal.
 	 */
 	guardedCalls?: number;
+	/** The run reached its tool-call limit, so the calls it still wanted never ran and its report may be incomplete. */
+	cutShort?: true;
 }
 
 /**
@@ -218,13 +220,17 @@ export const TOOL_GUARD_REASON_CODE = "guard_block";
  * Kept-from-running calls in words that say who stopped them. A tool guard holding back a repeated call is not a
  * safety refusal, and calling it one sent the operator looking for a rule that never fired.
  */
-export function refusedCallsWords(count: number, guarded = 0): string {
+export function refusedCallsWords(count: number, guarded = 0, cutShort = false): string {
 	const calls = (n: number): string => (n === 1 ? "1 call" : `${n} calls`);
 	const held = Math.min(Math.max(0, guarded), count);
 	if (held === 0) return `${calls(count)} refused`;
+	// A run stopped at its limit was refused nothing: what matters is that it did not finish looking.
+	if (cutShort) return held === count ? CUT_SHORT_WORDS : `${calls(count - held)} refused, ${CUT_SHORT_WORDS}`;
 	if (held === count) return `${calls(count)} stopped by a tool guard`;
 	return `${calls(count - held)} refused, ${held} stopped by a tool guard`;
 }
+
+const CUT_SHORT_WORDS = "cut short at its tool-call limit";
 
 export function completedRunCaveat(facts: CompletedRunFacts): CompletedRunCaveat | null {
 	const against =
@@ -233,7 +239,8 @@ export function completedRunCaveat(facts: CompletedRunFacts): CompletedRunCaveat
 	if (against !== null) return { kind: "against", words: against };
 	// A refused call is the stronger fact: a worker whose only call was refused also ran no tools.
 	const refused = facts.refusedCalls ?? 0;
-	if (refused > 0) return { kind: "refused", words: refusedCallsWords(refused, facts.guardedCalls ?? 0) };
+	if (refused > 0)
+		return { kind: "refused", words: refusedCallsWords(refused, facts.guardedCalls ?? 0, facts.cutShort === true) };
 	return facts.toolCalls === 0 ? { kind: "no-tools", words: "ran no tools" } : null;
 }
 

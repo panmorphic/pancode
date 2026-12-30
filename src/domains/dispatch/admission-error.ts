@@ -70,10 +70,20 @@ export class AdmissionLockBusyError extends Error {
 /** What binds the local host under `fleet.concurrency: "auto"`, when known. */
 export type LocalCapacityWaitBound = "cpu" | "memory";
 
-/** Structured facts on the capacity dimension that kept a queued request waiting. */
+/**
+ * Structured facts on the capacity dimension that kept a queued request waiting. `others` counts the slots that
+ * workers of other PanCode sessions hold, so the wait can say whose worker is in the way.
+ */
 export type CapacityRefusal =
-	| { dimension: "total"; used: number; limit: number }
-	| { dimension: "host"; hostId: string; used: number; limit: number; localBound?: LocalCapacityWaitBound }
+	| { dimension: "total"; used: number; limit: number; others?: number }
+	| {
+			dimension: "host";
+			hostId: string;
+			used: number;
+			limit: number;
+			localBound?: LocalCapacityWaitBound;
+			others?: number;
+	  }
 	| { dimension: "endpoint"; endpointKey: string; used: number; limit: number };
 
 /** Transient capacity saturation on global, host, or endpoint slots; keeps the assignment queued. */

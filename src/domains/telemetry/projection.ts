@@ -412,6 +412,7 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 					...(facts.toolCalls !== undefined ? { toolCalls: facts.toolCalls } : {}),
 					...(facts.refusedCalls !== undefined ? { refusedCalls: facts.refusedCalls } : {}),
 					...(facts.guardedCalls !== undefined ? { guardedCalls: facts.guardedCalls } : {}),
+					...(facts.cutShort ? { cutShort: true } : {}),
 					...(facts.contract !== undefined ? { contract: facts.contract } : {}),
 				};
 			}

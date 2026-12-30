@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Panmorphic
+import { TOOL_CALL_CAP_RULE_ID } from "../core/guardrails.js";
 import { renderFactField } from "../core/telemetry/render.js";
 import type { CompletedRunCaveat } from "../domains/dispatch/failure-headline.js";
 import {
@@ -270,12 +271,14 @@ export function agentRunCompletion(receipt: RunResult): RunCompletionV2 {
 function receiptCaveat(receipt: RunResult): CompletedRunCaveat | null {
 	// A synthetic receipt can lack the per-tool counts; a missing count says nothing either way.
 	const refusedCalls = (receipt.toolStats ?? []).reduce((sum, stat) => sum + (stat.blocked ?? 0), 0);
-	const guardedCalls = Math.min(refusedCalls, receipt.safety?.guardBlockedAttempts?.length ?? 0);
+	const guards = receipt.safety?.guardBlockedAttempts ?? [];
+	const guardedCalls = Math.min(refusedCalls, guards.length);
 	const contract = receipt.quality?.resultContract?.conformance;
 	return completedRunCaveat({
 		toolCalls: receipt.toolCalls,
 		...(refusedCalls > 0 ? { refusedCalls } : {}),
 		...(guardedCalls > 0 ? { guardedCalls } : {}),
+		...(guards.some((attempt) => attempt.ruleId === TOOL_CALL_CAP_RULE_ID) ? { cutShort: true as const } : {}),
 		...(contract !== undefined ? { contract } : {}),
 	});
 }

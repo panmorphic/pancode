@@ -115,6 +115,12 @@ export function templateBudgetLimit(
 	return { limit: allowed, bound: allowed > operator ? "ceiling" : "operator" };
 }
 
+/**
+ * The rule a call stopped at the run's tool-call limit is recorded under. The loop guard counts the calls and holds the
+ * limit, but a run it cut short there was refused nothing, so its record does not read as a repeated call held back.
+ */
+export const TOOL_CALL_CAP_RULE_ID = "guard.tool-call-cap";
+
 export function workerToolCallCapExceededReason(cap: number): string {
 	return `workerToolCallCap reached (${cap}); abort run`;
 }

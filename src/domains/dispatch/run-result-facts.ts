@@ -12,6 +12,7 @@
  */
 
 import { existsSync } from "node:fs";
+import { TOOL_CALL_CAP_RULE_ID } from "../../core/guardrails.js";
 import type { RunEvidenceV1, RunTelemetryV1 } from "../../core/telemetry/dto.js";
 import { TELEMETRY_DTO_VERSION } from "../../core/telemetry/dto-refs.js";
 import type { Fact } from "../../core/telemetry/fact.js";
@@ -86,6 +87,8 @@ export interface RunResultSummary {
 	refusedCalls?: number;
 	/** Of `refusedCalls`, those a tool guard stopped rather than policy or the operator, so a surface can say which. */
 	guardedCalls?: number;
+	/** A guard stopped calls because the run reached its tool-call limit: it was cut short, not refused. */
+	cutShort?: true;
 	/** Per-tool call counts the run settled, for the exit summary's tally. */
 	toolCounts?: ReadonlyArray<{ tool: string; count: number }>;
 	/** Paths the run changed, from its worktree or checkout facts, for the exit summary. */
@@ -226,6 +229,7 @@ function runResultFactsOf(record: RunTelemetryV1 | null, gates: ReadonlyArray<Ga
 	const refusedCalls = settled.tools.reduce((sum, entry) => sum + entry.blocked, 0);
 	// The attempt lists are capped at 64, so they can undercount guards but never claim more than the tools refused.
 	const guardedCalls = Math.min(refusedCalls, settled.guardBlockedAttempts?.length ?? 0);
+	const cutShort = settled.guardBlockedAttempts?.some((attempt) => attempt.ruleId === TOOL_CALL_CAP_RULE_ID) === true;
 	const trust = readRunTrust(record, gates).trust;
 	const grounding = trust.validationGrounding;
 	const checkerVerdict = isSucceededCheckerVerdict({
@@ -262,6 +266,7 @@ function runResultFactsOf(record: RunTelemetryV1 | null, gates: ReadonlyArray<Ga
 		toolCalls: settled.toolCalls,
 		...(refusedCalls > 0 ? { refusedCalls } : {}),
 		...(guardedCalls > 0 ? { guardedCalls } : {}),
+		...(cutShort ? { cutShort } : {}),
 		...(placement !== undefined ? { placement } : {}),
 		...(worktree !== null && !external
 			? {

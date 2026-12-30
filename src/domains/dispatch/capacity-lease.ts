@@ -974,11 +974,16 @@ function assertCapacity(
 	// The denial names the compliant next move, not just the gate. A model told
 	// only that it is full re-dispatches with a different agent; the work it is
 	// waiting on is already running under its own detached assignments.
+	// A lease of another process is another session's worker: the queued row says so (fleet.concurrency counts them all).
+	const others = (leases: ReadonlyArray<CapacityLease>): { others?: number } => {
+		const count = leases.filter((lease) => lease.ownerPid !== process.pid || !onThisHost(lease.host)).length;
+		return count > 0 ? { others: count } : {};
+	};
 	if (globalUsed >= limits.global) {
 		const ownsSlots = held.ownHeld || globalLeases.some((lease) => lease.ownerPid === process.pid);
 		throw new CapacityReachedError(
 			`dispatch: admission denied: global capacity reached (${globalUsed}/${limits.global}).${ownsSlots ? " Collect the runs already in flight before dispatching more; re-dispatching with a different agent or options does not free a slot." : ""}`,
-			{ dimension: "total", used: globalUsed, limit: limits.global },
+			{ dimension: "total", used: globalUsed, limit: limits.global, ...others(globalLeases) },
 		);
 	}
 	const hostLimit = limits.hosts[hostId];
@@ -996,6 +1001,7 @@ function assertCapacity(
 					used,
 					limit: hostLimit,
 					...(localBound !== undefined ? { localBound } : {}),
+					...others(onHost),
 				},
 			);
 		}

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Panmorphic
 import { join, sep } from "node:path";
 import { parseCompletionDeclaration } from "../core/completion.js";
-import { mentionsWorkerToolCallCap } from "../core/guardrails.js";
+import { mentionsWorkerToolCallCap, TOOL_CALL_CAP_RULE_ID } from "../core/guardrails.js";
 import {
 	formatUnrunPackageCheckEntry,
 	unrunPackageCheckCount,
@@ -654,6 +654,11 @@ export function workerTextNonEvidenceNotices(
 	} else if (isPartialWorkOutcomeCode(facts.outcomeCode)) {
 		notices.push(
 			"partial-result: the worker declared part of its assignment open and its changes were kept; check what it changed and what it left before relying on the text above.",
+		);
+	} else if (facts.guardBlockedAttempts?.some((attempt) => attempt.ruleId === TOOL_CALL_CAP_RULE_ID)) {
+		// A reporting worker seals its synthesis at the limit and exits cleanly, so nothing else says it stopped early.
+		notices.push(
+			"partial-result: the worker reached its tool-call limit and wrote the text above from what it had gathered by then; it may be incomplete, so dispatch a narrower task for what it did not reach.",
 		);
 	} else if (failedRun) {
 		notices.push(
