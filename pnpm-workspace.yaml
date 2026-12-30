@@ -18,10 +18,10 @@ allowBuilds:
 overrides:
   # GHSA-hrxw-jjj6-2g2j (high), GHSA-qm7q-q8h9-jg8q and the earlier GHSA-p98j-92pf-mc4p, GHSA-cg2g-xh64-v4q7 and
   # GHSA-mrv2-3pqr-j5jr: also fixes Mermaid's bundled sanitizer.
-  dompurify: "3.5.1"
+  dompurify: "3.5.2"
   esbuild: "0.28.2"
   # GHSA-238p-pmpm-9mq7 floor, and one copy: Mermaid 11.17.2 declares ^0.16.47, so its lazy KaTeX follows the GUI's.
-  katex: "0.19.1"
-  marked: "18.4.1"
+  katex: "0.19.4"
+  marked: "18.4.5"
 patchedDependencies:
   '@earendil-works/pi-tui@1.11.0': patches/@earendil-works__pi-tui@1.11.0.patch
