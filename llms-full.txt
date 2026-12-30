@@ -11,10 +11,10 @@ PanCode is a product of Panmorphic. It needs no account and no root, and sends n
 - Install with npm (Node.js 24.7.0 to <26, or 26.15.1 or newer; 26.0.0 to 26.15.0 is refused): `npm install -g @panmorphic/pancode`
 - Connect a model in a project: `pancode configure`; open PanCode from your app menu for the PanCode window, run `pancode` in any terminal, run `/web` inside a session to open that session in your browser (or print its address where no browser can open), or run `pancode gui --open` for the web workspace.
 - For an agent that runs PanCode: `pancode run "<task>" --output-format json` does one task and prints one JSON document; `pancode help --json` lists every command, flag and exit code; `pancode schema run-result` prints the result schema. Nobody can approve anything in such a run, so name the allowed actions in the task. A connection that bills per token is refused until the user settings hold `safety.meteredCalls: allow`. See https://pancode.dev/docs/guide/exit-codes-and-output.html.
-- For an agent that works inside PanCode: ask the bundled documentation of the installed version first. These pages describe v0.9.20.
-- Current release: v0.9.20. Source: https://github.com/panmorphic/pancode. License: Panmorphic License 1.0.
+- For an agent that works inside PanCode: ask the bundled documentation of the installed version first. These pages describe v0.9.21.
+- Current release: v0.9.21. Source: https://github.com/panmorphic/pancode. License: Panmorphic License 1.0.
 
-This file holds the public PanCode guides (documentation for v0.9.20), the PanHub catalog, tutorials, and research pages as Markdown. Each section names the page it comes from.
+This file holds the public PanCode guides (documentation for v0.9.21), the PanHub catalog, tutorials, and research pages as Markdown. Each section names the page it comes from.
 
 ---
 
@@ -251,7 +251,7 @@ Local runtimes probe the server, report the loaded models, and price usage as fr
 
 When none of these fits, a developer can add a runtime as a plugin: a JavaScript file in the `runtimes/` folder of PanCode's config directory, or an npm package listed under `integrations.providerPackages`, which takes effect after a restart.
 
-If a runtime fails to load, check stderr. The [provider adapter cookbook](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/docs/architecture/provider-adapter-cookbook.md) describes the runtime descriptor a plugin exports.
+If a runtime fails to load, check stderr. The [provider adapter cookbook](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/docs/architecture/provider-adapter-cookbook.md) describes the runtime descriptor a plugin exports.
 
 Next, let Panos do one small task: [Your first session](https://pancode.dev/tutorials/first-session.html). On your own server, start with [Run PanCode on a local model](https://pancode.dev/tutorials/run-on-a-local-model.html).
 
@@ -921,24 +921,53 @@ PanCode is one program with three faces. They share your models, settings and se
 | You want | Start it with |
 | --- | --- |
 | PanCode in the terminal you have, also over SSH | `pancode` |
-| A window of its own with projects, tabs and splits | The PanCode entry in your app menu |
+| A window of its own with projects, threads, files, tabs and splits | The PanCode entry in your app menu |
 | PanCode in the browser | `pancode gui --open`, or `/web` in a session. See [PanCode on the web and from a phone](https://pancode.dev/docs/guide/gui.html) |
 
 The PanCode window is a terminal made for PanCode. The installer brings it to Linux x64, WSL 2, Windows x64 and Macs with Apple silicon.
 
 ## The window
 
-It opens with Panos in your home folder. That is the place to ask which project to work on, or for things that belong to no project. The `+` beside a project opens a tab in that project; every tab is a session of its own.
+It opens with Panos in your home folder. That is the place to ask which project to work on, or for things that belong to no project. To work in a project, press Ctrl+Shift+T. A menu asks where the new tab starts: the folder of this tab, home, a recent project, a path you type, or another computer you have set up.
 
 | Key | What it does |
 | --- | --- |
-| Ctrl+Shift+B | Show or hide the sidebar with your projects and tabs |
+| Ctrl+Shift+T | Open a tab where you choose |
+| Ctrl+Shift+B | Show or hide the sidebar |
+| Ctrl+Shift+F | Search conversations, open tabs, threads and file names |
+| Ctrl+Shift+Alt+N | Go to the next session that waits for you |
 | Alt+I | Manage tabs and panes: focus, move, rename, hide, close |
 | Alt+~ | A quick shell beside the conversation |
 
-A badge on a tab says that its session waits for your answer. To have your tabs and sessions back at the next start, set `window.restoreOnLaunch: true` in your user settings.
+To have your tabs back at the next start, set `window.restoreOnLaunch: true` in your user settings. Without it they come back with a **Resume** button and start nothing by themselves.
 
 Panos can use the window too: "run the dev server in a split below" gives you a pane you can see and stop. In `tmux`, `zellij` and `herdr` it can do the same with their panes.
+
+## The sidebar: projects, threads and files
+
+The sidebar lists every tab you have open. **Needs you** at its top names the sessions that wait for your answer and the ones that failed, so you need not look for them.
+
+| Part | Use it to |
+| --- | --- |
+| **Projects** | See your tabs by folder. The `+` beside a project opens a tab in it. |
+| **Threads** | Keep one topic together. A thread is a topic you name, and it holds sessions from any project. Drag a tab onto it, or start a session in it with `+`. |
+| **Files** | See the folder of the tab you are in. Click a file to read it beside the chat. Right-click it for **Mention in the prompt** or **Open in my editor**. |
+
+A switch at the top of the sidebar changes between **Projects** and **Threads**. **Files** stays at the bottom and follows you from tab to tab.
+
+## Example: find what was said and keep the topic together
+
+You worked on rate limits in two repositories and want the place where the retry rule was decided. Press Ctrl+Shift+F and type:
+
+```text
+retry after
+```
+
+**Past conversations** lists the turns where it was said, by you or by Panos. Enter shows the place for reading. Enter again opens that conversation in a tab, at the same place.
+
+To keep that work together, right-click the tab and choose **New thread from this tab**, and name it. Then drag the open tab of the other repository onto the thread. From now on **Threads** shows both under one name.
+
+In another terminal, `/find retry after` runs the same search over conversations, threads and file names.
 
 ## Panels in every terminal
 
@@ -990,7 +1019,9 @@ This works over SSH too, for example to answer a question from a laptop: `ssh -t
 
 ## Limits
 
-- The Panes & Tabs manager belongs to the PanCode window. In another terminal, use that program's own keys for tabs and splits.
+- The Panes & tabs manager belongs to the PanCode window. In another terminal, use that program's own keys for tabs and splits.
+- On a Mac, version 0.9.21 keeps the window of 0.9.20. Its sidebar has **Projects** and no **Threads** or **Files**, Cmd+T opens a tab in your home folder at once, and there is no window search. `/find` works there.
+- The search reads only this computer. It looks at what you typed and at the replies, not at tool output.
 - `pancode --persist` keeps a full terminal alive after a lost connection, on Linux with `herdr`. An ordinary terminal ends with its connection.
 - The installer adds a few marked lines to your shell's startup file, so that the window knows each pane's folder. `--no-modify-path` leaves them out, and `pancode uninstall` removes them.
 
@@ -1145,6 +1176,24 @@ interface:
 
 An empty list turns an action's key off. `/help` lists every action with the keys it has now.
 
+## Keys the PanCode window keeps
+
+The PanCode window takes these keys for itself and passes every other key to PanCode.
+
+| Key | On a Mac | What it does |
+| --- | --- | --- |
+| Ctrl+Shift+T | Cmd+T | Opens the menu for a new tab. On a Mac it opens a tab in your home folder at once |
+| Ctrl+Shift+W | Cmd+W | Closes the pane you are in, and the tab when that was its last pane |
+| Ctrl+Shift+B | Ctrl+Shift+B | Shows or hides the sidebar |
+| Ctrl+Shift+F | none, use `/find` | Searches conversations, open tabs, threads and file names |
+| Ctrl+Shift+Alt+N | Ctrl+Shift+Option+N | Goes to the next tab or pane that waits for you |
+| Ctrl+Tab, Ctrl+Shift+Tab | The same | Next and previous tab |
+| Ctrl+Shift+C, Ctrl+Shift+V | Cmd+C, Cmd+V | Copy and paste |
+| Ctrl+=, Ctrl+-, Ctrl+0 | Cmd+=, Cmd+-, Cmd+0 | Larger, smaller and normal text size |
+| F11 | Ctrl+Cmd+F | Fullscreen |
+
+On Windows, Ctrl+V and Shift+Insert paste too.
+
 ## Other keyboard layouts
 
 On a Greek layout the shortcuts follow the position of the key, so Alt and the `μ` key opens the model picker. Text is never rewritten. On other layouts, shortcuts follow the letter.
@@ -1157,7 +1206,7 @@ In fullscreen, Ctrl+click opens a web link in your browser. Over SSH there is no
 
 - Detection reads environment variables. Over SSH some of them do not arrive, and PanCode then assumes that Alt works. Use Ctrl+G when it does not.
 - `Ctrl+Z` suspends PanCode on Linux and macOS. Windows has no such feature.
-- The window's own shortcuts, such as those for tabs, are in [The PanCode window](https://pancode.dev/docs/guide/panes-and-files.html).
+- What the sidebar, the new-tab menu and the search of the window do is in [The PanCode window](https://pancode.dev/docs/guide/panes-and-files.html).
 
 ---
 
@@ -2372,7 +2421,7 @@ The first row, `chat`, answers the main question: can you talk to a model now? I
 
 ```text
 !!   chat                   connection 'gpu', model 'qwen3-coder'; gpu at http://127.0.0.1:8000 did not answer. Start the server, or change the address. Run: pancode configure
-OK   PanCode version        0.9.20
+OK   PanCode version        0.9.21
 ```
 
 | Mark | Meaning |
@@ -2970,7 +3019,7 @@ Source: https://pancode.dev/hub.html
 
 > Search skills, agents, MCP servers and extensions for PanCode. Read what each package contains and may run, then install it with one command.
 
-The 48 installable packages listed in the index bundled with PanCode v0.9.20, from `hub/index.yaml` (sha256 0c2d97a10cd9c2c816b07d4f33c9e9e29ca30ef1a90dd9931709e4cace0ae8ee). A skill, plugin or extension installs with the command on its row, for your user; add `--project` to install it into the current project. A listing at any tier is not an endorsement.
+The 48 installable packages listed in the index bundled with PanCode v0.9.21, from `hub/index.yaml` (sha256 0c2d97a10cd9c2c816b07d4f33c9e9e29ca30ef1a90dd9931709e4cace0ae8ee). A skill, plugin or extension installs with the command on its row, for your user; add `--project` to install it into the current project. A listing at any tier is not an endorsement.
 
 ## Developer tools
 
@@ -3073,7 +3122,7 @@ cd /path/to/your/project
 pancode
 ```
 
-From the app menu, the PanCode window starts Panos in your home folder instead. Type `/cwd /path/to/your/project` to move it to your checkout. `/tour` shows the screen in four short cards.
+From the app menu, the PanCode window starts Panos in your home folder instead. Type `/cwd /path/to/your/project` to move it to your checkout. From 0.9.21 on Linux and Windows, **Ctrl+Shift+T** also opens a new tab in the folder you choose. `/tour` shows the screen in four short cards.
 
 ## 3. Connect a model
 
@@ -3418,15 +3467,21 @@ pancode
 
 Start PanCode from your app menu, Start Menu or `~/Applications/PanCode.app`. The installer includes the window on Linux x64 with glibc 2.28 or newer, WSL 2 x64, Macs with Apple silicon and Windows x64.
 
-Press **Ctrl+Shift+B** for the sidebar. Open a project, then press **Alt+~** to open a shell beside the conversation. Check the diff with `git diff`. Use **Alt+I** to manage tabs and panes. To restore them at startup, set `window.restoreOnLaunch: true` in your user settings.
+The window starts Panos in your home folder. Press **Ctrl+Shift+T** and choose your project in the menu, or type its path. The sidebar (**Ctrl+Shift+B**) lists the new tab under **Projects**. Open **Files** at the bottom of the sidebar and click a file to read it beside the conversation.
 
-![PanCode 0.9.19 at home with the project sidebar open and a first request typed in Ask Panos, not sent yet.](https://pancode.dev/assets/guides/panterm-home.webp)
+Press **Alt+~** to open a shell beside the conversation, and check the diff with `git diff`. Use **Alt+I** to manage tabs and panes. To restore them at startup, set `window.restoreOnLaunch: true` in your user settings.
+
+![PanCode 0.9.21 at home with the project sidebar open and a first request typed in Ask Panos, not sent yet.](https://pancode.dev/assets/guides/panterm-home.webp)
 
 *Open a folder from the project sidebar or type a request in Ask Panos.*
 
-![PanCode 0.9.19 with two panes in the calibration-lab tab and a separate home tab in the sidebar.](https://pancode.dev/assets/guides/panterm-tabs-panes.webp)
+![PanCode 0.9.21 with two panes in the calibration-lab tab and a separate home tab in the sidebar.](https://pancode.dev/assets/guides/panterm-tabs-panes.webp)
 
 *Split the active project into panes without closing the other tab.*
+
+**Since 0.9.21**
+
+The menu behind **Ctrl+Shift+T**, **Threads** and **Files** in the sidebar, and the search on **Ctrl+Shift+F** came with 0.9.21. A Mac keeps the window of 0.9.20 in that release. There **Cmd+T** opens a tab in your home folder, and `/cwd /path/to/your/project` moves it to your checkout.
 
 On Windows, including WSL with the Windows app, closing the window hides a running session if the tray icon is active. Choose **Quit PanCode** from the tray to end the sessions. On Linux and macOS, closing the window ends them.
 
@@ -3489,8 +3544,8 @@ With nothing typed, arrow keys open panels around the composer, and window short
 | Down (empty composer) | Workers: the session's workers, grouped by Needs input, Running and Completed |
 | Right (empty composer) | Tasks: the task board |
 | Up (empty composer) | Your earlier messages |
-| `Ctrl+Shift+B` | Native vertical left sidebar in the PanCode window |
-| `Alt+I` | Panes & Tabs manager in the PanCode window |
+| `Ctrl+Shift+B` | The sidebar of the PanCode window, with your tabs by project or thread and the files of the tab |
+| `Alt+I` | Panes & tabs manager in the PanCode window |
 
 Only the first press of a held arrow counts, so holding Down while walking back through history stops at the empty draft. With a draft, the arrows move the cursor as usual. **Alt+1** to **Alt+5** jump straight to the chat, the workers, the tasks, the Board and the views, and `?` shows the key card.
 
@@ -3502,7 +3557,7 @@ Use Up and Down to select an item. Enter or Right opens it. Left or Backspace ta
 
 Ask Panos for work that dispatches a worker, then press Down on the empty composer. Select the run and press Enter for its detail: the phase, the running call and the tail of its output. Press Enter or Right again to follow its live stream across the whole panel, including retries and fleet steps.
 
-![PanCode 0.9.19 with the running coder selected and the Steer coder field open below its task in bookshelf-api.](https://pancode.dev/assets/guides/tui-worker-list.webp)
+![PanCode 0.9.21 with the running coder selected and the Steer coder field open below its task in bookshelf-api.](https://pancode.dev/assets/guides/tui-worker-list.webp)
 
 *Select a running worker and press Space to send it a correction.*
 
@@ -3525,6 +3580,10 @@ With a file selected, press Right. A read-only viewer opens above your draft and
 **What you get**
 
 The file reference goes into your message only when you complete it. Looking at a file sends nothing to the model.
+
+From 0.9.21 the PanCode window on Linux and Windows has the same for the mouse. **Files** at the bottom of the sidebar shows the folder of the tab you are in.
+
+Click a file to read it beside the chat while your draft stays as it is. Right-click it and choose **Mention in the prompt** to put the reference into your message.
 
 ## Follow results on the Board
 
@@ -3613,7 +3672,7 @@ If a worker edits a covered file after the pass, rerun the check before you acce
 
 Required checks run through `verify` without argument or working-directory overrides. Declare subproject checks with the correct working directory in the supported catalog or a root script. The [quality-policy guide](https://pancode.dev/docs/guide/quality-policy.html) explains check identity and freshness.
 
-![PanCode 0.9.19 after the absolute-zero fix, with the edited comparison, the passing test check and the reason the old guard rejected zero.](https://pancode.dev/assets/guides/tui-verify-result.webp)
+![PanCode 0.9.21 after the absolute-zero fix, with the edited comparison, the passing test check and the reason the old guard rejected zero.](https://pancode.dev/assets/guides/tui-verify-result.webp)
 
 *Panos changed the guard in temperature.mjs and reran the test that failed.*
 
@@ -3621,7 +3680,7 @@ Required checks run through `verify` without argument or working-directory overr
 
 On the web, the Session column's **Session files** card lists outputs and session records, **Review changes** lists the files a turn changed, and **Evidence** appears once a run has a record. In the terminal, `/views` opens artifacts and run records.
 
-![PanCode 0.9.19 with the test check selected in /views and the command, approval and test output in the preview.](https://pancode.dev/assets/guides/tui-view-result.webp)
+![PanCode 0.9.21 with the test check selected in /views and the command, approval and test output in the preview.](https://pancode.dev/assets/guides/tui-view-result.webp)
 
 *Select a check in /views to see what ran and which tests passed.*
 
@@ -4071,7 +4130,7 @@ routes:
 
 Type `/routes use local` in the conversation. Open `/routes` to check the result. A job pinned in the session can still override the Setup. If none of the jobs uses it, the header says `custom`.
 
-![PanCode 0.9.19 showing the main chat, agent groups and memory with their assigned models in Who does what.](https://pancode.dev/assets/guides/panterm-routes.webp)
+![PanCode 0.9.21 showing the main chat, agent groups and memory with their assigned models in Who does what.](https://pancode.dev/assets/guides/panterm-routes.webp)
 
 *Use /routes to compare model assignments for this session, this folder or all projects.*
 
@@ -4180,7 +4239,7 @@ Select a row. Press `i` to insert a step after it, `J` or `K` to move a pending 
 
 Proactive memory is separate from the working context. Open `/memory` and use its **Review** tab to approve a proposed lesson with `a`, or press `x` twice to reject it; an observation about one repository should not quietly become a rule for every project.
 
-![PanCode 0.9.19 with the request to remember npm test instead of vitest and the saved project lesson in /memory.](https://pancode.dev/assets/guides/panterm-memory.webp)
+![PanCode 0.9.21 with the request to remember npm test instead of vitest and the saved project lesson in /memory.](https://pancode.dev/assets/guides/panterm-memory.webp)
 
 *Open /memory to inspect a saved lesson and its scope, or forget it.*
 
@@ -4848,7 +4907,7 @@ To join your own session on Linux, macOS or WSL instead, enable access there wit
 
 Use `:brief` for status. With the right access, `:ask` asks a side question and `:interrupt` interrupts a turn.
 
-![PanCode 0.9.19 after /attach pair, with the command to join from a second terminal and the command to stop sharing.](https://pancode.dev/assets/guides/panterm-attach.webp)
+![PanCode 0.9.21 after /attach pair, with the command to join from a second terminal and the command to stop sharing.](https://pancode.dev/assets/guides/panterm-attach.webp)
 
 *Use the session ID and --role pair in the second terminal. Run /attach off to close access.*
 
@@ -5316,7 +5375,7 @@ node --test examples/temperature-calibration/calibration.test.mjs
 
 In the terminal, open `/views` and select the `checked test` row. The preview shows the check, its working directory, the exit status, and the output, so you can compare the answer with what ran. In the web app, **Session files** in the Session column lists the same record.
 
-![PanCode 0.9.19 with the test check selected in /views and the command, approval and test output in the preview.](https://pancode.dev/assets/guides/tui-view-result.webp)
+![PanCode 0.9.21 with the test check selected in /views and the command, approval and test output in the preview.](https://pancode.dev/assets/guides/tui-view-result.webp)
 
 *Select a check in /views to see what ran and which tests passed.*
 
@@ -6186,16 +6245,16 @@ A check that compares numbers leaves a **claim** behind: these results agreed wi
 
 | Mechanism | Source | On by default? | Setting |
 | --- | --- | --- | --- |
-| Check, inspection or change | [check-classifier.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/safety/check-classifier.ts) | Yes | None |
-| Passes set aside by a change | [run-effects.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/safety/run-effects.ts) | Yes | None |
-| Claimed against observed | [finish-contract.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/safety/finish-contract.ts) | Yes, as advice | `PANCODE_RIGOR` |
-| How much evidence is asked for | [rigor.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/safety/rigor.ts) | `normal`; `high` with a quality policy, a validation contract or contained YOLO | `PANCODE_RIGOR` |
-| What a worker says it ran | [validation-grounding.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/validation-grounding.ts) | Yes | None |
-| One record per run | [run-settlement.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/run-settlement.ts) | Yes | None |
-| Seal over the record | [seal.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/telemetry/seal.ts) | Yes | None |
-| Comparison of numbers | [numeric.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/safety/checks/numeric.ts), [reproduce.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/safety/checks/reproduce.ts) | When you declare one | `.pancode/verifiers.yaml` |
-| Claims and contradictions | [edges.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/claims/edges.ts) | With such a check | None |
-| Spending limit | [budget.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/scheduling/budget.ts) | Yes | `safety.limits.sessionCostUsd` |
+| Check, inspection or change | [check-classifier.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/safety/check-classifier.ts) | Yes | None |
+| Passes set aside by a change | [run-effects.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/safety/run-effects.ts) | Yes | None |
+| Claimed against observed | [finish-contract.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/safety/finish-contract.ts) | Yes, as advice | `PANCODE_RIGOR` |
+| How much evidence is asked for | [rigor.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/safety/rigor.ts) | `normal`; `high` with a quality policy, a validation contract or contained YOLO | `PANCODE_RIGOR` |
+| What a worker says it ran | [validation-grounding.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/dispatch/validation-grounding.ts) | Yes | None |
+| One record per run | [run-settlement.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/dispatch/run-settlement.ts) | Yes | None |
+| Seal over the record | [seal.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/telemetry/seal.ts) | Yes | None |
+| Comparison of numbers | [numeric.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/safety/checks/numeric.ts), [reproduce.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/safety/checks/reproduce.ts) | When you declare one | `.pancode/verifiers.yaml` |
+| Claims and contradictions | [edges.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/claims/edges.ts) | With such a check | None |
+| Spending limit | [budget.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/scheduling/budget.ts) | Yes | `safety.limits.sessionCostUsd` |
 
 With `normal` rigor an unchecked change is reported. With `high`, Panos is asked again to run the check or to state why it can't.
 
@@ -6228,7 +6287,7 @@ To read the claims of a project, contradictions included, run `pancode claims`.
 
 ## Take part
 
-[Report a missed edit](https://github.com/panmorphic/pancode/issues) with the order of writes and checks, or [contribute a regression test](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/CONTRIBUTING.md).
+[Report a missed edit](https://github.com/panmorphic/pancode/issues) with the order of writes and checks, or [contribute a regression test](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/CONTRIBUTING.md).
 
 ---
 
@@ -6258,18 +6317,18 @@ A worker with its own copy of the project returns its change as a branch. PanCod
 
 | Mechanism | Source | On by default? | Setting |
 | --- | --- | --- | --- |
-| What a run owes | [obligation.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/obligation.ts) | Yes | None |
-| The verdict | [grading.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/grading.ts) | Yes | None |
-| Second try on another model | [retry-route-plan.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/retry-route-plan.ts) | Yes, if the route lists one | `fleet.retry.maxRetries` |
-| Review | [evidence-packet.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/evidence-packet.ts), [gate-decisions.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/gate-decisions.ts) | When you ask | `review` on a dispatch |
-| Checks PanCode runs itself | [host-verification.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/host-verification.ts) | When checks are declared | `.pancode/verifiers.yaml` |
-| A failed check tried on the code before the change | [host-verification-replay.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/host-verification-replay.ts) | With bubblewrap, for work in its own copy | None |
-| Second look at tests a worker wrote itself | [attempt-verify.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/attempt-verify.ts) | Yes | None |
-| Merge or hold | [merge-gate.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/merge-gate.ts) | Yes | None |
-| One group of writers in a checkout | [writer-set.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/writer-set.ts) | Yes | None |
-| Slots per machine and model | [capacity-lease.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/capacity-lease.ts) | Yes | `fleet.concurrency` |
-| Move past a full or limited model | [route-smart-order.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/route-smart-order.ts) | Yes, with several targets | None |
-| Resume a playbook | [fleet-resume.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/fleet-resume.ts) | When you ask | `pancode fleet run --resume` |
+| What a run owes | [obligation.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/dispatch/obligation.ts) | Yes | None |
+| The verdict | [grading.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/dispatch/grading.ts) | Yes | None |
+| Second try on another model | [retry-route-plan.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/dispatch/retry-route-plan.ts) | Yes, if the route lists one | `fleet.retry.maxRetries` |
+| Review | [evidence-packet.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/dispatch/evidence-packet.ts), [gate-decisions.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/dispatch/gate-decisions.ts) | When you ask | `review` on a dispatch |
+| Checks PanCode runs itself | [host-verification.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/dispatch/host-verification.ts) | When checks are declared | `.pancode/verifiers.yaml` |
+| A failed check tried on the code before the change | [host-verification-replay.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/dispatch/host-verification-replay.ts) | With bubblewrap, for work in its own copy | None |
+| Second look at tests a worker wrote itself | [attempt-verify.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/dispatch/attempt-verify.ts) | Yes | None |
+| Merge or hold | [merge-gate.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/dispatch/merge-gate.ts) | Yes | None |
+| One group of writers in a checkout | [writer-set.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/dispatch/writer-set.ts) | Yes | None |
+| Slots per machine and model | [capacity-lease.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/dispatch/capacity-lease.ts) | Yes | `fleet.concurrency` |
+| Move past a full or limited model | [route-smart-order.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/dispatch/route-smart-order.ts) | Yes, with several targets | None |
+| Resume a playbook | [fleet-resume.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/dispatch/fleet-resume.ts) | When you ask | `pancode fleet run --resume` |
 
 ## What the source does not promise
 
@@ -6308,7 +6367,7 @@ pancode fleet capacity --workers 3 --disk 20GB
 
 ## Take part
 
-[Suggest a bug](https://github.com/panmorphic/pancode/issues) with a regression test or [contribute a case](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/CONTRIBUTING.md) for the [review workflow](https://pancode.dev/tutorials/run-a-playbook-and-land-it.html). The neighbouring question is [when several coders on one task pay off](https://pancode.dev/research/fleets-and-local-models.html).
+[Suggest a bug](https://github.com/panmorphic/pancode/issues) with a regression test or [contribute a case](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/CONTRIBUTING.md) for the [review workflow](https://pancode.dev/tutorials/run-a-playbook-and-land-it.html). The neighbouring question is [when several coders on one task pay off](https://pancode.dev/research/fleets-and-local-models.html).
 
 ---
 
@@ -6367,11 +6426,11 @@ pancode memory log
 
 ## Where this lives in the source
 
-[guardian-gate.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/memory/guardian-gate.ts) decides what becomes a lesson, [lesson-evidence.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/memory/lesson-evidence.ts) ties a claim to what PanCode saw, and [lesson-use.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/memory/lesson-use.ts) keeps the counts. Memory is on by default; `context.memory.enabled` turns all of it off. The [memory guide](https://pancode.dev/docs/guide/proactive-memory.html) has every setting.
+[guardian-gate.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/memory/guardian-gate.ts) decides what becomes a lesson, [lesson-evidence.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/memory/lesson-evidence.ts) ties a claim to what PanCode saw, and [lesson-use.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/memory/lesson-use.ts) keeps the counts. Memory is on by default; `context.memory.enabled` turns all of it off. The [memory guide](https://pancode.dev/docs/guide/proactive-memory.html) has every setting.
 
 ## Take part
 
-[Report a lesson](https://github.com/panmorphic/pancode/issues) that arrived too late or was wrong, or [contribute a test](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/CONTRIBUTING.md) for when PanCode should keep one back. A task whose first obvious command always fails would make a good trial.
+[Report a lesson](https://github.com/panmorphic/pancode/issues) that arrived too late or was wrong, or [contribute a test](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/CONTRIBUTING.md) for when PanCode should keep one back. A task whose first obvious command always fails would make a good trial.
 
 ---
 
@@ -6400,16 +6459,16 @@ In a Git project, PanCode also takes a snapshot before a turn first changes some
 
 | Mechanism | Source | On by default? | Setting |
 | --- | --- | --- | --- |
-| The order of decisions | [admission.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/safety/admission.ts) | Yes | `safety.autonomy` |
-| Fixed blocks | [yolo-floor.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/safety/yolo-floor.ts) | Yes | None |
-| Sandbox for the main session | [main-session.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/core/sandbox/main-session.ts), [containment.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/safety/containment.ts) | Yes, where one exists | `safety.sandbox` |
-| Network from inside it | [proxy.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/core/sandbox/egress/proxy.ts) | Through the proxy; off for workers | `safety.egress` |
-| Safety judge | [safety-judge.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/safety/safety-judge.ts) | Yes | `safety.judge.enabled` |
-| Text handed to a program | [heredoc-scan.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/safety/heredoc-scan.ts) | Yes | None |
-| Snapshots | [trigger.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/session/workspace-snapshots/trigger.ts), [rewind.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/session/workspace-snapshots/rewind.ts) | Yes | `safety.snapshots` |
-| Models you pay for by the token | [metered-approval.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/scheduling/metered-approval.ts) | Asks first | `safety.meteredCalls` |
-| Where project content may go | [information-flow.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/safety/information-flow.ts) | No, needs a project policy | [The guide](https://pancode.dev/docs/guide/information-flow.html) |
-| Signed package index | [hub-trust.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/hub/hub-trust.ts) | Yes | None |
+| The order of decisions | [admission.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/safety/admission.ts) | Yes | `safety.autonomy` |
+| Fixed blocks | [yolo-floor.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/safety/yolo-floor.ts) | Yes | None |
+| Sandbox for the main session | [main-session.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/core/sandbox/main-session.ts), [containment.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/safety/containment.ts) | Yes, where one exists | `safety.sandbox` |
+| Network from inside it | [proxy.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/core/sandbox/egress/proxy.ts) | Through the proxy; off for workers | `safety.egress` |
+| Safety judge | [safety-judge.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/safety/safety-judge.ts) | Yes | `safety.judge.enabled` |
+| Text handed to a program | [heredoc-scan.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/safety/heredoc-scan.ts) | Yes | None |
+| Snapshots | [trigger.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/session/workspace-snapshots/trigger.ts), [rewind.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/session/workspace-snapshots/rewind.ts) | Yes | `safety.snapshots` |
+| Models you pay for by the token | [metered-approval.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/scheduling/metered-approval.ts) | Asks first | `safety.meteredCalls` |
+| Where project content may go | [information-flow.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/safety/information-flow.ts) | No, needs a project policy | [The guide](https://pancode.dev/docs/guide/information-flow.html) |
+| Signed package index | [hub-trust.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/hub/hub-trust.ts) | Yes | None |
 
 A project's own settings can make autonomy, the sandbox and the network stricter. They cannot loosen them.
 
@@ -6451,7 +6510,7 @@ Fewer prompts alone do not tell you that PanCode made the right calls. [Let it w
 
 ## Take part
 
-[Report a mismatch](https://github.com/panmorphic/pancode/issues) with a harmless example, or [contribute a test](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/CONTRIBUTING.md) for the decision you expected. Commands that hide what they do are the most useful ones.
+[Report a mismatch](https://github.com/panmorphic/pancode/issues) with a harmless example, or [contribute a test](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/CONTRIBUTING.md) for the decision you expected. Commands that hide what they do are the most useful ones.
 
 ---
 
@@ -6469,7 +6528,7 @@ A colleague sends you the record of an agent's run. Did it happen as it says? A 
 
 This page describes PanCode 0.9.20, read from its source.
 
-A run writes its journal line by line, and each line carries a hash of the one before. When the run ends, PanCode closes the journal with a seal and writes a list of every file with its size and hash. [seal.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/telemetry/seal.ts) does both. The folder then holds all that is needed to check it, on any machine, without PanCode's other files.
+A run writes its journal line by line, and each line carries a hash of the one before. When the run ends, PanCode closes the journal with a seal and writes a list of every file with its size and hash. [seal.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/telemetry/seal.ts) does both. The folder then holds all that is needed to check it, on any machine, without PanCode's other files.
 
 This is on for every run and has no switch. A run that was interrupted before the end has no seal, and says so.
 
@@ -6510,7 +6569,7 @@ The filtered copy gets a seal of its own. PanCode uploads nothing.
 
 ## Take part
 
-[Report a gap](https://github.com/panmorphic/pancode/issues) in what you could verify, or [contribute an archive test](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/CONTRIBUTING.md). Keep private run data out of the report. How a signature could be added without an account or a server is a question we would like to discuss.
+[Report a gap](https://github.com/panmorphic/pancode/issues) in what you could verify, or [contribute an archive test](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/CONTRIBUTING.md). Keep private run data out of the report. How a signature could be added without an account or a server is a question we would like to discuss.
 
 ---
 
@@ -6540,14 +6599,14 @@ What the server reports about a model outranks what a list says about it. Your s
 
 | Mechanism | Source | On by default? | Setting |
 | --- | --- | --- | --- |
-| Prompt order | [compiler.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/prompts/compiler.ts) | Yes | None |
-| Prompt text | [fragments](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/prompts/fragments/identity/pancode-v2.md) | Yes, `v2` | `prompts.profile` |
-| Notes for one model | [model-guidance.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/prompts/model-guidance.ts) | Yes | None |
-| Cache refresh in a long wait | [turn-keepalive.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/session-control/turn-keepalive.ts), [cache-keepalive.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/engine/cache-keepalive.ts) | Yes | `chat.cacheKeepalive` |
-| Prompt sent before you type | [turn-prewarm.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/session-control/turn-prewarm.ts) | No | `chat.prewarm` |
-| Workers wait for a shared prefix | [prefix-stagger.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/prefix-stagger.ts) | Yes | `fleet.staggerSharedPrefix` |
-| What a model can do | [capabilities.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/providers/capabilities.ts) | Yes | `capabilities` on a connection |
-| Cache accounting per call | [cache-physics.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/telemetry/cache-physics.ts) | Yes | None |
+| Prompt order | [compiler.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/prompts/compiler.ts) | Yes | None |
+| Prompt text | [fragments](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/prompts/fragments/identity/pancode-v2.md) | Yes, `v2` | `prompts.profile` |
+| Notes for one model | [model-guidance.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/prompts/model-guidance.ts) | Yes | None |
+| Cache refresh in a long wait | [turn-keepalive.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/session-control/turn-keepalive.ts), [cache-keepalive.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/engine/cache-keepalive.ts) | Yes | `chat.cacheKeepalive` |
+| Prompt sent before you type | [turn-prewarm.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/session-control/turn-prewarm.ts) | No | `chat.prewarm` |
+| Workers wait for a shared prefix | [prefix-stagger.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/dispatch/prefix-stagger.ts) | Yes | `fleet.staggerSharedPrefix` |
+| What a model can do | [capabilities.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/providers/capabilities.ts) | Yes | `capabilities` on a connection |
+| Cache accounting per call | [cache-physics.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/telemetry/cache-physics.ts) | Yes | None |
 
 ## What the source does not promise
 
@@ -6586,7 +6645,7 @@ Add `--show-system-prompt` for the full text. To find out whether one of your ow
 
 ## Take part
 
-If you can reproduce an unexplained cache miss, [report the route and the order of calls](https://github.com/panmorphic/pancode/issues) without prompt text. [Contribute a test](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/CONTRIBUTING.md) for the case. A [small decision model](https://pancode.dev/research/system-one-decisions.html) is the other open question about drivers.
+If you can reproduce an unexplained cache miss, [report the route and the order of calls](https://github.com/panmorphic/pancode/issues) without prompt text. [Contribute a test](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/CONTRIBUTING.md) for the case. A [small decision model](https://pancode.dev/research/system-one-decisions.html) is the other open question about drivers.
 
 ---
 
@@ -6649,11 +6708,11 @@ pancode arena "Add a --json flag to the export command" \
 
 ## Where this lives in the source
 
-[dispatch-contest.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/tools/dispatch-contest.ts) runs the rounds, [paired-grade.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/tools/verify/paired-grade.ts) decides whether a gain is real, and [capacity-lease.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/capacity-lease.ts) keeps coders from crowding one local model. The guide has every option and limit.
+[dispatch-contest.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/tools/dispatch-contest.ts) runs the rounds, [paired-grade.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/tools/verify/paired-grade.ts) decides whether a gain is real, and [capacity-lease.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/dispatch/capacity-lease.ts) keeps coders from crowding one local model. The guide has every option and limit.
 
 ## Take part
 
-[Suggest a bug](https://github.com/panmorphic/pancode/issues) with several plausible fixes, share an arena whose result surprised you, or [contribute a test](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/CONTRIBUTING.md) that tells good fixes from bad ones. Leave private code out.
+[Suggest a bug](https://github.com/panmorphic/pancode/issues) with several plausible fixes, share an arena whose result surprised you, or [contribute a test](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/CONTRIBUTING.md) that tells good fixes from bad ones. Leave private code out.
 
 ---
 
@@ -6683,21 +6742,21 @@ If the view is still too large, a model writes a summary. PanCode adds file hash
 
 | Mechanism | Source | On by default? | Setting |
 | --- | --- | --- | --- |
-| What leaves, and in which order | [rungs.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/context/working-set/policies/rungs.ts), [compose.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/context/working-set/policies/compose.ts) | Yes | `context.workingSet.enabled`, `context.workingSet.policy` |
-| Price of a cache rewrite | [cache-price.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/context/working-set/policies/cache-price.ts) | Yes | None |
-| Extra protection for a kind of work | [profiles.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/context/working-set/policies/profiles.ts) | No | `context.workingSet.profile` |
-| Bring a result back | [recall.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/context/working-set/recall.ts) | Yes | None |
-| Summary | [auto.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/session/compaction/auto.ts), [flow.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/memory/compaction/flow.ts) | Yes | `context.compaction.auto` |
-| Measured facts beside it | [exact-facts.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/session/compaction/exact-facts.ts) | Yes | None |
-| No edit from memory | [stale-edit-guard.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/memory/compaction/stale-edit-guard.ts) | Yes | None |
-| Lessons across sessions | [guardian-gate.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/memory/guardian-gate.ts), [lesson-use.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/memory/lesson-use.ts) | Yes | `context.memory.enabled` |
-| Map of your home folder | [home-map.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/context/home-map.ts) | No | `context.homeMap.enabled` |
+| What leaves, and in which order | [rungs.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/context/working-set/policies/rungs.ts), [compose.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/context/working-set/policies/compose.ts) | Yes | `context.workingSet.enabled`, `context.workingSet.policy` |
+| Price of a cache rewrite | [cache-price.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/context/working-set/policies/cache-price.ts) | Yes | None |
+| Extra protection for a kind of work | [profiles.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/context/working-set/policies/profiles.ts) | No | `context.workingSet.profile` |
+| Bring a result back | [recall.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/context/working-set/recall.ts) | Yes | None |
+| Summary | [auto.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/session/compaction/auto.ts), [flow.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/memory/compaction/flow.ts) | Yes | `context.compaction.auto` |
+| Measured facts beside it | [exact-facts.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/session/compaction/exact-facts.ts) | Yes | None |
+| No edit from memory | [stale-edit-guard.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/memory/compaction/stale-edit-guard.ts) | Yes | None |
+| Lessons across sessions | [guardian-gate.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/memory/guardian-gate.ts), [lesson-use.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/memory/lesson-use.ts) | Yes | `context.memory.enabled` |
+| Map of your home folder | [home-map.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/context/home-map.ts) | No | `context.homeMap.enabled` |
 
-These rules cover the main agent. A worker keeps its context small with [a guard of its own](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/context/worker/pressure.ts).
+These rules cover the main agent. A worker keeps its context small with [a guard of its own](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/context/worker/pressure.ts).
 
 ## What is known so far
 
-The repository holds a [replay bench](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/scripts/evals/working-set-replay/run.ts). It takes a recorded or generated session, applies each rule and counts what a later step still needed. It also runs a random rule and one that knows the future, so you can see how much room is left.
+The repository holds a [replay bench](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/scripts/evals/working-set-replay/run.ts). It takes a recorded or generated session, applies each rule and counts what a later step still needed. It also runs a random rule and one that knows the future, so you can see how much room is left.
 
 We ran it on the three generated sets at 0.9.18. With the smallest window the rules were nearly level. With the two larger ones, `structural-v2` kept more of what later steps went back to than age alone, and age alone rewrote less of the cache. Neither wins on both counts.
 
@@ -6724,7 +6783,7 @@ Open `/context` during a [long task](https://pancode.dev/tutorials/keep-long-cod
 
 ## Take part
 
-[Suggest a task](https://github.com/panmorphic/pancode/issues) where an old result matters later, or [contribute a rule or a case](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/CONTRIBUTING.md) to the replay bench. Two questions sit next to this one: [which facts survive a summary](https://pancode.dev/research/context-and-retrieval.html) and [whether a lesson prevents a repeat mistake](https://pancode.dev/research/proactive-memory.html).
+[Suggest a task](https://github.com/panmorphic/pancode/issues) where an old result matters later, or [contribute a rule or a case](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/CONTRIBUTING.md) to the replay bench. Two questions sit next to this one: [which facts survive a summary](https://pancode.dev/research/context-and-retrieval.html) and [whether a lesson prevents a repeat mistake](https://pancode.dev/research/proactive-memory.html).
 
 ---
 
@@ -6789,7 +6848,7 @@ What a good tolerance is for a given solver, and whether agents drift past it mo
 
 ## Take part
 
-[Propose a public reference case](https://github.com/panmorphic/pancode/issues) or [contribute a check](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/CONTRIBUTING.md) that catches a known numerical error. The [accounting page](https://pancode.dev/research/accounting.html) explains how PanCode notices that a check is out of date.
+[Propose a public reference case](https://github.com/panmorphic/pancode/issues) or [contribute a check](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/CONTRIBUTING.md) that catches a known numerical error. The [accounting page](https://pancode.dev/research/accounting.html) explains how PanCode notices that a check is out of date.
 
 ---
 
@@ -6849,11 +6908,11 @@ Finding the rule again doesn't mean it survived the summary. It means it was wri
 
 ## Where this lives in the source
 
-[ledger-extract.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/memory/compaction/ledger-extract.ts) keeps your sentences, [exact-facts.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/session/compaction/exact-facts.ts) measures the files, and [stale-edit-guard.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/memory/compaction/stale-edit-guard.ts) refuses the blind edit. All three are on by default and have no switch. `context.compaction.auto` turns automatic summaries off.
+[ledger-extract.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/memory/compaction/ledger-extract.ts) keeps your sentences, [exact-facts.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/session/compaction/exact-facts.ts) measures the files, and [stale-edit-guard.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/memory/compaction/stale-edit-guard.ts) refuses the blind edit. All three are on by default and have no switch. `context.compaction.auto` turns automatic summaries off.
 
 ## Take part
 
-[Report a lost constraint](https://github.com/panmorphic/pancode/issues) with a public fixture, or [contribute a test](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/CONTRIBUTING.md) that checks the output. The page on [what leaves the prompt first](https://pancode.dev/research/memory.html) covers the step before a summary.
+[Report a lost constraint](https://github.com/panmorphic/pancode/issues) with a public fixture, or [contribute a test](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/CONTRIBUTING.md) that checks the output. The page on [what leaves the prompt first](https://pancode.dev/research/memory.html) covers the step before a summary.
 
 ---
 
@@ -6901,8 +6960,8 @@ Check the answer against the source yourself. `pancode telemetry calls <session>
 
 ## Where this lives in the source
 
-[consult.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/system-one/points/consult.ts), [judge-screen.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/system-one/points/judge-screen.ts) and [triage.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/system-one/points/triage.ts) hold the three uses. [systemone.ts](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/system-one/engines/systemone.ts) talks to a server that offers `POST /v1/systemone`, so you can bring your own model. PanCode ships none, and no training data.
+[consult.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/system-one/points/consult.ts), [judge-screen.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/system-one/points/judge-screen.ts) and [triage.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/system-one/points/triage.ts) hold the three uses. [systemone.ts](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/system-one/engines/systemone.ts) talks to a server that offers `POST /v1/systemone`, so you can bring your own model. PanCode ships none, and no training data.
 
 ## Take part
 
-[Suggest a search](https://github.com/panmorphic/pancode/issues) with a known answer that needs a function body, or [contribute a filter test](https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/CONTRIBUTING.md). Keep the settings names in mind when you write scripts: they may change between releases.
+[Suggest a search](https://github.com/panmorphic/pancode/issues) with a known answer that needs a function body, or [contribute a filter test](https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/CONTRIBUTING.md). Keep the settings names in mind when you write scripts: they may change between releases.

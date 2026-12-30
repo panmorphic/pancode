@@ -87,49 +87,49 @@
 </thead>
 <tbody><tr>
 <td>Prompt order</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/prompts/compiler.ts">compiler.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/prompts/compiler.ts">compiler.ts</a></td>
 <td>Yes</td>
 <td>None</td>
 </tr>
 <tr>
 <td>Prompt text</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/prompts/fragments/identity/pancode-v2.md">fragments</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/prompts/fragments/identity/pancode-v2.md">fragments</a></td>
 <td>Yes, <code>v2</code></td>
 <td><code>prompts.profile</code></td>
 </tr>
 <tr>
 <td>Notes for one model</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/prompts/model-guidance.ts">model-guidance.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/prompts/model-guidance.ts">model-guidance.ts</a></td>
 <td>Yes</td>
 <td>None</td>
 </tr>
 <tr>
 <td>Cache refresh in a long wait</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/session-control/turn-keepalive.ts">turn-keepalive.ts</a>, <a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/engine/cache-keepalive.ts">cache-keepalive.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/session-control/turn-keepalive.ts">turn-keepalive.ts</a>, <a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/engine/cache-keepalive.ts">cache-keepalive.ts</a></td>
 <td>Yes</td>
 <td><code>chat.cacheKeepalive</code></td>
 </tr>
 <tr>
 <td>Prompt sent before you type</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/session-control/turn-prewarm.ts">turn-prewarm.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/session-control/turn-prewarm.ts">turn-prewarm.ts</a></td>
 <td>No</td>
 <td><code>chat.prewarm</code></td>
 </tr>
 <tr>
 <td>Workers wait for a shared prefix</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/prefix-stagger.ts">prefix-stagger.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/dispatch/prefix-stagger.ts">prefix-stagger.ts</a></td>
 <td>Yes</td>
 <td><code>fleet.staggerSharedPrefix</code></td>
 </tr>
 <tr>
 <td>What a model can do</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/providers/capabilities.ts">capabilities.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/providers/capabilities.ts">capabilities.ts</a></td>
 <td>Yes</td>
 <td><code>capabilities</code> on a connection</td>
 </tr>
 <tr>
 <td>Cache accounting per call</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/telemetry/cache-physics.ts">cache-physics.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/telemetry/cache-physics.ts">cache-physics.ts</a></td>
 <td>Yes</td>
 <td>None</td>
 </tr>
@@ -154,7 +154,7 @@ pancode telemetry cost &quot;$SESSION_ID&quot;</code></pre></div>
 <div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode run --dry-run &quot;Fix the failing parser test&quot;</code></pre></div>
 <p>Add <code>--show-system-prompt</code> for the full text. To find out whether one of your own rules earns its place in it, <a href="/research/fleets-and-local-models.html#ask-whether-a-rule-helps">run the same coder with and without it</a>.</p>
 <h2 id="take-part">Take part</h2>
-<p>If you can reproduce an unexplained cache miss, <a href="https://github.com/panmorphic/pancode/issues">report the route and the order of calls</a> without prompt text. <a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/CONTRIBUTING.md">Contribute a test</a> for the case. A <a href="/research/system-one-decisions.html">small decision model</a> is the other open question about drivers.</p>
+<p>If you can reproduce an unexplained cache miss, <a href="https://github.com/panmorphic/pancode/issues">report the route and the order of calls</a> without prompt text. <a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/CONTRIBUTING.md">Contribute a test</a> for the case. A <a href="/research/system-one-decisions.html">small decision model</a> is the other open question about drivers.</p>
 
         <h2 id="related-guides">Related guides</h2><nav class="guide-next" aria-label="Related guides"><ul><li><a href="/docs/guide/configuration-and-connections.html">Connect a model</a></li></ul></nav>
       </div>

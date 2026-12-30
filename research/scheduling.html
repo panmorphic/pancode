@@ -88,73 +88,73 @@
 </thead>
 <tbody><tr>
 <td>What a run owes</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/obligation.ts">obligation.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/dispatch/obligation.ts">obligation.ts</a></td>
 <td>Yes</td>
 <td>None</td>
 </tr>
 <tr>
 <td>The verdict</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/grading.ts">grading.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/dispatch/grading.ts">grading.ts</a></td>
 <td>Yes</td>
 <td>None</td>
 </tr>
 <tr>
 <td>Second try on another model</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/retry-route-plan.ts">retry-route-plan.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/dispatch/retry-route-plan.ts">retry-route-plan.ts</a></td>
 <td>Yes, if the route lists one</td>
 <td><code>fleet.retry.maxRetries</code></td>
 </tr>
 <tr>
 <td>Review</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/evidence-packet.ts">evidence-packet.ts</a>, <a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/gate-decisions.ts">gate-decisions.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/dispatch/evidence-packet.ts">evidence-packet.ts</a>, <a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/dispatch/gate-decisions.ts">gate-decisions.ts</a></td>
 <td>When you ask</td>
 <td><code>review</code> on a dispatch</td>
 </tr>
 <tr>
 <td>Checks PanCode runs itself</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/host-verification.ts">host-verification.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/dispatch/host-verification.ts">host-verification.ts</a></td>
 <td>When checks are declared</td>
 <td><code>.pancode/verifiers.yaml</code></td>
 </tr>
 <tr>
 <td>A failed check tried on the code before the change</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/host-verification-replay.ts">host-verification-replay.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/dispatch/host-verification-replay.ts">host-verification-replay.ts</a></td>
 <td>With bubblewrap, for work in its own copy</td>
 <td>None</td>
 </tr>
 <tr>
 <td>Second look at tests a worker wrote itself</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/attempt-verify.ts">attempt-verify.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/dispatch/attempt-verify.ts">attempt-verify.ts</a></td>
 <td>Yes</td>
 <td>None</td>
 </tr>
 <tr>
 <td>Merge or hold</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/merge-gate.ts">merge-gate.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/dispatch/merge-gate.ts">merge-gate.ts</a></td>
 <td>Yes</td>
 <td>None</td>
 </tr>
 <tr>
 <td>One group of writers in a checkout</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/writer-set.ts">writer-set.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/dispatch/writer-set.ts">writer-set.ts</a></td>
 <td>Yes</td>
 <td>None</td>
 </tr>
 <tr>
 <td>Slots per machine and model</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/capacity-lease.ts">capacity-lease.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/dispatch/capacity-lease.ts">capacity-lease.ts</a></td>
 <td>Yes</td>
 <td><code>fleet.concurrency</code></td>
 </tr>
 <tr>
 <td>Move past a full or limited model</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/route-smart-order.ts">route-smart-order.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/dispatch/route-smart-order.ts">route-smart-order.ts</a></td>
 <td>Yes, with several targets</td>
 <td>None</td>
 </tr>
 <tr>
 <td>Resume a playbook</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/src/domains/dispatch/fleet-resume.ts">fleet-resume.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/dispatch/fleet-resume.ts">fleet-resume.ts</a></td>
 <td>When you ask</td>
 <td><code>pancode fleet run --resume</code></td>
 </tr>
@@ -178,7 +178,7 @@
 <h2 id="planned-evaluation">Planned evaluation</h2>
 <p><strong>Planned, not yet run.</strong> We&#39;ll compare a lone coder, a coder that checks and repairs its own patch, and a coder with a reviewer. We&#39;ll use public bugs and independent tests, then compare elapsed time and token use per accepted patch.</p>
 <h2 id="take-part">Take part</h2>
-<p><a href="https://github.com/panmorphic/pancode/issues">Suggest a bug</a> with a regression test or <a href="https://github.com/panmorphic/pancode/blob/916ae9b139f4b9c55869a687ca956cf74a3c2db7/CONTRIBUTING.md">contribute a case</a> for the <a href="/tutorials/run-a-playbook-and-land-it.html">review workflow</a>. The neighbouring question is <a href="/research/fleets-and-local-models.html">when several coders on one task pay off</a>.</p>
+<p><a href="https://github.com/panmorphic/pancode/issues">Suggest a bug</a> with a regression test or <a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/CONTRIBUTING.md">contribute a case</a> for the <a href="/tutorials/run-a-playbook-and-land-it.html">review workflow</a>. The neighbouring question is <a href="/research/fleets-and-local-models.html">when several coders on one task pay off</a>.</p>
 
         <h2 id="related-guides">Related guides</h2><nav class="guide-next" aria-label="Related guides"><ul><li><a href="/docs/guide/fleet-dispatch.html">Workers and fleets</a></li><li><a href="/docs/guide/built-in-agents.html">Built-in and custom agents</a></li></ul></nav>
       </div>
