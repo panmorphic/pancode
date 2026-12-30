@@ -9,7 +9,7 @@ import type { RunVerdict } from "./grading.js";
 /**
  * Shared run + receipt types for the dispatch domain.
  *
- * RunEnvelope is the live record kept in the ledger (runs.json). RunResult is
+ * RunEnvelope is the live record kept in the ledger (runs.db). RunResult is
  * the in-memory value dispatch hands its caller when a run finishes; the run's
  * persisted record is its run.settled and run.sealed (#434). Both are pure data:
  * no class methods, no engine refs.
@@ -527,7 +527,7 @@ export interface RunEnvelope {
 	cwd: string;
 	/**
 	 * The run's spend so far, one fact per quantity; it becomes the run.settled spend when the run ends (#434). The
-	 * owner's in-memory row tracks its meter, but runs.json takes it only at lifecycle writes, so a reader in another
+	 * owner's in-memory row tracks its meter, but runs.db takes it only at lifecycle writes, so a reader in another
 	 * process folds a live run's spend from the run's journal instead (FL-24).
 	 */
 	spend: RunUsageFacts;

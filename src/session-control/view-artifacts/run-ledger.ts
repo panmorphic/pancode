@@ -31,7 +31,7 @@ function viewOwnership(deps: ArtifactProviderDeps): DispatchOwnership {
 
 function allRunEnvelopes(deps: ArtifactProviderDeps): RunEnvelope[] {
 	// The in-process dispatch ledger only sees runs created by this process.
-	// A headless `pancode run` in another process writes runs.json and run journals
+	// A headless `pancode run` in another process writes runs.db and run journals
 	// directly, so every listing re-reads the disk ledger and merges runs the
 	// in-memory mirror has not hydrated.
 	let fromMemory: RunEnvelope[] = [];
@@ -41,7 +41,7 @@ function allRunEnvelopes(deps: ArtifactProviderDeps): RunEnvelope[] {
 		fromMemory = [];
 	}
 	const seen = new Set(fromMemory.map((env) => env.id));
-	// The ledger's own reader, so a runs.json the dispatch domain refuses lists nothing here either (#434).
+	// The ledger's own reader, so a runs.db the dispatch domain refuses lists nothing here either (#434).
 	const fromDisk = readLedgerSnapshot(null, deps.stateDir).runs.filter((env) => !seen.has(env.id));
 	return [...fromMemory, ...fromDisk];
 }

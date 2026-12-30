@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Panmorphic
 import assert, { deepStrictEqual, match, ok, rejects, strictEqual, throws } from "node:assert/strict";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import {
 	existsSync,
 	mkdirSync,
@@ -14,14 +14,15 @@ import {
 } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import path, { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, it, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { installDiagnosticSink } from "../../src/core/diagnostics.js";
+import { readRunLedger, runLedgerPath, writeRunLedger } from "../../src/core/run-ledger.js";
 import { setThreadSettingsSource } from "../../src/core/settings-layers.js";
-import { withStateFileLock } from "../../src/core/state-file-lock.js";
 import { makeTelemetryRecord } from "../../src/core/telemetry/envelope.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import { newAttemptId, newCallId } from "../../src/core/telemetry/ids.js";
@@ -71,6 +72,7 @@ import { emitSettledDispatchEvent } from "../../src/domains/dispatch/run-finish.
 import { settleUnfinishedRun } from "../../src/domains/dispatch/run-settlement.js";
 import { openRunTelemetry } from "../../src/domains/dispatch/run-telemetry.js";
 import { openRunRegistry } from "../../src/domains/dispatch/state.js";
+import type { RunEnvelope } from "../../src/domains/dispatch/types.js";
 import {
 	type SpawnedWorker,
 	type SpawnedWorkerResult,
@@ -333,8 +335,7 @@ describe("dispatch heartbeat and finalization", () => {
 			heartbeatSpec: { windowMs: 10, graceMs: 10 },
 			monotonicNow: () => monotonic,
 		});
-		let releaseLock: (() => void) | undefined;
-		let lock: Promise<void> | undefined;
+		let holder: DatabaseSync | undefined;
 		await bundle.extension.start();
 		try {
 			const batch = await bundle.contract.dispatchBatch(
@@ -342,14 +343,8 @@ describe("dispatch heartbeat and finalization", () => {
 			);
 			strictEqual(spawned, 2);
 			const runIds = bundle.contract.listRuns().map((run) => run.id);
-			let locked = false;
-			lock = withStateFileLock(join(stateDir, "runs.json"), async () => {
-				locked = true;
-				await new Promise<void>((resolve) => {
-					releaseLock = resolve;
-				});
-			});
-			await waitFor(() => locked);
+			holder = new DatabaseSync(runLedgerPath(stateDir));
+			holder.exec("BEGIN IMMEDIATE");
 			for (const worker of workers) worker.finish();
 			await waitFor(() =>
 				runIds.every((id) => readSettledRun(stateDir, id) !== null && bundle.contract.getRun(id)?.status === "completed"),
@@ -360,8 +355,7 @@ describe("dispatch heartbeat and finalization", () => {
 				t.mock.timers.tick(10);
 				statuses.push(runIds.map((id) => bundle.contract.getRun(id)?.status));
 			}
-			releaseLock?.();
-			await lock;
+			holder.exec("COMMIT");
 			const receipts = await batch.finalPromise;
 			for (const id of runIds) ok(readVerifiedRun(stateDir, id));
 			strictEqual(readFileSync(checkLog, "utf8"), "checked\n", "batch check actually ran once");
@@ -385,8 +379,7 @@ describe("dispatch heartbeat and finalization", () => {
 			const sibling = receipts.find((receipt) => receipt.runId !== owner.runId);
 			strictEqual(sibling?.hostVerification?.checks[0]?.evidenceRunId, owner.runId);
 		} finally {
-			releaseLock?.();
-			await lock;
+			holder?.close();
 			for (const worker of workers) worker.finish();
 			await bundle.extension.stop?.();
 		}
@@ -500,11 +493,8 @@ describe("dispatch heartbeat and finalization", () => {
 		});
 		const diskPid = (runId: string): number | null => {
 			try {
-				const rows = JSON.parse(readFileSync(join(stateDir, "runs.json"), "utf8")) as Array<{
-					id: string;
-					pid: number | null;
-				}>;
-				return rows.find((row) => row.id === runId)?.pid ?? null;
+				const rows = readRunLedger(stateDir) as ReadonlyArray<{ id: string; pid: number | null }> | null;
+				return rows?.find((row) => row.id === runId)?.pid ?? null;
 			} catch {
 				return null;
 			}
@@ -514,7 +504,7 @@ describe("dispatch heartbeat and finalization", () => {
 			const run = await bundle.contract.dispatch(request);
 			monotonic = 1_000;
 			t.mock.timers.tick(1_000);
-			// Must persist pid: process.pid to runs.json after one tick so a sibling PanCode's startup recovery cannot reap it.
+			// Must persist pid: process.pid to runs.db after one tick so a sibling PanCode's startup recovery cannot reap it.
 			await waitFor(() => diskPid(run.runId) === process.pid);
 			for (let sec = 2; sec <= 30; sec += 1) {
 				monotonic = sec * 1_000;
@@ -548,7 +538,7 @@ describe("dispatch heartbeat and finalization", () => {
 		}
 	});
 
-	it("never rewrites runs.json for a live worker's spend; a heartbeat transition does (FL-24)", async (t) => {
+	it("never writes runs.db for a live worker's spend; a heartbeat transition does (FL-24)", async (t) => {
 		t.mock.timers.enable({ apis: ["setInterval"] });
 		const stateDir = process.env.PANCODE_STATE_DIR;
 		ok(stateDir);
@@ -624,14 +614,12 @@ describe("dispatch heartbeat and finalization", () => {
 		await bundle.extension.start();
 		try {
 			const run = await bundle.contract.dispatch(request);
-			const ledgerFile = () => readFileSync(join(stateDir, "runs.json"), "utf8");
-			const rowOnDisk = () =>
-				(JSON.parse(ledgerFile()) as Array<{ id: string; status: string; spend: unknown }>).find(
-					(row) => row.id === run.runId,
-				);
+			// The same array until some process writes.
+			const stored = () => (readRunLedger(stateDir) ?? []) as ReadonlyArray<RunEnvelope>;
+			const rowOnDisk = () => stored().find((row) => row.id === run.runId);
 			const spendIn = (rows: ReadonlyArray<{ id: string; spend: unknown }>) =>
 				JSON.stringify(rows.find((row) => row.id === run.runId)?.spend ?? null);
-			const onDisk = () => spendIn(JSON.parse(ledgerFile()));
+			const onDisk = () => spendIn(stored());
 			const inMemory = () => spendIn(bundle.contract.listRuns());
 			const meterMoves = async (from: string) => {
 				await waitFor(() => {
@@ -640,7 +628,7 @@ describe("dispatch heartbeat and finalization", () => {
 				});
 			};
 			await waitFor(() => rowOnDisk()?.status === "running");
-			const running = ledgerFile();
+			const running = stored();
 			const unspent = inMemory();
 			push("call");
 			await meterMoves(unspent);
@@ -652,7 +640,7 @@ describe("dispatch heartbeat and finalization", () => {
 				t.mock.timers.tick(10);
 				await sleep(10);
 			}
-			strictEqual(ledgerFile(), running, "spend changes stay in memory and the run's journal");
+			strictEqual(stored(), running, "spend changes stay in memory and the run's journal");
 			monotonic = 5_000;
 			t.mock.timers.tick(10);
 			await waitFor(() => rowOnDisk()?.status === "stale");
@@ -1014,7 +1002,7 @@ describe("dispatch session ownership across sessions", () => {
 	 * Two PanCode sessions on one machine share one state dir. Each is modelled here
 	 * as its own dispatch bundle over the same isolated state root, which is
 	 * exactly what two processes are: separate in-memory ledgers over one
-	 * runs.json, agentives/, receipts/, and gate journal. The only stand-in is
+	 * runs.db, agentives/, receipts/, and gate journal. The only stand-in is
 	 * the worker process.
 	 */
 
@@ -1660,22 +1648,62 @@ describe("dispatch session ownership across sessions", () => {
 			ok(!ownership.ownsBatch({ sessionId: "t", cwd: project }));
 		});
 
+		it("keeps other sessions' runs when one session persists and another is killed in the middle of a write", async () => {
+			const live = { status: "running", outcome: null, endedAt: null };
+			const rows = [
+				{ ...fixtureEnvelope("ours"), ...live },
+				{ ...fixtureEnvelope("theirs"), ...live },
+				{ ...fixtureEnvelope("checked"), executionRole: "checker" },
+			];
+			writeRunLedger(pancodeStateDir(), 0, () => ({ put: rows, drop: [] }));
+			const ours = openRunRegistry();
+			// A process has one ledger open, so reading another closes this one and the killed write meets a fresh open.
+			writeFileSync(join(scratch.dir, "runs.db"), "");
+			deepStrictEqual(readRunLedger(scratch.dir), []);
+			const sibling = `
+				import { DatabaseSync } from "node:sqlite";
+				import { openRunRegistry } from "${new URL("../../src/domains/dispatch/state.ts", import.meta.url).href}";
+				// This session's recipe allows the agent no checker run, and it has nothing of its own to store.
+				await openRunRegistry({ agentRoles: () => ["builder"] }).persist();
+				const theirs = openRunRegistry();
+				theirs.update("theirs", { status: "completed", endedAt: "2026-06-25T12:00:09.000Z" });
+				await theirs.persist();
+				// More than SQLite caches, so the log holds part of this write when the process dies before its commit.
+				theirs.update("theirs", { status: "dead", task: "x".repeat(8_000_000) });
+				const { exec } = DatabaseSync.prototype;
+				DatabaseSync.prototype.exec = function (sql) {
+					if (sql.includes("COMMIT")) process.kill(process.pid, "SIGKILL");
+					return exec.call(this, sql);
+				};
+				await theirs.persist();`;
+			const args = ["--import", "tsx", "--input-type=module", "-e", sibling];
+			const killed = spawnSync(process.execPath, args, { encoding: "utf8" });
+			strictEqual(killed.signal, "SIGKILL", killed.stderr);
+			// Our copy of their run is the one from before they settled it.
+			ours.update("ours", { status: "stale" });
+			await ours.persist();
+			const stored = (readRunLedger(pancodeStateDir()) ?? []) as ReadonlyArray<RunEnvelope>;
+			deepStrictEqual(Object.fromEntries(stored.map(({ id, status, task }) => [id, [status, task]])), {
+				ours: ["stale", "run the test suite"],
+				theirs: ["completed", "run the test suite"],
+				checked: ["completed", "run the test suite"],
+			});
+		});
+
 		it("lists /views dispatch rows from this session and this project only", async () => {
 			const project = join(scratch.dir, "project");
 			mkdirSync(project, { recursive: true });
 			const row = (id: string, sessionId: string | null, cwd: string) => ({ ...fixtureEnvelope(id), sessionId, cwd });
-			writeFileSync(
-				join(pancodeStateDir(), "runs.json"),
-				JSON.stringify([
-					row("own", "s", "/elsewhere"),
-					row("sibling", "t", project),
-					row("legacy", null, project),
-					row("foreign", "t", "/other-project"),
-					// A fork's /views lists its ancestors' runs as monitor does, through a deleted parent too (FL-14).
-					row("parent", "m", "/parent-project"),
-					row("grandparent", "g", "/grand-project"),
-				]),
-			);
+			const rows = [
+				row("own", "s", "/elsewhere"),
+				row("sibling", "t", project),
+				row("legacy", null, project),
+				row("foreign", "t", "/other-project"),
+				// A fork's /views lists its ancestors' runs as monitor does, through a deleted parent too (FL-14).
+				row("parent", "m", "/parent-project"),
+				row("grandparent", "g", "/grand-project"),
+			];
+			writeRunLedger(pancodeStateDir(), 0, () => ({ put: rows, drop: [] }));
 			seedForkCallJournal(pancodeStateDir(), "m", {
 				parentSessionId: "g",
 				parentCwdHash: "fixture",

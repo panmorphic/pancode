@@ -52,7 +52,7 @@ Hashes of the prompt prefix are always part of research mode. A session records 
   imported/<installId>/telemetry/      scopes from telemetry import
 ```
 
-The conversation is not here: it is in the session ledger ([Session lifecycle](session-lifecycle.md)). `<stateDir>/runs.json` is the live run list, not a journal.
+The conversation is not here: it is in the session ledger ([Session lifecycle](session-lifecycle.md)). `<stateDir>/runs.db` is the live run list, not a journal.
 
 ## Journals
 

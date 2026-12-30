@@ -1,33 +1,43 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Panmorphic
 /**
- * Dispatch run ledger with atomic writes.
+ * Dispatch run ledger.
  *
  * On-disk layout under `pancodeStateDir()`:
- *   runs.json                    JSON array of RunEnvelope, newest first
+ *   runs.db                      SQLite, one row per RunEnvelope
  *
- * The ledger holds an in-memory mirror of runs.json. `create()` and `update()`
- * mutate memory only; `persist()` writes the settings-bounded ring (default
- * 1000) atomically via safeResourceWriteAsync. Dispatch persists on lifecycle
- * and heartbeat transitions only, never for a live worker's spend: that lives
- * in the run's journal, which every reader in another process folds (FL-24).
+ * The ledger holds an in-memory mirror of runs.db. `create()` and `update()`
+ * mutate memory only; `persist()` stores the rows this process changed and
+ * removes those past the settings-bounded ring (default 1000), in one
+ * transaction. Dispatch persists on lifecycle and heartbeat transitions only,
+ * never for a live worker's spend: that lives in the run's journal, which every
+ * reader in another process folds (FL-24).
  *
- * This module owns persistence. The dispatch extension wires worker spawning,
- * cross-domain coordination, and event emission around this ledger. A finished
- * run's record is its run journal's run.settled, not a row here; a row whose
- * host died before its terminal patch persisted is settled from that record at
- * startup (orphan-recovery.ts).
+ * This module owns the ledger's rules and core/run-ledger.ts its storage. The dispatch
+ * extension wires worker spawning, cross-domain coordination, and event
+ * emission around this ledger. A finished run's record is its run journal's
+ * run.settled, not a row here; a row whose host died before its terminal patch
+ * persisted is settled from that record at startup (orphan-recovery.ts).
  */
 
 import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync, rmSync, statSync, watch } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { Compile } from "typebox/compile";
 import { Value } from "typebox/value";
 import { resolveGuardrail } from "../../core/guardrails.js";
 import { ownerIdentity, processBirthToken } from "../../core/process-identity.js";
-import { safeResourceWrite, safeResourceWriteAsync } from "../../core/safe-resource-write.js";
-import { withStateFileLock, withStateFileLockSync } from "../../core/state-file-lock.js";
+import {
+	flushRunLedger,
+	newestFirst,
+	readRunLedger,
+	runLedgerBusy,
+	runLedgerPath,
+	writeRunLedger,
+} from "../../core/run-ledger.js";
+import { safeResourceWrite } from "../../core/safe-resource-write.js";
+import { FILE_LOCK_ACQUIRE_TIMEOUT_MS, withStateFileLockSync } from "../../core/state-file-lock.js";
 import { spendSumsOf, unobservedRunUsageFacts } from "../../core/telemetry/pricing.js";
 import { EXECUTION_ROLE_VOCABULARY, gatePositionRole } from "../../core/telemetry/run-vocabulary.js";
 import { RunSpendSumsSchema, RunUsageFactsSchema } from "../../core/telemetry/schemas.js";
@@ -42,7 +52,6 @@ import type { ExecutionStepResult } from "./execution-scheduler.js";
 import { pruneGateDecisionArtifacts } from "./gate-decisions.js";
 import type { DispatchIntent } from "./intent.js";
 import { removeRunFeeds } from "./run-feed.js";
-import { readRunLedgerFile } from "./run-rows.js";
 import type { RunEnvelope, RunLedgerLocator, RunStatus } from "./types.js";
 
 export interface CouncilPlanResumeState {
@@ -82,7 +91,7 @@ export interface DispatchPlanState extends DispatchPlanOptions {
 
 /**
  * The plan and step verdicts for resume. FleetRootRecord owns process liveness and the saved fleet_end owns
- * the root verdict. A step may reject a successful worker: its run.settled owns the worker outcome, runs.json
+ * the root verdict. A step may reject a successful worker: its run.settled owns the worker outcome, runs.db
  * tracks live state, and the agent ledger records which collective seat that run answered.
  */
 export interface FleetRunRecord {
@@ -179,17 +188,14 @@ export function newRunId(): string {
 	return raw.padStart(12, "0");
 }
 
-function runsPath(): string {
-	return join(pancodeStateDir(), "runs.json");
-}
-
 /**
- * Wake `listener` when any process replaces runs.json. The directory is watched because each persist renames a new
- * file into place; a watch that fails wakes once, leaving the caller its own timeout.
+ * Wake `listener` when any process has written runs.db. The directory is watched because the file may not exist yet; a
+ * watch that fails wakes once, leaving the caller its own timeout.
  */
 export function subscribeRunRegistry(listener: () => void): () => void {
+	const ledger = basename(runLedgerPath());
 	const watcher = watch(pancodeStateDir(), { persistent: false }, (_event, filename) => {
-		if (filename === null || filename === "runs.json") listener();
+		if (filename === null || filename === ledger) listener();
 	});
 	watcher.on("error", () => {
 		watcher.close();
@@ -388,26 +394,29 @@ function isValidLedgerLocator(value: unknown): value is RunLedgerLocator | null 
 	);
 }
 
-function readRuns(path = runsPath(), agentRoles?: AgentRolesResolver): RunEnvelope[] {
-	return validatedRunRows(readRunLedgerFile(path), agentRoles);
-}
+const readRuns = (stateDir?: string): RunEnvelope[] => validatedRunRows(readRunLedger(stateDir) ?? []);
+
+/** Rows whose shape has passed. A stored row is parsed once and never changed in place, so it is checked once. */
+const checkedRows = new WeakSet<object>();
 
 export function validatedRunRows(parsed: readonly unknown[], agentRoles?: AgentRolesResolver): RunEnvelope[] {
 	if (parsed.length === 0) return [];
-	// The ledger is live fleet state, not history: a file in any other shape is replaced on the next write, never
-	// read, so a row whose spend is not one fact and one sum per quantity drops the whole file (#434).
+	// The ledger is live fleet state, not history: rows in any other shape are replaced on the next write, never
+	// read, so a row whose spend is not one fact and one sum per quantity drops them all (#434).
 	const envelopes: RunEnvelope[] = [];
 	const check = rowChecks(parsed.length);
 	for (const entry of parsed) {
 		if (
 			!isRecord(entry) ||
-			entry.version !== 1 ||
-			typeof entry.connectionId !== "string" ||
-			!isValidLedgerLocator(entry.ledgerLocator) ||
-			!check.spend(entry.spend) ||
-			!check.sums(entry.spendSums)
+			(!checkedRows.has(entry) &&
+				(entry.version !== 1 ||
+					typeof entry.connectionId !== "string" ||
+					!isValidLedgerLocator(entry.ledgerLocator) ||
+					!check.spend(entry.spend) ||
+					!check.sums(entry.spendSums)))
 		)
 			return [];
+		checkedRows.add(entry);
 		const run = entry as unknown as RunEnvelope;
 		// A row whose role the rule no longer assigns is dropped, never relabeled; adaptive routing relearns that
 		// population (row 352). A live row is its writer's own state, so only a finished row answers to the recipe.
@@ -417,16 +426,15 @@ export function validatedRunRows(parsed: readonly unknown[], agentRoles?: AgentR
 	return envelopes;
 }
 
-/** A poller's copy of the ledger rows and the runs.json stamp they were read at. */
+/** A poller's copy of the ledger rows and the stored rows they were judged from. */
 export interface LedgerSnapshot {
-	stamp: string | null;
+	stored: readonly unknown[] | null;
 	runs: ReadonlyArray<RunEnvelope>;
 }
 
 /**
- * The ledger rows, parsed again only when runs.json changed since `previous` was read. A poller that re-parsed the
- * whole file every tick paid about 156 ms of CPU a poll at the 1000-row cap whether or not anything was written
- * (FL-24). A torn or failed read keeps the previous rows, and the stamp it keeps makes the next poll try again.
+ * The ledger rows, judged again only when a process wrote since `previous` was read, so a poll that finds nothing new
+ * costs almost nothing (FL-24). A failed read keeps the previous rows, and the next poll tries again.
  */
 export function readLedgerSnapshot(
 	previous: LedgerSnapshot | null,
@@ -435,16 +443,14 @@ export function readLedgerSnapshot(
 	try {
 		return loadLedgerSnapshot(previous, stateDir);
 	} catch {
-		// The writer replaces the file atomically; a failed parse is a race the next poll wins.
-		return previous ?? { stamp: null, runs: [] };
+		return previous ?? { stored: null, runs: [] };
 	}
 }
 
 function loadLedgerSnapshot(previous: LedgerSnapshot | null, stateDir: string): LedgerSnapshot {
-	const path = join(stateDir, "runs.json");
-	const stamp = fileStamp(path);
-	if (stamp !== null && previous?.stamp === stamp) return previous;
-	return { stamp, runs: Object.freeze(readRuns(path)) };
+	const stored = readRunLedger(stateDir);
+	if (previous?.stored === stored) return previous;
+	return { stored, runs: Object.freeze(validatedRunRows(stored ?? [])) };
 }
 
 /** Exact visible id, then unique prefix. The view and its blind-run check use the snapshot that resolved the id. */
@@ -475,7 +481,7 @@ export async function resolveVisibleRun(
  */
 export function readRunEnds(stateDir = pancodeStateDir()): ReadonlyMap<string, number | null> {
 	const ends = new Map<string, number | null>();
-	for (const run of readRuns(join(stateDir, "runs.json"))) {
+	for (const run of readRuns(stateDir)) {
 		const end = run.endedAt === null ? Number.NaN : Date.parse(run.endedAt);
 		ends.set(run.id, Number.isFinite(end) ? end : null);
 	}
@@ -488,7 +494,7 @@ export function readRunEnds(stateDir = pancodeStateDir()): ReadonlyMap<string, n
  */
 export function readContextSeedEnds(stateDir = pancodeStateDir()): ReadonlyMap<string, number | null> {
 	const ends = new Map<string, number | null>();
-	for (const run of readRuns(join(stateDir, "runs.json"))) {
+	for (const run of readRuns(stateDir)) {
 		const hash = run.workerContext?.contentHash;
 		if (typeof hash !== "string" || ends.get(hash) === null) continue;
 		const end = run.endedAt === null ? Number.NaN : Date.parse(run.endedAt);
@@ -526,15 +532,9 @@ function applyPatch(rec: RunEnvelope, patch: Partial<RunEnvelope>): RunEnvelope 
  * cap and stays evicted rather than being resurrected on every persist.
  */
 function mergeRunsById(disk: RunEnvelope[], memory: RunEnvelope[], dirty: ReadonlySet<string>): RunEnvelope[] {
-	const merged = new Map<string, RunEnvelope>();
-	for (const r of disk) merged.set(r.id, r);
-	for (const r of memory) {
-		if (!dirty.has(r.id)) continue;
-		merged.set(r.id, r);
-	}
-	const all = Array.from(merged.values());
-	all.sort((a, b) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : 0));
-	return all;
+	const merged = new Map(disk.map((run) => [run.id, run]));
+	for (const run of memory) if (dirty.has(run.id)) merged.set(run.id, run);
+	return [...merged.values()].sort(newestFirst);
 }
 
 /**
@@ -563,78 +563,51 @@ function capRuns(all: RunEnvelope[], maxRuns: number): RunEnvelope[] {
 	return kept;
 }
 
-/**
- * persist() holds the runs.json lock across an awaited fsync, and a waiter in
- * this process polled that lock with backoff, so one ledger's write could
- * stall a sibling dispatch's for far longer than the write itself (#428).
- * Persists in this process queue here and take the file lock in turn.
- */
-let queuedPersist: Promise<unknown> = Promise.resolve();
-function withRunsLock(target: string, fn: () => Promise<void>): Promise<void> {
-	// Checked again after the queue wait, since acquiring the lock mkdirs the root.
-	const run = queuedPersist.then(() => (stateRootRemoved() ? undefined : withStateFileLock(target, fn)));
-	queuedPersist = run.catch(() => {});
-	return run;
-}
+/** Between two tries of a persist another process's write is holding off. */
+const BUSY_RETRY_MS = 10;
 
 /**
- * Close one unfinished row from a forced exit, which can await nothing. The lock is waited for only briefly: its holder
- * may be this process's own persist, which never resumes, and an exit that waited longer would look hung.
+ * Close one unfinished row from a forced exit, which can await nothing. Another process's write is waited for only
+ * briefly: an exit that waited longer would look hung, and startup recovery closes a row this leaves open.
  */
 export function closeRunRowNow(runId: string, patch: Partial<RunEnvelope>): void {
-	const target = runsPath();
-	const close = (): void => {
-		const rows = readRuns(target);
-		const row = rows.find((run) => run.id === runId);
-		if (row === undefined || row.endedAt !== null) return;
-		Object.assign(row, patch);
-		safeResourceWrite(target, JSON.stringify(rows, null, 2), { mode: 0o600 });
-	};
-	if (!stateRootRemoved()) withStateFileLockSync(target, close, { timeoutMs: 500, onAcquireFailure: "run-unlocked" });
-}
-
-/** A file's identity and content stamp; a rename over it changes the inode, an append its size and mtime. */
-function fileStamp(path: string): string | null {
-	try {
-		const stat = statSync(path);
-		return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
-	} catch {
-		return null;
-	}
+	if (stateRootRemoved()) return;
+	writeRunLedger(pancodeStateDir(), 500, (rows) => {
+		const row = validatedRunRows(rows).find((run) => run.id === runId);
+		return { put: row?.endedAt === null ? [{ ...row, ...patch }] : [], drop: [] };
+	});
 }
 
 export function openRunRegistry(opts?: LedgerOptions): RunRegistry {
-	let syncedPath = runsPath();
-	let syncedStamp = fileStamp(syncedPath);
-	let runs: RunEnvelope[] = readRuns(syncedPath, opts?.agentRoles);
+	let synced: ReturnType<typeof readRunLedger> = null;
+	let runs: RunEnvelope[] = [];
 	// Ids this process has written since the last successful persist. See
 	// mergeRunsById: this is what separates our writes from a sibling's rows we
 	// merely read at open time.
 	const dirty = new Set<string>();
 	// Original birth token per (runId, pid) so restoring a saved worker pid after an operator wait keeps the original token.
 	const capturedPidTokens = new Map<string, Map<number, string | null>>();
-	/**
-	 * The rows this ledger last wrote and the file's stamp right after, taken under the lock. While the file still
-	 * carries that stamp no other writer replaced it, so the next persist merges onto these rows instead of reading
-	 * and parsing the whole file back.
-	 */
-	let lastWrite: { path: string; stamp: string; rows: RunEnvelope[] } | null = null;
-	let persisting = false;
+
+	function reload(): void {
+		synced = readRunLedger();
+		runs = validatedRunRows(synced ?? [], opts?.agentRoles);
+		// The mirror was just replaced wholesale, so any unpersisted claim is gone.
+		dirty.clear();
+	}
+	reload();
 
 	function syncFromDisk(): void {
-		if (persisting) return;
-		const target = runsPath();
-		const stamp = fileStamp(target);
-		if (stamp === null || (target === syncedPath && stamp === syncedStamp)) return;
+		let stored: typeof synced;
 		try {
-			const diskRuns = readRuns(target, opts?.agentRoles);
-			// Do not cap in memory: a dirty terminal update must survive until persist() writes it to disk.
-			runs = dirty.size === 0 ? diskRuns : mergeRunsById(diskRuns, runs, dirty);
-			syncedPath = target;
-			syncedStamp = stamp;
+			stored = readRunLedger();
 		} catch {
-			// Atomic rename race or transient unreadable file: keep current in-memory mirror until next read.
+			// Unreadable for now: keep the in-memory mirror until the next read.
+			return;
 		}
+		if (stored === null || stored === synced) return;
+		// Do not cap in memory: a dirty terminal update must survive until persist() writes it to disk.
+		runs = mergeRunsById(validatedRunRows(stored, opts?.agentRoles), runs, dirty);
+		synced = stored;
 	}
 
 	function findIndex(id: string): number {
@@ -755,87 +728,49 @@ export function openRunRegistry(opts?: LedgerOptions): RunRegistry {
 		},
 
 		async persist(): Promise<void> {
-			// Checked twice: before the lock because acquiring it mkdirs the state
-			// root back, and again under it because the removal can land while this
-			// call waits for a sibling process to finish its own critical section.
-			if (stateRootRemoved()) return;
-			// Dispatch drains persist on every shutdown, twice for a headless run. A clean ledger whose disk rows are
-			// already in ring order and within the cap would rewrite runs.json byte for byte under the lock with two
-			// fsyncs, so it adopts those rows instead. A lowered cap still evicts through the write below.
-			if (dirty.size === 0) {
-				const disk = readRuns(runsPath(), opts?.agentRoles);
-				const capped = capRuns(mergeRunsById(disk, runs, dirty), resolveMaxRuns(opts?.maxRuns));
-				if (capped.length === disk.length && capped.every((run, index) => run === disk[index])) {
-					runs = capped;
-					return;
-				}
-			}
-			const target = runsPath();
-			await withRunsLock(target, async () => {
+			const deadline = performance.now() + FILE_LOCK_ACQUIRE_TIMEOUT_MS;
+			let merged: RunEnvelope[] = [];
+			let capped: RunEnvelope[] = [];
+			let kept: ReadonlySet<string> = new Set();
+			for (;;) {
+				// An uninstall can land while this waits for a sibling process, and nothing may bring the root back.
 				if (stateRootRemoved()) return;
-				persisting = true;
 				try {
-					const unchanged = lastWrite !== null && lastWrite.path === target && lastWrite.stamp === fileStamp(target);
-					const diskRuns = unchanged && lastWrite !== null ? lastWrite.rows : readRuns(runsPath(), opts?.agentRoles);
-					const merged = mergeRunsById(diskRuns, runs, dirty);
-					const capped = capRuns(merged, resolveMaxRuns(opts?.maxRuns));
-					runs = capped;
-					const written = new Map(capped.map((run) => [run.id, run]));
-					const writtenRows = [...capped];
-					const contents = JSON.stringify(capped, null, 2);
-					lastWrite = null;
-					let skipped = false;
-					try {
-						await safeResourceWriteAsync(target, contents, {
-							mode: 0o600,
-							// The awaited fsync is a window an uninstall can land in (#428).
-							withRename: (commit) => {
-								if (stateRootRemoved()) skipped = true;
-								else commit();
-							},
-						});
-					} catch (error) {
-						if (skipped) return;
-						throw error;
-					}
-					const stamp = fileStamp(target);
-					if (stamp !== null) {
-						lastWrite = { path: target, stamp, rows: writtenRows };
-						syncedPath = target;
-						syncedStamp = stamp;
-					}
-					// Bound display feeds and gate decision artifacts with the ledger. Telemetry journals may still be
-					// referenced by retained sessions and belong to the separate reference-aware telemetry prune policy.
-					if (merged.length > capped.length) {
-						const kept = new Set(capped.map((run) => run.id));
-						const evicted = merged.filter((run) => !kept.has(run.id)).map((run) => run.id);
-						if (!stateRootRemoved()) {
-							const stateDir = pancodeStateDir();
-							removeRunFeeds(stateDir, evicted);
-							pruneGateDecisionArtifacts(stateDir, kept);
-						}
-					}
-					// Keep updates made while a Windows rename retry yielded; clear only
-					// the rows written so an old snapshot cannot overwrite a sibling later.
-					const current = new Map(runs.map((run) => [run.id, run]));
-					for (const id of dirty) {
-						if (current.get(id) === written.get(id)) dirty.delete(id);
-					}
-				} finally {
-					persisting = false;
+					writeRunLedger(pancodeStateDir(), 0, (rows) => {
+						merged = mergeRunsById(validatedRunRows(rows, opts?.agentRoles), runs, dirty);
+						capped = capRuns(merged, resolveMaxRuns(opts?.maxRuns));
+						kept = new Set(capped.map((run) => run.id));
+						// Validation hides rows that are valid to another session, such as a role only its recipe allows. An idle
+						// session leaves those alone; every drain persists.
+						if (dirty.size === 0 && merged.length === capped.length) return { put: [], drop: [] };
+						return {
+							put: capped.filter((run) => dirty.has(run.id)),
+							drop: rows.filter((row) => !kept.has(row.id)).map((row) => row.id),
+						};
+					});
+					break;
+				} catch (error) {
+					if (stateRootRemoved()) return;
+					if (!runLedgerBusy(error) || performance.now() > deadline) throw error;
 				}
-			});
+				await sleep(BUSY_RETRY_MS);
+			}
+			runs = capped;
+			dirty.clear();
+			const stateDir = pancodeStateDir();
+			// Bound display feeds and gate decision artifacts with the ledger. Telemetry journals may still be
+			// referenced by retained sessions and belong to the separate reference-aware telemetry prune policy.
+			if (merged.length > capped.length) {
+				removeRunFeeds(
+					stateDir,
+					merged.filter((run) => !kept.has(run.id)).map((run) => run.id),
+				);
+				pruneGateDecisionArtifacts(stateDir, kept);
+			}
+			// Also when a persist still in flight wrote this one's rows: neither resolves before they are on the disk.
+			await flushRunLedger(stateDir);
 		},
 
-		reload(): void {
-			const target = runsPath();
-			const stamp = fileStamp(target);
-			if (dirty.size === 0 && stamp !== null && target === syncedPath && stamp === syncedStamp) return;
-			runs = readRuns(target, opts?.agentRoles);
-			syncedPath = target;
-			syncedStamp = stamp;
-			// The mirror was just replaced wholesale, so any unpersisted claim is gone.
-			dirty.clear();
-		},
+		reload,
 	};
 }

@@ -227,7 +227,7 @@ async function recoverCollectives(
 }
 
 /** A failed first write leaves a terminal row with no scope, exactly like pruned history. Only an open
- * seat justifies recreating it. Check those seats in the ledger's existing fold, not once per runs.json row.
+ * seat justifies recreating it. Check those seats in the ledger's existing fold, not once per runs.db row.
  */
 function retryMissingJournals(
 	ledgerId: string,

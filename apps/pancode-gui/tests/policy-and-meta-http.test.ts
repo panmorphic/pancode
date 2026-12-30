@@ -413,7 +413,7 @@ describe("policy, meta, programs and traces HTTP", { concurrency: 4 }, () => {
 
 		const resetTraceState = async () => {
 			await rm(join(state, "telemetry", "runs"), { recursive: true, force: true });
-			await rm(join(state, "runs.json"), { force: true });
+			for (const suffix of ["", "-wal", "-shm"]) await rm(join(state, `runs.db${suffix}`), { force: true });
 		};
 
 		test("trace history lists run journals joined to the ledger, with read-model rows and the full record policy", async () => {
@@ -479,9 +479,10 @@ describe("policy, meta, programs and traces HTTP", { concurrency: 4 }, () => {
 			await resetTraceState();
 			assert.equal((await h.request("/api/traces/runs?cursor=e30")).status, 422);
 			await traceFixture(state, 2);
-			writeFileSync(join(state, "runs.json"), " ".repeat(8 * 1024 * 1024 + 1));
+			for (const suffix of ["", "-wal", "-shm"]) await rm(join(state, `runs.db${suffix}`), { force: true });
+			writeFileSync(join(state, "runs.db"), "not a database");
 			assert.equal((await h.request("/api/traces/runs")).status, 503);
-			writeFileSync(join(state, "runs.json"), "[]");
+			writeFileSync(join(state, "runs.db"), "");
 			const page = await json(await h.request("/api/traces/runs"), routes.traceRuns.response);
 			assert.deepEqual(
 				page.runs.map((run) => [run.runId, run.identity]),

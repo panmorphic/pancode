@@ -20,14 +20,13 @@
  */
 
 import { lstatSync, realpathSync } from "node:fs";
-import { createRequire } from "node:module";
 import { join } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { isStrictDescendant } from "../core/path-containment.js";
+import { loadSqlite } from "../core/sqlite.js";
 import type { FailureCause } from "../core/telemetry/enums.js";
 import { isRecord } from "../core/type-guards.js";
-
-type SqliteModule = typeof import("node:sqlite");
 
 /** agy's error-message step type (`CORTEX_STEP_TYPE_ERROR_MESSAGE`), observed as 17 on 1.5.13. */
 const ERROR_STEP_TYPE = 17;
@@ -65,8 +64,6 @@ const API_ERROR =
 const STATUS_ERROR = /(?<![A-Z_])([A-Z_]+) \(code (\d{3})\): \P{Cc}/u;
 const STATUS_NAME = /^[A-Z_]{1,64}$/u;
 const MAX_URL_CHARS = 2048;
-/** The exact text early Node 24 releases (before node:sqlite left experimental) emit once when node:sqlite loads. */
-const SQLITE_EXPERIMENTAL_WARNING = "SQLite is an experimental feature and might change at any time";
 
 export type AntigravitySidebandSignal =
 	| {
@@ -126,29 +123,6 @@ interface AntigravitySidebandQuery {
 	readonly sessionId: string;
 	/** Last cursor read, `-1` for a new session, or `"latest"` to take a baseline without reading any step. */
 	readonly afterIdx: number | "latest";
-}
-
-const requireModule = createRequire(import.meta.url);
-let sqliteModule: SqliteModule | null | undefined;
-
-/** Early Node 24 releases (e.g. 24.7–24.9) warn on stderr when node:sqlite loads; mute that one warning for terminal frames. */
-function loadSqlite(): SqliteModule | null {
-	if (sqliteModule !== undefined) return sqliteModule;
-	const emitWarning = process.emitWarning;
-	process.emitWarning = function (this: NodeJS.Process, warning: string | Error, ...rest: unknown[]): void {
-		const text = typeof warning === "string" ? warning : warning.message;
-		const type = typeof rest[0] === "string" ? rest[0] : (rest[0] as { type?: unknown } | undefined)?.type;
-		if (type === "ExperimentalWarning" && text === SQLITE_EXPERIMENTAL_WARNING) return;
-		Reflect.apply(emitWarning, this, [warning, ...rest]);
-	} as typeof process.emitWarning;
-	try {
-		sqliteModule = requireModule("node:sqlite") as SqliteModule;
-	} catch {
-		sqliteModule = null;
-	} finally {
-		process.emitWarning = emitWarning;
-	}
-	return sqliteModule;
 }
 
 interface ResolvedDatabase {
@@ -381,7 +355,7 @@ export function readAntigravitySideband(query: AntigravitySidebandQuery): Antigr
 	if (typeof database === "string") return none(database);
 	const sqlite = loadSqlite();
 	if (sqlite === null) return none("sqlite-unavailable");
-	let db: InstanceType<SqliteModule["DatabaseSync"]> | undefined;
+	let db: DatabaseSync | undefined;
 	try {
 		// Without both sidecars every shared read-only open creates them; immutable reads the main file alone.
 		const name = database.sidecars ? database.path : `${pathToFileURL(database.path).href}?immutable=1`;

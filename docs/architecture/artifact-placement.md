@@ -60,7 +60,7 @@ What PanCode records as it works. Folders with sessions, tool output or run reco
 | `restart-intent-<pid>.json`, `restart-continuation-<sessionId>.json` | A pending relaunch and the task it continues |
 | `snapshots/<sessionId>/` | Workspace snapshots for `/rewind`; the commits are `refs/pancode/snapshots/<session>/<n>` in the repository |
 | `telemetry/` | Journals, objects, seals and consent ([Telemetry](telemetry.md)) |
-| `runs.json`, `fleet-runs/<runId>.json` | The run ledger and fleet run records |
+| `runs.db`, `fleet-runs/<runId>.json` | The run ledger, a SQLite database with its `runs.db-wal` and `runs.db-shm` files while PanCode has it open, and fleet run records |
 | `runs/<runId>/` | Recording, `feed-outputs.jsonl` (worker output for the live view) and SSH delivery files of one worker run |
 | `agentives/<ledgerId>/` | Assignments, attempts and mail of a session, fleet, arena or climb |
 | `mailbox/` | Agent mail under way: one folder per session, plus `.launch/`, `.routes/`, `.outbox/` and `.relay/` for other hosts |

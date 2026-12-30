@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Panmorphic
 
 import assert from "node:assert/strict";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import type { Static } from "typebox";
@@ -15,7 +15,7 @@ import { MemoryPending, TrustPreview } from "../contracts/review.js";
 import { SnapshotList, SnapshotOutcome, SnapshotPlan, TranscriptDownload } from "../contracts/rewind.js";
 import { reportCostDisplays } from "../server/services/cost-display.js";
 import { harness, json, terminal } from "./harness/app.js";
-import { seedEvidence, seedFleet, seedReports, sourceCliEnv } from "./harness/hub-fixture.js";
+import { readRunLedger, seedEvidence, seedFleet, seedReports, sourceCliEnv } from "./harness/hub-fixture.js";
 
 describe("ops and review HTTP", { concurrency: 4 }, () => {
 	describe("fleet HTTP", { concurrency: false }, () => {
@@ -37,7 +37,7 @@ describe("ops and review HTTP", { concurrency: 4 }, () => {
 			assert.deepEqual(absentRoots.items, []);
 			assert.deepEqual(absentDispatches.items, []);
 			await mkdir(join(h.home.path, "state/fleet-runs"), { recursive: true });
-			await writeFile(join(h.home.path, "state/runs.json"), "[]");
+			await writeFile(join(h.home.path, "state/runs.db"), "");
 			const emptyRoots = await json(await h.request("/api/fleet/runs"), FleetRoots);
 			const emptyDispatches = await json(await h.request("/api/fleet/dispatches"), DispatchRuns);
 			assert.equal(emptyRoots.present, true);
@@ -48,7 +48,7 @@ describe("ops and review HTTP", { concurrency: 4 }, () => {
 
 		test("fleet REST: every durable root paginates once across pages, corrupt rows and escaping links stay isolated", async () => {
 			const seeded = await seedFleet(h.home.path, h.home.env, 30);
-			const ledger = await readFile(join(h.home.path, "state/runs.json"), "utf8");
+			const ledger = readRunLedger(join(h.home.path, "state"));
 			const visited: string[] = [];
 			let cursor: string | null = null;
 			do {
@@ -94,11 +94,12 @@ describe("ops and review HTTP", { concurrency: 4 }, () => {
 			for (const query of ["limit=0", "limit=1.5", "limit=101", "cursor=broken"])
 				assert.equal((await h.request(`/api/fleet/runs?${query}`)).status, 422);
 			assert.equal((await h.post("/api/fleet/runs")).status, 405);
-			assert.equal(await readFile(join(h.home.path, "state/runs.json"), "utf8"), ledger);
-			await writeFile(join(h.home.path, "state/runs.json"), " ".repeat(8 * 1024 * 1024 + 1));
-			const oversized = await h.request("/api/fleet/dispatches");
-			assert.equal(oversized.status, 503, "An unreadable ledger must not masquerade as empty history");
-			assert.equal((await oversized.json()).code, "unavailable");
+			assert.equal(readRunLedger(join(h.home.path, "state")), ledger);
+			for (const suffix of ["", "-wal", "-shm"]) await rm(join(h.home.path, `state/runs.db${suffix}`), { force: true });
+			await writeFile(join(h.home.path, "state/runs.db"), "not a database");
+			const unreadable = await h.request("/api/fleet/dispatches");
+			assert.equal(unreadable.status, 503, "An unreadable ledger must not masquerade as empty history");
+			assert.equal((await unreadable.json()).code, "unavailable");
 			assert.equal((await h.request("/api/meta")).status, 200);
 		});
 	});

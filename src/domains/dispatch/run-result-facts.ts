@@ -502,7 +502,7 @@ const optionalString = (value: unknown): string | undefined =>
 export const ABANDONED_RUN_DETAIL = "abandoned: orchestrator exited before the run finalized";
 
 /**
- * Replay-only reader: falls back to the run's own `runs.json` row when the run never settled, so a resumed
+ * Replay-only reader: falls back to the run's own `runs.db` row when the run never settled, so a resumed
  * transcript can tell a run still going in another process, one the ledger closed as dead or stalled before it could
  * settle, and one whose record is genuinely gone apart from each other. Never used by the live subscription: there,
  * an unsettled run at settle time is a flush race the terminal event's own payload already covers.

@@ -223,6 +223,7 @@ const testModules = new Set([
 	"tests/harness/receipt.ts",
 	"tests/harness/scratch-env.ts",
 	"tests/harness/settled-run.ts",
+	"src/core/run-ledger.ts",
 	"src/domains/dispatch/state.ts",
 	"src/domains/dispatch/types.ts",
 	"src/domains/dispatch/gate-decisions.ts",
