@@ -4308,3 +4308,49 @@ index 7bd94853b6d1fcbeda7d8f15621ac734764b6825..e60354021ec8b25c2efc71d6a5b1bec1
 
              // UI text pass (swash-backed). Lazy-init the
              // wgpu pipeline + atlases on the first frame.
+diff --git a/sugarloaf/src/text.rs b/sugarloaf/src/text.rs
+index 9b8f4c4f96ef510148646ddde3828f3cc0e32c34..3c4c5d141ffd0fde15378a7d30779a690d91f911 100644
+--- a/sugarloaf/src/text.rs
++++ b/sugarloaf/src/text.rs
+@@ -494,8 +494,10 @@ impl Text {
+                 color
+             };
+
++            // A half-pixel quad edge puts nearest atlas samples on texel
++            // boundaries. Snap the final device row, not the logical label.
+             self.instances.push(TextInstance {
+-                pos: [pen_x + glyph.x, py + glyph.y.max(0.0)],
++                pos: [pen_x + glyph.x, (py + glyph.y.max(0.0)).round()],
+                 glyph_pos: [slot.x as u32, slot.y as u32],
+                 glyph_size: [slot.w as u32, slot.h as u32],
+                 bearings: [slot.bearing_x, slot.bearing_y],
+@@ -2034,6 +2036,29 @@ fn blit_text_color(
+ mod tests {
+     use super::*;
+
++    #[test]
++    fn ui_glyphs_follow_device_rows_without_quantizing_horizontal_advances() {
++        let mut text = Text::new(&FontLibrary::default());
++        text.init_cpu();
++        let opts = DrawOpts::default();
++        for scale in [1.0, 1.25, 1.5, 2.0] {
++            text.set_scale_factor(scale);
++            let mut run = text.shape_for("Idle", &opts).unwrap();
++            run.glyphs[1].y = 0.375;
++            for y in [146.5, 198.5, 231.5, 223.75] {
++                text.clear();
++                text.emit_instances(12.25, y, &run, &opts);
++                let glyphs = text.instances();
++                assert_eq!(glyphs.len(), 4);
++                assert_eq!(glyphs[0].pos[0], 12.25 * scale + run.glyphs[0].x);
++                for (i, glyph) in glyphs.iter().enumerate() {
++                    let expected = y * scale + run.glyphs[i].y.max(0.0);
++                    assert_eq!(glyph.pos[1], expected.round());
++                }
++            }
++        }
++    }
++
+     /// The scale context is shared by every face: a face pinning nothing
+     /// is still drawn at its default instance right after a Bold glyph.
+     #[cfg(not(target_os = "macos"))]

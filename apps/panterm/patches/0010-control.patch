@@ -2261,10 +2261,10 @@ index 0000000000000000000000000000000000000000..3385b40047937553439b66453ad7964f
 +}
 diff --git a/frontends/rioterm/src/panterm_control/lists.rs b/frontends/rioterm/src/panterm_control/lists.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..8c88294404ef9effe24aebc5c86a20d78789f517
+index 0000000000000000000000000000000000000000..a7923efe04546d8784b5481e51e53ee05ba01616
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_control/lists.rs
-@@ -0,0 +1,222 @@
+@@ -0,0 +1,239 @@
 +//! Private list traffic never enters the surface event hub. The source reads
 +//! a normal stream; replacements arrive as one-shot requests, including on WSL.
 +use super::*;
@@ -2382,7 +2382,7 @@ index 0000000000000000000000000000000000000000..8c88294404ef9effe24aebc5c86a20d7
 +    }
 +}
 +
-+#[derive(Clone, Default, serde::Deserialize)]
++#[derive(Clone, Default, PartialEq, serde::Deserialize)]
 +pub(crate) struct Row {
 +    pub id: String,
 +    pub icon: String,
@@ -2458,7 +2458,9 @@ index 0000000000000000000000000000000000000000..8c88294404ef9effe24aebc5c86a20d7
 +                let Some(rows) = parse(json) else {
 +                    return error("invalid list rows");
 +                };
-+                list.replace(rows);
++                if !list.replace(rows) {
++                    continue;
++                }
 +            } else {
 +                continue;
 +            }
@@ -2473,6 +2475,21 @@ index 0000000000000000000000000000000000000000..8c88294404ef9effe24aebc5c86a20d7
 +        route.request_overlay_redraw();
 +    }
 +    vec!["ok".into()]
++}
++
++#[cfg(test)]
++pub(crate) fn with_test_source(check: impl FnOnce(&dyn Fn() -> Vec<Vec<String>>)) {
++    let (tx, rx) = std::sync::mpsc::sync_channel(64);
++    let id = NEXT.fetch_add(1, Ordering::Relaxed);
++    lock(&SOURCES).push(Source { id, pane: None, tx });
++    struct Registration(u64);
++    impl Drop for Registration {
++        fn drop(&mut self) {
++            lock(&SOURCES).retain(|s| s.id != self.0);
++        }
++    }
++    let _registered = Registration(id);
++    check(&|| rx.try_iter().map(|bytes| decode(&bytes).unwrap()).collect());
 +}
 +
 +#[cfg(test)]

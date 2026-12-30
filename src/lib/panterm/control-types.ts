@@ -66,6 +66,10 @@
  * `place` is kind-specific JSON. For `new-tab`: {host,path,active,activeHost}, empty for local/root/unknown.
  * Folder and computer ids name the path and configured host for descent. `:active` opens the active remote folder.
  * `:setup` is a non-selectable hint; `:island` and `:thread` enter the window's native naming editors.
+ * `search` uses `{text,cwd,session}` for the active tab (empty session if unknown). Each edit supersedes
+ * the previous seq. Replacements contain up to 60 hits (up to 30 `said`); `state` is `here`, `thread`,
+ * `said` or `file`. The window inserts open tabs after `here`. `title` is the name or matching sentence,
+ * `note` gives context, `right` is epoch ms or empty, `inside` is false. Enter sends the opaque row id.
  * `threads` uses `{}`. Thread rows carry id, revision (right) and disposition (state); session rows name
  * their thread in note and carry last activity (epoch ms) in right. A trailing `more` action requests
  * an `append` page of the same replacement.
