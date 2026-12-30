@@ -192,7 +192,7 @@ const CONDITION_BREAK_RE = /\b(?:without|before|after|from|when|whenever|unless|
 
 /** The bring-in verb directly governing the citation: at most an article or earlier citations of the same list between them. */
 const GOVERNED_RE = new RegExp(
-	`\\b(?:${BRINGS_IN})\\s+(?:(?:a|an|the|any|another|new|back)\\s+)*(?:\`[^\`]*\`\\s*(?:,|or|and|nor)?\\s*)*$`,
+	`\\b(?:${BRINGS_IN})\\s+(?:(?:a|an|the|any|another|new|back)\\s+)*(?:\`[^\`]*\`\\s*(?:(?:,|or|and|nor)\\s*)?)*$`,
 );
 
 /**
