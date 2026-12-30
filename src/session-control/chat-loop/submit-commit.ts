@@ -84,10 +84,17 @@ export async function openSubmitCommit(
 		if (!options.machineTurn.onStarting() || !admissionCurrent() || state.phase.kind === "streaming") return null;
 	}
 
-	// The writer opens before the append, so a submit that already has a session commits with no await after it
-	// (#434); a failed or refused acquisition is not retried after the append. The first submit creates its session
-	// in the append and opens its writer after it, in the commit.
+	// Keep creation inside the admission FIFO. A stop during the durable writes leaves no unanswered user row.
 	const sessionBeforeAppend = deps.session?.current();
+	if (deps.session && !sessionBeforeAppend) {
+		const { connectionId, wireModelId, runtimeResolution } = input.agentRuntime;
+		const created = await deps.session.createAsync(
+			{ cwd: process.cwd(), connection: connectionId, model: wireModelId },
+			{ level: runtimeResolution.requestedThinkingLevel, effectiveLevel: runtimeResolution.effectiveThinkingLevel },
+		);
+		if (!admissionCurrent() || deps.session.current()?.id !== created.id) return null;
+	}
+	// Keep the first turn's telemetry lease after the append (#434).
 	const leaseAttempted = sessionBeforeAppend !== undefined && sessionBeforeAppend !== null;
 	if (!turn.turnLease && sessionBeforeAppend && deps.telemetry?.acquireTelemetrySession) {
 		try {

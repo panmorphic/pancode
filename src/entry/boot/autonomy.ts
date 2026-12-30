@@ -23,6 +23,7 @@ import {
 } from "../../domains/middleware/capability-gate.js";
 import type { MiddlewareRegistrar } from "../../domains/middleware/contract.js";
 import { createMiddlewareToolChoiceControl } from "../../domains/middleware/index.js";
+import { passDerived } from "../../domains/plugins/index.js";
 import type { PromptsContract } from "../../domains/prompts/contract.js";
 import type { ProvidersContract } from "../../domains/providers/index.js";
 import { modelLoadAllowanceMs } from "../../domains/providers/index.js";
@@ -205,6 +206,8 @@ export function buildBootAutonomy(input: BootAutonomyInput) {
 		return readySkillSnapshot;
 	};
 	const getReadySkillCount = (): number => getReadySkillSnapshot().ambientCount;
+	const displayedSkills = () =>
+		passDerived(`reminder-skills\0${process.cwd()}`, () => resources?.skillsForDisplay(process.cwd()).items ?? []);
 	// FW-1: task-ranked advice is cheap enough for attended and headless turns;
 	// it names loadable workflows directly and preserves the activation policy.
 	if (resources && skillDiscoveryEnabled) {
@@ -264,7 +267,7 @@ export function buildBootAutonomy(input: BootAutonomyInput) {
 				// reminder quotes is the count the listing will show.
 				countInstallableSkills: () => {
 					if (!skillDiscoveryEnabled) return 0;
-					const installed = installedSkillNames(resources.skillsForDisplay(process.cwd()).items, process.cwd());
+					const installed = installedSkillNames(displayedSkills(), process.cwd());
 					return discoverMarketplaceSkills({ cwd: process.cwd() }).skills.filter((skill) => !installed.has(skill.name))
 						.length;
 				},
@@ -291,11 +294,9 @@ export function buildBootAutonomy(input: BootAutonomyInput) {
 				interactive,
 				askAllowed: () => resolveEffectiveAutonomy() !== "yolo",
 				record: (payload) => bus.emit("skill.offer", payload, sessionTelemetryContext(session?.current()?.id)),
-				listInstalledSkills: () => resources.skillsForDisplay(process.cwd()).items,
+				listInstalledSkills: displayedSkills,
 				getTurnConstraints: () => cells.chat.currentTurnConstraints?.(),
-				listInstalledSkillNames: () => [
-					...installedSkillNames(resources.skillsForDisplay(process.cwd()).items, process.cwd()),
-				],
+				listInstalledSkillNames: () => [...installedSkillNames(displayedSkills(), process.cwd())],
 				listMarketplaceEntries: () => discoverMarketplaceSkills({ cwd: process.cwd() }).skills,
 				installEntry: (entry, scope) => {
 					const installed = installSkill({ source: `skill:${entry.name}`, scope, name: entry.name, cwd: process.cwd() });

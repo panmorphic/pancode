@@ -975,16 +975,31 @@ function parseHubIndexRows(
 
 export { parseHubIndexRows };
 
+const parsedCatalogs = new Map<string, { stamp: string; entries: HubCatalogEntry[]; notices: string[] }>();
+
 export function readPluginCatalog(
 	file: string,
 	diagnostics: string[],
 	options: HubCatalogReadOptions & { required?: boolean } = {},
 ): HubCatalogEntry[] {
-	if (!options.required && !existsSync(file)) return [];
 	// The bundled index is package bytes, so its parse comes from the build (src/core/packaged-yaml.ts).
 	const parse = options.mode === "bundled" ? parsePackagedYaml : parseYaml;
 	try {
-		return parseHubIndexRows(parse(readFileSync(file, "utf8")), file, diagnostics, options);
+		const s = statSync(file, { bigint: true, throwIfNoEntry: false });
+		if (!s && !options.required) return [];
+		const key = JSON.stringify([path.resolve(file), options.mode, options.packsRoot && path.resolve(options.packsRoot)]);
+		const stamp = `${s?.dev}:${s?.ino}:${s?.size}:${s?.mtimeNs}:${s?.ctimeNs}`;
+		const cached = parsedCatalogs.get(key);
+		if (cached?.stamp === stamp) {
+			diagnostics.push(...cached.notices);
+			return structuredClone(cached.entries);
+		}
+		const notices: string[] = [];
+		const entries = parseHubIndexRows(parse(readFileSync(file, "utf8")), file, notices, options);
+		diagnostics.push(...notices);
+		if (parsedCatalogs.size >= 32) parsedCatalogs.clear();
+		parsedCatalogs.set(key, { stamp, entries: structuredClone(entries), notices });
+		return entries;
 	} catch (error) {
 		diagnostics.push(`The hub index unreadable: ${error instanceof Error ? error.message : String(error)}`);
 		return [];

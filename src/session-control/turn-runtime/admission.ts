@@ -11,6 +11,7 @@ import { applyModelAdmission } from "../../core/model-admission.js";
 import { modelRouteRefusalMessage } from "../../core/response-model-id.js";
 import type { BudgetAlertPayload } from "../../core/telemetry/live-events.js";
 import { pricesCalls } from "../../core/telemetry/pricing.js";
+import { yieldToInput } from "../../core/timers.js";
 import { requestFits } from "../../domains/context/budget/request-fit.js";
 import { observationTracing, traceObservation } from "../../domains/memory/observation-events.js";
 import { connectionRequiresAuth } from "../../domains/providers/index.js";
@@ -57,6 +58,8 @@ export function createStreamAdmission(scope: AgentBuildScope, watchdog: StallWat
 			}
 		};
 	const beforeStreamRequest = stageAdmission(async ({ model, context: request, options: streamOptions }, hold) => {
+		// Separate transcript/telemetry work from provider preparation, before checking ownership and all gates.
+		if (deps.interactiveGuidance) await yieldToInput();
 		setGlobalDefaultMaxOutputTokens(deps.getSettings().chat.maxOutputTokens);
 		scope.callTracking = null;
 		delete scope.localRuntime.lastProviderStatus;

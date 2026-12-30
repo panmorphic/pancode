@@ -11,14 +11,20 @@ import { hydrateHarnessProfile } from "../../core/harness-profile.js";
 import { INTEROP_REVIEW } from "../../core/interop-agents.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { mainRoute } from "../../core/route-layers.js";
+import { sourceIsPacked } from "../../core/source-pack.js";
 import { managedHerdrRef } from "../../core/terminal-host.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
 import { runInOwnTurn } from "../../core/timers.js";
+import { ToolNames } from "../../core/tool-names.js";
 import { keepVerifiedPackages } from "../../core/verified-tree.js";
+import { listPlaybooks } from "../../domains/agents/index.js";
 import { findResumablePlans } from "../../domains/dispatch/fleet-resume.js";
 import { updateChecksDisabled } from "../../domains/install/index.js";
+import { bundledPluginCatalog } from "../../domains/plugins/index.js";
 import { loadApiClient } from "../../engine/agent.js";
+import { readyForCommand } from "../../session-control/turn-runtime/stream.js";
 import { subscribeExtensionObservations } from "../../tools/extension-observations.js";
+import { capabilityStarterArgs } from "../../tools/gateway/guidance.js";
 import { warmTranscriptRender } from "../chat-panel.js";
 import { appendNotice } from "../command-output.js";
 import { keepUnsentText } from "../kept-draft.js";
@@ -213,6 +219,16 @@ export function createAppStartup(scope: ApplicationScope) {
 		if (!connection || !runtime) return;
 		const known = deps.providers.knowledgeBase?.lookup(main.model, runtime.id) ?? null;
 		loadApiClient(runtime.synthesizeModel(connection, main.model, known).api);
+		if (deps.toolRegistry?.get(ToolNames.Bash)) void readyForCommand();
+		// Fill the same caches the prompt reads, without pinning a catalog or a tool surface before submission.
+		void runInOwnTurn(() => bundledPluginCatalog([]));
+		void runInOwnTurn(() => sourceIsPacked());
+		void runInOwnTurn(() => listPlaybooks(startupWorkspace)).catch(() => {
+			// The prompt retries discovery with the current project and plugins.
+		});
+		for (const spec of deps.toolRegistry?.listAll() ?? []) {
+			if (spec.metadata?.examples?.length) void runInOwnTurn(() => capabilityStarterArgs(spec));
+		}
 	};
 	const sessionId = () => deps.session?.current()?.id ?? deps.chat.getSessionId();
 	const pollResumablePlans = () =>

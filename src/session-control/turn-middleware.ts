@@ -105,7 +105,8 @@ export interface TurnMiddleware {
 		requestContinuation?: boolean,
 		userTurnId?: string,
 		awaited?: AwaitedTurnStart,
-	): void;
+		current?: () => boolean,
+	): void | Promise<void>;
 	/**
 	 * The awaited turn_start phase for extension runtime hooks: the turn's gate,
 	 * run before anything else the turn spends or buffers (an image sidecar
@@ -351,16 +352,21 @@ export function createTurnMiddleware(deps: TurnMiddlewareDeps): TurnMiddleware {
 			requestContinuation = false,
 			userTurnId,
 			awaited,
-		): void {
+			current,
+		): void | Promise<void> {
 			const input = turnStartInput(agentRuntime, promptText, pendingSkillRequestCount, requestContinuation, userTurnId);
-			// The skills reminder and the marketplace offer each list installed
-			// skills on a session's first substantive turn. One discovery pass
-			// verifies every plugin tree once for all turn_start registrations.
-			const started = withPluginDiscoveryPass(() => runMiddlewareTurnHook(input));
-			applyTurnStartEffects(started.effects, started.firings);
-			if (awaited === undefined) return;
-			for (const firingId of awaited.firings.values()) gated.delete(firingId);
-			applyTurnStartEffects(awaited.effects, awaited.firings);
+			const apply = (started: typeof NO_HOOK_RESULT) => {
+				if (current && !current()) {
+					suppressUnentered(started.firings, new Set());
+					return;
+				}
+				applyTurnStartEffects(started.effects, started.firings);
+				if (awaited === undefined) return;
+				for (const firingId of awaited.firings.values()) gated.delete(firingId);
+				applyTurnStartEffects(awaited.effects, awaited.firings);
+			};
+			if (current) return hooks.runSubmittedStart(input, current).then(apply);
+			apply(withPluginDiscoveryPass(() => runMiddlewareTurnHook(input)));
 		},
 
 		async awaitTurnStart(agentRuntime, promptText, pendingSkillRequestCount = 0, userTurnId): Promise<TurnStartGate> {

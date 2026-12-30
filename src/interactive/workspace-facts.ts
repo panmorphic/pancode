@@ -153,7 +153,7 @@ export function createWorkspaceFacts(deps: WorkspaceFactsDeps): WorkspaceFacts {
 		const probeId = ++activeProbeId;
 		// Every refresh asks Git, a session that recorded no repository included: that record can be a probe that lost
 		// its answer, or a resumed session from before `git init`, and either would hold `no Git branch` for good.
-		const promise = probeGitStatusAsync(probedCwd)
+		const promise = runInOwnTurn(() => probeGitStatusAsync(probedCwd))
 			.then((git) => {
 				if (disposed) return;
 				const current = deps.getSessionWorkspace() ?? bootWorkspace;

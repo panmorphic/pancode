@@ -3,7 +3,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { v7 as uuidv7 } from "uuid";
-import { safeResourceWrite } from "../../core/safe-resource-write.js";
+import { safeResourceWrite, safeResourceWriteAsync } from "../../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { stateRootRemoved } from "../../core/xdg.js";
 import {
@@ -115,6 +115,10 @@ export function reserveSession(cwd: string) {
 			reserved.publish(engineCreateInput(input));
 			return owned(reserved.meta, reserved.writer, undefined, stop);
 		},
+		async startAsync(input: StartSessionInput): Promise<SessionManagerState> {
+			await reserved.publishAsync(engineCreateInput(input));
+			return owned(reserved.meta, reserved.writer, undefined, stop);
+		},
 	};
 }
 
@@ -162,6 +166,20 @@ export function persistSessionMeta(state: SessionManagerState): void {
 	// A fenced writer lost the session to a forced release (#439); its meta is no longer ours to write.
 	if (stateRootRemoved() || state.writer.fenced) return;
 	safeResourceWrite(sessionPaths(state.meta).meta, JSON.stringify(state.meta, null, 2), { mode: SESSION_FILE_MODE });
+}
+
+/** A delayed refresh must never overwrite a rename, checkpoint, close or change of owner during its fsync. */
+export async function persistSessionMetaAsync(state: SessionManagerState, current: () => boolean): Promise<void> {
+	if (stateRootRemoved() || state.writer.fenced) return;
+	const body = JSON.stringify(state.meta, null, 2);
+	await safeResourceWriteAsync(sessionPaths(state.meta).meta, body, {
+		mode: SESSION_FILE_MODE,
+		withRename(commit) {
+			if (!current() || stateRootRemoved() || state.writer.fenced || JSON.stringify(state.meta, null, 2) !== body)
+				throw new Error("session metadata refresh superseded");
+			commit();
+		},
+	});
 }
 
 export function resumeSessionState(sessionId: string): {

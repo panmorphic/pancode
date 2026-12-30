@@ -17,6 +17,7 @@ import type { ThinkingLevel } from "../../domains/providers/index.js";
 import type { OpenPointsEntry, SessionEntry } from "../../domains/session/entries.js";
 import { foldOpenPoints, formatOpenPointsLine, openPointsForTurnEnd } from "../../domains/session/open-points.js";
 import { activePath } from "../../domains/session/tree/active-path.js";
+import { probeWorkspaceAsync, WORKSPACE_PROBE_REUSE_MS } from "../../domains/session/workspace/index.js";
 import { isKeyRelease, type KeyId, TuiAltScreen, wrapTextWithAnsi } from "../../engine/tui.js";
 import { autonomyRank } from "../../lib/autonomy/autonomy.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
@@ -966,6 +967,7 @@ export function createAppInput(scope: ApplicationScope) {
 	} = scope.appOverlays;
 	const { userTasksInbox, detachedBatchWake, cycleOutputStyle, interactiveSubscriptions } = scope.appTurnSources;
 	const installing = (): string | null => scope.upgradeFlow?.installing() ?? null;
+	let draftProbe: NodeJS.Timeout | undefined;
 	const queuedCount = (): number => {
 		const { steer, followUp } = deps.chat.queuedMessages();
 		return steer.length + followUp.length;
@@ -1358,6 +1360,7 @@ export function createAppInput(scope: ApplicationScope) {
 		cancelParkedCalls: (reason) => deps.toolRegistry?.cancelParkedCalls(reason),
 		onCleanExit: (trigger) => writeCleanExitSummary(scope, trigger),
 		onShutdown: async () => {
+			clearTimeout(draftProbe);
 			try {
 				if (scope.dumpInputWedgeOnTerminate) process.off("SIGTERM", scope.dumpInputWedgeOnTerminate);
 				scope.disposeSessionFileListeners();
@@ -1374,6 +1377,16 @@ export function createAppInput(scope: ApplicationScope) {
 		registerInputListener: (listener) => registerApplicationInputListener(scope, pantermShell.handleInput, listener),
 		onOperatorKey: () => {
 			scope.lastOperatorInputAt = Date.now();
+			// A pause in the first draft can refresh the same five-second snapshot the prompt and session join.
+			clearTimeout(draftProbe);
+			if (deps.session?.current() === null) {
+				draftProbe = setTimeout(() => {
+					if (!editor.getText() || deps.chat.turnPhase().kind !== "idle" || deps.session?.current()) return;
+					void probeWorkspaceAsync(process.cwd(), { reuseWithinMs: WORKSPACE_PROBE_REUSE_MS }).catch(() => {
+						// The foreground probe retries.
+					});
+				}, 200).unref();
+			}
 			scope.reportOffers?.poke();
 			scope.overlayLifecycle.noteOperatorPresence();
 		},

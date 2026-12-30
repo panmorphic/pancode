@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Panmorphic
 import type { ChildProcess } from "node:child_process";
 import { gitExecFile, gitExecFileSync } from "../../../core/internal-git-run.js";
+import { runInOwnTurn } from "../../../core/timers.js";
 
 const TIMEOUT_MS = 1000;
 /**
@@ -318,11 +319,12 @@ export async function probeGitAsync(cwd: string): Promise<GitProbeResult> {
 	const head = workTreeAndBranch(asked);
 	if (head === null) return OUTSIDE_WORK_TREE_PROBE;
 	const [ignored, status, aheadBehindRaw, log, remoteRaw] = await Promise.all([
-		gateAsync(cwd, ["check-ignore", "--quiet", "--", "."]),
-		gitOkAsync(cwd, ["status", "--porcelain", "--", "."]),
-		gitOkAsync(cwd, ["rev-list", "--left-right", "--count", "HEAD...@{u}"]),
-		gitOkAsync(cwd, ["log", "-5", "--format=%H%x09%s", "--", "."]),
-		gitOkAsync(cwd, ["remote", "get-url", "origin"]),
+		// The children still run concurrently, but each fork takes a turn of its own.
+		runInOwnTurn(() => gateAsync(cwd, ["check-ignore", "--quiet", "--", "."])),
+		runInOwnTurn(() => gitOkAsync(cwd, ["status", "--porcelain", "--", "."])),
+		runInOwnTurn(() => gitOkAsync(cwd, ["rev-list", "--left-right", "--count", "HEAD...@{u}"])),
+		runInOwnTurn(() => gitOkAsync(cwd, ["log", "-5", "--format=%H%x09%s", "--", "."])),
+		runInOwnTurn(() => gitOkAsync(cwd, ["remote", "get-url", "origin"])),
 	]);
 	if (ignored.timedOut) return UNDETERMINED_PROBE;
 	if (ignored.out !== null) return EMPTY_PROBE;
