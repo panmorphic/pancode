@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Panmorphic
 import { evaluateSkillToolSurface } from "../core/skill-activation.js";
 import { type TelemetryContext, telemetryContext, withToolTelemetryContext } from "../core/telemetry/context.js";
+import { yieldToEventLoop } from "../core/timers.js";
 import { ToolNames } from "../core/tool-names.js";
 import { turnAllowsTool, turnDelegatesTool } from "../core/turn-constraints.js";
 import { rejectedTaskLines } from "../core/views/approval-words.js";
@@ -462,6 +463,8 @@ export async function runDispatchTool(
 	if (snapshot?.kind === "list") return listAgentCatalog(deps);
 	if (snapshot?.kind === "land" || snapshot?.kind === "discard") return runWorktreeCardSnapshot(deps, snapshot, options);
 	if (snapshot?.kind === "playbook") return runPlaybookSnapshot(deps, admissionState, args, snapshot, options);
+	// Admission has just held this turn for the whole batch; the screen and the keyboard go before the launch.
+	await yieldToEventLoop();
 	// Gate evidence and compete recovery below must not race the boot's own recovery of the same groups.
 	await deps.dispatch.awaitStartupRecovery?.();
 	if (snapshot?.kind === "apply-winner") {

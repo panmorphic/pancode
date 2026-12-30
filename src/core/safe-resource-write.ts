@@ -254,7 +254,7 @@ interface SafeResourceWriteAsyncOptions extends SafeResourceWriteOptions {
 	withRename?: (commit: () => void) => void | Promise<void>;
 }
 
-async function fsyncDirectoryAsync(dir: string): Promise<void> {
+export async function fsyncDirectoryAsync(dir: string): Promise<void> {
 	let fd: Awaited<ReturnType<typeof open>> | undefined;
 	try {
 		fd = await open(dir, "r");

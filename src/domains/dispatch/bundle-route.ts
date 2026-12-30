@@ -515,14 +515,15 @@ export function createRouteSelection(rt: DispatchRuntime) {
 		});
 	};
 
-	function beginPreviewWave(batchSize: number): DispatchPreviewWave {
+	function beginPreviewWave(batchSize: number, forecasts = true): DispatchPreviewWave {
 		const settings = getEffectiveSettings();
 		return createPreviewWaveFactory({
 			rt,
 			batchSize,
 			settings,
 			baseReads: routeReads(checkoutRootLookup(), settings),
-			withPreviewAdmission,
+			withPreviewAdmission: (req, resolution, settings, reads, waveView) =>
+				withPreviewAdmission(req, resolution, settings, reads, waveView, forecasts),
 		});
 	}
 
@@ -550,6 +551,7 @@ export function createRouteSelection(rt: DispatchRuntime) {
 		settings: EffectiveSettings,
 		reads: RouteReads,
 		waveView?: LiveWaveView,
+		withForecasts = true,
 	): DispatchPlanTaskResolution {
 		const routed: DispatchRequest = { ...req, agentId: resolution.agentId };
 		const checkedAtRun: string[] = [];
@@ -594,7 +596,7 @@ export function createRouteSelection(rt: DispatchRuntime) {
 				checkedAtRun.push("session cost ceiling reached: the run waits for a raise");
 			}
 		}
-		const forecasts = previewForecasts(routed, resolution, settings, reads, waveView);
+		const forecasts = withForecasts ? previewForecasts(routed, resolution, settings, reads, waveView) : null;
 		return {
 			...resolution,
 			...(checkedAtRun.length === 0 ? {} : { checkedAtRun }),

@@ -166,6 +166,12 @@ export function createDispatchTool(inputDeps: DispatchToolDeps): BuiltinToolSurf
 		// Composed once per session: council, compete, and adaptive-routing fields
 		// are advertised only when the fleet can exercise them (see dispatch-schema.ts).
 		parameters: buildDispatchParameters(deps.getSchemaComposition?.() ?? FULL_DISPATCH_SCHEMA_COMPOSITION),
+		async resolveAdmissionFacts(args) {
+			// The plan card forecasts each task from the route history. A failure here is the preview's to report.
+			if (args.task !== undefined || args.tasks !== undefined)
+				await deps.dispatch.checkRouteHistory?.().catch(() => undefined);
+			return args;
+		},
 		prepareAdmissionArguments: admission.prepareAdmissionArguments,
 		disposeAdmissionArguments: admission.disposeAdmissionArguments,
 		prepareArguments: admission.prepareArguments,

@@ -11,6 +11,7 @@ import { readVerifiedRun } from "../telemetry/index.js";
 import { configuredWorktreeRoot } from "./boot-recovery.js";
 import { verifyLocalSealedDelivery } from "./delivery-receipt.js";
 import { readHomeDeliveryRecord } from "./delivery-state.js";
+import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import {
 	compileExecutionPlan,
 	type ExecutionPlan,
@@ -369,6 +370,18 @@ export function openDispatchPlan(
 	};
 	writeFleetRootRecord({ rootId: id, playbook: plan.rootTask, cwd, session: dispatch.sessionId });
 	const telemetry = openFleetRootTelemetry(id, dispatch.sessionId, telemetryRunDirectory(pancodeStateDir(), id));
+	let last: Promise<void> = Promise.resolve();
+	let queued: Promise<void> | null = null;
+	/** Resolves once the record as it is now is on the disk. Writes made during one flush share the next. */
+	const flush = (): Promise<void> => {
+		queued ??= last = last
+			.catch(() => undefined)
+			.then(() => {
+				queued = null;
+				return store.flushFleetRun(id);
+			});
+		return queued;
+	};
 	return {
 		root: { id, resumedFrom },
 		ready: telemetry.then(async (writer) => {
@@ -378,15 +391,18 @@ export function openDispatchPlan(
 		}),
 		save(collective: DispatchPlanState["collective"] | null) {
 			if (collective) dispatch.collective = collective;
-			store.writeFleetRun(record);
+			store.writeFleetRun(record, true);
+			void flush().catch((error) => reportDispatchDiagnostic(`flush plan record ${id}`, error));
 		},
 		settle: async (stepId: string, result: ExecutionStepResult) => {
 			await journalStepVerdict(await telemetry, stepId, result);
 			record.steps.push({ stepId, result });
-			store.writeFleetRun(record);
+			store.writeFleetRun(record, true);
+			await flush();
 		},
 		close: async (keep: boolean) => {
 			await (await telemetry).close();
+			await last.catch(() => undefined);
 			if (!keep) store.deleteDispatchPlan(id);
 		},
 	};

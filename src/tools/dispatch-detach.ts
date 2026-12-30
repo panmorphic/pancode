@@ -224,6 +224,8 @@ export function startToolPlan(
 		prior?.record.fleet ??
 		input.origin ??
 		(parallel ? `dispatch ${writers ? "writer-limited" : detached ? "detached" : "parallel"} batch` : `dispatch ${mode}`);
+	// A wave of one with nothing placed previews each request as it would be alone, and the reads are shared.
+	const previews = prior ? dispatch : (dispatch.beginPreviewWave?.(1, false) ?? dispatch);
 	for (const [index, request] of requests.entries()) {
 		if (prior) break;
 		const id = request.reservation?.memberId ?? `task-${index + 1}`;
@@ -235,7 +237,7 @@ export function startToolPlan(
 		let resolution: DispatchPlanTaskResolution | undefined;
 		try {
 			if (!hostStep(id) && !input.resume?.replayed?.has(id))
-				resolution = previewDispatchStep(dispatch, request, id, hooks?.unavailableSeat) ?? undefined;
+				resolution = previewDispatchStep(previews, request, id, hooks?.unavailableSeat) ?? undefined;
 		} catch (error) {
 			if (reservationOwnerId) dispatch.reservations?.rollbackUnconsumed(reservationOwnerId);
 			throw error;

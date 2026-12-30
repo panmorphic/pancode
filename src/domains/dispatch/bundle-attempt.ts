@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Panmorphic
 
+import { runInOwnTurn } from "../../core/timers.js";
 import { asDispatchAdmissionError } from "./admission-error.js";
 import { acquireAttemptLaunch, admitAttemptRoute, openAttemptAdmission } from "./attempt-admit.js";
 import { createAttemptMeters, createAttemptSteering, createNativeAttemptStream } from "./attempt-fold.js";
@@ -85,13 +86,15 @@ export function createNativeAttempt(rt: DispatchRuntime) {
 		let running: DriverRunningAttempt;
 		try {
 			try {
-				const admitted = await driver.admit(attempt);
+				// Admission and the spawn each hold the main thread for tens of ms, and a batch's workers come here together.
+				const admitted = await runInOwnTurn(() => driver.admit(attempt));
 				driverState = admitted.state;
 				launched = Object.assign(attempt, await acquireAttemptLaunch(rt, attempt, admitted.admission));
 			} catch (error) {
 				throw asDispatchAdmissionError(error, signal?.aborted === true);
 			}
-			spawned = await driver.spawn(launched, driverState);
+			const acquired = launched;
+			spawned = await runInOwnTurn(() => driver.spawn(acquired, driverState));
 			if (!spawned.heldFollower) attempt.timing.workerSpawnedAt = new Date(rt.core.now()).toISOString();
 			const spawnedAttempt: DriverSpawnedAttempt = Object.assign(
 				launched,

@@ -21,6 +21,7 @@ import { makeDirectorySync } from "../../../core/make-directory.js";
 import { relativePathEscapes } from "../../../core/path-containment.js";
 import { sessionOwner } from "../../../core/process-identity.js";
 import { ensureProjectIgnore } from "../../../core/project-ignore.js";
+import { shareWhilePending } from "../../../core/shared-answer.js";
 import { TASK_WORKTREE_KIND } from "../../../core/task-worktree-claim.js";
 import type { LandingReceipt } from "../../../core/telemetry/run-schemas.js";
 import {
@@ -197,13 +198,13 @@ export function gitHeadCommit(cwd: string): string | undefined {
 	}
 }
 
-export async function gitCheckoutRootAsync(cwd: string): Promise<string | null> {
+export const gitCheckoutRootAsync = shareWhilePending(async (cwd) => {
 	try {
 		return realpathSync(await gitAsync(cwd, ["rev-parse", "--show-toplevel"]));
 	} catch {
 		return null;
 	}
-}
+});
 
 /** A `gitCheckoutRoot` reader that asks git once per directory. */
 export type CheckoutRootLookup = (cwd: string) => string | null;
