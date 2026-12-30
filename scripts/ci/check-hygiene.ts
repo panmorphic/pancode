@@ -147,6 +147,9 @@ const elapsedMs = performance.now() - startedAt;
 if (errors.length > 0) {
 	for (const error of errors) process.stderr.write(`check-hygiene: ${error}\n`);
 	process.stderr.write(`check-hygiene: ${errors.length} drift condition(s) found\n`);
+	// tsx 4.23 cannot load TypeScript in a worker or a child on Node 24.9.0, and names files that are there.
+	if (errors.some((error) => /ERR_MODULE_NOT_FOUND|Cannot find module/u.test(error)))
+		process.stderr.write(`check-hygiene: this ran on Node ${process.versions.node}; use the newest Node 24 (.nvmrc)\n`);
 	process.exit(1);
 }
 process.stdout.write(`check-hygiene: ok (${checks.length} checks, ${elapsedMs.toFixed(0)}ms)\n`);
