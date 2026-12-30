@@ -86,12 +86,9 @@ const RESOLUTION_EXTENSIONS = [
 	".rb",
 	".cs",
 ];
-/** What an import's path may end in on disk, in the order the candidates are tried. */
 const INDEX_NAMES = uniqueSorted(RESOLUTION_EXTENSIONS.map((ext) => `index${ext}`));
-const CANDIDATE_SUFFIXES = [
-	"",
-	...[...RESOLUTION_EXTENSIONS, ...INDEX_NAMES.map((name) => `/${name}`)].sort(compareStrings),
-];
+/** What an import's path may end in on disk, in the order the candidates are tried. */
+const CANDIDATE_SUFFIXES = ["", ...uniqueSorted([...RESOLUTION_EXTENSIONS, ...INDEX_NAMES.map((name) => `/${name}`)])];
 /** The same after a path that lost its `.js`, which may name a TypeScript source. */
 const JS_CANDIDATE_SUFFIXES = uniqueSorted([
 	...CANDIDATE_SUFFIXES.map((suffix) => `.js${suffix}`),
@@ -918,12 +915,12 @@ function createImportResolver(cwd: string) {
 	const candidatesByOrigin = new Map<string, string[]>();
 	const onDisk = new Map<string, boolean>();
 	const listings = new Map<string, ReadonlySet<string> | null>();
-	/** Lower-case names in a directory, since a disk may ignore case; null when it cannot be listed. */
+	/** Lower-case names in a directory; null when it cannot be listed. */
 	const namesIn = (dir: string): ReadonlySet<string> | null => {
 		let names = listings.get(dir);
 		if (names === undefined) {
 			names = new Set<string>();
-			if (dir === "." || namesIn(dirname(dir))?.has(basename(dir).toLowerCase()) !== false) {
+			if (dirname(dir) === dir || mayExist(dir)) {
 				try {
 					names = new Set(readdirSync(join(cwd, dir)).map((name) => name.toLowerCase()));
 				} catch (error) {
@@ -934,6 +931,14 @@ function createImportResolver(cwd: string) {
 			listings.set(dir, names);
 		}
 		return names;
+	};
+	/**
+	 * Nearly every candidate names no file, and one listing answers for all of them in a directory. A disk may ignore
+	 * case, and macOS lists an accented name in another form than it was asked for, so only plain names are ruled out.
+	 */
+	const mayExist = (path: string): boolean => {
+		const name = basename(path);
+		return /[^ -~]/.test(name) || namesIn(dirname(path))?.has(name.toLowerCase()) !== false;
 	};
 	const candidatesFor = (fromRel: string, specifier: string): string[] => {
 		// The candidate set is a function of the directory, not the file: every
@@ -976,8 +981,7 @@ function createImportResolver(cwd: string) {
 		const cached = onDisk.get(candidate);
 		if (cached !== undefined) return cached;
 		let exists = false;
-		// Nearly every candidate names no file, and one listing answers for all of them in a directory.
-		if (namesIn(dirname(candidate))?.has(basename(candidate).toLowerCase()) !== false) {
+		if (mayExist(candidate)) {
 			try {
 				exists = statSync(join(cwd, candidate)).isFile();
 			} catch {
@@ -1051,7 +1055,7 @@ async function buildEdges(
 /**
  * Update edges only for changed files and unchanged files whose resolved targets can shift.
  *
- * Only a full rebuild notices unindexed paths (e.g. gitignored files) shadowing indexed targets.
+ * Only resolving every edge notices unindexed paths (e.g. gitignored files) shadowing indexed targets.
  */
 async function updateEdgesIncremental(
 	cwd: string,

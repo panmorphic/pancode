@@ -24,8 +24,10 @@ function isArtifactRef(value: Codewiki | CodewikiArtifactRef | null): value is C
  * tree. It is only read here. A map that is missing, invalid or hidden by the sandbox leaves the full build.
  */
 function mainCheckoutCodewiki(cwd: string): Codewiki | null {
-	const { project, checkout, linked, trusted } = canonicalCheckout(cwd);
-	return linked && trusted ? readCodewiki(join(project, relative(checkout, canonicalizeExistingPath(cwd)))) : null;
+	const { project, checkout, linked } = canonicalCheckout(cwd);
+	const main = linked ? readCodewiki(join(project, relative(checkout, canonicalizeExistingPath(cwd)))) : null;
+	// With no hash a file is parsed again: a full build would fetch the grammar this one was indexed without.
+	return main && { ...main, files: main.files.map((file) => (file.grammarMissing ? { ...file, hash: "" } : file)) };
 }
 
 /**
@@ -94,13 +96,12 @@ export async function executeCodewikiBuildOutcome(
 		}
 	}
 	const { buildCodewiki, codewikiPathsNeedUpdate, syncCodewiki } = await import("./indexer.js");
-	const language =
-		(request.kind === "incremental" ? requireCurrent().language : request.language) ?? detectProjectType(request.cwd);
+	const language = () => ("language" in request ? request.language : undefined) ?? detectProjectType(request.cwd);
 	let current: Codewiki | null = handed === null ? null : resolveCurrent();
 	if (current === null && request.kind === "ensure") {
 		const seed = mainCheckoutCodewiki(request.cwd);
 		if (seed) {
-			current = { ...seed, language };
+			current = { ...seed, language: language() };
 			buildOptions.resolveAllEdges = true;
 		}
 	}
@@ -121,7 +122,7 @@ export async function executeCodewikiBuildOutcome(
 		unreadable = false;
 		current = current
 			? await syncCodewiki(request.cwd, current, buildOptions)
-			: await buildCodewiki({ cwd: request.cwd, language }, buildOptions);
+			: await buildCodewiki({ cwd: request.cwd, language: language() }, buildOptions);
 		digests.clear();
 		const after = computeFingerprint(request.cwd, current, { digests });
 		if (!isStale(before, after) && !unreadable) {
