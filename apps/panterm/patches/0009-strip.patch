@@ -578,16 +578,18 @@ index 0000000000000000000000000000000000000000..f995a243cccdd54bf22ff924bfa36fa5
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/chooser.rs b/frontends/rioterm/src/renderer/island/panterm/chooser.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..6b54ce4d30be3ef20845bc789cfc28eab7f88738
+index 0000000000000000000000000000000000000000..3f2613d70ced8eab54c6ab18a6ec371050aa05ae
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/chooser.rs
-@@ -0,0 +1,519 @@
+@@ -0,0 +1,627 @@
 +use super::*;
 +use crate::panterm_control::lists::{safe, Question, Row};
 +use rio_window::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
 +use rio_window::keyboard::{Key, NamedKey};
 +
 +pub(super) mod draw;
++mod find;
++use find::Find;
 +
 +const STEP: f32 = 32.0;
 +const TOP: f32 = 82.0;
@@ -598,20 +600,23 @@ index 0000000000000000000000000000000000000000..6b54ce4d30be3ef20845bc789cfc28ea
 +    pub y: f32,
 +    pub w: f32,
 +    pub h: f32,
-+    count: usize,
++    viewport: f32,
 +}
 +
 +pub(crate) enum Choice {
++    Unchanged,
 +    Stay,
 +    Close,
 +    Island,
 +    Thread(String),
 +    Local(String),
++    Tab(TabId),
 +}
 +
 +#[derive(Default)]
 +pub(crate) struct Chooser {
 +    pub question: Question,
++    find: Option<Find>,
 +    active: String,
 +    active_host: String,
 +    home: String,
@@ -666,6 +671,10 @@ index 0000000000000000000000000000000000000000..6b54ce4d30be3ef20845bc789cfc28ea
 +        if self.naming {
 +            return;
 +        }
++        if self.find.is_some() {
++            self.ask_find(false);
++            return;
++        }
 +        self.pending = true;
 +        self.rows.clear();
 +        let place = serde_json::json!({
@@ -676,21 +685,38 @@ index 0000000000000000000000000000000000000000..6b54ce4d30be3ef20845bc789cfc28ea
 +        self.filter();
 +    }
 +
-+    pub fn replace(&mut self, rows: Vec<Row>) {
-+        if self.naming {
-+            return;
++    pub fn replace(&mut self, rows: Vec<Row>) -> bool {
++        if self.naming || (self.finding() && !self.pending && self.rows == rows) {
++            return false;
 +        }
 +        self.pending = false;
 +        self.rows = rows;
 +        self.filter();
++        true
 +    }
 +
 +    fn filter(&mut self) {
++        let lines = if let Some(find) = &self.find {
++            find.lines(&self.rows, self.pending, self.question.has_source())
++        } else {
++            self.new_tab_lines()
++        };
 +        let keep = self
 +            .lines
 +            .get(self.selected)
-+            .filter(|_| self.moved)
-+            .map(|r| r.id.clone());
++            .filter(|r| self.moved && !r.id.is_empty());
++        self.selected = keep
++            .and_then(|old| {
++                lines.iter().position(|r| {
++                    r.id == old.id && (r.state == "tab") == (old.state == "tab")
++                })
++            })
++            .or_else(|| lines.iter().position(|r| !r.id.is_empty()))
++            .unwrap_or(0);
++        self.lines = lines;
++    }
++
++    fn new_tab_lines(&self) -> Vec<Row> {
 +        let browsing = path(&self.text);
 +        let root = !browsing && self.host.is_empty();
 +        let search = if browsing {
@@ -803,16 +829,15 @@ index 0000000000000000000000000000000000000000..6b54ce4d30be3ef20845bc789cfc28ea
 +                "hint",
 +            ));
 +        }
-+        self.selected = lines
-+            .iter()
-+            .position(|r| Some(&r.id) == keep.as_ref())
-+            .or_else(|| lines.iter().position(|r| !r.id.is_empty()))
-+            .unwrap_or(0);
-+        self.lines = lines;
++        lines
 +    }
 +
 +    pub(super) fn append(&mut self, text: &str) {
-+        self.edit(format!("{}{text}", self.text));
++        if self.text_selected() {
++            self.edit(text.to_owned());
++        } else {
++            self.edit(format!("{}{text}", self.text));
++        }
 +    }
 +
 +    fn edit(&mut self, text: String) {
@@ -827,7 +852,7 @@ index 0000000000000000000000000000000000000000..6b54ce4d30be3ef20845bc789cfc28ea
 +        self.text = text;
 +        self.start = 0;
 +        self.moved = false;
-+        if ask {
++        if self.find.is_some() || ask {
 +            self.ask();
 +        } else {
 +            self.filter();
@@ -835,7 +860,7 @@ index 0000000000000000000000000000000000000000..6b54ce4d30be3ef20845bc789cfc28ea
 +    }
 +
 +    fn up(&mut self) {
-+        if self.naming {
++        if self.naming || self.find.is_some() {
 +            return;
 +        }
 +        if path(&self.text) {
@@ -866,6 +891,15 @@ index 0000000000000000000000000000000000000000..6b54ce4d30be3ef20845bc789cfc28ea
 +        };
 +        if inside && !row.inside {
 +            return Choice::Stay;
++        }
++        if self.find.is_some() {
++            return if row.state == "tab" {
++                row.id.parse().map_or(Choice::Stay, Choice::Tab)
++            } else if !self.pending && self.question.action(&row.id) {
++                Choice::Close
++            } else {
++                Choice::Stay
++            };
 +        }
 +        let folder = match row.id.as_str() {
 +            ":thread" => {
@@ -923,26 +957,51 @@ index 0000000000000000000000000000000000000000..6b54ce4d30be3ef20845bc789cfc28ea
 +    pub(super) fn bounds(&self, (width, height): (f32, f32)) -> Bounds {
 +        let w = (width - 24.0).clamp(0.0, 520.0);
 +        let top = ISLAND_HEIGHT + 6.0;
-+        let count = self
-+            .lines
-+            .len()
-+            .min((((height - TOP - FOOT - top - 12.0) / STEP) as usize).clamp(1, 14));
-+        let h = (TOP + STEP * count as f32 + FOOT).min((height - 24.0).max(0.0));
++        let limit = ((height - TOP - FOOT - top - 12.0) / STEP)
++            .floor()
++            .clamp(1.0, 14.0);
++        let viewport = self
++            .content_height()
++            .min((limit * STEP).max(if self.find.is_some() { 48.0 } else { STEP }));
++        let h = (TOP + viewport + FOOT).min((height - 24.0).max(0.0));
 +        Bounds {
 +            x: (width - w) * 0.5,
 +            y: (height * 0.145).max(top).min(height - h - 12.0).max(0.0),
 +            w,
 +            h,
-+            count,
++            viewport,
 +        }
 +    }
 +
-+    fn reveal(&mut self, count: usize) {
-+        self.start = self
-+            .start
-+            .min(self.selected)
-+            .max((self.selected + 1).saturating_sub(count))
-+            .min(self.lines.len().saturating_sub(count));
++    fn content_height(&self) -> f32 {
++        self.lines.iter().map(row_height).sum()
++    }
++
++    fn visible(&self, viewport: f32) -> std::ops::Range<usize> {
++        let mut room = viewport;
++        let mut end = self.start;
++        while end < self.lines.len() && row_height(&self.lines[end]) <= room {
++            room -= row_height(&self.lines[end]);
++            end += 1;
++        }
++        self.start..end
++    }
++
++    fn last_start(&self, end: usize, mut room: f32) -> usize {
++        let mut start = end;
++        while start > 0 && row_height(&self.lines[start - 1]) <= room {
++            room -= row_height(&self.lines[start - 1]);
++            start -= 1;
++        }
++        start
++    }
++
++    fn reveal(&mut self, viewport: f32) {
++        self.start = self.start.min(self.selected);
++        if !self.visible(viewport).contains(&self.selected) {
++            self.start = self.last_start(self.selected + 1, viewport);
++        }
++        self.start = self.start.min(self.last_start(self.lines.len(), viewport));
 +    }
 +
 +    fn step(&mut self, down: bool, count: usize) {
@@ -969,7 +1028,17 @@ index 0000000000000000000000000000000000000000..6b54ce4d30be3ef20845bc789cfc28ea
 +        size: (f32, f32),
 +    ) -> Choice {
 +        let b = self.bounds(size);
-+        self.reveal(b.count);
++        self.reveal(b.viewport);
++        let visible = self.visible(b.viewport);
++        let visible_state = |list: &Self| {
++            (
++                list.start,
++                list.selected,
++                list.text_selected(),
++                list.text.len(),
++            )
++        };
++        let before = visible_state(self);
 +        match event {
 +            WindowEvent::KeyboardInput { event, .. }
 +                if event.state == ElementState::Pressed =>
@@ -979,16 +1048,26 @@ index 0000000000000000000000000000000000000000..6b54ce4d30be3ef20845bc789cfc28ea
 +                    Key::Named(NamedKey::Enter) if !event.repeat => {
 +                        return self.choose(false)
 +                    }
++                    Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight)
++                        if self.text_selected() =>
++                    {
++                        self.find.as_mut().unwrap().select_all = false
++                    }
 +                    Key::Named(NamedKey::ArrowRight) if !event.repeat => {
 +                        return self.choose(true)
 +                    }
 +                    Key::Named(NamedKey::ArrowLeft) => self.up(),
 +                    Key::Named(NamedKey::ArrowDown) => self.step(true, 1),
 +                    Key::Named(NamedKey::ArrowUp) => self.step(false, 1),
-+                    Key::Named(NamedKey::PageDown) => self.step(true, b.count),
-+                    Key::Named(NamedKey::PageUp) => self.step(false, b.count),
++                    Key::Named(NamedKey::PageDown) => self.step(true, visible.len()),
++                    Key::Named(NamedKey::PageUp) => self.step(false, visible.len()),
 +                    Key::Named(NamedKey::Home) => self.step(false, self.lines.len()),
 +                    Key::Named(NamedKey::End) => self.step(true, self.lines.len()),
++                    Key::Named(NamedKey::Backspace | NamedKey::Delete)
++                        if self.text_selected() =>
++                    {
++                        self.edit(String::new());
++                    }
 +                    Key::Named(NamedKey::Backspace) => {
 +                        let mut text = self.text.clone();
 +                        text.pop();
@@ -1011,8 +1090,8 @@ index 0000000000000000000000000000000000000000..6b54ce4d30be3ef20845bc789cfc28ea
 +                    self.start = self
 +                        .start
 +                        .saturating_add_signed(if dy > 0.0 { -1 } else { 1 })
-+                        .min(self.lines.len().saturating_sub(b.count));
-+                    let range = self.start..self.start + b.count;
++                        .min(self.last_start(self.lines.len(), b.viewport));
++                    let range = self.visible(b.viewport);
 +                    if !range.contains(&self.selected) {
 +                        let mut rows = range.filter(|i| !self.lines[*i].id.is_empty());
 +                        if let Some(i) = if dy < 0.0 {
@@ -1036,9 +1115,16 @@ index 0000000000000000000000000000000000000000..6b54ce4d30be3ef20845bc789cfc28ea
 +                    if click {
 +                        return Choice::Close;
 +                    }
-+                } else if y >= b.y + TOP && y < b.y + TOP + b.count as f32 * STEP {
-+                    let index = self.start + ((y - b.y - TOP) / STEP) as usize;
-+                    if self.lines.get(index).is_some_and(|r| !r.id.is_empty()) {
++                } else if y >= b.y + TOP && y < b.y + TOP + b.viewport {
++                    let mut bottom = b.y + TOP;
++                    for index in visible {
++                        bottom += row_height(&self.lines[index]);
++                        if y >= bottom {
++                            continue;
++                        }
++                        if self.lines[index].id.is_empty() {
++                            break;
++                        }
 +                        self.selected = index;
 +                        self.moved = true;
 +                        if let WindowEvent::MouseInput {
@@ -1050,12 +1136,34 @@ index 0000000000000000000000000000000000000000..6b54ce4d30be3ef20845bc789cfc28ea
 +                                x > b.x + b.w - 32.0 && self.lines[index].inside,
 +                            );
 +                        }
++                        break;
 +                    }
 +                }
 +            }
 +            _ => {}
 +        }
-+        Choice::Stay
++        if self.finding() && before == visible_state(self) {
++            Choice::Unchanged
++        } else {
++            Choice::Stay
++        }
++    }
++}
++
++impl Strip {
++    pub fn prepare_chooser(&mut self) {
++        self.cancel_drag();
++        self.dismiss_color_picker();
++        self.sidebar.cancel_edit();
++        self.menu = None;
++        self.menu_owner = None;
++    }
++}
++
++fn row_height(row: &Row) -> f32 {
++    match row.state.as_str() {
++        "said" | "here" => 48.0,
++        _ => STEP,
 +    }
 +}
 +
@@ -1103,10 +1211,10 @@ index 0000000000000000000000000000000000000000..6b54ce4d30be3ef20845bc789cfc28ea
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/chooser/draw.rs b/frontends/rioterm/src/renderer/island/panterm/chooser/draw.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..2dafb5031e4f4b17ccc10c0d1e5eed6ebd0950ac
+index 0000000000000000000000000000000000000000..9a17cd64ee4fb9d6bb8d053b03cb4f81d30493f1
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/chooser/draw.rs
-@@ -0,0 +1,257 @@
+@@ -0,0 +1,394 @@
 +use super::*;
 +
 +type Ink = [f32; 4];
@@ -1117,8 +1225,13 @@ index 0000000000000000000000000000000000000000..2dafb5031e4f4b17ccc10c0d1e5eed6e
 +}
 +
 +impl<'a, 'window> Canvas<'a, 'window> {
-+    pub(in crate::renderer::island::panterm) fn new(sl: &'a mut Sugarloaf<'window>) -> Self {
-+        Self { sl, scratch: String::new() }
++    pub(in crate::renderer::island::panterm) fn new(
++        sl: &'a mut Sugarloaf<'window>,
++    ) -> Self {
++        Self {
++            sl,
++            scratch: String::new(),
++        }
 +    }
 +
 +    pub(in crate::renderer::island::panterm) fn label(
@@ -1147,8 +1260,74 @@ index 0000000000000000000000000000000000000000..2dafb5031e4f4b17ccc10c0d1e5eed6e
 +        width
 +    }
 +
-+    pub(in crate::renderer::island::panterm) fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, ink: Ink, radius: f32) {
++    pub(in crate::renderer::island::panterm) fn rect(
++        &mut self,
++        x: f32,
++        y: f32,
++        w: f32,
++        h: f32,
++        ink: Ink,
++        radius: f32,
++    ) {
 +        self.sl.rounded_rect(None, x, y, w, h, ink, 0.0, radius, 14);
++    }
++
++    fn title(
++        &mut self,
++        title: &str,
++        x: f32,
++        cy: f32,
++        room: f32,
++        selected: bool,
++        p: Palette,
++        pattern: Option<&regex::Regex>,
++    ) -> f32 {
++        let ink = if selected { p.ink } else { p.ink_soft };
++        let Some((pattern, hit)) =
++            pattern.and_then(|re| re.find(title).map(|hit| (re, hit)))
++        else {
++            return self.label(title, x, cy, room, 13.0, ink, selected);
++        };
++        let mut opts = DrawOpts {
++            font_size: 13.0,
++            bold: selected,
++            ..DrawOpts::default()
++        };
++        let mut width = fit_text_opts(self.sl, title, room, &opts, &mut self.scratch);
++        // A sentence can be much longer than the box. Keep the first hit in view.
++        if !self.scratch.starts_with(&title[..hit.end()]) {
++            let context = (room - self.sl.text_mut().measure(hit.as_str(), &opts)) / 2.0;
++            let mut start = hit.start();
++            for (i, _) in title[..start].char_indices().rev() {
++                if self.sl.text_mut().measure(&title[i..hit.start()], &opts) > context {
++                    break;
++                }
++                start = i;
++            }
++            width = fit_text_opts(
++                self.sl,
++                &format!("…{}", &title[start..]),
++                room,
++                &opts,
++                &mut self.scratch,
++            );
++        }
++        let mut at = x;
++        let mut run = |s: &str, color| {
++            if !s.is_empty() {
++                opts.color = color_u8(color);
++                self.sl.text_mut().draw(at, cy - 6.5, s, &opts);
++                at += self.sl.text_mut().measure(s, &opts);
++            }
++        };
++        let mut start = 0;
++        for m in pattern.find_iter(&self.scratch) {
++            run(&self.scratch[start..m.start()], ink);
++            run(m.as_str(), p.accent);
++            start = m.end();
++        }
++        run(&self.scratch[start..], ink);
++        width
 +    }
 +}
 +
@@ -1159,11 +1338,20 @@ index 0000000000000000000000000000000000000000..2dafb5031e4f4b17ccc10c0d1e5eed6e
 +        size: (f32, f32),
 +        p: Palette,
 +    ) {
-+        let Bounds { x, y, w, h, count } = self.bounds(size);
++        let Bounds {
++            x,
++            y,
++            w,
++            h,
++            viewport,
++        } = self.bounds(size);
++        if let Some(find) = &mut self.find {
++            find.age_due = None;
++        }
 +        if w < 70.0 || h < TOP + STEP {
 +            return;
 +        }
-+        self.reveal(count);
++        self.reveal(viewport);
 +        let mut c = Canvas::new(sl);
 +        let left = x + 18.0;
 +        let right = x + w - 18.0;
@@ -1187,7 +1375,9 @@ index 0000000000000000000000000000000000000000..2dafb5031e4f4b17ccc10c0d1e5eed6e
 +        c.rect(x + w - 1.0, y + 10.0, 1.0, h - 20.0, p.line_strong, 0.0);
 +        c.rect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, raised, 11.0);
 +        c.label(
-+            if self.naming_thread {
++            if self.finding() {
++                "Find"
++            } else if self.naming_thread {
 +                "New thread"
 +            } else if self.naming {
 +                "New island"
@@ -1201,7 +1391,7 @@ index 0000000000000000000000000000000000000000..2dafb5031e4f4b17ccc10c0d1e5eed6e
 +            p.ink,
 +            true,
 +        );
-+        if room > 160.0 && !self.naming {
++        if room > 160.0 && !self.naming && !self.finding() {
 +            let location = if !self.host.is_empty() {
 +                format!("{} · keeps running when you leave", self.host)
 +            } else if path(&self.text) {
@@ -1233,7 +1423,9 @@ index 0000000000000000000000000000000000000000..2dafb5031e4f4b17ccc10c0d1e5eed6e
 +        let field = room - 20.0;
 +        if self.text.is_empty() {
 +            c.label(
-+                if self.naming_thread {
++                if self.finding() {
++                    "Search conversations, tabs, threads and files"
++                } else if self.naming_thread {
 +                    "Thread name"
 +                } else if self.naming {
 +                    "Island name"
@@ -1263,12 +1455,20 @@ index 0000000000000000000000000000000000000000..2dafb5031e4f4b17ccc10c0d1e5eed6e
 +                p.ink,
 +                false,
 +            );
-+            c.rect(left + 10.0 + width, y + 50.0, 1.5, 17.0, p.accent, 0.0);
++            if self.text_selected() {
++                c.rect(left + 8.0, y + 48.0, width + 2.0, 21.0, p.accent_soft, 2.0);
++            } else {
++                c.rect(left + 10.0 + width, y + 50.0, 1.5, 17.0, p.accent, 0.0);
++            }
 +        }
-+        for (i, r) in self.lines.iter().enumerate().skip(self.start).take(count) {
-+            let top = y + TOP + (i - self.start) as f32 * STEP;
++        let mut bottom = y + TOP;
++        for i in self.visible(viewport) {
++            let r = &self.lines[i];
++            let top = bottom;
++            let height = row_height(r);
++            bottom += height;
 +            let cy = top + STEP * 0.5;
-+            if top + STEP > y + h {
++            if bottom > y + h {
 +                break;
 +            }
 +            if r.id.is_empty() {
@@ -1277,10 +1477,16 @@ index 0000000000000000000000000000000000000000..2dafb5031e4f4b17ccc10c0d1e5eed6e
 +            }
 +            let selected = i == self.selected;
 +            if selected {
-+                c.rect(x + 10.0, top, w - 20.0, STEP, p.accent_soft, 7.0);
-+                c.rect(x + 10.0, top + 6.0, 3.5, STEP - 12.0, p.accent, 0.0);
++                c.rect(x + 10.0, top, w - 20.0, height, p.accent_soft, 7.0);
++                c.rect(x + 10.0, top + 6.0, 3.5, height - 12.0, p.accent, 0.0);
 +            }
 +            let glyph = match r.icon.as_str() {
++                _ if self.finding() => match r.state.as_str() {
++                    "tab" => "\u{f2d0}",
++                    "thread" => "\u{f0e8}",
++                    "file" => "\u{f15b}",
++                    _ => "\u{f075}",
++                },
 +                "home" => "\u{f015}",
 +                "computer" => "\u{f108}",
 +                "island" | "thread" | "create" => "+",
@@ -1300,22 +1506,58 @@ index 0000000000000000000000000000000000000000..2dafb5031e4f4b17ccc10c0d1e5eed6e
 +                "offline" => p.waiting,
 +                _ => p.muted,
 +            };
-+            let badge =
-+                c.label(&r.right, right - 4.0, cy, -room * 0.38, 11.5, tone, false);
++            let age;
++            let detail = if let Some(find) = &mut self.find {
++                if let Ok(at) = r.right.parse::<u64>() {
++                    let now = std::time::SystemTime::now()
++                        .duration_since(std::time::UNIX_EPOCH)
++                        .unwrap_or_default();
++                    let (label, delay, _) =
++                        session_age((now.as_millis() as u64).saturating_sub(at));
++                    let next = Instant::now() + delay;
++                    find.age_due = Some(find.age_due.map_or(next, |t| t.min(next)));
++                    age = label;
++                    &age
++                } else {
++                    ""
++                }
++            } else {
++                &r.right
++            };
++            let badge = c.label(detail, right - 4.0, cy, -room * 0.38, 11.5, tone, false);
 +            let available =
 +                (room - 34.0 - badge - if badge > 0.0 { 10.0 } else { 0.0 }).max(0.0);
-+            let name = c.label(
++            let name = c.title(
 +                &r.title,
 +                left + 30.0,
 +                cy,
 +                available,
-+                13.0,
-+                if selected { p.ink } else { p.ink_soft },
 +                selected,
++                p,
++                self.find.as_ref().and_then(|f| f.pattern.as_ref()),
 +            );
-+            if available > name + 20.0 {
++            if height > STEP {
 +                c.label(
 +                    &r.note,
++                    left + 30.0,
++                    cy + 17.0,
++                    (room - 34.0).max(0.0),
++                    11.5,
++                    p.muted,
++                    false,
++                );
++            } else if available > name + 20.0 {
++                let note = if r.state == "tab" {
++                    r.note
++                        .trim_end_matches(['/', '\\'])
++                        .rsplit(['/', '\\'])
++                        .next()
++                        .unwrap_or("")
++                } else {
++                    &r.note
++                };
++                c.label(
++                    note,
 +                    left + 42.0 + name,
 +                    cy,
 +                    available - name - 12.0,
@@ -1325,19 +1567,20 @@ index 0000000000000000000000000000000000000000..2dafb5031e4f4b17ccc10c0d1e5eed6e
 +                );
 +            }
 +        }
-+        if self.lines.len() > count {
-+            let track = STEP * count as f32;
-+            let unit = track / self.lines.len() as f32;
++        let total = self.content_height();
++        if total > viewport {
++            let unit = viewport / total;
++            let offset: f32 = self.lines[..self.start].iter().map(row_height).sum();
 +            c.rect(
 +                x + w - 6.0,
-+                y + TOP + self.start as f32 * unit,
++                y + TOP + offset * unit,
 +                2.5,
-+                (count as f32 * unit).max(4.0),
++                ((bottom - y - TOP) * unit).max(4.0),
 +                p.control,
 +                1.0,
 +            );
 +        }
-+        if h < TOP + count as f32 * STEP + FOOT {
++        if h < TOP + viewport + FOOT {
 +            return;
 +        }
 +        c.rect(x + 1.0, y + h - 34.0, w - 2.0, 1.0, p.line, 0.0);
@@ -1349,7 +1592,9 @@ index 0000000000000000000000000000000000000000..2dafb5031e4f4b17ccc10c0d1e5eed6e
 +        } else {
 +            ("Esc", "close")
 +        };
-+        let hints = if self.naming {
++        let hints = if self.finding() {
++            [("Enter", "open"), ("Esc", "close"), ("", "")]
++        } else if self.naming {
 +            [("Enter", "create"), ("Esc", "close"), ("", "")]
 +        } else {
 +            [("Enter", "open"), ("→", "look inside"), back]
@@ -1362,6 +1607,349 @@ index 0000000000000000000000000000000000000000..2dafb5031e4f4b17ccc10c0d1e5eed6e
 +            at += c.label(action, at, y + h - 17.0, right - at, 11.5, p.muted, false)
 +                + 20.0;
 +        }
++    }
++}
+diff --git a/frontends/rioterm/src/renderer/island/panterm/chooser/find.rs b/frontends/rioterm/src/renderer/island/panterm/chooser/find.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..7b14c150df04f888271733ea36d585d88fdf5c27
+--- /dev/null
++++ b/frontends/rioterm/src/renderer/island/panterm/chooser/find.rs
+@@ -0,0 +1,337 @@
++use super::*;
++use regex::{Regex, RegexBuilder};
++
++const INTERVAL: Duration = Duration::from_millis(80);
++const RECALL: Duration = Duration::from_secs(60);
++
++#[derive(Default)]
++pub(super) struct Find {
++    tabs: Vec<Row>,
++    session: String,
++    sent: Option<Instant>,
++    due: Option<Instant>,
++    pub(super) select_all: bool,
++    pub(super) pattern: Option<Regex>,
++    pub(super) age_due: Option<Instant>,
++}
++
++impl Find {
++    pub(super) fn lines(&self, rows: &[Row], pending: bool, connected: bool) -> Vec<Row> {
++        let mut lines = Vec::new();
++        for (state, heading) in [
++            ("here", "This conversation"),
++            ("tab", "Open tabs"),
++            ("thread", "Threads"),
++            ("said", "Past conversations"),
++            ("file", "Files in this project"),
++        ] {
++            let mut first = true;
++            let source = if state == "tab" { &self.tabs[..] } else { rows };
++            for row in source.iter().filter(|r| r.state == state) {
++                if state == "tab"
++                    && self.pattern.as_ref().is_some_and(|p| {
++                        !p.is_match(&row.title) && !p.is_match(&row.note)
++                    })
++                {
++                    continue;
++                }
++                if first {
++                    lines.push(line(heading, "heading"));
++                    first = false;
++                }
++                lines.push(row.clone());
++            }
++        }
++        if pending {
++            lines.push(line("Searching…", "hint"));
++        } else if !connected {
++            lines.push(line("Tabs only. No PanCode session is connected.", "hint"));
++        } else if lines.is_empty() {
++            lines.push(line("No matches", "hint"));
++        }
++        lines
++    }
++}
++
++impl Chooser {
++    pub fn finding(&self) -> bool {
++        self.find.is_some()
++    }
++
++    pub(super) fn text_selected(&self) -> bool {
++        self.find.as_ref().is_some_and(|f| f.select_all)
++    }
++
++    pub(super) fn ask_find(&mut self, recall: bool) {
++        // Invalidate immediately, even when the next query has to wait.
++        self.question = Question::default();
++        let find = self.find.as_mut().unwrap();
++        find.select_all = recall && !self.text.is_empty();
++        find.pattern = if self.text.is_empty() {
++            None
++        } else {
++            RegexBuilder::new(&regex::escape(&self.text))
++                .case_insensitive(true)
++                .build()
++                .ok()
++        };
++        self.pending = self.question.changed();
++        if !recall || !self.pending {
++            self.rows.clear();
++        }
++        let now = Instant::now();
++        find.due = self
++            .pending
++            .then(|| find.sent.map_or(now, |t| t + INTERVAL));
++        self.send_due(now);
++        self.filter();
++    }
++
++    // Sending changes no pixels unless the source went away during the wait.
++    fn send_due(&mut self, now: Instant) -> bool {
++        let find = self.find.as_mut().unwrap();
++        if find.due.is_none_or(|t| t > now) {
++            return false;
++        }
++        find.due = None;
++        let place = serde_json::json!({
++            "text": self.text, "cwd": self.active, "session": find.session
++        });
++        self.question.ask("search", place.to_string());
++        find.sent = Some(now);
++        if self.question.has_source() {
++            return false;
++        }
++        self.pending = false;
++        self.rows.clear();
++        true
++    }
++}
++
++impl Strip {
++    pub fn open_find(&mut self, tabs: &ContextManager<EventProxy>) {
++        let now = Instant::now();
++        let mut list = self
++            .last_find
++            .take()
++            .filter(|saved| saved.0 > now)
++            .map(|saved| saved.1)
++            .unwrap_or_default();
++        let find = list.find.get_or_insert_with(Find::default);
++        let pane = tabs.current_grid().primary_pane();
++        let session = pane
++            .workspace
++            .target()
++            .filter(|t| t.host.is_none())
++            .map_or("", |t| t.session.as_str());
++        let mut active = String::new();
++        for grid in tabs.tabs() {
++            let pane = grid.primary_pane();
++            let key = self.sidebar.cache.resolve_at(pane, now);
++            let cwd = key.strip_prefix("path:").unwrap_or_default();
++            if grid.tab_id == tabs.current_grid().tab_id && safe(cwd) {
++                active = cwd.to_owned();
++            }
++
++            find.tabs.push(Row {
++                id: grid.tab_id.to_string(),
++                title: tabs.grid_title_ref(grid).to_owned(),
++                note: pane.workspace.target().map_or(cwd, |t| &t.cwd).to_owned(),
++                state: "tab".into(),
++                ..Row::default()
++            });
++        }
++        if list.active != active || find.session != session {
++            list.rows.clear();
++            list.moved = false;
++            list.start = 0;
++        }
++        list.active = active;
++        find.session = session.to_owned();
++        find.tabs.sort_by_key(|tab| tab.note != list.active);
++        list.ask_find(true);
++        self.chooser = Some(list);
++    }
++
++    pub fn close_chooser(&mut self) {
++        if let Some(mut list) = self.chooser.take() {
++            if let Some(find) = &mut list.find {
++                list.question = Question::default();
++                find.tabs.clear();
++                find.age_due = None;
++                self.last_find = Some(Box::new((Instant::now() + RECALL, list)));
++            }
++        }
++    }
++
++    pub fn find_due(&mut self, deadline: &mut Option<Instant>) -> bool {
++        if self.last_find.is_none() && self.chooser.is_none() {
++            return false;
++        }
++        let now = Instant::now();
++        let mut wake = |at| *deadline = Some(deadline.map_or(at, |old| old.min(at)));
++        if let Some(saved) = &self.last_find {
++            if saved.0 <= now {
++                self.last_find = None;
++            } else {
++                wake(saved.0);
++            }
++        }
++        let Some(list) = self.chooser.as_mut().filter(|l| l.finding()) else {
++            return false;
++        };
++        if list.send_due(now) {
++            list.filter();
++            return true;
++        }
++        let find = list.find.as_mut().unwrap();
++        if let Some(at) = find.due {
++            wake(at);
++        }
++        if let Some(at) = find.age_due {
++            if at <= now {
++                find.age_due = None;
++                return true;
++            }
++            wake(at);
++        }
++        false
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn row(id: &str, state: &str) -> Row {
++        Row {
++            id: id.into(),
++            state: state.into(),
++            title: format!("Result {id}"),
++            ..Row::default()
++        }
++    }
++
++    fn chooser() -> Chooser {
++        Chooser {
++            find: Some(Find {
++                tabs: vec![Row {
++                    note: "/work/api".into(),
++                    ..row("3", "tab")
++                }],
++                ..Find::default()
++            }),
++            ..Chooser::default()
++        }
++    }
++
++    #[test]
++    fn headings_skip_empty_groups_and_late_sentences_keep_the_chosen_file() {
++        let mut list = chooser();
++        list.replace(vec![row("3", "file"), row("t", "thread")]);
++        list.step(true, 2);
++        assert_eq!(list.lines[list.selected].state, "file");
++        list.replace(vec![
++            row("s", "said"),
++            row("3", "file"),
++            row("h", "here"),
++            row("t", "thread"),
++        ]);
++        assert_eq!(
++            list.lines
++                .iter()
++                .filter(|r| r.icon == "heading")
++                .map(|r| r.title.as_str())
++                .collect::<Vec<_>>(),
++            [
++                "This conversation",
++                "Open tabs",
++                "Threads",
++                "Past conversations",
++                "Files in this project"
++            ]
++        );
++        assert_eq!(list.lines[list.selected].state, "file");
++        list.reveal(96.0);
++        assert!(list.visible(96.0).contains(&list.selected));
++        list.step(false, 1);
++        assert_eq!(list.lines[list.selected].state, "said");
++    }
++
++    #[test]
++    fn tabs_only_matches_folder_and_title_without_a_source() {
++        let mut list = chooser();
++        for text in ["API", "result"] {
++            list.edit(text.into());
++            assert!(matches!(list.choose(false), Choice::Tab(3)));
++            let rows = list.find.as_ref().unwrap().lines(&[], false, false);
++            assert_eq!(rows.len(), 3);
++            assert!(rows[2].title.contains("No PanCode session"));
++        }
++        list.edit("other".into());
++        assert!(matches!(list.choose(false), Choice::Stay));
++    }
++
++    #[test]
++    fn recalled_text_is_replaced_by_the_next_paste_and_expires_without_redraw() {
++        let mut strip = Strip::new([0.0; 4], [1.0; 4], false, 200.0);
++        let mut list = chooser();
++        list.edit("api".into());
++        list.ask_find(true);
++        strip.chooser = Some(list);
++        strip.paste_field("Result");
++        assert_eq!(strip.chooser.as_ref().unwrap().text, "Result");
++        strip.close_chooser();
++        let mut wake = None;
++        assert!(!strip.find_due(&mut wake));
++        let saved = strip.last_find.as_mut().unwrap();
++        assert_eq!(wake, Some(saved.0));
++        saved.0 = Instant::now();
++        assert!(!strip.find_due(&mut None));
++        assert!(strip.last_find.is_none());
++    }
++
++    #[test]
++    fn edits_reject_late_rows_before_and_after_the_trailing_query() {
++        let mut list = chooser();
++        crate::panterm_control::lists::with_test_source(|frames| {
++            let query = |list: &Chooser| {
++                frames()
++                    .into_iter()
++                    .find(|f| f[0] == "list-query" && list.question.accepts(&f[1]))
++                    .unwrap()
++            };
++            list.edit("a".into());
++            let first = query(&list);
++            assert_eq!(first[2], "search");
++            let old = &first[1];
++            assert!(list.question.accepts(old));
++            let sent = list.find.as_ref().unwrap().sent.unwrap();
++            list.replace(vec![row("a", "file")]);
++            list.edit("ap".into());
++            assert!(frames()
++                .iter()
++                .any(|f| f[0] == "list-cancel" && f[1] == *old));
++            assert!(!list.question.accepts(old));
++            assert!(list.rows.is_empty());
++            list.edit("api".into());
++            assert!(matches!(list.choose(false), Choice::Tab(3)));
++            list.send_due(sent + Duration::from_millis(79));
++            assert!(!list.question.has_source());
++            list.send_due(sent + INTERVAL);
++            let latest = query(&list);
++            assert!(latest[3].contains("\"text\":\"api\""));
++            assert!(!list.question.accepts(old));
++            assert!(list.question.accepts(&latest[1]));
++            list.edit("api2".into());
++            assert!(list.pending);
++        });
++        let mut strip = Strip::new([0.0; 4], [1.0; 4], false, 200.0);
++        list.find.as_mut().unwrap().due = Some(Instant::now());
++        strip.chooser = Some(list);
++        assert!(strip.find_due(&mut None));
++        let list = strip.chooser.unwrap();
++        assert!(!list.pending);
++        assert!(list.lines[0].title.contains("No PanCode session"));
 +    }
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/files.rs b/frontends/rioterm/src/renderer/island/panterm/files.rs
@@ -4048,10 +4636,10 @@ index 0000000000000000000000000000000000000000..ca511e1392100fddbfeee00318d4595a
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/mod.rs b/frontends/rioterm/src/renderer/island/panterm/mod.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..196fb68dac163d63309b5621790b2e4bb60e29cf
+index 0000000000000000000000000000000000000000..906bf1450f8d85d38f131c399f3f18fe2b87c003
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/mod.rs
-@@ -0,0 +1,3132 @@
+@@ -0,0 +1,3134 @@
 +// Copyright (c) 2023-present, Raphael Amorim.
 +//
 +// This source code is licensed under the MIT license found in the
@@ -4883,6 +5471,7 @@ index 0000000000000000000000000000000000000000..196fb68dac163d63309b5621790b2e4b
 +    pub(crate) captured_key: Option<rio_window::keyboard::PhysicalKey>,
 +    pub(crate) menu: Option<Menu>,
 +    pub(crate) chooser: Option<Chooser>,
++    last_find: Option<Box<(Instant, Chooser)>>,
 +    pub(crate) menu_owner: Option<(TabId, Option<crate::context::panterm::PaneId>)>,
 +}
 +
@@ -4946,6 +5535,7 @@ index 0000000000000000000000000000000000000000..196fb68dac163d63309b5621790b2e4b
 +            captured_key: None,
 +            menu: None,
 +            chooser: None,
++            last_find: None,
 +            menu_owner: None,
 +        }
 +    }
@@ -7901,10 +8491,10 @@ index 0000000000000000000000000000000000000000..44507ac36d3ea44d7699866133ee30f8
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/sidebar.rs b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..b970a25bc32c13bcdb70dbcb29f2aeb9d4f5f9b9
+index 0000000000000000000000000000000000000000..36be7a1395a2714acad3984ced56bdbc56c74968
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
-@@ -0,0 +1,5484 @@
+@@ -0,0 +1,5518 @@
 +//! Window-local sidebar layout. Keep one set of logical row rectangles for
 +//! painting, scrolling, pointer hit tests and drop feedback.
 +use super::badge::{
@@ -7973,6 +8563,7 @@ index 0000000000000000000000000000000000000000..b970a25bc32c13bcdb70dbcb29f2aeb9
 +pub(crate) enum SidebarTarget {
 +    None,
 +    ResizeGrip,
++    Find,
 +    New,
 +    ProjectAdd(ProjectKey),
 +    Row(SidebarRow),
@@ -8125,6 +8716,11 @@ index 0000000000000000000000000000000000000000..b970a25bc32c13bcdb70dbcb29f2aeb9
 +    )
 +}
 +
++fn find_button_rect(width: f32) -> Rect {
++    let create = new_button_rect(width);
++    Rect::new(create.x - 30.0, create.y, 26.0, create.h)
++}
++
 +fn row_drawable(y: f32, row_height: f32, viewport_height: f32) -> bool {
 +    let cy = y + row_height / 2.0;
 +    let margin = if row_height >= TOPIC_ROW {
@@ -8251,6 +8847,7 @@ index 0000000000000000000000000000000000000000..b970a25bc32c13bcdb70dbcb29f2aeb9
 +enum SidebarHit<'a> {
 +    None,
 +    ResizeGrip,
++    Find,
 +    New,
 +    ProjectAdd(&'a str),
 +    Row(&'a SidebarRow),
@@ -8261,6 +8858,7 @@ index 0000000000000000000000000000000000000000..b970a25bc32c13bcdb70dbcb29f2aeb9
 +        match self {
 +            Self::None => SidebarTarget::None,
 +            Self::ResizeGrip => SidebarTarget::ResizeGrip,
++            Self::Find => SidebarTarget::Find,
 +            Self::New => SidebarTarget::New,
 +            Self::ProjectAdd(key) => SidebarTarget::ProjectAdd(key.to_owned()),
 +            Self::Row(row) => SidebarTarget::Row(row.clone()),
@@ -8273,6 +8871,7 @@ index 0000000000000000000000000000000000000000..b970a25bc32c13bcdb70dbcb29f2aeb9
 +    #[default]
 +    None,
 +    ResizeGrip,
++    Find,
 +    New,
 +    ProjectAdd(ProjectKey),
 +    Island(String),
@@ -8288,6 +8887,7 @@ index 0000000000000000000000000000000000000000..b970a25bc32c13bcdb70dbcb29f2aeb9
 +        match (self, hit) {
 +            (Self::None, SidebarHit::None) => true,
 +            (Self::ResizeGrip, SidebarHit::ResizeGrip) => true,
++            (Self::Find, SidebarHit::Find) => true,
 +            (Self::New, SidebarHit::New) => true,
 +            (Self::Thread(a), SidebarHit::Row(Thread(b))) => a == b.key(),
 +            (Self::ProjectAdd(a), SidebarHit::ProjectAdd(b)) => a == b,
@@ -8323,6 +8923,7 @@ index 0000000000000000000000000000000000000000..b970a25bc32c13bcdb70dbcb29f2aeb9
 +        match hit {
 +            SidebarHit::None => Self::None,
 +            SidebarHit::ResizeGrip => Self::ResizeGrip,
++            SidebarHit::Find => Self::Find,
 +            SidebarHit::New => Self::New,
 +            SidebarHit::ProjectAdd(key) => Self::ProjectAdd(key.to_owned()),
 +            SidebarHit::Row(row) => match row {
@@ -8499,7 +9100,7 @@ index 0000000000000000000000000000000000000000..b970a25bc32c13bcdb70dbcb29f2aeb9
 +    states: std::collections::HashMap<TabId, (TabStatus, Instant)>,
 +    age_deadline: Option<Instant>,
 +    last_age_redraw: Option<Instant>,
-+    cache: DirectoryCache,
++    pub(super) cache: DirectoryCache,
 +    projection: Projection,
 +    discovered_keys: Vec<ProjectKey>,
 +    discovered_initialized: bool,
@@ -8722,11 +9323,13 @@ index 0000000000000000000000000000000000000000..b970a25bc32c13bcdb70dbcb29f2aeb9
 +            return SidebarHit::ResizeGrip;
 +        }
 +        if y < LIST_TOP {
-+            if !self.editing()
-+                && !self.is_moving_project_out()
-+                && new_button_rect(width).contains(x, y)
-+            {
-+                return SidebarHit::New;
++            if !self.editing() && !self.is_moving_project_out() {
++                if new_button_rect(width).contains(x, y) {
++                    return SidebarHit::New;
++                }
++                if find_button_rect(width).contains(x, y) {
++                    return SidebarHit::Find;
++                }
 +            }
 +            return SidebarHit::None;
 +        }
@@ -9803,7 +10406,7 @@ index 0000000000000000000000000000000000000000..b970a25bc32c13bcdb70dbcb29f2aeb9
 +            } else {
 +                let title_font = HEADER_FONT;
 +                let create = new_button_rect(width);
-+                let title_budget = create.x - padding(width) - 25.0;
++                let title_budget = find_button_rect(width).x - padding(width) - 25.0;
 +                let title_key = FitKey::new(
 +                    font_gen,
 +                    title_font,
@@ -10528,6 +11131,27 @@ index 0000000000000000000000000000000000000000..b970a25bc32c13bcdb70dbcb29f2aeb9
 +            }
 +            if !sticky_occluded {
 +                let title_font = HEADER_FONT;
++                let find = find_button_rect(width);
++                let hot = self.sidebar.hover == HoverTarget::Find;
++                if hot {
++                    sl.rounded_rect(
++                        None,
++                        find.x,
++                        find.y,
++                        find.w,
++                        find.h,
++                        palette.accent_soft,
++                        0.0,
++                        6.0,
++                        5,
++                    );
++                }
++                let lens = DrawOpts {
++                    font_size: 16.0,
++                    color: color_u8(if hot { palette.accent } else { palette.ink_soft }),
++                    ..DrawOpts::default()
++                };
++                sl.text_mut().draw(find.x + 8.0, cy - 8.0, "\u{f002}", &lens);
 +                let mark_opts = DrawOpts {
 +                    font_size: title_font,
 +                    color: color_u8(palette.accent),
@@ -13391,7 +14015,7 @@ index 0000000000000000000000000000000000000000..b970a25bc32c13bcdb70dbcb29f2aeb9
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/sidebar/threads.rs b/frontends/rioterm/src/renderer/island/panterm/sidebar/threads.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..c8e739688138c9b99ba8643a0320e8bbd2e7dd6c
+index 0000000000000000000000000000000000000000..c5678be462709f3893fbf6b4b93b774aaecb025a
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/sidebar/threads.rs
 @@ -0,0 +1,649 @@
@@ -13842,7 +14466,7 @@ index 0000000000000000000000000000000000000000..c8e739688138c9b99ba8643a0320e8bb
 +    }
 +}
 +
-+fn session_age(ms: u64) -> (String, Duration, Duration) {
++pub(crate) fn session_age(ms: u64) -> (String, Duration, Duration) {
 +    let (unit, suffix) = match ms {
 +        0..60_000 => (1000, 's'),
 +        60_000..3_600_000 => (60_000, 'm'),
@@ -14577,10 +15201,10 @@ index 0000000000000000000000000000000000000000..e0cf222ef9ae9f245de64b7fa4e47a25
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/sidebar_input.rs b/frontends/rioterm/src/screen/panterm/sidebar_input.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..4ee0680736705fbfc5d5837d7d3d3853263f054f
+index 0000000000000000000000000000000000000000..64363ae62add21fede30a2fea70bb2edb6637937
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/sidebar_input.rs
-@@ -0,0 +1,1535 @@
+@@ -0,0 +1,1545 @@
 +//! Sidebar input runs before pane and float hit testing. State-changing drops
 +//! resolve their stable IDs again at release, never a cached row index.
 +use super::*;
@@ -14631,6 +15255,7 @@ index 0000000000000000000000000000000000000000..4ee0680736705fbfc5d5837d7d3d3853
 +            return false;
 +        };
 +        let changed = strip.sidebar.revision != revision;
++        let find_changed = strip.find_due(deadline);
 +        strip.sidebar.revision = revision;
 +        let scale = self.sugarloaf.scale_factor();
 +        let size = self.sugarloaf.window_size();
@@ -14639,7 +15264,11 @@ index 0000000000000000000000000000000000000000..4ee0680736705fbfc5d5837d7d3d3853
 +        let height = strip.files.top(size.height / scale);
 +        let aged =
 +            width > 0.0 && strip.sidebar.age_due(std::time::Instant::now(), deadline);
-+        if (width > 0.0 && strip.sidebar.autoscroll(width, height)) || changed || aged {
++        if (width > 0.0 && strip.sidebar.autoscroll(width, height))
++            || changed
++            || aged
++            || find_changed
++        {
 +            self.mark_dirty();
 +            return true;
 +        }
@@ -15180,6 +15809,10 @@ index 0000000000000000000000000000000000000000..4ee0680736705fbfc5d5837d7d3d3853
 +                        self.request_new_tab(clipboard);
 +                        damage = Some(SidebarDamage::Overlay);
 +                    }
++                    (MouseButton::Left, SidebarTarget::Find) => {
++                        self.toggle_find(clipboard);
++                        damage = Some(SidebarDamage::Overlay);
++                    }
 +                    (MouseButton::Left, SidebarTarget::ProjectAdd(key)) => {
 +                        strip.sidebar.capture = Some(Capture::ProjectAdd {
 +                            key,
@@ -15626,6 +16259,7 @@ index 0000000000000000000000000000000000000000..4ee0680736705fbfc5d5837d7d3d3853
 +    match target {
 +        SidebarTarget::ResizeGrip => CursorIcon::ColResize,
 +        SidebarTarget::None
++        | SidebarTarget::Find
 +        | SidebarTarget::New
 +        | SidebarTarget::ProjectAdd(_)
 +        | SidebarTarget::Row(_) => CursorIcon::Default,
