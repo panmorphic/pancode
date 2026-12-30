@@ -32,6 +32,7 @@
 - The wiki plan is made by an agent of its own, `wiki-planner`, that writes it in one step.
 - Wiki pages may cite several ranges of a file at once, such as `path:1-3,8`.
 - Passwords and keys in your source files are masked more thoroughly before a wiki writer sees them.
+- `/context init` takes the rules from your other agents' files, such as `AGENTS.md`, word for word. Before, it could leave out a rule because it looked like another one.
 - `/context init` warns when it leaves out instruction files of other agents because Git does not track them.
 - The handbook no longer has the section "Agent context interop", and leaves out commands that install tools for the whole computer.
 

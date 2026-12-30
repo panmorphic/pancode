@@ -315,7 +315,9 @@ function stabilizeGeneratedOutput(
 		},
 		groundingCorpus ?? createModelGroundingCorpus(input),
 	);
-	for (const section of authoredRules) addSection(section);
+	// Compared word for word, as carried rules are: an authored rule that cites what a draft rule cites may still say
+	// something else.
+	for (const section of authoredRules) addSection(section, false, true);
 	// Authored sections, then the model's grounded sections; the derived checker section follows below.
 	// The checker section is derived on every run; a stale copy from the previous handbook is not authored.
 	for (const section of existingSections) if (section.title !== CHECKER_SECTION_TITLE) addSection(section);
