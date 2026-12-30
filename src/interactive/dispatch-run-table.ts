@@ -132,7 +132,9 @@ export function runStatusCell(
 			width >= NARROW_STATUS_WIDTH
 				? failure.words
 				: failure.kind === "refused"
-					? `${row.completion?.refusedCalls ?? 1} ${row.completion?.guardedCalls === row.completion?.refusedCalls ? "guarded" : "refused"}`
+					? row.completion?.cutShort
+						? "cut short"
+						: `${row.completion?.refusedCalls ?? 1} ${row.completion?.guardedCalls === row.completion?.refusedCalls ? "guarded" : "refused"}`
 					: COMPACT_CAVEAT_WORD[failure.kind];
 		return theme.fg(mark.token, `${mark.glyph} ${words}`);
 	}

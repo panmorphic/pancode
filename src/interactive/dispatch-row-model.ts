@@ -121,7 +121,7 @@ export interface DispatchBoardRow {
 	reviewFindings?: number;
 	checkerVerdict?: true | string;
 	/** How the settled run finished beside its outcome, for the caveat the worker card shows too. */
-	completion?: { toolCalls?: number; refusedCalls?: number; guardedCalls?: number; contract?: string };
+	completion?: { toolCalls?: number; refusedCalls?: number; guardedCalls?: number; cutShort?: true; contract?: string };
 	/** Read back from the run ledger because it settled before this PanCode process started (J2-F16). */
 	earlier?: true;
 	/** The session that owns the run when it is not this one, null when its id is not recorded; absent on history. */

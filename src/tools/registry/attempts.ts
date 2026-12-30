@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Panmorphic
 
-import { isWorkerToolCallCapExceededReason } from "../../core/guardrails.js";
+import {
+	isWorkerToolCallCapExceededReason,
+	mentionsWorkerToolCallCap,
+	TOOL_CALL_CAP_RULE_ID,
+} from "../../core/guardrails.js";
 import type { ToolName } from "../../core/tool-names.js";
 import type { ClassifierCall } from "../../domains/safety/action-classifier.js";
 import type { SafetyDecision } from "../../domains/safety/contract.js";
@@ -102,9 +106,10 @@ export function createRegistryAttempts(reg: RegistryScope) {
 		reason: string,
 		ruleId?: string,
 	): Extract<RegistryVerdict, { kind: "blocked" }> => {
+		const rule = mentionsWorkerToolCallCap(reason) ? TOOL_CALL_CAP_RULE_ID : ruleId;
 		const verdict = blockedVerdict(decision, `${call.tool} blocked: tool guard`, reason, {
 			reasonCode: GUARD_BLOCK_REASON_CODE,
-			...(ruleId !== undefined ? { ruleId } : {}),
+			...(rule !== undefined ? { ruleId: rule } : {}),
 		});
 		recordRegistryDisposition(call, verdict.decision, "blocked", { reasonCode: GUARD_BLOCK_REASON_CODE });
 		return verdict;
