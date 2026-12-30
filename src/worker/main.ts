@@ -43,7 +43,7 @@ process.env.AI_AGENT = AI_AGENT_NAME;
 // inherit the unfiltered environment and write into PanCode's cache.
 deleteInjectedCompileCacheFrom(process.env);
 
-import { preloadApi } from "../engine/api-registry.js";
+import { endCopilotPreload, preloadApi } from "../engine/api-registry.js";
 import {
 	setModelLoadReportSink,
 	setProtectedModelsProvider,
@@ -393,10 +393,8 @@ async function main(): Promise<number> {
 	// A worker started ahead of its run has the time now for what no run changes: the registry its announcement reads,
 	// and the provider module its parent expects the run to stream through.
 	const api = process.argv.find((arg) => arg.startsWith("--api="))?.slice("--api=".length);
-	if (api !== undefined) {
-		void preloadApi(api);
-		bareWorkerToolRegistry();
-	}
+	const preloaded = api === undefined ? undefined : preloadApi(api);
+	if (api !== undefined) bareWorkerToolRegistry();
 	const spec = await demux.readSpec();
 	const diagnosticSecrets = collectDiagnosticSecrets(spec);
 	activeSecrets = spec.detach !== undefined ? diagnosticSecrets : [];
@@ -535,6 +533,8 @@ async function main(): Promise<number> {
 		stopHeartbeat();
 		return 2;
 	}
+	// A warm worker was started for the last run's API. A Copilot runtime this run does not stream through ends here.
+	if (api === "copilot-sdk" && runtime.apiFamily !== api) void preloaded?.then(endCopilotPreload);
 	try {
 		validateRehydratedWorkerRuntime(spec, runtime);
 	} catch (err) {
