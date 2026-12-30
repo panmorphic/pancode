@@ -5,10 +5,10 @@ Subject: [PATCH] panterm: split shares, floating panes, docking, clipping and po
 
 diff --git a/frontends/rioterm/src/layout/panterm.rs b/frontends/rioterm/src/layout/panterm.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..d0c938fc548e2d402e44f1ff4b75735abec59f46
+index 0000000000000000000000000000000000000000..b697d62ed05a3958c03a03150229d869c17c6e8f
 --- /dev/null
 +++ b/frontends/rioterm/src/layout/panterm.rs
-@@ -0,0 +1,366 @@
+@@ -0,0 +1,373 @@
 +use super::*;
 +use crate::context::panterm::{FloatRect, FloatingPane};
 +
@@ -322,14 +322,21 @@ index 0000000000000000000000000000000000000000..d0c938fc548e2d402e44f1ff4b75735a
 +        })
 +    }
 +
-+    /// The pane that names the tab: the tiled one used last. A float never does.
++    /// The last tiled pane names the tab. A side reader borrows its chat's title.
 +    pub fn title_node(&self) -> NodeId {
-+        std::iter::once(&self.current)
++        let tile = std::iter::once(&self.current)
 +            .chain(self.focus_history.iter().rev())
 +            .copied()
 +            .find(|node| self.inner.get(node).is_some_and(|item| !item.is_float()))
 +            .or(self.root)
-+            .unwrap_or(self.current)
++            .unwrap_or(self.current);
++        let owner = self.inner.get(&tile)
++            .and_then(|item| item.val.tag.split_once("/file-view/"))
++            .and_then(|(_, id)| id.parse::<usize>().ok());
++        let Some(owner) = owner else { return tile };
++        self.inner.iter()
++            .find(|(_, item)| !item.is_float() && item.val.route_id == owner)
++            .map_or(tile, |(node, _)| *node)
 +    }
 +
 +    fn remember_focus(&mut self) {

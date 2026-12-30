@@ -467,10 +467,10 @@ index 0000000000000000000000000000000000000000..6fa7d4428c2dfb0da540bebb2de396bd
 +}
 diff --git a/frontends/rioterm/src/context/panterm.rs b/frontends/rioterm/src/context/panterm.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..db4a4d3d50c5680c10159f3bfc8ff092d42de8ab
+index 0000000000000000000000000000000000000000..090f5355ac003aecf123b955dd45a282d686f445
 --- /dev/null
 +++ b/frontends/rioterm/src/context/panterm.rs
-@@ -0,0 +1,991 @@
+@@ -0,0 +1,1005 @@
 +use super::*;
 +use crate::panterm_tab::{TabStatus, TabStyle};
 +use crate::screen::Screen;
@@ -1198,6 +1198,20 @@ index 0000000000000000000000000000000000000000..db4a4d3d50c5680c10159f3bfc8ff092
 +        );
 +        pane.launch_metadata(tag, "", !tag.is_empty(), "");
 +        pane
++    }
++
++    #[test]
++    fn focused_reader_keeps_its_chat_title() {
++        let mut tabs = tabs(&[""]);
++        let grid = &mut tabs.contexts[0];
++        let chat = grid.current;
++        let reader = dead_pane(&format!("s1/file-view/{}", grid.current().route_id));
++        let side = grid.attach_tile(chat, false, 0.5, reader, None).ok().unwrap();
++        grid.focus_pane(side);
++        assert_eq!(grid.current, side);
++        assert_eq!(grid.title_node(), chat);
++        grid.current_mut().tag = "s1/command/other".into();
++        assert_eq!(grid.title_node(), side);
 +    }
 +
 +    #[test]

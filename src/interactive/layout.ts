@@ -335,7 +335,7 @@ function transcriptDocument(
  */
 class TranscriptScrollView extends ScrollView {
 	pendingHit: ConversationSelection | undefined;
-	openSearch: ((text: string) => void) | undefined;
+	openSearch: ((text: string, found: boolean) => void) | undefined;
 	revealHit(lines: string[], offset: number) {
 		const hit = this.pendingHit;
 		if (!hit) return;
@@ -348,7 +348,7 @@ class TranscriptScrollView extends ScrollView {
 		const row = start + (match?.segments[0]?.row ?? 0);
 		queueMicrotask(() => {
 			if (range || match) this.scrollTo(row, { disableFollow: true });
-			this.openSearch?.(hit.text);
+			this.openSearch?.(hit.text, !!(range || match));
 		});
 	}
 	requestContentRender: (() => void) | undefined;
@@ -768,7 +768,8 @@ const transcripts = new WeakMap<TUI, TranscriptScrollView>();
 export function bindTranscriptSearch(tui: TUI, view: TranscriptScrollView) {
 	if (!(tui instanceof TuiAltScreen)) return;
 	transcripts.set(tui, view);
-	view.openSearch = (text) => {
+	view.openSearch = (text, found) => {
+		if (!found) return tui.flash("That search result is no longer in the transcript.", 3000);
 		if (tui.isSearchFocused) tui.closeSearch();
 		tui.toggleSearch();
 		tui.getFocusedComponent()?.handleInput?.(`\x1b[200~${text}\x1b[201~`);
