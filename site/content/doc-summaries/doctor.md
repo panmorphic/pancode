@@ -14,7 +14,7 @@ The first row, `chat`, answers the main question: can you talk to a model now? I
 
 ```text
 !!   chat                   connection 'gpu', model 'qwen3-coder'; gpu at http://127.0.0.1:8000 did not answer. Start the server, or change the address. Run: pancode configure
-OK   PanCode version        0.9.20
+OK   PanCode version        0.9.21
 ```
 
 | Mark | Meaning |

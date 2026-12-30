@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.21 - 2026-12-29
 
 ### What's new
 
@@ -25,6 +25,7 @@
 - The sidebar adapts to its width: wider, it also shows for how long something has been working and how many tabs a project has.
 - With several saved tabs, the one you used last appears first and the others follow.
 - Letters of the sidebar and the menus are no longer cut off at some display scales.
+- On Windows, letters no longer go missing in the sidebar and the menus after the window has shown many different ones.
 - Copy and paste work in every text field of the window.
 - A saved tab whose session is already open in another tab brings you to that tab.
 
@@ -36,6 +37,10 @@
 ### Settings
 
 - `interface.smoothText` and `interface.smoothScroll` switch the even pace and the gliding off. Both are on, and both only act in the PanCode window.
+
+### Documentation
+
+- The guides describe the new sidebar, threads, files, the new-tab menu, the search and the shortcuts of the window.
 
 ## 0.9.20 - 2026-12-29
 
