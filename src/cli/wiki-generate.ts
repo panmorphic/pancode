@@ -414,7 +414,10 @@ function resolveWikiRoute(
 				throw new Error(`unknown connection '${entry.connection}'; \`pancode connections\` lists the configured ones`);
 			}
 			if (status !== undefined && !status.available) {
-				throw new Error(`connection '${entry.connection}' cannot run: ${status.reason}; run \`pancode doctor\``);
+				return {
+					status: "unavailable",
+					reason: `connection '${entry.connection}' cannot run: ${status.reason}; run \`pancode doctor\``,
+				};
 			}
 			const wireModel = status ? canonicalizeWireModelId(status, entry.model) : entry.model;
 			const key = `${entry.connection}\0${wireModel}`;
@@ -1759,8 +1762,6 @@ export async function resolveWikiPreflightCli(input: {
 		}
 		const settings = config.get();
 		const resolved = resolveWikiRoute(settings, providers, input.route);
-		if (resolved.status === "off") throw new Error("wiki writer route is disabled (off)");
-		if (resolved.status === "unavailable") throw new Error(resolved.reason);
 		const routed = resolved.status === "routed" ? resolved : undefined;
 		const preflightInput: ComputeWikiPreflightInput = {
 			cwd: input.cwd,
@@ -1792,6 +1793,11 @@ export async function resolveWikiPreflightCli(input: {
 					: {}),
 		};
 		const preview = computeWikiPreflight(preflightInput);
+		// A run that writes nothing needs no writer, so an unusable route stops only one that has pages to write.
+		if (preview.status === "ready") {
+			if (resolved.status === "off") throw new Error("wiki writer route is disabled (off)");
+			if (resolved.status === "unavailable") throw new Error(resolved.reason);
+		}
 		const pool = routed?.pool;
 		if (!routed || (!pool && input.route?.concurrency === undefined)) return preview;
 		return {
