@@ -4838,10 +4838,10 @@ index 0000000000000000000000000000000000000000..540b09ffb5093600ed4719e741af7cf9
 +}
 diff --git a/frontends/rioterm/src/sidebar_state.rs b/frontends/rioterm/src/sidebar_state.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..ef77c2deb73ceb998ba7b44346eb4907e2e5a172
+index 0000000000000000000000000000000000000000..e4a6cccdebc7f99be5790ba416d44ff78831ef0f
 --- /dev/null
 +++ b/frontends/rioterm/src/sidebar_state.rs
-@@ -0,0 +1,515 @@
+@@ -0,0 +1,502 @@
 +//! Config-scoped organization. No session, terminal or transient view state lives here.
 +use serde::{Deserialize, Serialize};
 +use std::cell::RefCell;
@@ -4936,19 +4936,12 @@ index 0000000000000000000000000000000000000000..ef77c2deb73ceb998ba7b44346eb4907
 +    pub height: f32,
 +    pub open: bool,
 +    pub full: bool,
-+    pub above_list_min: bool,
 +    pub hidden: bool,
 +}
 +
 +impl Default for FilesState {
 +    fn default() -> Self {
-+        Self {
-+            height: 218.0,
-+            open: false,
-+            full: false,
-+            above_list_min: false,
-+            hidden: false,
-+        }
++        Self { height: 218.0, open: false, full: false, hidden: false }
 +    }
 +}
 +impl Default for SidebarState {
@@ -5267,13 +5260,7 @@ index 0000000000000000000000000000000000000000..ef77c2deb73ceb998ba7b44346eb4907
 +        s.set_width(-1.0);
 +        assert_eq!(s.width, 188.0);
 +        s.set_visible(false);
-+        s.files = FilesState {
-+            height: 271.0,
-+            open: true,
-+            full: true,
-+            hidden: true,
-+            ..Default::default()
-+        };
++        s.files = FilesState { height: 271.0, open: true, full: true, hidden: true };
 +        assert_eq!(s.effective_width(900.0), 0.0);
 +        assert!(s.create_island(" ").is_none());
 +        let id = s.create_island(" Code ").unwrap();
