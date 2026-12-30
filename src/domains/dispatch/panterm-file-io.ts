@@ -34,10 +34,14 @@ export async function onHost(host: string, command: string, signal: AbortSignal)
 	return result.stdout;
 }
 
-/** A host has no local drift guard. Skip worktree probes if a clean filter could run. */
+/**
+ * A host has no local drift guard. Skip worktree probes if a clean filter could run. Git gets the 5 s it has here: the
+ * folder's names travel in the same ssh call, and a slow work tree must cost them only their marks.
+ */
 export function hostGit(args: string[]): string {
 	const words = gitVia((_git, argv) => argv.map(shellQuote).join(" "), args, undefined);
-	return `if git config --get-regexp '^filter\\.' >/dev/null 2>&1; then :; elif [ "$?" = 1 ]; then git ${words} 2>/dev/null || :; fi`;
+	const bounded = "$(command -v timeout >/dev/null 2>&1 && echo timeout 5) git";
+	return `if git config --get-regexp '^filter\\.' >/dev/null 2>&1; then :; elif [ "$?" = 1 ]; then ${bounded} ${words} 2>/dev/null || :; fi`;
 }
 
 export async function localGit(cwd: string, args: string[], signal: AbortSignal): Promise<string> {
