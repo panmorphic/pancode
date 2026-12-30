@@ -140,7 +140,7 @@ routes:
   scout: antigravity/gemini-3.8-flash-high
 ```
 
-- **Which agents.** Recipes of class `workspace-edit` and `read-only`: `coder`, `tester`, `documenter`, `wiki-writer`, `wiki-repair`, `git-master`, `scout`, `beta-scout`, `oracle`, `researcher`, `provenance`, `world-knowledge` and your own of these classes. Not Panos chat, memory, `reviewer`, `verifier`, `debugger`, `architect` or `implementer`.
+- **Which agents.** Recipes of class `workspace-edit` and `read-only`: `coder`, `tester`, `documenter`, `wiki-planner`, `wiki-writer`, `wiki-repair`, `git-master`, `scout`, `beta-scout`, `oracle`, `researcher`, `provenance`, `world-knowledge` and your own of these classes. Not Panos chat, memory, `reviewer`, `verifier`, `debugger`, `architect` or `implementer`.
 - **Route each agent by name**, for example `pancode routes set coder antigravity`. It cannot be `routes.agents`, the default for all: `Connection antigravity runs its own agent over ACP and serves only workspace-edit and read-only workers, so it cannot be the fleet default`.
 - **Launch settings.** An `integrations.externalAgents` entry with the connection's id sets profile, `env` and governance. Without one the recipe above runs, with the profile of `ANTIGRAVITY_HOME` when that is set. `/run antigravity <task>` needs the entry.
 - **Models.** The fleet model picker asks `agy` for the models of your account and keeps the list for 24 hours; one listing starts `agy`, which unpacks about 1 GB.

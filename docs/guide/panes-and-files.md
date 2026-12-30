@@ -37,7 +37,7 @@ The sidebar is the left column of the PanCode window. It lists every open tab by
 
 **Needs you** and **Hidden** appear only while they have something to show. The window saves the sidebar between launches: whether it is shown, its width, your islands, which projects are collapsed, the active view and the state of **Files**.
 
-On macOS, 0.9.21 runs in the PanCode window of 0.9.20, because a new macOS window is built only for an `x.y.0` release. There the sidebar has **Projects** and islands only, and `Cmd+T` opens a tab in your home folder at once. **Threads**, **Files**, window search and gliding scroll are not available. `/find`, the prompt frame and the even pace of replies work.
+On macOS, 0.9.22 runs in the PanCode window of 0.9.20, because a new macOS window is built only for an `x.y.0` release. There the sidebar has **Projects** and islands only, and `Cmd+T` opens a tab in your home folder at once. **Threads**, **Files**, window search and gliding scroll are not available. `/find`, the prompt frame and the even pace of replies work.
 
 ### Projects and islands
 
@@ -66,7 +66,7 @@ A collapsed island, project or tab group shows its urgency badges (`!` waiting f
 
 A thread is a topic you name, such as "Rate limiting". It keeps the conversations about that topic together, whichever folder they ran in. Use the **Threads** view when one piece of work spans several projects, or when you come back to a topic and want all its sessions in one place.
 
-A thread is a named group of conversations across one or more folders on this computer, stored in `<state>/threads/<id>.json`. A session is in one thread at a time. The macOS window of 0.9.21 has no **Threads** view. The view lists:
+A thread is a named group of conversations across one or more folders on this computer, stored in `<state>/threads/<id>.json`. A session is in one thread at a time. The macOS window of 0.9.22 has no **Threads** view. The view lists:
 
 - **Threads**: the threads you named, gave a goal, or gave at least two sessions. A thread with a waiting tab comes first, and each of the two bands is ordered by last activity.
 - Under each thread, its open tabs first, then its closed sessions that were active within the last 7 days. Older closed sessions appear only during **Search older threads**.
@@ -137,7 +137,7 @@ When you resume a tab by hand and its session is already open in this window, th
 
 The **New tab** menu decides where a new session runs: the folder you are in, your home folder, a recent project, a path you type, or another computer. Use it whenever you start work somewhere, and press `Enter` at once for another tab in the folder of this one. It is also the place to create an island or a thread.
 
-`Ctrl+Shift+T`, `+ New` in the sidebar and `+ Tab` at the top of the window open the menu. While the sidebar is collapsed, the button at the top is a bare `+`. The macOS window of 0.9.21 has no such menu: `Cmd+T` opens a tab in your home folder at once.
+`Ctrl+Shift+T`, `+ New` in the sidebar and `+ Tab` at the top of the window open the menu. While the sidebar is collapsed, the button at the top is a bare `+`. The macOS window of 0.9.22 has no such menu: `Cmd+T` opens a tab in your home folder at once.
 
 | You want a tab | Do this |
 | --- | --- |
@@ -166,7 +166,7 @@ The **New tab** menu decides where a new session runs: the folder you are in, yo
 
 **Files** shows the folder of the tab you are in, at the bottom of the sidebar. Use it to read a file beside the conversation, to put a file into your prompt, or to start a session in a subfolder, all without touching your draft. It follows you when you change tabs.
 
-**Files** starts collapsed. It follows the folder of the active pane, and its SSH host if it has one. When the active pane is a file view or another pane without a PanCode session, **Files** follows the PanCode session pane of the same tab. When no PanCode session is connected, it shows `Start a session to see files`. The macOS window of 0.9.21 has no **Files**.
+**Files** starts collapsed. It follows the folder of the active pane, and its SSH host if it has one. When the active pane is a file view or another pane without a PanCode session, **Files** follows the PanCode session pane of the same tab. When no PanCode session is connected, it shows `Start a session to see files`. The macOS window of 0.9.22 has no **Files**.
 
 | To | Do this |
 | --- | --- |
@@ -234,7 +234,7 @@ In a **Files** right-click menu, `↑` `↓` move, `Enter` chooses and `Esc` clo
 
 One search covers what you and Panos said in every conversation on this computer, the tabs you have open, your threads and the file names of the project. Use it when you remember a phrase but not the session it was in, or to get back to a tab, a thread or a file by name. `Ctrl+Shift+F` opens it in the PanCode window, and `/find [text]` runs the same search in any terminal, without the open tabs.
 
-In the window, the search icon in the sidebar header opens it too. The macOS window of 0.9.21 has no `Ctrl+Shift+F`, so use `/find` there. Results come in these groups, in this order, and a group without a match is left out:
+In the window, the search icon in the sidebar header opens it too. The macOS window of 0.9.22 has no `Ctrl+Shift+F`, so use `/find` there. Results come in these groups, in this order, and a group without a match is left out:
 
 | Group | What it holds |
 | --- | --- |

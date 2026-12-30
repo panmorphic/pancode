@@ -73,6 +73,8 @@ Verdicts (`verified`, `stale`, `contradicted`, `unverifiable`) are stored in `.p
 
 The codemap is the code index `code_nav` searches. `pancode context index` builds it without a model; `pancode context refresh` updates it, with `--wiki` the wiki too, and sessions refresh it at start and after edits. A missing, damaged or stale index does not break `code_nav`, which builds its own in memory.
 
+- A linked Git worktree without a codemap starts from the one in the main checkout and parses only the files that differ. The main checkout is only read.
+- From 256 files on, up to four threads parse side by side, always one fewer than the machine has cores. The result is the same as with one.
 - Files over 2 MiB get no symbols. Files over 512 Ki characters, and files whose parse takes over a second, are read by line patterns instead of a parser.
 - Grammars for Ruby and C# are downloaded the first time such a file is indexed and checked by SHA-256. When that fails, symbols may be incomplete, the result says so, and PanCode tries again after 10 minutes.
 - `dependents` lists importers, not callers.
@@ -92,9 +94,12 @@ code_nav({mode:"wiki", query:"architecture"})   wiki pages
 
 ## Architecture wiki
 
-`pancode context wiki` has workers write Markdown pages about the project under `.pancode/wiki/`: one planning turn, then one dispatch per page. `--preview` shows pages, model, likely time and cost without a model call.
+`pancode context wiki` has workers write Markdown pages about the project under `.pancode/wiki/`: one planning turn by `wiki-planner`, then one dispatch per page. `--preview` shows pages, model, likely time and cost without a model call.
 
 - In a session: `/context wiki generate|update|continue|stop`. It shows the preview first; add `--confirm` to run. `stop` keeps finished pages in `.pancode/wiki-staging-*`, and `continue` resumes.
+- `--targets <connection/model[:slots],...>` has several models write pages at the same time, each as many as its slots say: 1 by default for a local model, 3 for any other. `--concurrency <n>` (1 to 200) sets how many pages are written at once in all. Both exist on the command line only; in a session one page is written at a time.
+- An update shows the writer what changed in the page's sources, at most 12 KiB of the Git diff for each page, with secrets masked.
+- The run names each stage it finishes: `indexed`, `planned`, `written`, `assembled`, `published`.
 - Other CLI flags: `--update`, `--retry-pending`, `--replan`, `--status`, `--side`, `--pages`, `--max-pages`, `--depth auto|simple|medium|detailed`.
 - A page is out of date when a source file it was written from has changed. `--status`, `code_nav mode=wiki` and the prompt hint all report it.
 - `context.wiki.autoUpdate` (default `false`) updates up to 3 pages at a time on `routes.side` while the session is idle, and stops as soon as you work.

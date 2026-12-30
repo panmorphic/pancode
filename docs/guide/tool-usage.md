@@ -736,7 +736,7 @@ A row is a loaded `resource`, a `package` you can install, or a `hint` that a pa
 
 ## code_nav: navigate the codemap
 
-Finds definitions, file outlines and import relations from the code index in `.pancode/codemap.json`, which is built on demand. Use it before `grep` for a definition, a file's structure or what a change affects. Source: [code-nav.ts](../../src/tools/codewiki/code-nav.ts).
+Finds definitions, file outlines and import relations from the code index in `.pancode/codemap.json`, which is built on demand; a linked Git worktree starts from the index of the main checkout. Use it before `grep` for a definition, a file's structure or what a change affects. Source: [code-nav.ts](../../src/tools/codewiki/code-nav.ts).
 
 | `mode` | Returns |
 | --- | --- |

@@ -1,7 +1,7 @@
 # Built-in and custom agents
 
 An agent is a Markdown recipe: YAML frontmatter names its tools, class, budget and result shape, and the body is
-its instruction. PanCode ships eighteen recipes in `src/domains/agents/builtins/`. This page lists them and says how
+its instruction. PanCode ships nineteen recipes in `src/domains/agents/builtins/`. This page lists them and says how
 to add your own. How a run is dispatched, routed, retried and bounded is in [Fleet dispatch](fleet-dispatch.md).
 
 `pancode agents` lists the agents you can run, `--all` adds the internal ones, `--json` prints the full specs without
@@ -23,7 +23,8 @@ project context (`projectContextTier: bounded`).
 | `reviewer` | judge one diff against its acceptance criteria | `verification`, balanced | 20 | `review-verdict` |
 | `tester` | add focused regression and coverage tests | `workspace-edit`, balanced | 100 | `mutation-report` |
 | `verifier` | run test, lint, build and release gates and report each | `verification`, fast | 20 | `verifier-report` |
-| `wiki-writer` | plan a repository wiki or write one page of it | `workspace-edit`, balanced | 40 | `artifact-report` |
+| `wiki-planner` | revise the page plan of a repository wiki in one write | `workspace-edit`, balanced | 1, maximum 1 | `artifact-report` |
+| `wiki-writer` | write one page of a repository wiki | `workspace-edit`, balanced | 40 | `artifact-report` |
 | `wiki-repair` | fix publication errors in one wiki draft | `workspace-edit`, balanced | 10, maximum 10 | `artifact-report` |
 
 Budget is the recipe's `toolCalls` estimate, see [Recipe budget](#recipe-budget).
@@ -62,6 +63,7 @@ means at least one of the two.
 | `reviewer` | verify, context | read, grep, find, ls, git, code_nav | code-review |
 | `tester` | read, write\|edit, context | grep, verify, bash, tasks | tdd |
 | `verifier` | verify, context | read, grep, git | |
+| `wiki-planner` | read, write | | |
 | `wiki-writer` | read, write\|edit | grep, find, ls, code_nav, context, ledger | |
 | `wiki-repair` | read, edit | grep | |
 | `scout` | read | grep, find, ls, context, code_nav, git, ledger, store, data | |
