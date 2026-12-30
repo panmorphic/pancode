@@ -9,18 +9,18 @@ import { compileGlobRegex, normalizeGlobInput } from "../core/glob.js";
 import { relativePathEscapes } from "../core/path-containment.js";
 import { resolveReadPath, toPosixPath } from "../core/path-utils.js";
 import type { SandboxLaunchRecord } from "../core/sandbox/launch-record.js";
-import { ToolNames } from "../core/tool-names.js";
-import { leaveListedLinkUnread } from "../core/unread-links.js";
-import { StringEnum } from "../engine/ai.js";
-import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
-import { resolveRgBinary } from "./executables.js";
 import {
 	emptySearchText,
 	fallbackIgnoredDirs,
 	internalSearchExclusionNotice,
 	rgIgnoreArgs,
 	searchedTree,
-} from "./ignore-policy.js";
+} from "../core/search-ignore.js";
+import { ToolNames } from "../core/tool-names.js";
+import { leaveListedLinkUnread } from "../core/unread-links.js";
+import { StringEnum } from "../engine/ai.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
+import { resolveRgBinary } from "./executables.js";
 import {
 	commitObservationReservation,
 	createObservationPathFilter,

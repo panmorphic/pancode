@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Panmorphic
 import { existsSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import { relativePathEscapes } from "../core/path-containment.js";
-import { toPosixPath } from "../core/path-utils.js";
+import { relativePathEscapes } from "./path-containment.js";
+import { toPosixPath } from "./path-utils.js";
 
 /**
  * Shared exclusions for path-walking OBSERVE tools. Native rg/fd searches

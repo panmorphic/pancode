@@ -89,7 +89,7 @@ export function searchRows(
 		}
 		update();
 	}).catch(() => {
-		if (!signal.aborted) warn("Could not search conversations. Check that ripgrep is available.");
+		if (!signal.aborted) warn("Could not read saved conversations.");
 	});
 }
 

@@ -74,9 +74,13 @@ function* pages() {
 }
 
 function clean(text: string): string {
-	const plain = stripVTControlCharacters(text).replace(/[\p{Cc}\p{Cf}\p{Cs}]+/gu, " ");
-	return redactSecretsText(redactSecretString(plain), createRedactionTally()).replace(/\s+/gu, " ").trim();
+	const plain = stripVTControlCharacters(text)
+		.replace(/\r\n?/gu, "\n")
+		.replace(/[^\P{Cc}\n\t]|[\p{Cf}\p{Cs}]/gu, " ");
+	return redactSecretsText(redactSecretString(plain), createRedactionTally());
 }
+
+const oneLine = (text: string) => text.replace(/\s+/gu, " ").trim();
 
 function metadata(file: Ledger): SessionMeta | null {
 	const path = join(root, file.bucket, file.id, "meta.json");
@@ -105,7 +109,7 @@ function titleOf(file: Ledger, meta: SessionMeta, fallback: string): string {
 	}
 	const facts = cache.get(file.id, file.stat);
 	const name = facts?.name ?? meta.name;
-	return clean((typeof name === "string" && name) || facts?.preview || fallback).slice(0, 100);
+	return oneLine(clean((typeof name === "string" && name) || facts?.preview || fallback)).slice(0, 100);
 }
 
 function project(file: Ledger, records: string[], needle: string): ConversationLine[] {
@@ -118,10 +122,15 @@ function project(file: Ledger, records: string[], needle: string): ConversationL
 		if (cancelled()) return [];
 		const { kind, turnId, role, payload } = JSON.parse(record);
 		if (kind !== "message" || (role !== "user" && role !== "assistant") || typeof turnId !== "string") return [];
-		const text = role === "user" ? operatorTypedText(payload) : payloadText(payload);
-		if (!text?.toLowerCase().includes(needle)) continue;
+		const text = role === "user" ? operatorTypedText(payload, "lines") : payloadText(payload);
+		if (!text || (needle && !oneLine(text).toLowerCase().includes(needle))) continue;
 		const visible = clean(stripInjectedPreamble(text));
-		if (visible.length && visible.toLowerCase().includes(needle)) lines.push({ turn: turnId, role, text: visible });
+		if (!visible.trim()) continue;
+		if (!needle) lines.push({ turn: turnId, role, text: visible });
+		else {
+			const sentence = oneLine(visible);
+			if (sentence.toLowerCase().includes(needle)) lines.push({ turn: turnId, role, text: sentence });
+		}
 	}
 	return lines;
 }
@@ -130,6 +139,29 @@ function snippet(text: string, needle: string) {
 	const at = text.toLowerCase().indexOf(needle);
 	const start = Math.max(0, Math.min(at - Math.floor((160 - needle.length) / 2), text.length - 160));
 	return text.slice(start, start + 160).replace(/\p{Cs}/gu, "");
+}
+
+function scanLines(file: Ledger, envelope: RegExp, literal: RegExp): string[] {
+	const fd = openSync(join(root, file.path), "r");
+	try {
+		const buffer = Buffer.allocUnsafe(128 * 1024);
+		const decoder = new TextDecoder();
+		const records: string[] = [];
+		let pending = "";
+		while (!cancelled()) {
+			const count = readSync(fd, buffer);
+			if (!count) break;
+			const lines = (pending + decoder.decode(buffer.subarray(0, count), { stream: true })).split("\n");
+			pending = lines.pop() ?? "";
+			for (const line of lines) {
+				if (cancelled()) return [];
+				if (envelope.test(line) && (!line.startsWith('{"kind"') || literal.test(line))) records.push(line);
+			}
+		}
+		return pending ? [] : records;
+	} finally {
+		closeSync(fd);
+	}
 }
 
 async function scan(rg: string, files: Ledger[], pattern: string) {
@@ -160,30 +192,32 @@ async function scan(rg: string, files: Ledger[], pattern: string) {
 			},
 		},
 	);
-	if (result.exitCode === null && !signal.aborted) throw new Error("Could not run ripgrep");
+	if (result.exitCode === null && !signal.aborted) throw new Error("Could not search conversations");
 	return records;
 }
 
 async function find() {
 	const rg = findExecutableOnPath("rg");
-	if (!rg) throw new Error("Conversation search requires ripgrep");
-	const needle = "text" in request ? request.text.trim().toLowerCase() : "";
+	const needle = "text" in request ? oneLine(request.text).toLowerCase() : "";
 	if ("text" in request && (!needle || needle.length > 160)) return;
 	// Filter on the ledger envelope, never on a role quoted inside a tool result.
 	const literal = JSON.stringify(needle)
 		.slice(1, -1)
-		.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-	const pattern = `^\\{"type":"session"|^[^{]|^\\{[^"]|^\\{"kind":"message",[^}]*?"role":"(user|assistant)"${literal ? `.*(?i:${literal})` : ""}`;
+		.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")
+		.replaceAll(" ", String.raw`(?: |\\[nrt])+`);
+	const envelope = /^\{"type":"session"|^[^{]|^\{[^"]|^\{"kind":"message",[^}]*?"role":"(user|assistant)"/u;
+	const contains = new RegExp(literal, "iu");
+	const pattern = envelope.source + (literal ? `.*(?i:${literal})` : "");
 	let left = 30;
 	let first = true;
 	for (const page of pages()) {
 		if (cancelled()) return;
-		const records = await scan(rg, page, pattern);
+		const records = rg ? await scan(rg, page, pattern) : null;
 		const hits: ConversationHit[] = [];
 		for (const file of page) {
 			if (cancelled() || !left) break;
 			try {
-				const lines = project(file, records.get(file.path) ?? [], needle);
+				const lines = project(file, records ? (records.get(file.path) ?? []) : scanLines(file, envelope, contains), needle);
 				if (!lines.length) continue;
 				const meta = metadata(file);
 				if (!meta) continue;
@@ -207,7 +241,7 @@ async function find() {
 					});
 					if (!current) left--;
 				}
-				if (first) {
+				if (first || !rg) {
 					first = false;
 					parentPort?.postMessage(hits.splice(0));
 				}
