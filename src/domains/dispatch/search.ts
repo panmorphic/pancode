@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Panmorphic
 import { basename, isAbsolute } from "node:path";
+import { sha256Hex } from "../../core/hash.js";
 import type { PantermListRow, PantermListSource } from "../../lib/panterm/control-types.js";
 import { createRedactionTally, redactSecretsText } from "../../lib/secrets/redact.js";
 import { type ConversationHit, type FindQuery, findConversations } from "../session/index.js";
@@ -28,21 +29,15 @@ export function searchRows(
 	const said: SearchItem[] = [];
 	let topics: SearchItem[] = [];
 	let paths: SearchItem[] = [];
-	let namesPublished = false;
+	let hereReady = !session;
 	const ids = new Map<string, string>();
 	function id(key: string) {
 		const value = ids.get(key) ?? String(ids.size + 1);
 		ids.set(key, value);
 		return value;
 	}
-	const update = (names = false) => {
-		if (signal.aborted) return;
-		if (names && !namesPublished) {
-			namesPublished = true;
-			publish([...topics, ...paths]);
-			if (!here.length && !said.length) return;
-		}
-		if (namesPublished) publish([...here, ...topics, ...said, ...paths]);
+	const update = () => {
+		if (hereReady && !signal.aborted) publish([...here, ...topics, ...said, ...paths]);
 	};
 	signal.addEventListener(
 		"abort",
@@ -58,7 +53,7 @@ export function searchRows(
 		place: JSON.stringify({ text, cwd }),
 		async replace(rows) {
 			topics = rows.map((row) => ({ thread: row.id, row: { ...row, id: id(`thread:${row.id}`) } }));
-			update(true);
+			update();
 		},
 	});
 	files.query({
@@ -67,17 +62,19 @@ export function searchRows(
 		place: JSON.stringify({ cwd, session, filter: text, host: "", path: cwd }),
 		async replace(rows) {
 			paths = rows.map((row) => ({ path: row.id, row: { ...row, id: id(`file:${row.id}`) } }));
-			update(true);
+			update();
 		},
 	});
 	void findConversations(query, signal, (batch) => {
+		hereReady = true;
 		for (const hit of batch) {
 			const current = hit.session === session;
 			const note = redactSecretsText(`${hit.title} · ${basename(hit.cwd) || hit.cwd}`, createRedactionTally());
 			(current ? here : said).push({
 				hit,
 				row: {
-					id: id(`hit:${hit.session}:${hit.turn}`),
+					// A recalled selection must survive a different arrival order from the name sources.
+					id: current ? `here:${sha256Hex(hit.turn)}` : id(`hit:${hit.session}:${hit.turn}`),
 					icon: "session",
 					inside: false,
 					state: current ? "here" : "said",
@@ -90,6 +87,8 @@ export function searchRows(
 		update();
 	}).catch(() => {
 		if (!signal.aborted) warn("Could not read saved conversations.");
+		hereReady = true;
+		update();
 	});
 }
 
@@ -125,9 +124,9 @@ export function windowSearch(
 			active = undefined;
 		},
 		action(seq, id) {
-			if (!active || active.seq !== seq) return;
+			if (!active || active.seq !== seq) return warn("The search changed. Search again.");
 			const item = active.items.find((item) => item.row.id === id);
-			if (!item) return;
+			if (!item) return warn("That search result is no longer available.");
 			if (item.thread) return threads.action(seq, item.thread);
 			const { session, text } = active.query;
 			const file = item.hit

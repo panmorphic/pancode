@@ -578,10 +578,10 @@ index 0000000000000000000000000000000000000000..f995a243cccdd54bf22ff924bfa36fa5
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/chooser.rs b/frontends/rioterm/src/renderer/island/panterm/chooser.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..3f2613d70ced8eab54c6ab18a6ec371050aa05ae
+index 0000000000000000000000000000000000000000..a659317589ebb8b06317db1dcbd3b1907fa1019d
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/chooser.rs
-@@ -0,0 +1,627 @@
+@@ -0,0 +1,640 @@
 +use super::*;
 +use crate::panterm_control::lists::{safe, Question, Row};
 +use rio_window::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
@@ -886,7 +886,15 @@ index 0000000000000000000000000000000000000000..3f2613d70ced8eab54c6ab18a6ec3710
 +            });
 +            return Choice::Close;
 +        }
-+        let Some(row) = self.lines.get(self.selected).filter(|r| !r.id.is_empty()) else {
++        let selected = self.lines.get(self.selected).filter(|r| !r.id.is_empty());
++        if let Some(find) = &mut self.find {
++            find.enter = None;
++            if self.pending && !inside && selected.is_none_or(|r| r.state == "here") {
++                find.enter = Some(selected.map_or_else(String::new, |r| r.id.clone()));
++                return Choice::Stay;
++            }
++        }
++        let Some(row) = selected else {
 +            return Choice::Stay;
 +        };
 +        if inside && !row.inside {
@@ -895,9 +903,12 @@ index 0000000000000000000000000000000000000000..3f2613d70ced8eab54c6ab18a6ec3710
 +        if self.find.is_some() {
 +            return if row.state == "tab" {
 +                row.id.parse().map_or(Choice::Stay, Choice::Tab)
-+            } else if !self.pending && self.question.action(&row.id) {
++            } else if self.pending {
++                Choice::Stay
++            } else if self.question.action(&row.id) {
 +                Choice::Close
 +            } else {
++                self.find_notice("Could not send the search selection. Try again.");
 +                Choice::Stay
 +            };
 +        }
@@ -1142,11 +1153,13 @@ index 0000000000000000000000000000000000000000..3f2613d70ced8eab54c6ab18a6ec3710
 +            }
 +            _ => {}
 +        }
-+        if self.finding() && before == visible_state(self) {
-+            Choice::Unchanged
-+        } else {
-+            Choice::Stay
++        if self.finding() {
++            if before == visible_state(self) {
++                return Choice::Unchanged;
++            }
++            self.find.as_mut().unwrap().enter = None;
 +        }
++        Choice::Stay
 +    }
 +}
 +
@@ -1617,10 +1630,10 @@ index 0000000000000000000000000000000000000000..cd193e4d7fcfe6caaf2d0da84d7fc539
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/chooser/find.rs b/frontends/rioterm/src/renderer/island/panterm/chooser/find.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..7b14c150df04f888271733ea36d585d88fdf5c27
+index 0000000000000000000000000000000000000000..c12567091259b89029cacf6269645a57df7f97a0
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/chooser/find.rs
-@@ -0,0 +1,337 @@
+@@ -0,0 +1,391 @@
 +use super::*;
 +use regex::{Regex, RegexBuilder};
 +
@@ -1633,6 +1646,8 @@ index 0000000000000000000000000000000000000000..7b14c150df04f888271733ea36d585d8
 +    session: String,
 +    sent: Option<Instant>,
 +    due: Option<Instant>,
++    pub(super) enter: Option<String>,
++    notice: Option<&'static str>,
 +    pub(super) select_all: bool,
 +    pub(super) pattern: Option<Regex>,
 +    pub(super) age_due: Option<Instant>,
@@ -1665,7 +1680,9 @@ index 0000000000000000000000000000000000000000..7b14c150df04f888271733ea36d585d8
 +                lines.push(row.clone());
 +            }
 +        }
-+        if pending {
++        if let Some(notice) = self.notice {
++            lines.push(line(notice, "hint"));
++        } else if pending {
 +            lines.push(line("Searching…", "hint"));
 +        } else if !connected {
 +            lines.push(line("Tabs only. No PanCode session is connected.", "hint"));
@@ -1689,6 +1706,8 @@ index 0000000000000000000000000000000000000000..7b14c150df04f888271733ea36d585d8
 +        // Invalidate immediately, even when the next query has to wait.
 +        self.question = Question::default();
 +        let find = self.find.as_mut().unwrap();
++        find.enter = None;
++        find.notice = None;
 +        find.select_all = recall && !self.text.is_empty();
 +        find.pattern = if self.text.is_empty() {
 +            None
@@ -1708,6 +1727,31 @@ index 0000000000000000000000000000000000000000..7b14c150df04f888271733ea36d585d8
 +            .then(|| find.sent.map_or(now, |t| t + INTERVAL));
 +        self.send_due(now);
 +        self.filter();
++    }
++
++    pub(super) fn find_notice(&mut self, text: &'static str) {
++        self.find.as_mut().unwrap().notice = Some(text);
++        self.filter();
++    }
++
++    // A fast Enter can beat the first reply. Never turn it into a file or thread action.
++    pub fn finish_find_enter(&mut self) -> bool {
++        let Some(id) = self.find.as_mut().and_then(|find| find.enter.take()) else {
++            return false;
++        };
++        let hit = self
++            .rows
++            .iter()
++            .find(|r| r.state == "here" && (id.is_empty() || r.id == id));
++        if let Some(hit) = hit {
++            if self.question.action(&hit.id) {
++                return true;
++            }
++            self.find_notice("Could not send the search selection. Try again.");
++        } else if !id.is_empty() {
++            self.find_notice("That match is no longer available.");
++        }
++        false
 +    }
 +
 +    // Sending changes no pixels unless the source went away during the wait.
@@ -1752,8 +1796,11 @@ index 0000000000000000000000000000000000000000..7b14c150df04f888271733ea36d585d8
 +            let pane = grid.primary_pane();
 +            let key = self.sidebar.cache.resolve_at(pane, now);
 +            let cwd = key.strip_prefix("path:").unwrap_or_default();
-+            if grid.tab_id == tabs.current_grid().tab_id && safe(cwd) {
-+                active = cwd.to_owned();
++            if grid.tab_id == tabs.current_grid().tab_id {
++                if safe(cwd) {
++                    active = cwd.to_owned();
++                }
++                continue;
 +            }
 +
 +            find.tabs.push(Row {
@@ -1948,6 +1995,26 @@ index 0000000000000000000000000000000000000000..7b14c150df04f888271733ea36d585d8
 +            assert!(list.question.accepts(&latest[1]));
 +            list.edit("api2".into());
 +            assert!(list.pending);
++            assert!(matches!(list.choose(false), Choice::Stay));
++            list.send_due(sent + 2 * INTERVAL);
++            let seq = query(&list)[1].clone();
++            list.replace(vec![row("h", "here"), row("f", "file")]);
++            assert!(list.finish_find_enter());
++            assert!(frames().iter().any(|f| f == &["list-action", &seq, "h"]));
++            assert!(!list.finish_find_enter());
++
++            list.ask_find(true);
++            assert!(matches!(list.choose(false), Choice::Stay));
++            list.send_due(sent + 3 * INTERVAL);
++            list.replace(vec![row("other", "here")]);
++            assert!(!list.finish_find_enter());
++            assert!(list.lines.iter().any(|r| r.title.contains("no longer")));
++            list.edit("api3".into());
++            assert!(matches!(list.choose(false), Choice::Stay));
++            list.edit("api4".into());
++            list.send_due(sent + 4 * INTERVAL);
++            list.replace(vec![row("h", "here")]);
++            assert!(!list.finish_find_enter());
 +        });
 +        let mut strip = Strip::new([0.0; 4], [1.0; 4], false, 200.0);
 +        list.find.as_mut().unwrap().due = Some(Instant::now());
