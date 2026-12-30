@@ -11,6 +11,7 @@ import { hydrateHarnessProfile } from "../../core/harness-profile.js";
 import { INTEROP_REVIEW } from "../../core/interop-agents.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { mainRoute } from "../../core/route-layers.js";
+import { sourceIsPacked } from "../../core/source-pack.js";
 import { managedHerdrRef } from "../../core/terminal-host.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
 import { runInOwnTurn } from "../../core/timers.js";
@@ -220,6 +221,7 @@ export function createAppStartup(scope: ApplicationScope) {
 		if (deps.toolRegistry?.get(ToolNames.Bash)) void readyForCommand();
 		// Fill the same caches the prompt reads, without pinning a catalog or a tool surface before submission.
 		void runInOwnTurn(() => bundledPluginCatalog([]));
+		void runInOwnTurn(() => sourceIsPacked());
 		void runInOwnTurn(() => listPlaybooks(startupWorkspace)).catch(() => {
 			// The prompt retries discovery with the current project and plugins.
 		});

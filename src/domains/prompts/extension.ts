@@ -13,7 +13,7 @@ import { detectPancodeRepo } from "../../core/pancode-repo.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { projectPythonLine } from "../../core/project-python.js";
 import { detectRunIdentity } from "../../core/run-identity.js";
-import { runInOwnTurn } from "../../core/timers.js";
+import { runInOwnTurn, yieldToInput } from "../../core/timers.js";
 import { type FragmentTable, loadFragments } from "../../lib/fragments/fragment-loader.js";
 import { redactForMemoryRoute } from "../../lib/secrets/memory-route.js";
 import { headForRedaction } from "../../lib/secrets/redact.js";
@@ -439,6 +439,7 @@ export function createPromptsBundle(
 			}
 			const cwd = resolve(input.cwd ?? process.cwd());
 			const sources = await sessionSourceSnapshot(input.sessionId, cwd, input.sessionStartedAt);
+			await yieldToInput();
 			// Taken after the sources, so a reload while they were read is in both.
 			const settings: Readonly<PancodeSettings> | undefined = config()?.get();
 			const safety = input.autonomy ?? settings?.safety.autonomy ?? "default";
