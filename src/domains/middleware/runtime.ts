@@ -273,16 +273,31 @@ export function runMiddlewareRegistrations(
 	registrations: ReadonlyArray<MiddlewareHookRegistration>,
 	options: RunMiddlewareRegistrationsOptions = {},
 ): MiddlewareHookResult {
+	const steps = middlewareRegistrationSteps(input, registrations, options);
+	let step = steps.next();
+	while (!step.done) step = steps.next();
+	return step.value;
+}
+
+/** One captured registration list and one accumulator, even when the terminal polls between evaluations. */
+export function* middlewareRegistrationSteps(
+	input: MiddlewareHookInput,
+	registrations: ReadonlyArray<MiddlewareHookRegistration>,
+	options: RunMiddlewareRegistrationsOptions,
+): Generator<void, MiddlewareHookResult> {
 	const onDiagnostic = options.onDiagnostic ?? writeMiddlewareDiagnosticToStderr;
 	const now = options.now ?? (() => performance.now());
 	const budgetTracker = options.budgetTracker ?? createHookBudgetTracker();
 	const effects: MiddlewareEffect[] = [];
 	const ruleIds: string[] = [];
 	const fired: MiddlewareFiredRule[] = [];
+	let first = true;
 	for (const registration of registrations) {
 		if (!registration.hooks.includes(input.hook)) continue;
 		if (!registrationMatchesTool(registration, input.toolName)) continue;
 		if (input.metadata?.argumentFault !== undefined && registration.refusedCalls !== true) continue;
+		if (!first) yield;
+		first = false;
 		let emitted: ReadonlyArray<MiddlewareEffect>;
 		let evidence: string | undefined;
 		const startedAt = now();

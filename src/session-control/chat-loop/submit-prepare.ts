@@ -542,14 +542,17 @@ export async function prepareSubmittedTurn(
 	// Like the skill preamble below, the block is plain visible text in
 	// the user message: persisted in the ledger, no hidden prompt
 	// machinery.
-	middleware.fireTurnStart(
+	await middleware.fireTurnStart(
 		agentRuntime,
 		text,
 		pendingSkillRequests.length,
 		options.requestContinuation === true,
 		reservedUserTurnId,
 		awaitedTurnStart,
+		deps.interactiveGuidance ? admissionCurrent : undefined,
 	);
+	await yieldToInput();
+	if (!admissionCurrent()) return null;
 	// The turn's scope is host-framed text in its own user message, kept
 	// verbatim in history, never a recompile of the system prompt (#422).
 	// Continuations repeat it so a mid-turn compaction cannot drop it.

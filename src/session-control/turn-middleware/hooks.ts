@@ -2,7 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Panmorphic
 
 import { ownerTelemetryContext } from "../../core/telemetry/context.js";
+import { runInOwnTurn } from "../../core/timers.js";
 import type { MiddlewareEffect, MiddlewareHookInput, MiddlewareHookResult } from "../../domains/middleware/index.js";
+import { withPluginDiscoveryPass } from "../../domains/plugins/index.js";
 import type { TurnMiddlewareScope } from "./scope.js";
 
 /** Each effect of a settling firing, mapped to that firing's id, by the order the runtime records them in. */
@@ -73,5 +75,26 @@ export function createHookRunners(scope: Pick<TurnMiddlewareScope, "deps">) {
 		}
 	};
 
-	return { runMiddlewareTurnHook, runMiddlewareTurnHookAsync };
+	const runSubmittedStart = async (input: MiddlewareHookInput, current: () => boolean) => {
+		try {
+			const steps = deps.middleware?.turnStartSteps?.(input);
+			if (!steps) return withPluginDiscoveryPass(() => runMiddlewareTurnHook(input));
+			// Never carry a plugin verification across a yield. Short registrations share one pass.
+			const advance = () => {
+				if (!current()) return null;
+				const until = performance.now() + 3;
+				let step = steps.next();
+				while (!step.done && performance.now() < until) step = steps.next();
+				return step;
+			};
+			let step = withPluginDiscoveryPass(advance);
+			while (step && !step.done) step = await runInOwnTurn(() => withPluginDiscoveryPass(advance));
+			if (!step) return NO_HOOK_RESULT;
+			return { effects: step.value.effects, firings: firingsOf(step.value) };
+		} catch (error) {
+			reportHookFailure(input.hook, error);
+			return NO_HOOK_RESULT;
+		}
+	};
+	return { runMiddlewareTurnHook, runMiddlewareTurnHookAsync, runSubmittedStart };
 }
