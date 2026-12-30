@@ -2228,10 +2228,10 @@ index 0000000000000000000000000000000000000000..ae2e837e453986f68e2aeccafe279da1
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/commands.rs b/frontends/rioterm/src/screen/panterm/commands.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..ce08d7a8f0bf97cd07ef73a7cdcfd7e754381cae
+index 0000000000000000000000000000000000000000..c7218e4428060668367a6c0e1d84556eb66c6cc6
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/commands.rs
-@@ -0,0 +1,202 @@
+@@ -0,0 +1,261 @@
 +use super::*;
 +use crate::renderer::island::{Choice, Chooser, SidebarAction, SidebarDamage};
 +use rio_window::event::ElementState;
@@ -2314,12 +2314,10 @@ index 0000000000000000000000000000000000000000..ce08d7a8f0bf97cd07ef73a7cdcfd7e7
 +                    .unwrap_or_default()
 +            };
 +        if let Some(strip) = &mut self.renderer.island {
-+            if strip.chooser.take().is_none() {
-+                strip.cancel_drag();
-+                strip.dismiss_color_picker();
-+                strip.sidebar.cancel_edit();
-+                strip.menu = None;
-+                strip.menu_owner = None;
++            if strip.chooser.is_some() {
++                strip.close_chooser();
++            } else {
++                strip.prepare_chooser();
 +                let active = if crate::panterm_control::lists::safe(&active) {
 +                    active
 +                } else {
@@ -2329,6 +2327,54 @@ index 0000000000000000000000000000000000000000..ce08d7a8f0bf97cd07ef73a7cdcfd7e7
 +            }
 +        }
 +        self.mark_dirty();
++    }
++
++    pub(super) fn toggle_find(&mut self, clipboard: &mut Clipboard) {
++        self.cancel_search(clipboard);
++        self.end_sidebar_capture(false);
++        if let Some(strip) = &mut self.renderer.island {
++            if strip.chooser.as_ref().is_some_and(Chooser::finding) {
++                strip.close_chooser();
++            } else {
++                strip.prepare_chooser();
++                strip.open_find(&self.context_manager);
++            }
++            strip.sidebar.set_damage(SidebarDamage::Overlay);
++            self.mark_dirty();
++        }
++    }
++
++    pub(super) fn find_shortcut(
++        &mut self,
++        event: &rio_window::event::KeyEvent,
++        clipboard: &mut Clipboard,
++    ) -> bool {
++        use rio_window::keyboard::Key;
++        if event.physical_key != KeyCode::KeyF
++            && !matches!(&event.logical_key, Key::Character(c) if c.eq_ignore_ascii_case("f"))
++        {
++            return false;
++        }
++        let mods = self.modifiers.state();
++        let shortcut = mods == ModifiersState::CONTROL | ModifiersState::SHIFT
++            || mods == ModifiersState::SUPER | ModifiersState::SHIFT;
++        let pressed = event.state == ElementState::Pressed;
++        let captured = self
++            .renderer
++            .island
++            .as_ref()
++            .is_some_and(|s| s.captured_key == Some(event.physical_key));
++        if !shortcut && !(captured && (!pressed || event.repeat)) {
++            return false;
++        }
++        if let Some(strip) = &mut self.renderer.island {
++            strip.captured_key = pressed.then_some(event.physical_key);
++            strip.sidebar.set_damage(SidebarDamage::Unchanged);
++        }
++        if pressed && !event.repeat {
++            self.toggle_find(clipboard);
++        }
++        true
 +    }
 +
 +    pub(super) fn chooser_input(
@@ -2354,7 +2400,8 @@ index 0000000000000000000000000000000000000000..ce08d7a8f0bf97cd07ef73a7cdcfd7e7
 +                    } else {
 +                        ModifiersState::CONTROL | ModifiersState::SHIFT
 +                    };
-+                    toggle = !event.repeat
++                    toggle = !list.finding()
++                        && !event.repeat
 +                        && event.physical_key == KeyCode::KeyT
 +                        && self.modifiers.state() == mods;
 +                } else if strip.captured_key == Some(event.physical_key) {
@@ -2388,11 +2435,23 @@ index 0000000000000000000000000000000000000000..ce08d7a8f0bf97cd07ef73a7cdcfd7e7
 +            self.mark_dirty();
 +            return true;
 +        }
++        if matches!(choice, Choice::Unchanged) {
++            strip.sidebar.set_damage(SidebarDamage::Unchanged);
++            return true;
++        }
 +        if !matches!(choice, Choice::Stay) {
-+            strip.chooser = None;
++            strip.close_chooser();
 +        }
 +        strip.sidebar.set_damage(SidebarDamage::Overlay);
 +        let action = match choice {
++            Choice::Tab(id) => {
++                let _ = strip.sidebar.take_damage();
++                if self.context_manager.visible_index(id).is_some() {
++                    self.select_strip_id(id, clipboard);
++                }
++                self.mark_dirty();
++                return true;
++            }
 +            Choice::Thread(name) => {
 +                strip.sidebar.create_thread(None, &name);
 +                None
@@ -3023,10 +3082,10 @@ index 0000000000000000000000000000000000000000..b1a15ce5eb066c522688a82c59833787
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/mod.rs b/frontends/rioterm/src/screen/panterm/mod.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..3b470b262ae10b8537ae8157bcae07a5aed91fe1
+index 0000000000000000000000000000000000000000..1aeaa2c70c2372a5f2d3c358db7d4d067f850a3a
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/mod.rs
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,125 @@
 +mod chrome;
 +mod commands;
 +mod floating;
@@ -3090,7 +3149,7 @@ index 0000000000000000000000000000000000000000..3b470b262ae10b8537ae8157bcae07a5
 +            island.window_hover = None;
 +            island.window_pressed = None;
 +            island.menu = None;
-+            island.chooser = None;
++            island.close_chooser();
 +            island.menu_owner = None;
 +        }
 +        dragged
@@ -3125,6 +3184,9 @@ index 0000000000000000000000000000000000000000..3b470b262ae10b8537ae8157bcae07a5
 +        clipboard: &mut Clipboard,
 +    ) -> bool {
 +        if let WindowEvent::KeyboardInput { event, .. } = event {
++            if self.find_shortcut(event, clipboard) {
++                return true;
++            }
 +            if self.renderer.island.as_mut().is_some_and(|strip| {
 +                strip.field_shortcut(event, self.modifiers.state(), clipboard)
 +            }) {
