@@ -242,9 +242,18 @@ index e16e0279cafd419cf11d912923624a79ddc751c2..9a2c4ecad438d00053428a8ad6ecad78
      // --- 16-byte block of scalars at offset 144 ---
      /// Minimum WCAG contrast ratio to enforce against bg. `0.0` disables.
 diff --git a/sugarloaf/src/grid/cpu.rs b/sugarloaf/src/grid/cpu.rs
-index 2055770769d5b2eb53078118194d32693a655f4f..78770f8ed994eead8860da9aabda0f92068c2ebd 100644
+index 2055770769d5b2eb53078118194d32693a655f4f..48333a8e81a1b702eaacf69a125b1d55596fa769 100644
 --- a/sugarloaf/src/grid/cpu.rs
 +++ b/sugarloaf/src/grid/cpu.rs
+@@ -32,7 +32,7 @@ use crate::renderer::image_cache::atlas::AtlasAllocator;
+ /// 4 MiB color. Smaller than the Metal default (2048²) since CPU
+ /// builds are usually memory-constrained machines.
+ const ATLAS_SIZE: u16 = 1024;
+-const ATLAS_MAX_SIZE: u16 = 4096;
++pub(crate) const ATLAS_MAX_SIZE: u16 = 4096;
+
+ /// Slot 0 = block-cursor cells, slot `rows + 1` = non-block-cursor
+ /// cells. Matches the Metal layout in `metal::init_fg_rows`.
 @@ -177,15 +177,41 @@ impl CpuGridAtlas {
      }
  }
@@ -669,9 +678,18 @@ index 0000000000000000000000000000000000000000..a9eeb6927be67aaf6fff1635fc64fa0f
 +    }
 +}
 diff --git a/sugarloaf/src/grid/metal.rs b/sugarloaf/src/grid/metal.rs
-index 806f6703238f43ceaa605e57634caf50a91d9295..25d96aa8d7a5030f614b9e12994e4b4616970b36 100644
+index 806f6703238f43ceaa605e57634caf50a91d9295..cdd594da1cd51e273f06a4b66ae231fda8cc18ff 100644
 --- a/sugarloaf/src/grid/metal.rs
 +++ b/sugarloaf/src/grid/metal.rs
+@@ -89,7 +89,7 @@ const ATLAS_SIZE: u16 = 1024;
+ /// Hard cap on atlas side — Metal textures support 16384² on Apple
+ /// Silicon but 8192² is the safe floor across Intel Mac + discrete
+ /// GPUs. Beyond this we'd need a multi-atlas strategy.
+-const ATLAS_MAX_SIZE: u16 = 8192;
++pub(crate) const ATLAS_MAX_SIZE: u16 = 8192;
+
+ /// Glyph atlas for grayscale OR color glyphs. A single instance
+ /// holds one `MTLTexture`, an allocator, and the key→slot map; the
 @@ -298,7 +298,7 @@ pub struct MetalGridRenderer {
      /// Decoupling the writes from the GPU buffer is what makes
      /// triple-buffering safe — the CPU can mutate `bg_cpu` while the
@@ -1102,7 +1120,7 @@ index 0000000000000000000000000000000000000000..a8f9674cda5ceb9f466519d2362aa27c
 +    }
 +}
 diff --git a/sugarloaf/src/grid/vulkan.rs b/sugarloaf/src/grid/vulkan.rs
-index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..ee079c9973df612230a00b4de59bda3bb3f608e0 100644
+index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..586d6459243fd15891ed910613269fcd6f5766a0 100644
 --- a/sugarloaf/src/grid/vulkan.rs
 +++ b/sugarloaf/src/grid/vulkan.rs
 @@ -24,20 +24,14 @@ const TEXT_VERT_SPV: &[u8] =
@@ -1118,7 +1136,7 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..ee079c9973df612230a00b4de59bda3b
  /// are never resized at runtime; this is the side every page is
  /// created at.
 -const ATLAS_PAGE_SIZE: u16 = 2048;
-+const ATLAS_PAGE_SIZE: u16 = 512;
++pub(crate) const ATLAS_PAGE_SIZE: u16 = 512;
 
 -/// Cap on pages per kind. 16 pages × 2048² = 64 M pixels, matching the
 -/// effective area of an 8192² atlas while keeping each page small
@@ -1127,7 +1145,7 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..ee079c9973df612230a00b4de59bda3b
 -const MAX_PAGES: usize = 16;
 +/// Cap on pages per kind. 32 pages × 512² = 8 M pixels per pane,
 +/// allocated on demand without pinning 4 MiB per idle split.
-+const MAX_PAGES: usize = 32;
++pub(crate) const MAX_PAGES: usize = 32;
 
  /// One pending glyph upload — `bytes` were copied at insert time, so
  /// the rasterizer's buffer can be reused immediately. Drained by
@@ -2101,7 +2119,7 @@ index 457679a7b30cccbdb3eb55fd9a5be3d8355edcd4..ee079c9973df612230a00b4de59bda3b
  fn color_subresource_range() -> vk::ImageSubresourceRange {
      vk::ImageSubresourceRange::default()
 diff --git a/sugarloaf/src/grid/webgpu.rs b/sugarloaf/src/grid/webgpu.rs
-index eddcaba94095b4df3581756f3f94deeca483bfd3..4ad8b4fc500f345830b2a093862a816f86e6aa68 100644
+index eddcaba94095b4df3581756f3f94deeca483bfd3..e574a6b8de8285a47f1a10b1ab099bf0f14c40b4 100644
 --- a/sugarloaf/src/grid/webgpu.rs
 +++ b/sugarloaf/src/grid/webgpu.rs
 @@ -10,15 +10,61 @@
@@ -2118,7 +2136,7 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..4ad8b4fc500f345830b2a093862a816f
 -const FRAMES_IN_FLIGHT: usize = 3;
 -const CURSOR_ROW_SLOTS: usize = 2;
 -const ATLAS_SIZE: u32 = 2048;
-+const ATLAS_MAX_SIZE: u16 = 2048;
++pub(crate) const ATLAS_MAX_SIZE: u16 = 2048;
 +
 +pub(crate) struct WgpuGridPipelines {
 +    bg_bind_group_layout: wgpu::BindGroupLayout,
@@ -2272,7 +2290,38 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..4ad8b4fc500f345830b2a093862a816f
      }
 
      #[inline]
-@@ -159,46 +242,19 @@ pub struct WgpuGridRenderer {
+@@ -87,7 +170,29 @@ impl WgpuGlyphAtlas {
+         self.slots.get(&key).copied()
+     }
+
+-    pub fn insert(
++    /// Insert, doubling the texture up to `ATLAS_MAX_SIZE` while the glyph
++    /// has no room. The flag says the view was replaced, so the caller's
++    /// bind group holds the old one. `None`: full at the limit, and only the
++    /// caller can empty the store and draw its frame again.
++    pub(crate) fn insert_growing(
++        &mut self,
++        device: &wgpu::Device,
++        key: GlyphKey,
++        glyph: RasterizedGlyph<'_>,
++    ) -> (Option<AtlasSlot>, bool) {
++        let mut grew = false;
++        loop {
++            if let Some(slot) = self.insert(key, glyph) {
++                return (Some(slot), grew);
++            }
++            if !self.grow(device) {
++                return (None, grew);
++            }
++            grew = true;
++        }
++    }
++
++    fn insert(
+         &mut self,
+         key: GlyphKey,
+         glyph: RasterizedGlyph<'_>,
+@@ -159,46 +264,19 @@ pub struct WgpuGridRenderer {
      device: wgpu::Device,
      queue: wgpu::Queue,
 
@@ -2281,14 +2330,14 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..4ad8b4fc500f345830b2a093862a816f
 -
 -    bg_cpu: [Vec<CellBg>; FRAMES_IN_FLIGHT],
 -    bg_buffers: [wgpu::Buffer; FRAMES_IN_FLIGHT],
--
++    pub(super) cells: super::upload::UploadRows<1>,
++    bg_buffer: wgpu::Buffer,
+
 -    fg_rows: Vec<Vec<CellText>>,
 -    fg_buffers: [wgpu::Buffer; FRAMES_IN_FLIGHT],
 -    fg_capacity: [usize; FRAMES_IN_FLIGHT],
 -    fg_staging: Vec<CellText>,
-+    pub(super) cells: super::upload::UploadRows<1>,
-+    bg_buffer: wgpu::Buffer,
-
+-
 -    /// GPU-resident instance count in `fg_buffers[0]` from the last
 -    /// flush. Reused on Noop/CursorOnly frames to skip the concat
 -    /// and `write_buffer` call. Same pattern as `MetalGridRenderer`.
@@ -2324,7 +2373,7 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..4ad8b4fc500f345830b2a093862a816f
 
      atlas_grayscale: WgpuGlyphAtlas,
      atlas_color: WgpuGlyphAtlas,
-@@ -214,12 +270,10 @@ impl WgpuGridRenderer {
+@@ -214,12 +292,10 @@ impl WgpuGridRenderer {
          let queue = ctx.queue.clone();
 
          let bg_len = (cols as usize) * (rows as usize);
@@ -2339,7 +2388,7 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..4ad8b4fc500f345830b2a093862a816f
 
          let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
              label: Some("grid.uniforms"),
-@@ -228,67 +282,41 @@ impl WgpuGridRenderer {
+@@ -228,67 +304,41 @@ impl WgpuGridRenderer {
              mapped_at_creation: false,
          });
 
@@ -2421,7 +2470,7 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..4ad8b4fc500f345830b2a093862a816f
              atlas_grayscale,
              atlas_color,
              needs_full_rebuild: true,
-@@ -311,111 +339,39 @@ impl WgpuGridRenderer {
+@@ -311,111 +361,39 @@ impl WgpuGridRenderer {
      }
 
      pub fn resize(&mut self, cols: u32, rows: u32) {
@@ -2545,7 +2594,7 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..4ad8b4fc500f345830b2a093862a816f
      }
 
      pub fn lookup_glyph(&self, key: GlyphKey) -> Option<AtlasSlot> {
-@@ -432,24 +388,15 @@ impl WgpuGridRenderer {
+@@ -432,24 +410,15 @@ impl WgpuGridRenderer {
          self.atlas_grayscale.clear();
          self.atlas_color.clear();
          self.needs_full_rebuild = true;
@@ -2572,7 +2621,7 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..4ad8b4fc500f345830b2a093862a816f
      }
 
      pub fn insert_glyph_color(
-@@ -457,13 +404,45 @@ impl WgpuGridRenderer {
+@@ -457,13 +426,39 @@ impl WgpuGridRenderer {
          key: GlyphKey,
          glyph: RasterizedGlyph<'_>,
      ) -> Option<AtlasSlot> {
@@ -2599,19 +2648,13 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..4ad8b4fc500f345830b2a093862a816f
 +        } else {
 +            &mut self.atlas_grayscale
 +        };
-+        let mut grew = false;
-+        let slot = loop {
-+            if let Some(slot) = atlas.insert(key, glyph) {
-+                break Some(slot);
-+            }
-+            if !atlas.grow(&self.device) {
-+                atlas.clear();
-+                self.needs_full_rebuild = true;
-+                self.cells.invalidate();
-+                break atlas.insert(key, glyph);
-+            }
-+            grew = true;
-+        };
++        let (slot, grew) = atlas.insert_growing(&self.device, key, glyph);
++        let slot = slot.or_else(|| {
++            atlas.clear();
++            self.needs_full_rebuild = true;
++            self.cells.invalidate();
++            atlas.insert(key, glyph)
++        });
 +        if grew {
 +            self.text_atlas_bg = create_text_atlas_bg(
 +                &self.device,
@@ -2624,7 +2667,7 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..4ad8b4fc500f345830b2a093862a816f
      }
 
      /// Record the cell-bg pass. Uploads the uniform buffer (cheap; the
-@@ -479,46 +458,51 @@ impl WgpuGridRenderer {
+@@ -479,46 +474,51 @@ impl WgpuGridRenderer {
          self.queue
              .write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(uniforms));
 
@@ -2701,7 +2744,7 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..4ad8b4fc500f345830b2a093862a816f
          }
 
          let instance_count = self.fg_live_count as usize;
-@@ -526,10 +510,10 @@ impl WgpuGridRenderer {
+@@ -526,10 +526,10 @@ impl WgpuGridRenderer {
              return;
          }
 
@@ -2714,7 +2757,7 @@ index eddcaba94095b4df3581756f3f94deeca483bfd3..4ad8b4fc500f345830b2a093862a816f
          render_pass.draw(0..4, 0..instance_count as u32);
      }
  }
-@@ -561,12 +545,6 @@ fn alloc_fg_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
+@@ -561,12 +561,6 @@ fn alloc_fg_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
      })
  }
 
@@ -4122,7 +4165,7 @@ index e9237220f41008ac981de3c14829745ef80a16f7..bcab4fbb642cd47931faf6ecbfa7bb00
              }
          }
 diff --git a/sugarloaf/src/sugarloaf.rs b/sugarloaf/src/sugarloaf.rs
-index 7bd94853b6d1fcbeda7d8f15621ac734764b6825..e60354021ec8b25c2efc71d6a5b1bec12ffdaf93 100644
+index 7bd94853b6d1fcbeda7d8f15621ac734764b6825..b280d536560974d48f5523d813d35e5bd99063a4 100644
 --- a/sugarloaf/src/sugarloaf.rs
 +++ b/sugarloaf/src/sugarloaf.rs
 @@ -91,6 +91,7 @@ pub struct SugarloafWindowSize {
@@ -4176,7 +4219,7 @@ index 7bd94853b6d1fcbeda7d8f15621ac734764b6825..e60354021ec8b25c2efc71d6a5b1bec1
      /// Drop everything this frame's immediate-mode producers pushed
      /// without submitting a draw. Callers use this when they
      /// decided mid-frame to skip `render` / `render_with_grids`
-@@ -922,6 +939,19 @@ impl Sugarloaf<'_> {
+@@ -922,6 +939,27 @@ impl Sugarloaf<'_> {
          &mut self,
          grids: &mut [(&mut crate::grid::GridRenderer, crate::grid::GridUniforms)],
      ) {
@@ -4193,10 +4236,18 @@ index 7bd94853b6d1fcbeda7d8f15621ac734764b6825..e60354021ec8b25c2efc71d6a5b1bec1
 +    }
 +
 +    pub fn render_grid_frames(&mut self, grids: &mut [crate::grid::GridFrame<'_>]) {
++        // The glyph store was full for some of this frame's letters and is
++        // empty now. Showing the frame would lose them, so it counts as
++        // dropped and the embedder draws it again.
++        if self.text.evict_full() {
++            self.renderer.frame_dropped = true;
++            self.discard_frame();
++            return;
++        }
          self.state.compute_dimensions();
          self.state.compute_updates(
              &mut self.renderer,
-@@ -953,10 +983,7 @@ impl Sugarloaf<'_> {
+@@ -953,10 +991,7 @@ impl Sugarloaf<'_> {
      }
 
      #[inline]
@@ -4208,7 +4259,7 @@ index 7bd94853b6d1fcbeda7d8f15621ac734764b6825..e60354021ec8b25c2efc71d6a5b1bec1
          let bg = self.background_color;
          let cpu_ctx = match &mut self.ctx.inner {
              crate::context::ContextType::Cpu(c) => c,
-@@ -985,10 +1012,7 @@ impl Sugarloaf<'_> {
+@@ -985,10 +1020,7 @@ impl Sugarloaf<'_> {
      /// overflow loop can see them all (mirrors zed's `MetalRenderer::draw`).
      #[inline]
      #[cfg(target_os = "macos")]
@@ -4220,7 +4271,7 @@ index 7bd94853b6d1fcbeda7d8f15621ac734764b6825..e60354021ec8b25c2efc71d6a5b1bec1
          let ctx = match &mut self.ctx.inner {
              crate::context::ContextType::Metal(metal) => metal,
              _ => return,
-@@ -1019,10 +1043,7 @@ impl Sugarloaf<'_> {
+@@ -1019,10 +1051,7 @@ impl Sugarloaf<'_> {
      ///   8. `present_frame` (queue submit + present)
      #[inline]
      #[cfg(target_os = "linux")]
@@ -4232,7 +4283,7 @@ index 7bd94853b6d1fcbeda7d8f15621ac734764b6825..e60354021ec8b25c2efc71d6a5b1bec1
          use crate::renderer::vulkan as vkr;
 
          let ctx = match &mut self.ctx.inner {
-@@ -1052,8 +1073,8 @@ impl Sugarloaf<'_> {
+@@ -1052,8 +1081,8 @@ impl Sugarloaf<'_> {
          // atlas uploads. MUST happen before `cmd_begin_rendering` —
          // `vkCmdCopyBufferToImage` is invalid inside a render pass.
          self.text.init_vulkan(ctx);
@@ -4243,7 +4294,7 @@ index 7bd94853b6d1fcbeda7d8f15621ac734764b6825..e60354021ec8b25c2efc71d6a5b1bec1
          }
          self.text.prepare_vulkan(ctx, cmd, frame.slot);
 
-@@ -1093,21 +1114,7 @@ impl Sugarloaf<'_> {
+@@ -1093,21 +1122,7 @@ impl Sugarloaf<'_> {
              device.cmd_set_scissor(cmd, 0, &[scissor]);
          }
 
@@ -4266,7 +4317,7 @@ index 7bd94853b6d1fcbeda7d8f15621ac734764b6825..e60354021ec8b25c2efc71d6a5b1bec1
 
          // UI text overlay (tab titles, search overlay labels,
          // command palette items, etc.). Drawn last so labels sit on
-@@ -1130,10 +1137,7 @@ impl Sugarloaf<'_> {
+@@ -1130,10 +1145,7 @@ impl Sugarloaf<'_> {
 
      #[inline]
      #[cfg(feature = "wgpu")]
@@ -4278,7 +4329,7 @@ index 7bd94853b6d1fcbeda7d8f15621ac734764b6825..e60354021ec8b25c2efc71d6a5b1bec1
          let ctx = match &mut self.ctx.inner {
              crate::context::ContextType::Wgpu(wgpu) => wgpu,
              _ => return,
-@@ -1203,23 +1207,12 @@ impl Sugarloaf<'_> {
+@@ -1203,23 +1215,12 @@ impl Sugarloaf<'_> {
                  multiview_mask: None,
              });
 
@@ -4309,10 +4360,98 @@ index 7bd94853b6d1fcbeda7d8f15621ac734764b6825..e60354021ec8b25c2efc71d6a5b1bec1
              // UI text pass (swash-backed). Lazy-init the
              // wgpu pipeline + atlases on the first frame.
 diff --git a/sugarloaf/src/text.rs b/sugarloaf/src/text.rs
-index 9b8f4c4f96ef510148646ddde3828f3cc0e32c34..3c4c5d141ffd0fde15378a7d30779a690d91f911 100644
+index 9b8f4c4f96ef510148646ddde3828f3cc0e32c34..26735c1e70cc90144e0844d3ea7469e787de9375 100644
 --- a/sugarloaf/src/text.rs
 +++ b/sugarloaf/src/text.rs
-@@ -494,8 +494,10 @@ impl Text {
+@@ -115,7 +115,6 @@ struct TextWgpuState {
+     uniform_buffer: wgpu::Buffer,
+     uniform_bind_group: wgpu::BindGroup,
+     atlas_bind_group: wgpu::BindGroup,
+-    #[allow(dead_code)] // retained for future atlas-bind-group recreation on atlas grow
+     atlas_bind_group_layout: wgpu::BindGroupLayout,
+     pipeline: wgpu::RenderPipeline,
+     instance_buffer: wgpu::Buffer,
+@@ -150,6 +149,10 @@ struct TextVulkanState {
+
+ pub struct Text {
+     instances: Vec<TextInstance>,
++    /// A letter of this frame found the glyph store full at its limit.
++    atlas_full: bool,
++    /// The store was emptied for the frame being drawn.
++    atlas_emptied: bool,
+     scale_factor: f32,
+     font_library: FontLibrary,
+     font_resolve: FxHashMap<(char, u8), (u32, bool)>,
+@@ -183,6 +186,8 @@ impl Text {
+     pub fn new(font_library: &FontLibrary) -> Self {
+         Self {
+             instances: Vec::new(),
++            atlas_full: false,
++            atlas_emptied: false,
+             scale_factor: 1.0,
+             font_library: font_library.clone(),
+             font_resolve: FxHashMap::default(),
+@@ -230,7 +235,7 @@ impl Text {
+         self.font_library = font_library.clone();
+         // Instances recorded against the old atlases go too, so this
+         // does not rely on every caller presenting first.
+-        self.instances.clear();
++        self.clear();
+         self.font_resolve.clear();
+         self.synthesis_cache.clear();
+         #[cfg(not(target_os = "macos"))]
+@@ -241,6 +246,27 @@ impl Text {
+         self.handle_cache.clear();
+         #[cfg(not(target_os = "macos"))]
+         self.font_data_cache.clear();
++        self.clear_atlases();
++    }
++
++    /// Call before showing a frame. True when the glyph store had no room
++    /// for some of its letters: store and frame are empty now, and the
++    /// caller draws the frame again instead of showing it. The store is
++    /// emptied only here, between frames, so no letter already drawn keeps
++    /// a place that was given away. A frame that overflows the store it got
++    /// empty is shown with the letters that fit, so no frame is drawn more
++    /// than twice.
++    pub(crate) fn evict_full(&mut self) -> bool {
++        let again = self.atlas_full && !self.atlas_emptied;
++        self.atlas_emptied = again;
++        if again {
++            self.clear();
++            self.clear_atlases();
++        }
++        again
++    }
++
++    fn clear_atlases(&mut self) {
+         #[cfg(target_os = "macos")]
+         if let Some(state) = self.metal.as_mut() {
+             state.atlas_grayscale.clear();
+@@ -277,6 +303,7 @@ impl Text {
+     #[inline]
+     pub fn clear(&mut self) {
+         self.instances.clear();
++        self.atlas_full = false;
+     }
+
+     #[inline]
+@@ -479,11 +506,13 @@ impl Text {
+         let color = opts.color;
+
+         for glyph in &run.glyphs {
++            // A letter the store cannot take still keeps its place in the line.
++            let x = pen_x + glyph.x;
++            pen_x += glyph.advance;
+             let Some((slot, is_color)) = self.rasterize_slot(run, glyph.id) else {
+                 continue;
+             };
+             if slot.w == 0 || slot.h == 0 {
+-                pen_x += glyph.advance;
+                 continue;
+             }
+
+@@ -494,8 +523,10 @@ impl Text {
                  color
              };
 
@@ -4320,11 +4459,175 @@ index 9b8f4c4f96ef510148646ddde3828f3cc0e32c34..3c4c5d141ffd0fde15378a7d30779a69
 +            // boundaries. Snap the final device row, not the logical label.
              self.instances.push(TextInstance {
 -                pos: [pen_x + glyph.x, py + glyph.y.max(0.0)],
-+                pos: [pen_x + glyph.x, (py + glyph.y.max(0.0)).round()],
++                pos: [x, (py + glyph.y.max(0.0)).round()],
                  glyph_pos: [slot.x as u32, slot.y as u32],
                  glyph_size: [slot.w as u32, slot.h as u32],
                  bearings: [slot.bearing_x, slot.bearing_y],
-@@ -2034,6 +2036,29 @@ fn blit_text_color(
+@@ -504,8 +535,6 @@ impl Text {
+                 page: slot.page,
+                 _pad: [0; 2],
+             });
+-
+-            pen_x += glyph.advance;
+         }
+     }
+
+@@ -564,33 +593,23 @@ impl Text {
+                 },
+                 bytes: &raw.bytes,
+             };
+-            let slot = if is_color {
+-                match state.atlas_color.insert(key, raster) {
+-                    Some(s) => s,
+-                    None => {
+-                        if state.atlas_color.grow(&state.device, &state.command_queue) {
+-                            state.atlas_color.insert(key, raster)?
+-                        } else {
+-                            return None;
+-                        }
+-                    }
+-                }
++            if raster.width.max(raster.height) >= crate::grid::metal::ATLAS_MAX_SIZE {
++                return None;
++            }
++            let atlas = if is_color {
++                &mut state.atlas_color
+             } else {
+-                match state.atlas_grayscale.insert(key, raster) {
+-                    Some(s) => s,
+-                    None => {
+-                        if state
+-                            .atlas_grayscale
+-                            .grow(&state.device, &state.command_queue)
+-                        {
+-                            state.atlas_grayscale.insert(key, raster)?
+-                        } else {
+-                            return None;
+-                        }
+-                    }
+-                }
++                &mut state.atlas_grayscale
+             };
+-            Some((slot, is_color))
++            loop {
++                if let Some(slot) = atlas.insert(key, raster) {
++                    return Some((slot, is_color));
++                }
++                if !atlas.grow(&state.device, &state.command_queue) {
++                    self.atlas_full = true;
++                    return None;
++                }
++            }
+         }
+
+         // non-macOS (swash → VulkanGlyphAtlas or WgpuGlyphAtlas)
+@@ -633,15 +652,20 @@ impl Text {
+                     },
+                     bytes: &raw.bytes,
+                 };
++                if raster.width.max(raster.height) >= crate::grid::vulkan::ATLAS_PAGE_SIZE
++                {
++                    return None;
++                }
+                 // The atlas's own `insert` walks existing pages and
+                 // appends a new one when none fit, so the overlay
+                 // doesn't need to retry on grow.
+                 let slot = if is_color {
+-                    state.atlas_color.insert(key, raster)?
++                    state.atlas_color.insert(key, raster)
+                 } else {
+-                    state.atlas_grayscale.insert(key, raster)?
++                    state.atlas_grayscale.insert(key, raster)
+                 };
+-                return Some((slot, is_color));
++                self.atlas_full |= slot.is_none();
++                return Some((slot?, is_color));
+             }
+
+             #[cfg(feature = "wgpu")]
+@@ -679,12 +703,26 @@ impl Text {
+                     },
+                     bytes: &raw.bytes,
+                 };
+-                let slot = if is_color {
+-                    state.atlas_color.insert(key, raster)?
++                if raster.width.max(raster.height) >= crate::grid::webgpu::ATLAS_MAX_SIZE
++                {
++                    return None;
++                }
++                let atlas = if is_color {
++                    &mut state.atlas_color
+                 } else {
+-                    state.atlas_grayscale.insert(key, raster)?
++                    &mut state.atlas_grayscale
+                 };
+-                Some((slot, is_color))
++                let (slot, grew) = atlas.insert_growing(&state.device, key, raster);
++                if grew {
++                    state.atlas_bind_group = create_text_atlas_bg_wgpu(
++                        &state.device,
++                        &state.atlas_bind_group_layout,
++                        state.atlas_grayscale.view(),
++                        state.atlas_color.view(),
++                    );
++                }
++                self.atlas_full |= slot.is_none();
++                Some((slot?, is_color))
+             }
+             #[cfg(not(feature = "wgpu"))]
+             {
+@@ -774,25 +812,24 @@ impl Text {
+             bytes: &raw_bytes,
+         };
+
++        if raster.width.max(raster.height) >= crate::grid::cpu::ATLAS_MAX_SIZE {
++            return None;
++        }
+         let state = self.cpu.as_mut()?;
+-        let slot = if raw_is_color {
+-            state.atlas_color.insert(key, raster).or_else(|| {
+-                if state.atlas_color.grow() {
+-                    state.atlas_color.insert(key, raster)
+-                } else {
+-                    None
+-                }
+-            })?
++        let atlas = if raw_is_color {
++            &mut state.atlas_color
+         } else {
+-            state.atlas_grayscale.insert(key, raster).or_else(|| {
+-                if state.atlas_grayscale.grow() {
+-                    state.atlas_grayscale.insert(key, raster)
+-                } else {
+-                    None
+-                }
+-            })?
++            &mut state.atlas_grayscale
+         };
+-        Some((slot, raw_is_color))
++        loop {
++            if let Some(slot) = atlas.insert(key, raster) {
++                return Some((slot, raw_is_color));
++            }
++            if !atlas.grow() {
++                self.atlas_full = true;
++                return None;
++            }
++        }
+     }
+
+     /// Paint the queued UI text instances into the caller-supplied
+@@ -1622,8 +1659,7 @@ fn build_text_vulkan_state(
+     // page either kind can ever allocate (`MAX_PAGES × 2`). Pages are
+     // never freed for the renderer's lifetime, so the pool is sized
+     // once and never grown.
+-    const MAX_PAGES_PER_KIND: u32 = 16;
+-    let max_atlas_sets = MAX_PAGES_PER_KIND * 2;
++    let max_atlas_sets = crate::grid::vulkan::MAX_PAGES as u32 * 2;
+     let descriptor_pool = unsafe {
+         let sizes = [
+             vk::DescriptorPoolSize {
+@@ -2034,6 +2070,29 @@ fn blit_text_color(
  mod tests {
      use super::*;
 
@@ -4354,3 +4657,190 @@ index 9b8f4c4f96ef510148646ddde3828f3cc0e32c34..3c4c5d141ffd0fde15378a7d30779a69
      /// The scale context is shared by every face: a face pinning nothing
      /// is still drawn at its default instance right after a Bold glyph.
      #[cfg(not(target_os = "macos"))]
+@@ -2102,4 +2161,186 @@ mod tests {
+         assert_eq!(again, width);
+         assert!(!text.shape_cache.is_empty());
+     }
++
++    /// The wgpu glyph store starts at 256 px. Under the window's text it
++    /// grows, and at its limit it is emptied, without one letter missing
++    /// from the picture. The software path draws the picture to compare.
++    #[cfg(all(feature = "wgpu", not(target_os = "macos")))]
++    #[test]
++    fn wgpu_text_keeps_every_letter_while_its_store_grows_and_when_it_is_full() {
++        use futures::executor::block_on;
++
++        let instance = wgpu::Instance::new(
++            wgpu::InstanceDescriptor::new_without_display_handle_from_env(),
++        );
++        let Ok(adapter) =
++            block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
++                power_preference: wgpu::PowerPreference::HighPerformance,
++                ..Default::default()
++            }))
++        else {
++            println!("no wgpu adapter: the wgpu text path was not drawn");
++            return;
++        };
++        let info = adapter.get_info();
++        println!("wgpu adapter: {} on {:?}", info.name, info.backend);
++        let (device, queue) =
++            block_on(adapter.request_device(&Default::default())).expect("device");
++
++        // One letter per cell, so a lost letter has a name.
++        const COLS: usize = 8;
++        const CELL: [usize; 2] = [256, 320];
++        let letters: Vec<String> = ('a'..='z')
++            .chain('A'..='Z')
++            .chain('0'..='9')
++            .map(String::from)
++            .collect();
++        let (w, h) = (COLS * CELL[0], letters.len().div_ceil(COLS) * CELL[1]);
++        let frame = |text: &mut Text, sizes: &[f32]| {
++            for &font_size in sizes {
++                let opts = DrawOpts {
++                    font_size,
++                    ..Default::default()
++                };
++                for (i, letter) in letters.iter().enumerate() {
++                    let (x, y) = (i % COLS * CELL[0], i / COLS * CELL[1]);
++                    text.draw(x as f32, y as f32, letter, &opts);
++                }
++            }
++        };
++
++        let format = wgpu::TextureFormat::Rgba8Unorm;
++        let target = device.create_texture(&wgpu::TextureDescriptor {
++            label: None,
++            size: wgpu::Extent3d {
++                width: w as u32,
++                height: h as u32,
++                depth_or_array_layers: 1,
++            },
++            mip_level_count: 1,
++            sample_count: 1,
++            dimension: wgpu::TextureDimension::D2,
++            format,
++            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
++            view_formats: &[],
++        });
++        let view = target.create_view(&Default::default());
++        let readback = device.create_buffer(&wgpu::BufferDescriptor {
++            label: None,
++            size: (w * h * 4) as u64,
++            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
++            mapped_at_creation: false,
++        });
++
++        let fonts = FontLibrary::default();
++        let mut text = Text::new(&fonts);
++        text.init_wgpu(&device, &queue, format);
++
++        // The first size alone needs far more than 256 px, all of them
++        // together twice the 2048 px the store may grow to.
++        let sizes = [100.0, 200.0, 208.0, 216.0, 224.0];
++        let mut emptied = 0;
++        for size in sizes {
++            frame(&mut text, &[size]);
++            if text.evict_full() {
++                emptied += 1;
++                frame(&mut text, &[size]);
++                assert!(!text.evict_full(), "a frame is drawn twice at most");
++            }
++            let grown = |glyph: &TextInstance| glyph.glyph_pos.iter().any(|p| *p >= 256);
++            assert!(text.instances().iter().any(grown), "the store grew");
++
++            let mut encoder = device.create_command_encoder(&Default::default());
++            {
++                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
++                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
++                        view: &view,
++                        resolve_target: None,
++                        depth_slice: None,
++                        ops: wgpu::Operations {
++                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
++                            store: wgpu::StoreOp::Store,
++                        },
++                    })],
++                    ..Default::default()
++                });
++                text.render_wgpu(&mut pass, [w as f32, h as f32]);
++            }
++            encoder.copy_texture_to_buffer(
++                target.as_image_copy(),
++                wgpu::TexelCopyBufferInfo {
++                    buffer: &readback,
++                    layout: wgpu::TexelCopyBufferLayout {
++                        offset: 0,
++                        bytes_per_row: Some(w as u32 * 4),
++                        rows_per_image: None,
++                    },
++                },
++                target.size(),
++            );
++            queue.submit([encoder.finish()]);
++            readback
++                .slice(..)
++                .map_async(wgpu::MapMode::Read, |mapped| mapped.expect("map"));
++            device
++                .poll(wgpu::PollType::wait_indefinitely())
++                .expect("poll");
++            let drawn = readback
++                .slice(..)
++                .get_mapped_range()
++                .expect("mapped")
++                .to_vec();
++            readback.unmap();
++            text.clear();
++
++            let mut reference = Text::new(&fonts);
++            reference.init_cpu();
++            frame(&mut reference, &[size]);
++            let mut expected = vec![0u32; w * h];
++            reference.render_cpu(&mut expected, w as u32, h as u32);
++            let lost: String = (0..letters.len())
++                .filter(|i| {
++                    let (x, y) = (i % COLS * CELL[0], i / COLS * CELL[1]);
++                    let mut ink = false;
++                    let same = (y..y + CELL[1]).all(|row| {
++                        (x..x + CELL[0]).all(|column| {
++                            let at = row * w + column;
++                            ink |= expected[at] != 0;
++                            u32::from(drawn[at * 4]) == expected[at] & 0xff
++                        })
++                    });
++                    !(same && ink)
++                })
++                .map(|i| letters[i].as_str())
++                .collect();
++            assert!(lost.is_empty(), "lost or misdrawn at {size} px: {lost}");
++        }
++        assert!(emptied > 0, "the store filled to its limit");
++
++        // One frame with more than the store holds is drawn twice, then
++        // shown with the letters that fit.
++        frame(&mut text, &sizes);
++        assert!(text.evict_full());
++        frame(&mut text, &sizes);
++        assert!(!text.evict_full());
++        let shown = text.instance_count();
++        assert!(0 < shown && shown < sizes.len() * letters.len());
++
++        // A letter too large for any store leaves its gap, and is no
++        // reason to empty the store.
++        let mut text = Text::new(&fonts);
++        text.init_wgpu(&device, &queue, format);
++        let huge = DrawOpts {
++            font_size: 4000.0,
++            ..Default::default()
++        };
++        text.draw(0.0, 0.0, "W.", &huge);
++        let run = text.shape_for("W.", &huge).unwrap();
++        assert_eq!(text.instance_count(), 1);
++        assert_eq!(
++            text.instances()[0].pos[0],
++            run.glyphs[0].advance + run.glyphs[1].x
++        );
++        assert!(!text.evict_full());
++    }
+ }
