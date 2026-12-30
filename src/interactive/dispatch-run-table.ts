@@ -602,7 +602,7 @@ function capacityWaitKey(wait: NonNullable<DispatchBoardRow["capacityWait"]>): s
 			: wait.dimension === "endpoint"
 				? wait.endpointKey
 				: "";
-	return `${wait.dimension}:${wait.used}/${wait.limit}:${detail}`;
+	return `${wait.dimension}:${wait.used}/${wait.limit}:${detail}:${wait.dimension === "endpoint" ? "" : (wait.others ?? 0)}`;
 }
 
 export function rowSignature(row: DispatchBoardRow): string {

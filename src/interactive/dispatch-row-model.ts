@@ -644,25 +644,32 @@ export function isTerminalStatus(status: DispatchBoardStatus): boolean {
 	return status === "completed" || status === "failed" || status === "canceled" || status === "stalled";
 }
 
+/** Whose workers are in the way when some are not this session's: `, 3 held by other sessions`. `/fleet` lists them. */
+function heldElsewhere({ used, others = 0 }: { used: number; others?: number }): string {
+	if (others <= 0) return "";
+	if (used === 1) return ", held by another session";
+	return `, ${others === used ? "all" : others} held by ${others === 1 ? "another session" : "other sessions"}`;
+}
+
 function totalWaitCore(refusal: Extract<CapacityRefusal, { dimension: "total" }>): string {
-	if (refusal.limit === 1 && refusal.used === 1) {
-		return "the 1 worker slot on this machine is busy (every session, remote work included)";
-	}
+	const whose = heldElsewhere(refusal) || " (every session, remote work included)";
+	if (refusal.limit === 1 && refusal.used === 1) return `the 1 worker slot on this machine is busy${whose}`;
 	const slots = refusal.limit === 1 ? "slot" : "slots";
 	const count = refusal.used === refusal.limit ? `all ${refusal.limit}` : `${refusal.used} of ${refusal.limit}`;
-	return `${count} worker ${slots} on this machine are busy (every session, remote work included)`;
+	return `${count} worker ${slots} on this machine are busy${whose}`;
 }
 
 function hostWaitCore(refusal: Extract<CapacityRefusal, { dimension: "host" }>): string {
+	const whose = heldElsewhere(refusal);
 	if (refusal.hostId === "local") {
 		if (refusal.localBound !== undefined) {
 			const bound = refusal.localBound === "cpu" ? "cpu-bound" : "memory-bound";
 			const workers = refusal.limit === 1 ? "worker" : "workers";
-			return `this machine is ${bound} at ${refusal.limit} ${workers}`;
+			return `this machine is ${bound} at ${refusal.limit} ${workers}${whose}`;
 		}
-		return `this machine is full (${refusal.used} of ${refusal.limit})`;
+		return `this machine is full (${refusal.used} of ${refusal.limit}${whose})`;
 	}
-	return `host ${sanitizeCallTargetText(refusal.hostId)} is full (${refusal.used} of ${refusal.limit})`;
+	return `host ${sanitizeCallTargetText(refusal.hostId)} is full (${refusal.used} of ${refusal.limit}${whose})`;
 }
 
 /**
