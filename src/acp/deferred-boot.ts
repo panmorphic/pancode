@@ -45,7 +45,7 @@ function engineLoadFailure(error: unknown): AcpRequestError {
 	const ledgerReason = (error as { ledgerReason?: unknown } | null)?.ledgerReason;
 	const message =
 		typeof ledgerReason === "string"
-			? `the run ledger, runs.json in PanCode's state directory, does not read (${ledgerReason}); make it readable or move it away, then restart the agent from your editor`
+			? `the run ledger, runs.db in PanCode's state directory, does not read (${ledgerReason}); make it readable, or close PanCode and move it away with its -wal and -shm files, then restart the agent from your editor`
 			: "the dispatch engine failed to load; restart the agent from your editor";
 	return new AcpRequestError(-32603, message, { code: "dispatch_engine_failed" });
 }

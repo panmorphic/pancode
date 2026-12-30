@@ -345,7 +345,7 @@ function workerNeedsInput(entry: Pick<WorkerEntryState, "text" | "result">): boo
 /**
  * Whether a block should render as still going rather than settled: live,
  * never yet received a result (`entry.result === undefined`), or replayed
- * from a `runs.json` row with no `endedAt` (`stillRunning`) because its
+ * from a `runs.db` row with no `endedAt` (`stillRunning`) because its
  * process is still executing in another instance of PanCode.
  */
 function isPending(entry: WorkerEntryState): boolean {

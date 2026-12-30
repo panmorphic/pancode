@@ -20,6 +20,7 @@ import { after, afterEach, before, beforeEach, describe, it, test } from "node:t
 import { fileURLToPath } from "node:url";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { DomainContext, DomainContractMap, DomainName } from "../../src/core/domain-loader.js";
+import { writeRunLedger } from "../../src/core/run-ledger.js";
 import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import type { ForeignApprovalChangedPayload } from "../../src/core/telemetry/live-events.js";
@@ -875,10 +876,8 @@ describe("worker grant broker", () => {
 			viewerBus.subscribe("approval.foreign_changed", (change) => {
 				changes.push(change);
 			});
-			writeFileSync(
-				join(stateDir, "runs.json"),
-				JSON.stringify([{ ...fixtureEnvelope("run-x"), status: "running", endedAt: null, outcome: null }]),
-			);
+			const running = { ...fixtureEnvelope("run-x"), status: "running", endedAt: null, outcome: null };
+			writeRunLedger(stateDir, 0, () => ({ put: [running], drop: [] }));
 			ownerBus.emit("run.started", {
 				runId: "run-x",
 				agentId: "coder",

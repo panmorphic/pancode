@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Panmorphic
-import { join } from "node:path";
 import type { RunTelemetryV1 } from "../../core/telemetry/dto.js";
 import { renderCompactCount, renderPricing } from "../../core/telemetry/render.js";
 import { isRecord } from "../../core/type-guards.js";
@@ -56,17 +55,15 @@ export class DispatchArtifactProvider implements ArtifactProvider {
 	async list(): Promise<ViewArtifact[]> {
 		const runs = listRunEnvelopes(this.deps);
 		const entries = sessionEntries(this.deps);
-		const ledgerPath = join(this.deps.stateDir, "runs.json");
 		const listed = runs.map((env): ViewArtifact => {
 			const journalPath = telemetryJournalPath(telemetryRunDirectory(this.deps.stateDir, env.id));
-			const path = maybeSizeBytes(journalPath) !== undefined ? journalPath : ledgerPath;
+			const sizeBytes = maybeSizeBytes(journalPath);
 			return {
 				id: env.id,
 				category: this.category,
 				title: runTitle(env),
 				timestamp: parseTime(env.endedAt ?? env.startedAt),
-				sizeBytes: maybeSizeBytes(path),
-				path,
+				...(sizeBytes !== undefined ? { sizeBytes, path: journalPath } : {}),
 				description: env.task,
 				runId: env.id,
 				...(env.sessionId ? { sessionId: env.sessionId } : {}),
@@ -111,7 +108,7 @@ export class DispatchArtifactProvider implements ArtifactProvider {
 						...(worded ?? (text ? text.split(/\r?\n/) : ["(no recorded agent output found)"])),
 						...(output?.truncated ? ["Stored result was truncated."] : []),
 					];
-					return { lines: splitLinesCapped(lines.join("\n"), path), format: "text" };
+					return { lines: splitLinesCapped(lines.join("\n"), journalPath), format: "text" };
 				},
 			};
 		});

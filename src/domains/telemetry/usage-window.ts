@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Panmorphic
-import { readFile } from "node:fs/promises";
-import { join, resolve, sep } from "node:path";
+import { resolve, sep } from "node:path";
 import { cwdHash } from "../../core/cwd-hash.js";
 import type { FundingDefinitions } from "../../core/funding-config.js";
+import { readRunLedger } from "../../core/run-ledger.js";
 import type { ExplanationV1 } from "../../core/telemetry/dto.js";
 import type { ParsedFactRef } from "../../core/telemetry/dto-refs.js";
-import { isRecord } from "../../core/type-guards.js";
 import { explain } from "./read-model.js";
 import { parseRepoOwner, type RepoSource, repoOwner, type SessionSource } from "./read-model-sources.js";
 import { usageReport } from "./read-model-usage.js";
@@ -58,7 +57,7 @@ export async function usageWindow(
 	diagnostics: UsageDiagnostics = emptyUsageDiagnostics(),
 ): Promise<{ repo: RepoSource }> {
 	const windowStart = now - days * 24 * 60 * 60 * 1000;
-	const ledger = await readLedgerRows(stateDir, diagnostics);
+	const ledger = readLedgerRows(stateDir, diagnostics);
 	const owns = (cwd: string) => cwdHash(cwd) === projectHash || cwdHash(usageProject(cwd)) === projectHash;
 	const { sessions, runs, unattributedStandaloneRuns } = loadRepoTelemetrySources(stateDir, {
 		cwdHash: projectHash,
@@ -116,26 +115,16 @@ export function withoutRuns<T extends SessionSource | RepoSource>(source: T, lef
 }
 
 /** The run ledger's cwd per run, while the ring keeps its row. */
-async function readLedgerRows(
-	stateDir: string,
-	diagnostics: UsageDiagnostics,
-): Promise<Map<string, { cwd: string | null }>> {
+function readLedgerRows(stateDir: string, diagnostics: UsageDiagnostics): Map<string, { cwd: string | null }> {
 	const rows = new Map<string, { cwd: string | null }>();
 	try {
-		const parsed = JSON.parse(await readFile(join(stateDir, "runs.json"), "utf8")) as unknown;
-		if (!Array.isArray(parsed)) throw new Error("expected array");
-		for (const entry of parsed) {
-			if (!isRecord(entry) || typeof entry.id !== "string") continue;
-			rows.set(entry.id, {
-				cwd: typeof entry.cwd === "string" ? entry.cwd : null,
-			});
-		}
+		for (const { id, cwd } of (readRunLedger(stateDir) ?? []) as ReadonlyArray<{ id: string; cwd?: unknown }>)
+			rows.set(id, { cwd: typeof cwd === "string" ? cwd : null });
 	} catch (error) {
-		// No ledger falls back to retained run objects; a ledger that does not parse says so.
-		if ((error as NodeJS.ErrnoException).code !== "ENOENT")
-			diagnostics.notes.push(
-				`run ledger unreadable, falling back to retained run objects for --repo attribution: ${error instanceof Error ? error.message : String(error)}`,
-			);
+		// No ledger falls back to retained run objects in silence; one that does not read says so.
+		diagnostics.notes.push(
+			`run ledger unreadable, falling back to retained run objects for --repo attribution: ${error instanceof Error ? error.message : String(error)}`,
+		);
 	}
 	return rows;
 }

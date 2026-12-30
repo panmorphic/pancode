@@ -81,7 +81,7 @@ More in [Evidence and memory](../architecture/evidence-and-memory.md).
 | Term | Meaning |
 | --- | --- |
 | Session ledger | The entries of one session. |
-| Run ledger | `runs.json` in the state folder, the list of dispatched runs. |
+| Run ledger | `runs.db` in the state folder, the list of dispatched runs. |
 | Agent ledger | The board concurrent workers write claims, findings and messages to. |
 | Task board | The goals and tasks of the session; saved as the task ledger. |
 | Dispatch board | The live list of runs. |

@@ -26,7 +26,7 @@ import { isStrictDescendant } from "./path-containment.js";
  * agents, skills, prompts, extensions, runtimes) and the records that vouch for
  * them (project and MCP approvals); data holds durable artifacts (memory,
  * vendored tools); state holds machine-produced session state (sessions,
- * telemetry, runs.json, recent-models.json, home.json, interviews, scratch);
+ * telemetry, runs.db, recent-models.json, home.json, interviews, scratch);
  * cache holds disposable derived files.
  */
 

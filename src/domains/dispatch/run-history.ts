@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Panmorphic
 import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { runLedgerPath } from "../../core/run-ledger.js";
 import { assertSafeId } from "../../core/safe-id.js";
 import { statStatePathSync } from "../../core/state-boundary.js";
 import { pancodeStateDir } from "../../core/xdg.js";
@@ -29,14 +30,10 @@ function containedRecord(root: string, ...parts: string[]): boolean {
 /** Identity and orchestration history for run surfaces; terminal facts always come from the run DTO (#434). */
 export function readDispatchHistory() {
 	const state = pancodeStateDir();
-	try {
-		statSync(join(state, "runs.json"));
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return { rows: [], present: false };
-		throw new Error("The dispatch ledger cannot be read.");
-	}
-	if (!containedRecord(state, "runs.json"))
-		throw new Error("The dispatch ledger is outside its storage boundary or exceeds 8 MiB.");
+	const path = runLedgerPath(state);
+	if (statSync(path, { throwIfNoEntry: false }) === undefined) return { rows: [], present: false };
+	if (statStatePathSync(state, path)?.isFile() !== true)
+		throw new Error("The dispatch ledger is outside its storage boundary.");
 	return { rows: [...openRunRegistry().list()], present: true };
 }
 

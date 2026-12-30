@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Panmorphic
-import { existsSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { utimesSync } from "node:fs";
 import { join } from "node:path";
+import { writeRunLedger } from "../../../../src/core/run-ledger.js";
 import type { RunEnvelope, RunResultDraft } from "../../../../src/domains/dispatch/types.js";
 import { fixtureReceiptDraft, measuredRunSpend } from "../../../../tests/harness/receipt.js";
 import { writeSettledRun } from "../../../../tests/harness/settled-run.js";
@@ -112,7 +113,5 @@ export async function traceFixture(
 		const stamp = new Date(writtenMs(i));
 		utimesSync(join(state, "telemetry", "runs", runId, "journal.jsonl"), stamp, stamp);
 	}
-	const ledger = join(state, "runs.json");
-	const held: unknown[] = existsSync(ledger) ? (JSON.parse(readFileSync(ledger, "utf8")) as unknown[]) : [];
-	writeFileSync(ledger, JSON.stringify([...held, ...rows]));
+	writeRunLedger(state, 1000, () => ({ put: rows, drop: [] }));
 }

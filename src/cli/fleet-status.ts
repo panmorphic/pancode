@@ -217,12 +217,13 @@ function rowHeartbeat(row: RunEnvelope): RunningRow["heartbeat"] {
  * domain's loader would load the telemetry domain module and the dispatch extension behind it.
  */
 async function ledgerSnapshot(all: boolean, nowMs: number, stderr: StatusWriter): Promise<StatusSnapshot> {
-	const { readRunLedgerFile, runRowState } = await import("../domains/dispatch/run-rows.js");
-	const entries = readRunLedgerFile();
+	const { readRunLedger } = await import("../core/run-ledger.js");
+	const entries = readRunLedger() ?? [];
 	if (entries.length === 0) return emptySnapshot(all, nowMs);
 	const [
 		{ fleetInspectionScope },
 		{ validatedRunRows },
+		{ runRowState },
 		{ readRunCallsJournalSource },
 		{ runTelemetry },
 		{ fleetTotals },
@@ -230,6 +231,7 @@ async function ledgerSnapshot(all: boolean, nowMs: number, stderr: StatusWriter)
 	] = await Promise.all([
 		import("./fleet-project-scope.js"),
 		import("../domains/dispatch/state.js"),
+		import("../domains/dispatch/run-rows.js"),
 		import("../domains/telemetry/run-journal-read.js"),
 		import("../domains/telemetry/read-model-runs.js"),
 		import("../domains/telemetry/read-model-usage.js"),

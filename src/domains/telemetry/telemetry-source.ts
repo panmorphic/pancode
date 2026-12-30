@@ -506,7 +506,7 @@ export interface RepoTelemetryWindow {
 	 * attributes (a set), or workspace attribution (`"by-workspace"` using `runLedger` first, then retained objects).
 	 */
 	standaloneRuns: "all" | ReadonlySet<string> | "by-workspace";
-	/** Known `runs.json` rows keyed by run id: fast path for `"by-workspace"` before reading a run's retained objects. */
+	/** Known `runs.db` rows keyed by run id: fast path for `"by-workspace"` before reading a run's retained objects. */
 	runLedger?: ReadonlyMap<string, { cwd: string | null }>;
 }
 export interface RepoTelemetrySources {
@@ -514,7 +514,7 @@ export interface RepoTelemetrySources {
 	/** Standalone run journals, windowed. */
 	runs: Map<string, JournalSource>;
 	/**
-	 * Standalone runs with reportable in-window records that were evicted from `runs.json` and carried no recoverable
+	 * Standalone runs with reportable in-window records that were evicted from `runs.db` and carried no recoverable
 	 * workspace `cwd` in their retained objects, so `--repo` could not attribute them.
 	 */
 	unattributedStandaloneRuns?: number;

@@ -2,12 +2,15 @@
 // SPDX-FileCopyrightText: 2026 Panmorphic
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { writeRunLedger } from "../../../../src/core/run-ledger.js";
 import type { RunEnvelope } from "../../../../src/domains/dispatch/types.js";
 import type { SessionEntry } from "../../../../src/domains/session/entries.js";
 import { withPancodeEnv } from "../../../../tests/harness/scratch-env.js";
+
+export { readRunLedger } from "../../../../src/core/run-ledger.js";
 
 export async function seedHub(cwd: string, env: NodeJS.ProcessEnv): Promise<void> {
 	await withPancodeEnv(env, async () => {
@@ -129,12 +132,6 @@ export async function seedEvidence(cwd: string, count = 40) {
 	]);
 	const stateDir = join(cwd, "state");
 	await mkdir(stateDir, { recursive: true });
-	let existing: unknown[] = [];
-	try {
-		existing = JSON.parse(await readFile(join(stateDir, "runs.json"), "utf8"));
-	} catch {
-		/* First seed. */
-	}
 	const envelopes = Array.from({ length: count }, (_, i) => {
 		const at = Date.UTC(2026, 8, 1, 0, i);
 		return {
@@ -146,7 +143,7 @@ export async function seedEvidence(cwd: string, count = 40) {
 			pipeline: { fromRunId: "earlier-run", position: 2, inputBytes: 12, inputTruncated: false },
 		};
 	});
-	await writeFile(join(stateDir, "runs.json"), JSON.stringify([...existing, ...envelopes]));
+	writeRunLedger(stateDir, 1000, () => ({ put: envelopes, drop: [] }));
 	// The second-newest run sealed intact but its observed check failed, so the inventory holds one compromised run.
 	const compromisedId = count >= 2 ? `evidence-${String(count - 2).padStart(3, "0")}` : "";
 	const failedCheck = { sourceId: "command:npm test", validatorDigest: "0".repeat(64), passed: false };
@@ -258,7 +255,7 @@ export async function seedFleet(cwd: string, env: NodeJS.ProcessEnv, count = 150
 				council: { group: "fixture-council", label: "synthesis", round: 2 },
 			},
 		];
-		writeFileSync(join(state, "runs.json"), JSON.stringify(rows));
+		writeRunLedger(state, 1000, () => ({ put: rows, drop: [] }));
 		const member = rows[1] as RunEnvelope;
 		await writeSettledRun(state, {
 			...fixtureReceiptDraft(member),

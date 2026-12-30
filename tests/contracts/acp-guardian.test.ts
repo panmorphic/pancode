@@ -100,7 +100,9 @@ function observe(grantFile: string, cwd = repo) {
 }
 
 function files(dir: string): string[] {
+	// A SQLite reader marks the snapshot it reads in the -shm index, which holds no row.
 	return readdirSync(dir, { recursive: true, encoding: "utf8" })
+		.filter((name) => !name.endsWith("-shm"))
 		.sort()
 		.map((name) => {
 			const stat = statSync(join(dir, name));
