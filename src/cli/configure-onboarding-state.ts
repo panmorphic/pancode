@@ -83,15 +83,7 @@ export interface Answers {
 }
 
 export type StepOutcome =
-	| "next"
-	| "back"
-	| "quit"
-	| "cancel"
-	| "credential"
-	| "detected"
-	| "model"
-	| "imported"
-	| "fix";
+	"next" | "back" | "quit" | "cancel" | "credential" | "detected" | "model" | "imported" | "fix";
 
 export type Have = "key" | "subscription" | "server" | "file" | "list";
 

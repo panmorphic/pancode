@@ -142,9 +142,7 @@ export interface ThreadTabRequest {
 }
 
 export type ThreadTabResult =
-	| { ok: true; tab: "focused"; paneId: string }
-	| { ok: true; tab: "opened" }
-	| { ok: false; error: string };
+	{ ok: true; tab: "focused"; paneId: string } | { ok: true; tab: "opened" } | { ok: false; error: string };
 
 function sessionAncestors(pid: number): Set<number> {
 	const seen = new Set<number>([pid]);

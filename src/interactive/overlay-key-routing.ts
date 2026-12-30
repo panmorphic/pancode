@@ -381,13 +381,7 @@ export function overlayOwnsInput(overlayState: OverlayState): boolean {
 }
 
 type OverlayKeyRoute =
-	| "closed"
-	| "permission"
-	| "dispatch-board"
-	| "read-only"
-	| "read-only-scroll"
-	| "read-only-swallow"
-	| "focus-owner";
+	"closed" | "permission" | "dispatch-board" | "read-only" | "read-only-scroll" | "read-only-swallow" | "focus-owner";
 
 /** Every OverlayState must be classified here; adding a state fails to compile until routed. */
 const OVERLAY_KEY_ROUTE: Record<OverlayState, OverlayKeyRoute> = {

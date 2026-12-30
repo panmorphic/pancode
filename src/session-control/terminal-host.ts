@@ -291,8 +291,7 @@ export interface TerminalHostOptions {
 
 const HOST_SESSION = { exists: "reattached", absent: "new" } as const;
 type HostTabProbe =
-	| { readonly ok: true; readonly state: "exists" | "absent" }
-	| { readonly ok: false; readonly error: string };
+	{ readonly ok: true; readonly state: "exists" | "absent" } | { readonly ok: false; readonly error: string };
 
 /** A host that is down or has no tmux refuses here, before any tab exists to show a dead ssh. */
 async function probeHostSession(tab: HostTab, probe: TerminalHostOptions["probeHostTab"]): Promise<HostTabProbe> {

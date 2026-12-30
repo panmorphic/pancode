@@ -15,16 +15,7 @@ type Slot = NonNullable<MessageRow["slot"]>;
 type Removal = NonNullable<MessageRow["reason"]>;
 
 type MessagePathState =
-	| "delivered"
-	| "failed"
-	| "stopped"
-	| "sending"
-	| "with-run"
-	| "preparing"
-	| "queued"
-	| "held"
-	| "removed"
-	| "lost";
+	"delivered" | "failed" | "stopped" | "sending" | "with-run" | "preparing" | "queued" | "held" | "removed" | "lost";
 
 export type MessagePathTone = "ok" | "error" | "warning" | "muted" | "active";
 

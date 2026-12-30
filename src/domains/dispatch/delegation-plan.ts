@@ -29,8 +29,7 @@ type DelegationPlanReason =
 	| "delegation_plan_writes_outside_boundary";
 
 type DelegationPlanValidation =
-	| { ok: true; plan: DelegationPlan; hash: string }
-	| { ok: false; reason: DelegationPlanReason; detail: string };
+	{ ok: true; plan: DelegationPlan; hash: string } | { ok: false; reason: DelegationPlanReason; detail: string };
 
 interface ValidateDelegationPlanInput {
 	value: unknown;

@@ -143,8 +143,7 @@ export interface GrantRecord extends GrantRequestInput {
 type GrantOpenResult = { ok: true; record: GrantRecord } | { ok: false; reason: string };
 
 type GrantDecideResult =
-	| { ok: true; record: GrantRecord; duplicate: boolean }
-	| { ok: false; reason: string; record?: GrantRecord };
+	{ ok: true; record: GrantRecord; duplicate: boolean } | { ok: false; reason: string; record?: GrantRecord };
 
 interface GrantDecideInput {
 	decision: GrantDecision;

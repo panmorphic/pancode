@@ -55,8 +55,7 @@ const STEP_LIST_MIN_PREVIEW_ROWS = 3;
 
 /** What the overlay renders: an accepted-shaped plan or the reasons there is none. */
 export type FleetRunApprovalSubject =
-	| { ok: true; preview: FleetRunPreview }
-	| { ok: false; name: string; diagnostics: ReadonlyArray<string> };
+	{ ok: true; preview: FleetRunPreview } | { ok: false; name: string; diagnostics: ReadonlyArray<string> };
 
 export interface OpenFleetRunApprovalOverlayOptions {
 	subject: FleetRunApprovalSubject;

@@ -23,8 +23,7 @@ import { PACKAGE_JSON_NO_SCRIPTS, parsePackageJson } from "./toolchain.js";
 
 /** diagnostics name each declaration file that exists but was skipped, as '<file>: <reason>'. */
 export type DeclaredCheckDiscoveryResult =
-	| { ok: true; sources: DeclaredCheckSource[]; diagnostics?: string[] }
-	| { ok: false; reason: string };
+	{ ok: true; sources: DeclaredCheckSource[]; diagnostics?: string[] } | { ok: false; reason: string };
 
 function packageTag(id: string): string[] {
 	const separator = id.search(/[:.-]/u);

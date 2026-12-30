@@ -139,8 +139,7 @@ async function readHandleBounded(
 }
 
 type BoundedRegularFileRead =
-	| { ok: true; bytes: Buffer }
-	| { ok: false; reason: "not-file" | "too-large" | "aborted"; size?: number };
+	{ ok: true; bytes: Buffer } | { ok: false; reason: "not-file" | "too-large" | "aborted"; size?: number };
 
 /**
  * Open and read a regular file without blocking on FIFOs or exceeding `maxBytes`

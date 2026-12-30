@@ -12,9 +12,7 @@ export type EmbeddingPart =
 	| { kind: "image"; data: string; mimeType: (typeof EMBEDDING_IMAGE_MIME_TYPES)[number] }
 	| { kind: "audio"; data: string; mimeType: (typeof EMBEDDING_AUDIO_MIME_TYPES)[number] };
 export type EmbeddingInput =
-	| EmbeddingPart
-	| { kind: "mixed"; parts: readonly EmbeddingPart[] }
-	| { kind: "video"; data: string; mimeType: string };
+	EmbeddingPart | { kind: "mixed"; parts: readonly EmbeddingPart[] } | { kind: "video"; data: string; mimeType: string };
 export interface EmbeddingProfile {
 	id: string;
 	model: string;

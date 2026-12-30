@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Panmorphic
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import ts from "typescript";
+import * as ts from "typescript/ast";
+import { isTypeOnlyClause, parseTypeScript } from "../../scripts/lib/parse-typescript.js";
 import { stripLicenseHeader } from "../../scripts/maint/license-headers.mjs";
 import { REPORT_BUNDLE_ENVELOPE_SCHEMA } from "../../src/domains/report/bundle.js";
 import { closedSchemaErrors, shareProjectionErrors } from "../../src/domains/telemetry/share-soundness.js";
@@ -17,7 +18,7 @@ export interface BoundaryCheckResult {
 let lastParsed: { file: string; source: string; tree: ts.SourceFile } | undefined;
 function parseTree(file: string, source: string): ts.SourceFile {
 	if (lastParsed?.file === file && lastParsed.source === source) return lastParsed.tree;
-	const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+	const tree = parseTypeScript(file, source);
 	lastParsed = { file, source, tree };
 	return tree;
 }
@@ -31,7 +32,7 @@ export function checkLedgerUsageMutation(file: string, source: string): string[]
 	const unwrap = (node: ts.Expression): ts.Expression => {
 		while (
 			ts.isAsExpression(node) ||
-			ts.isTypeAssertionExpression(node) ||
+			ts.isTypeAssertion(node) ||
 			ts.isParenthesizedExpression(node) ||
 			ts.isNonNullExpression(node)
 		)
@@ -76,13 +77,17 @@ export function checkLedgerUsageMutation(file: string, source: string): string[]
 			/message|payload|\braw\b/i.test(node.initializer.getText(tree))
 		) {
 			for (const binding of node.name.elements) {
-				if (ts.isIdentifier(binding.name) && (binding.propertyName?.getText(tree) ?? binding.name.text) === "usage") {
+				if (
+					binding.name &&
+					ts.isIdentifier(binding.name) &&
+					(binding.propertyName?.getText(tree) ?? binding.name.text) === "usage"
+				) {
 					aliases.add(binding.name.text);
 					wholeAliases.add(binding.name.text);
 				}
 			}
 		}
-		ts.forEachChild(node, collect);
+		node.forEachChild(collect);
 	};
 	collect(tree);
 	const violations: string[] = [];
@@ -141,7 +146,7 @@ export function checkLedgerUsageMutation(file: string, source: string): string[]
 			providerUsage(node.arguments[0])
 		)
 			report(node);
-		ts.forEachChild(node, visit);
+		node.forEachChild(visit);
 	};
 	visit(tree);
 	return violations;
@@ -166,7 +171,7 @@ export function checkLedgerUsageKeys(file: string, source: string): string[] {
 		);
 	const literalKeys = (literal: ts.ObjectLiteralExpression) => {
 		for (const field of literal.properties) {
-			const key = field.name && keyOf(field.name);
+			const key = ts.isSpreadAssignment(field) ? undefined : keyOf(field.name);
 			if (key !== undefined && USAGE_SHAPED_KEY.test(key)) report(field, key);
 		}
 	};
@@ -208,12 +213,12 @@ export function checkLedgerUsageKeys(file: string, source: string): string[] {
 				(ts.isElementAccessExpression(child) &&
 					payloadLike(child.expression) &&
 					child.argumentExpression.getText(tree) === loopKey) ||
-				ts.forEachChild(child, copies) === true;
+				child.forEachChild(copies) === true;
 			if (loopKey !== undefined && copies(node.statement))
 				for (const element of node.expression.elements)
 					if (ts.isStringLiteral(element) && USAGE_SHAPED_KEY.test(element.text)) report(element, element.text);
 		}
-		ts.forEachChild(node, visit);
+		node.forEachChild(visit);
 	};
 	visit(tree);
 	return violations;
@@ -292,7 +297,7 @@ export function checkDomainContractAccess(file: string, source: string, usedHold
 				`rule17: ${file}:${line(node)} passes a type argument to getContract; the contract type comes from DomainContractMap`,
 			);
 		}
-		ts.forEachChild(node, visit);
+		node.forEachChild(visit);
 	};
 	visit(tree);
 	return violations;
@@ -303,7 +308,11 @@ export function checkTelemetryProducer(file: string, source: string): string[] {
 	const tree = parseTree(file, source);
 	const violations: string[] = [];
 	const visit = (node: ts.Node): void => {
-		if (ts.isImportDeclaration(node) && !node.importClause?.isTypeOnly && ts.isStringLiteral(node.moduleSpecifier)) {
+		if (
+			ts.isImportDeclaration(node) &&
+			!isTypeOnlyClause(node.importClause) &&
+			ts.isStringLiteral(node.moduleSpecifier)
+		) {
 			const specifier = node.moduleSpecifier.text;
 			if (
 				/^(?:node:)?(?:fs(?:\/promises)?|sqlite)$/.test(specifier) ||
@@ -318,7 +327,7 @@ export function checkTelemetryProducer(file: string, source: string): string[] {
 		) {
 			violations.push(`rule13: ${file} serializes or performs synchronous I/O on the telemetry producer path`);
 		}
-		ts.forEachChild(node, visit);
+		node.forEachChild(visit);
 	};
 	visit(tree);
 	return violations;
@@ -357,7 +366,7 @@ export function checkTelemetryWrites(file: string, source: string): string[] {
 		if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer)
 			define(node.name.text, node.initializer);
 		if (ts.isFunctionDeclaration(node) && node.name && node.body) define(node.name.text, node.body);
-		ts.forEachChild(node, collect);
+		node.forEachChild(collect);
 	};
 	collect(tree);
 	const expand = (node: ts.Node, seen: Set<string>): string => {
@@ -367,7 +376,7 @@ export function checkTelemetryWrites(file: string, source: string): string[] {
 				seen.add(child.text);
 				for (const definition of definitions.get(child.text) ?? []) text += ` ${expand(definition, seen)}`;
 			}
-			ts.forEachChild(child, visit);
+			child.forEachChild(visit);
 		};
 		visit(node);
 		return text;
@@ -407,7 +416,7 @@ export function checkTelemetryWrites(file: string, source: string): string[] {
 			);
 			break;
 		}
-		ts.forEachChild(node, visit);
+		node.forEachChild(visit);
 	};
 	visit(tree);
 	return violations;
@@ -457,7 +466,7 @@ export function checkCostRendering(file: string, source: string): string[] {
 				`rule10: ${file}:${line} formats money outside core/telemetry/render.ts; use the canonical renderer (renderPricing, renderUsdSum or a DTO display), or a server-rendered GUI display string`,
 			);
 		}
-		ts.forEachChild(node, visit);
+		node.forEachChild(visit);
 	};
 	visit(tree);
 	return [...new Set(violations)];
@@ -519,7 +528,7 @@ export function checkSurfaceTotals(file: string, source: string, used?: Set<stri
 		const name = field(node);
 		if (name !== undefined && (TOTAL_NAME.test(name) || USAGE_FIELD.test(name))) return true;
 		if (ts.isIdentifier(node) && TOTAL_NAME.test(node.text)) return true;
-		return ts.forEachChild(node, (child) => readsTotal(child) || undefined) === true;
+		return node.forEachChild((child) => readsTotal(child) || undefined) === true;
 	};
 	const owner = (node: ts.Node): string => {
 		for (let at: ts.Node | undefined = node.parent; at; at = at.parent) {
@@ -625,7 +634,7 @@ export function checkSurfaceTotals(file: string, source: string, used?: Set<stri
 			(node.arguments.some((argument) => readsTotal(argument)) || readsTotal(node.expression.expression))
 		)
 			report(node);
-		ts.forEachChild(node, visit);
+		node.forEachChild(visit);
 	};
 	visit(tree);
 	return [...new Set(violations)];
@@ -712,7 +721,7 @@ export function checkCompositionRoot(file: string, source: string, stage = false
 	for (const statement of tree.statements) {
 		if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier)) {
 			const clause = statement.importClause;
-			if (!clause || clause.isTypeOnly) continue;
+			if (!clause || isTypeOnlyClause(clause)) continue;
 			const named = clause.namedBindings && ts.isNamedImports(clause.namedBindings) ? clause.namedBindings : undefined;
 			const valueNames = (named?.elements ?? [])
 				.filter((element) => !element.isTypeOnly)
@@ -783,15 +792,15 @@ function memberNameText(name: ts.PropertyName | ts.BindingName, tree: ts.SourceF
 }
 
 function functionNameSegment(node: ts.FunctionLikeDeclaration | ts.ClassLikeDeclaration, tree: ts.SourceFile): string {
-	if (node.name) return memberNameText(node.name, tree);
 	if (ts.isConstructorDeclaration(node)) return "constructor";
+	if (!ts.isArrowFunction(node) && node.name) return memberNameText(node.name, tree);
 	const parent = node.parent;
 	if (
 		(ts.isVariableDeclaration(parent) || ts.isPropertyAssignment(parent) || ts.isPropertyDeclaration(parent)) &&
 		parent.initializer === node
 	)
 		return memberNameText(parent.name, tree);
-	if (ts.isClassLike(node)) return "<class>";
+	if (ts.isClassLikeDeclaration(node)) return "<class>";
 	if (ts.isParenthesizedExpression(parent) && ts.isCallExpression(parent.parent) && parent.parent.expression === parent)
 		return "<iife>";
 	if ((ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.arguments?.includes(node as ts.Expression)) {
@@ -839,7 +848,7 @@ function checkFunctionLengths(file: string, source: string): string[] {
 					`rule23: ${file}:${start} ${inner} is ${lines} lines, over the ${FUNCTION_LINE_CEILING}-line function ceiling; split it into functions that each do one job`,
 				);
 		}
-		ts.forEachChild(node, (child) => visit(child, inner));
+		node.forEachChild((child) => visit(child, inner));
 	};
 	visit(tree, "");
 	return violations;
@@ -1497,7 +1506,7 @@ export function checkRecipeIdBranches(file: string, source: string): string[] {
 	const violations: string[] = [];
 	const line = (node: ts.Node) => tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1;
 	const recipeLiteral = (node: ts.Node): string | undefined =>
-		ts.isStringLiteralLike(node) && BUILTIN_RECIPE_IDS.has(node.text) ? node.text : undefined;
+		ts.isStringLiteralLikeNode(node) && BUILTIN_RECIPE_IDS.has(node.text) ? node.text : undefined;
 	const report = (node: ts.Node, id: string): void => {
 		violations.push(
 			`rule18: ${file}:${line(node)} branches on recipe id "${id}"; outside ${RECIPE_ID_OWNER} decide by the role, the envelope, or a recipe frontmatter field`,
@@ -1535,7 +1544,7 @@ export function checkRecipeIdBranches(file: string, source: string): string[] {
 				: undefined;
 			if (id !== undefined) report(node, id);
 		}
-		ts.forEachChild(node, visit);
+		node.forEachChild(visit);
 	};
 	visit(tree);
 	return violations;
@@ -1553,7 +1562,7 @@ export function checkTurnStateOwnership(file: string, source: string): string[] 
 			target = target.expression;
 		const name = ts.isPropertyAccessExpression(target)
 			? target.name.text
-			: ts.isElementAccessExpression(target) && ts.isStringLiteralLike(target.argumentExpression)
+			: ts.isElementAccessExpression(target) && ts.isStringLiteralLikeNode(target.argumentExpression)
 				? target.argumentExpression.text
 				: undefined;
 		return name !== undefined && CONTINUATION_FIELDS.has(name) ? name : undefined;
@@ -1581,7 +1590,7 @@ export function checkTurnStateOwnership(file: string, source: string): string[] 
 				`rule16: ${file}:${line(node)} writes ${field}; continuation state changes only through the ContinuationState methods in ${TURN_STATE_OWNER}`,
 			);
 		}
-		ts.forEachChild(node, visit);
+		node.forEachChild(visit);
 	};
 	visit(tree);
 	return violations;
@@ -1623,16 +1632,16 @@ function dynamicImportSpecifier(node: ts.Expression): string | undefined {
 		ts.isCallExpression(expr) &&
 		expr.expression.kind === ts.SyntaxKind.ImportKeyword &&
 		expr.arguments.length > 0 &&
-		ts.isStringLiteralLike(expr.arguments[0] as ts.Expression)
+		ts.isStringLiteralLikeNode(expr.arguments[0] as ts.Expression)
 	)
-		return (expr.arguments[0] as ts.StringLiteralLike).text;
+		return (expr.arguments[0] as ts.StringLiteralLikeNode).text;
 	return undefined;
 }
 
 function isGitCommandLiteral(node: ts.Expression): boolean {
 	const expr = unwrapExpression(node);
 	return (
-		(ts.isStringLiteralLike(expr) || ts.isTemplateExpression(expr)) &&
+		(ts.isStringLiteralLikeNode(expr) || ts.isTemplateExpression(expr)) &&
 		/^git\s/u.test(ts.isTemplateExpression(expr) ? expr.head.text : expr.text)
 	);
 }
@@ -1664,7 +1673,7 @@ export function checkGitSpawns(file: string, source: string, usedExemptions?: Se
 			ts.isImportDeclaration(statement) &&
 			ts.isStringLiteral(statement.moduleSpecifier) &&
 			statement.importClause !== undefined &&
-			!statement.importClause.isTypeOnly
+			!isTypeOnlyClause(statement.importClause)
 		) {
 			const spec = statement.moduleSpecifier.text;
 			const bindings = statement.importClause.namedBindings;
@@ -1726,7 +1735,7 @@ export function checkGitSpawns(file: string, source: string, usedExemptions?: Se
 			const init = unwrapExpression(node.initializer);
 			const dynamicSpec = dynamicImportSpecifier(init);
 			if (ts.isIdentifier(node.name)) {
-				if (ts.isStringLiteralLike(init) && init.text === "git") gitNames.add(node.name.text);
+				if (ts.isStringLiteralLikeNode(init) && init.text === "git") gitNames.add(node.name.text);
 				else if (isGitCommandLiteral(init)) gitCommandLines.add(node.name.text);
 				else if (dynamicSpec !== undefined && CHILD_PROCESS_MODULES.has(dynamicSpec)) childProcessNames.add(node.name.text);
 				else if (dynamicSpec !== undefined && INTERNAL_GIT_MODULE.test(dynamicSpec))
@@ -1735,15 +1744,15 @@ export function checkGitSpawns(file: string, source: string, usedExemptions?: Se
 			} else if (ts.isObjectBindingPattern(node.name) && dynamicSpec !== undefined) {
 				if (CHILD_PROCESS_MODULES.has(dynamicSpec))
 					for (const element of node.name.elements)
-						if (ts.isIdentifier(element.name)) childProcessNames.add(element.name.text);
+						if (element.name && ts.isIdentifier(element.name)) childProcessNames.add(element.name.text);
 				if (INTERNAL_GIT_MODULE.test(dynamicSpec))
 					for (const element of node.name.elements) {
 						const prop = element.propertyName ?? element.name;
-						if (ts.isIdentifier(prop) && prop.text === "internalGitArgv") reportInternalGitArgv(element, "imports");
+						if (prop && ts.isIdentifier(prop) && prop.text === "internalGitArgv") reportInternalGitArgv(element, "imports");
 					}
 			}
 		}
-		ts.forEachChild(node, visitDeclarations);
+		node.forEachChild(visitDeclarations);
 	};
 	visitDeclarations(tree);
 	const calleeName = (callee: ts.Expression): string => {
@@ -1752,7 +1761,9 @@ export function checkGitSpawns(file: string, source: string, usedExemptions?: Se
 	};
 	const isGitProgram = (arg: ts.Expression): boolean => {
 		const expr = unwrapExpression(arg);
-		return (ts.isStringLiteralLike(expr) && expr.text === "git") || (ts.isIdentifier(expr) && gitNames.has(expr.text));
+		return (
+			(ts.isStringLiteralLikeNode(expr) && expr.text === "git") || (ts.isIdentifier(expr) && gitNames.has(expr.text))
+		);
 	};
 	const visit = (node: ts.Node): void => {
 		if (ts.isPropertyAccessExpression(node) && node.name.text === "internalGitArgv") {
@@ -1785,7 +1796,7 @@ export function checkGitSpawns(file: string, source: string, usedExemptions?: Se
 					);
 			}
 		}
-		ts.forEachChild(node, visit);
+		node.forEachChild(visit);
 	};
 	visit(tree);
 	return violations;
@@ -1815,7 +1826,7 @@ function relativeValueImports(file: string, source: string): ValueImport[] {
 			const clause = node.importClause;
 			const typeOnly =
 				clause !== undefined &&
-				(clause.isTypeOnly ||
+				(isTypeOnlyClause(clause) ||
 					(clause.name === undefined &&
 						clause.namedBindings !== undefined &&
 						ts.isNamedImports(clause.namedBindings) &&
@@ -1830,11 +1841,11 @@ function relativeValueImports(file: string, source: string): ValueImport[] {
 			ts.isCallExpression(node) &&
 			node.expression.kind === ts.SyntaxKind.ImportKeyword &&
 			node.arguments[0] !== undefined &&
-			ts.isStringLiteralLike(node.arguments[0])
+			ts.isStringLiteralLikeNode(node.arguments[0])
 		) {
 			add(node.arguments[0].text, node);
 		}
-		ts.forEachChild(node, visit);
+		node.forEachChild(visit);
 	};
 	visit(tree);
 	return imports;
@@ -1852,10 +1863,10 @@ function lifecycleStartOrder(contractsFile: string): Map<string, Set<string>> {
 			while (value !== undefined && (ts.isAsExpression(value) || ts.isSatisfiesExpression(value)))
 				value = value.expression;
 			if (value !== undefined && ts.isArrayLiteralExpression(value))
-				order = value.elements.filter(ts.isStringLiteralLike).map((element) => element.text);
+				order = value.elements.filter(ts.isStringLiteralLikeNode).map((element) => element.text);
 			return;
 		}
-		ts.forEachChild(node, visit);
+		node.forEachChild(visit);
 	};
 	visit(parseTree(contractsFile, readFileSync(contractsFile, "utf8")));
 	if (order === undefined) throw new Error(`rule25c: no DOMAIN_START_ORDER array in ${contractsFile}`);

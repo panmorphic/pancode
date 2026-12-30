@@ -43,8 +43,7 @@ interface PortedHookEntry {
 }
 
 type HookAdoptionMapping =
-	| { ok: true; entries: PortedHookEntry[]; destination: string; notes: string[] }
-	| { ok: false; reason: string };
+	{ ok: true; entries: PortedHookEntry[]; destination: string; notes: string[] } | { ok: false; reason: string };
 
 const EVENTS: Readonly<
 	Record<string, { on: "before_tool" | "after_tool" | "turn_start" | "turn_end"; as: string; once?: "session" }>

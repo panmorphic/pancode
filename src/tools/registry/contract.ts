@@ -570,9 +570,7 @@ export interface OneShotGrant {
 }
 
 export type GrantExecutionEvent =
-	| { phase: "start" }
-	| { phase: "end"; outcome: "ok" | "error" | "blocked" }
-	| { phase: "not_executed"; reason: string };
+	{ phase: "start" } | { phase: "end"; outcome: "ok" | "error" | "blocked" } | { phase: "not_executed"; reason: string };
 
 export interface PermissionRequiredMeta {
 	requestId: string;

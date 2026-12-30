@@ -52,8 +52,7 @@ type RequiredFlags<D extends FlagDeclarations> = {
 
 type FlagParseFailure = { readonly ok: false; readonly slug: ErrorSlug; readonly message: string };
 type FlagParseResult<D extends FlagDeclarations> =
-	| { readonly ok: true; readonly flags: FlagValues<D>; readonly positional: string[] }
-	| FlagParseFailure;
+	{ readonly ok: true; readonly flags: FlagValues<D>; readonly positional: string[] } | FlagParseFailure;
 
 type Operands<P> = P extends readonly [infer Head, ...infer Tail]
 	? Head extends { readonly variadic: true }

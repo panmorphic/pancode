@@ -363,16 +363,7 @@ export const ACP_MAX_TOOL_CALL_ID_BYTES = 128;
 
 /** ACP v1 `ToolKind` closed enum (schema v1.23.0). */
 export type AcpToolKind =
-	| "read"
-	| "edit"
-	| "delete"
-	| "move"
-	| "search"
-	| "execute"
-	| "think"
-	| "fetch"
-	| "switch_mode"
-	| "other";
+	"read" | "edit" | "delete" | "move" | "search" | "execute" | "think" | "fetch" | "switch_mode" | "other";
 
 /** ACP v1 `ToolCallStatus` closed enum (schema v1.23.0). */
 /**

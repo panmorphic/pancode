@@ -80,13 +80,7 @@ export interface DiffTableRow {
 }
 
 export type DiffProseBlockKind =
-	| "heading"
-	| "paragraph"
-	| "reflow-only"
-	| "code-fence"
-	| "table"
-	| "context"
-	| "elision";
+	"heading" | "paragraph" | "reflow-only" | "code-fence" | "table" | "context" | "elision";
 
 export interface DiffProseBlock {
 	readonly kind: DiffProseBlockKind;
@@ -172,15 +166,7 @@ export function ownDiff(doc: DiffDocument): DiffDocument {
 }
 
 export type DiffViewRowKind =
-	| "context"
-	| "add"
-	| "del"
-	| "change"
-	| "moved-out"
-	| "moved-in"
-	| "elision"
-	| "header"
-	| "notice";
+	"context" | "add" | "del" | "change" | "moved-out" | "moved-in" | "elision" | "header" | "notice";
 
 export interface DiffViewRow {
 	readonly kind: DiffViewRowKind;

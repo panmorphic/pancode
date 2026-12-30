@@ -4,7 +4,7 @@ import { runningBuildAt, runningBuildId } from "./build-id.js";
 import { readPancodeVersion } from "./package-root.js";
 
 /**
- * Injected by tsup (`define`) when the bundle is built from a git checkout.
+ * Injected by scripts/build/bundle.ts (`define`) when the bundle is built from a git checkout.
  * Source runs under tsx, tarball builds and tests leave both undeclared.
  */
 declare const __PANCODE_BUILD_COMMIT__: string | undefined;

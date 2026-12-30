@@ -23,7 +23,7 @@ Technology acknowledgements
 PanCode builds on Earendil Works' Pi framework and, for optional Claude
 workers, Anthropic's Claude Agent SDK. Its runtime and development tools
 include Node.js, TypeScript, node-pty, Tree-sitter, Ollama's JavaScript
-client, esbuild, tsup, and Biome. The bundled graphical application uses React, Hono, Vite,
+client, esbuild, Rollup, and Biome. The bundled graphical application uses React, Hono, Vite,
 and community libraries for Markdown, diagrams, syntax highlighting,
 sanitization, images, and fonts.
 

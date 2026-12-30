@@ -82,8 +82,7 @@ function matchingBrace(text: string, start: number): number {
 }
 
 type JsonObjectPayload =
-	| { ok: true; value: Record<string, unknown> }
-	| { ok: false; reason: "not-json" | "not-object" };
+	{ ok: true; value: Record<string, unknown> } | { ok: false; reason: "not-json" | "not-object" };
 
 /**
  * The first JSON object a model message carries, searched over every span

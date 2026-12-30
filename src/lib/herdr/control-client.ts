@@ -386,8 +386,7 @@ type HerdrRpcFn = (
 type HerdrSnapshotResult = { readonly ok: true; readonly snapshot: HerdrWorkspaceSnapshot } | PantermControlFailure;
 
 type HerdrReadyShellResult =
-	| { readonly ok: true; readonly shellPid: number; readonly initial: HerdrForegroundProcess }
-	| PantermControlFailure;
+	{ readonly ok: true; readonly shellPid: number; readonly initial: HerdrForegroundProcess } | PantermControlFailure;
 
 type HerdrLaunchEnvResult = { readonly ok: true; readonly env: Record<string, string> } | PantermControlFailure;
 type HerdrLayoutResult = PantermControlResult<{ panes: ReadonlyArray<PantermPaneRect> }>;

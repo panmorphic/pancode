@@ -64,9 +64,7 @@ export interface HandbookCompileWorkerData {
  * `inputKey` arrives first, once the tree is listed, and names the input set a later timeout is reported against.
  */
 export type HandbookCompileWorkerMessage =
-	| { inputKey: string }
-	| { ok: true; inputs: InputStamp[] }
-	| { ok: false; error: string };
+	{ inputKey: string } | { ok: true; inputs: InputStamp[] } | { ok: false; error: string };
 
 const DEFAULT_COMPILE_TIMEOUT_MS = 120_000;
 const compileTimeoutMs = DEFAULT_COMPILE_TIMEOUT_MS;

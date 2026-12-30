@@ -40,14 +40,7 @@ import type { RunGateSubjectRef, RunGateSubjectScore } from "./types.js";
 import { loadCompeteGroup } from "./worktree/compete-worktrees.js";
 
 export type GateDecisionOutcome =
-	| "pass"
-	| "fail"
-	| "revise"
-	| "exhausted"
-	| "winner"
-	| "no-winner"
-	| "operator-confirmed"
-	| "yolo-applied";
+	"pass" | "fail" | "revise" | "exhausted" | "winner" | "no-winner" | "operator-confirmed" | "yolo-applied";
 
 export interface GateDecisionRef {
 	id: string;
@@ -768,8 +761,7 @@ function gateDecidedFacts(artifact: GateDecisionArtifact): EventPayload<"gate.de
 }
 
 type PendingGateRecordWithoutIntegrity =
-	| Omit<PendingGateOutputRecord, "integrity">
-	| Omit<PendingGateArtifactRecord, "integrity">;
+	Omit<PendingGateOutputRecord, "integrity"> | Omit<PendingGateArtifactRecord, "integrity">;
 
 function cloneGateDecisionArtifact(artifact: GateDecisionArtifact): GateDecisionArtifact {
 	return {

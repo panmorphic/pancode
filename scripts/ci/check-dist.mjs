@@ -31,7 +31,7 @@ try {
 	process.exit(0);
 }
 
-// tsup inlines __PANCODE_BUILD_COMMIT__ into readBuildProvenance (src/core/build-info.ts);
+// The build inlines __PANCODE_BUILD_COMMIT__ into readBuildProvenance (src/core/build-info.ts);
 // dist/ keeps identifiers (de591ef65 minifies only whitespace and syntax), so the function keeps its name.
 const RECORDED = /function readBuildProvenance\(\)\s*\{[^}]*?commit:\s*"([0-9a-f]+)"/;
 let built;

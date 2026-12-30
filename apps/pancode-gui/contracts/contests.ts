@@ -190,8 +190,7 @@ export const contestWorkParams = Type.Object(
 
 /** What the contest commands leave out of their JSON, read by the reads worker. */
 export type ContestRequest =
-	| { kind: "rounds"; id: string }
-	| { kind: "answer"; id: string; round: number; coder: string };
+	{ kind: "rounds"; id: string } | { kind: "answer"; id: string; round: number; coder: string };
 /** The coders of each round that opened, in order, without the interrupted ones a resume repeats. */
 export type ContestLive = { version: string; rounds: ContestCoder[][] };
 /** `names` are the models as text may spell them, for the server to take out; there are none once the vote is in. */

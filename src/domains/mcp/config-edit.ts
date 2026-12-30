@@ -23,8 +23,7 @@ interface McpConfigEditOptions {
 
 /** One server as `mcp add` writes it: a launch vector or a remote endpoint. */
 export type McpAddedServer =
-	| { id: string; command: string; args: string[] }
-	| { id: string; url: string; headers: Record<string, string> };
+	{ id: string; command: string; args: string[] } | { id: string; url: string; headers: Record<string, string> };
 
 type McpConfigEditResult = { ok: true; path: string } | { ok: false; message: string };
 

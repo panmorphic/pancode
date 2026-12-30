@@ -35,11 +35,7 @@ import { type TabularScanEnd, type TabularSource, textCell } from "./tabular.js"
  */
 
 export type CsvIssueKind =
-	| "bare-quote"
-	| "text-after-quote"
-	| "unterminated-quote"
-	| "field-too-large"
-	| "record-too-large";
+	"bare-quote" | "text-after-quote" | "unterminated-quote" | "field-too-large" | "record-too-large";
 
 export interface CsvIssue {
 	kind: CsvIssueKind;

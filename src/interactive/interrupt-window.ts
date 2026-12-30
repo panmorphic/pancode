@@ -12,9 +12,7 @@ export const APPLICATION_DOUBLE_TAP_MS = 3_000;
  * start screen has nothing to spend one on, so a hung start can always be left.
  */
 export type ExitArm =
-	| { readonly kind: "idle" }
-	| { readonly kind: "armed"; readonly at: number }
-	| { readonly kind: "leaving" };
+	{ readonly kind: "idle" } | { readonly kind: "armed"; readonly at: number } | { readonly kind: "leaving" };
 
 type ExitArmEvent =
 	| { readonly kind: "press"; readonly at: number }

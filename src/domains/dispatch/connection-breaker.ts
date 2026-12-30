@@ -21,8 +21,7 @@
 export const MAX_CONNECTION_BREAKER_COOLDOWN_MS = 300_000;
 
 export type ConnectionBreakerBlock =
-	| { kind: "open"; remainingMs: number; reason: string }
-	| { kind: "probing"; reason: string };
+	{ kind: "open"; remainingMs: number; reason: string } | { kind: "probing"; reason: string };
 
 export type ConnectionBreakerOutcome = "success" | "failure" | "neutral";
 

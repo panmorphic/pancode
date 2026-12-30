@@ -440,12 +440,7 @@ export function inferColumnType(histogram: Record<CellClass, number>): ColumnTyp
 }
 
 export type PrecisionKind =
-	| "unsafe-integer"
-	| "excess-digits"
-	| "inexact"
-	| "overflow"
-	| "underflow"
-	| "oversized-literal";
+	"unsafe-integer" | "excess-digits" | "inexact" | "overflow" | "underflow" | "oversized-literal";
 
 export interface PrecisionIssue {
 	kind: PrecisionKind;

@@ -62,9 +62,7 @@ export type EmbeddingPart =
 	| { kind: "audio"; data: string; mimeType: "audio/wav" | "audio/mpeg" | "audio/flac" | "audio/ogg" };
 
 export type EmbeddingInput =
-	| EmbeddingPart
-	| { kind: "mixed"; parts: readonly EmbeddingPart[] }
-	| { kind: "video"; data: string; mimeType: string };
+	EmbeddingPart | { kind: "mixed"; parts: readonly EmbeddingPart[] } | { kind: "video"; data: string; mimeType: string };
 
 export interface EmbeddingProfile {
 	id: string;

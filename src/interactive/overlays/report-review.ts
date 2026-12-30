@@ -48,15 +48,7 @@ export const HOST_REPORT_REVIEW_INPUT_GUARD_MS = 400;
 const HOST_REPORT_REVIEW_BURST_MS = 250;
 
 type ReportReviewStep =
-	| "review"
-	| "forget"
-	| "masks"
-	| "attach"
-	| "bundle"
-	| "send"
-	| "sending"
-	| "duplicates"
-	| "done";
+	"review" | "forget" | "masks" | "attach" | "bundle" | "send" | "sending" | "duplicates" | "done";
 
 /** The attach step's ticks. Only `attach` adds a bundle; the rest refine it and are off until ticked. */
 export interface ReportBundleChoice {

@@ -55,8 +55,7 @@ export interface McpResourceListing {
 
 /** One entry of a `resources/read` answer: text, or base64 bytes. */
 export type McpResourceContents =
-	| { uri: string; mimeType: string | null; text: string }
-	| { uri: string; mimeType: string | null; blob: string };
+	{ uri: string; mimeType: string | null; text: string } | { uri: string; mimeType: string | null; blob: string };
 
 export interface McpResourceRead {
 	contents: McpResourceContents[];

@@ -40,6 +40,7 @@ import { classifyFailure, decideRetry } from "../../src/domains/dispatch/failure
 import type { RunTerminationEvidence } from "../../src/domains/dispatch/outcome.js";
 import { prepareWorkerModelListing } from "../../src/domains/dispatch/worker-model-metadata.js";
 import type { WorkerSpec } from "../../src/domains/dispatch/worker-spawn.js";
+import { COPILOT_SDK_VERSION } from "../../src/domains/install/copilot-sdk-install.js";
 import { createBackgroundMemoryModelClient } from "../../src/domains/memory/background-route.js";
 import { compact } from "../../src/domains/memory/compaction/compact.js";
 import { prepareListedModelCapabilities } from "../../src/domains/providers/background-model-metadata.js";
@@ -688,7 +689,7 @@ before(async () => {
 		resolvePancodeDirs().data,
 		"components",
 		"copilot-sdk",
-		"2.0.8",
+		COPILOT_SDK_VERSION,
 		"node_modules",
 		"@microsoft",
 		"copilot-sdk",

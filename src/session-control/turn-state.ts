@@ -1042,11 +1042,7 @@ export function takeInterruptedCall(state: TurnStateView<never, "interruptedCall
 }
 
 type RoundAccounting =
-	| "toolMarkupReprompt"
-	| "turnCallsDone"
-	| "turnCollectedDetachedBatch"
-	| "turnToolCalls"
-	| "turnToolNames";
+	"toolMarkupReprompt" | "turnCallsDone" | "turnCollectedDetachedBatch" | "turnToolCalls" | "turnToolNames";
 
 /** Reset the per-round tool accounting a submit and an in-run continuation both start from. */
 export function beginRound(state: TurnStateView<never, RoundAccounting>): void {

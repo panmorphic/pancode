@@ -41,8 +41,6 @@ export default defineConfig({
 		outDir: "../dist/client",
 		emptyOutDir: true,
 		license: { fileName: "THIRD_PARTY_LICENSES.md" },
-		// Mermaid's lazily loaded shared core is one 662 kB upstream chunk; every other chunk stays under the default 500 kB.
-		chunkSizeWarningLimit: 700,
 		rolldownOptions: {
 			output: {
 				codeSplitting: {

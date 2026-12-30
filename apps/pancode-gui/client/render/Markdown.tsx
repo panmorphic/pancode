@@ -9,21 +9,10 @@
  */
 
 import type { Tokens } from "marked";
-import type { ReactNode, RefObject } from "react";
+import type { CSSProperties, ReactNode, RefObject } from "react";
 import * as React from "react";
 
-const {
-	createContext,
-	memo,
-	useContext,
-	useDeferredValue,
-	useEffect,
-	useId,
-	useMemo,
-	useRef,
-	useState,
-	useSyncExternalStore,
-} = React;
+const { createContext, memo, useContext, useDeferredValue, useEffect, useId, useMemo, useRef, useState } = React;
 
 import { type HighlightToken, highlightCode } from "./highlight.js";
 import { type JsonContainer, parseJsonContainer } from "./json-tree-model.js";
@@ -53,7 +42,7 @@ import {
 	tableText,
 	tokenText,
 } from "./markdown-model.js";
-import { type MermaidResult, mermaidThemeKey, renderMermaid, subscribeMermaidTheme } from "./mermaid.js";
+import { type MermaidResult, renderMermaid } from "./mermaid.js";
 
 const MathContent = React.lazy(() => import("./MathContent.js"));
 const JsonTree = React.lazy(() => import("./JsonTree.js"));
@@ -380,10 +369,9 @@ interface MermaidBlockProps {
 }
 
 /**
- * True while the surrounding turn is still streaming. Mermaid lays a diagram
- * out in one synchronous main-thread task (a 76 ms microtask checkpoint was
- * traced for a seven-node flowchart), so diagrams wait for the whole response
- * to settle rather than landing between text frames.
+ * True while the surrounding turn is still streaming. A drawing is taller than
+ * its source, so diagrams wait for the whole response to settle rather than
+ * moving the text under a reader.
  */
 const StreamingContext = createContext(false);
 /** Footnote anchors are scoped to one message, so two answers that both say `[^1]` do not share an id. */
@@ -474,8 +462,6 @@ export const MermaidBlock = memo(function MermaidBlock({ source, settled }: Merm
 	const [fullSize, setFullSize] = useState(false);
 	const problem = mermaidSourceProblem(source);
 	const wantsRender = settled && !streaming && near && problem === null;
-	// Mermaid bakes its colours into the drawing, so a theme change draws it again from the new tokens.
-	const themeKey = useSyncExternalStore(subscribeMermaidTheme, mermaidThemeKey, () => "");
 	useEffect(() => {
 		if (!wantsRender) return;
 		let cancelled = false;
@@ -485,7 +471,7 @@ export const MermaidBlock = memo(function MermaidBlock({ source, settled }: Merm
 		return () => {
 			cancelled = true;
 		};
-	}, [wantsRender, source, themeKey]);
+	}, [wantsRender, source]);
 	const state =
 		!settled || streaming
 			? "pending"
@@ -542,7 +528,7 @@ export const MermaidBlock = memo(function MermaidBlock({ source, settled }: Merm
 			</div>
 			{state === "rendered" && result !== null && result.ok && (
 				// Strict Mermaid output is sanitized by DOMPurify before DOM import.
-				<SanitizedDiagram svg={result.svg} onShrunk={setShrunk} />
+				<SanitizedDiagram svg={result.svg} width={result.width} onShrunk={setShrunk} />
 			)}
 			{sourceVisible && (
 				<CodeViewport>
@@ -1012,7 +998,15 @@ function highlightKey(token: object) {
 	return key;
 }
 /** Only renderMermaid's sanitized SVG enters this sink; model Markdown always uses React text nodes. */
-function SanitizedDiagram({ svg, onShrunk }: { svg: string; onShrunk: (shrunk: boolean) => void }) {
+function SanitizedDiagram({
+	svg,
+	width,
+	onShrunk,
+}: {
+	svg: string;
+	width: number;
+	onShrunk: (shrunk: boolean) => void;
+}) {
 	const ref = useRef<HTMLDivElement>(null);
 	useEffect(() => {
 		const root = ref.current;
@@ -1020,32 +1014,18 @@ function SanitizedDiagram({ svg, onShrunk }: { svg: string; onShrunk: (shrunk: b
 		const document = new DOMParser().parseFromString(svg, "image/svg+xml");
 		if (document.documentElement.localName !== "svg") return;
 		root.replaceChildren(root.ownerDocument.importNode(document.documentElement, true));
-		let cancelled = false;
-		let observer: ResizeObserver | null = null;
-		// Some Mermaid layouts compute a viewBox before translated nodes settle.
-		// Fit the sanitized, mounted drawing once, after local fonts are ready.
-		void root.ownerDocument.fonts.ready.then(() => {
-			if (cancelled) return;
-			const drawing = root.querySelector("svg");
-			if (!drawing) return;
-			const box = drawing.getBBox();
-			if (![box.x, box.y, box.width, box.height].every(Number.isFinite) || box.width <= 0 || box.height <= 0) return;
-			drawing.setAttribute("viewBox", `${box.x - 8} ${box.y - 8} ${box.width + 16} ${box.height + 16}`);
-			const natural = box.width + 16;
-			drawing.style.setProperty("--diagram-width", `${natural}px`);
-			// The canvas pads 16px a side; a drawing wider than what is left is being scaled down.
-			const measure = () => onShrunk(natural > root.clientWidth - 32 + 1);
-			measure();
-			if (typeof ResizeObserver !== "undefined") {
-				observer = new ResizeObserver(measure);
-				observer.observe(root);
-			}
-		});
-		return () => {
-			cancelled = true;
-			observer?.disconnect();
-			root.replaceChildren();
-		};
-	}, [svg, onShrunk]);
-	return <div className="diagram__canvas" ref={ref} />;
+		return () => root.replaceChildren();
+	}, [svg]);
+	useEffect(() => {
+		const root = ref.current;
+		if (!root) return;
+		// The canvas pads 16px a side; a drawing wider than what is left is being scaled down.
+		const measure = () => onShrunk(width > root.clientWidth - 32 + 1);
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(measure);
+		observer.observe(root);
+		return () => observer.disconnect();
+	}, [width, onShrunk]);
+	return <div className="diagram__canvas" ref={ref} style={{ "--diagram-width": `${width}px` } as CSSProperties} />;
 }

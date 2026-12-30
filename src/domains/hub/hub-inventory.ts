@@ -79,14 +79,7 @@ export type HubOrigin =
  * resource row's availability.
  */
 export type HubCopyState =
-	| "loadable"
-	| "disabled"
-	| "shadowed"
-	| "invalid"
-	| "incompatible"
-	| "damaged"
-	| "untrusted"
-	| "pending";
+	"loadable" | "disabled" | "shadowed" | "invalid" | "incompatible" | "damaged" | "untrusted" | "pending";
 
 /** A newer catalog version, same version whose pinned bytes moved, or a newer bundled copy beside a local/imported copy. */
 export interface HubCopyUpdate {

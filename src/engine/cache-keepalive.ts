@@ -35,8 +35,7 @@ export interface CacheKeepaliveRequest {
 export type CacheKeepaliveRefusal = "retention-none" | "lifetime-unknown" | "output-uncapped" | "budget-thinking";
 
 type CacheKeepaliveRoute =
-	| { ok: true; ttlMs: number; delayMs: number; outputTokens: number }
-	| { ok: false; reason: CacheKeepaliveRefusal };
+	{ ok: true; ttlMs: number; delayMs: number; outputTokens: number } | { ok: false; reason: CacheKeepaliveRefusal };
 
 /** The parts of a provider reply the keepalive reads; an assistant message satisfies it. */
 export interface CacheKeepaliveReply {

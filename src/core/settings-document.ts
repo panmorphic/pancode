@@ -21,9 +21,7 @@ export type SettingsDocumentRead =
 	| { kind: "invalid"; error: unknown };
 
 export type SettingsTextRead =
-	| { kind: "ok"; text: string }
-	| { kind: "missing" }
-	| { kind: "unreadable"; error: unknown };
+	{ kind: "ok"; text: string } | { kind: "missing" } | { kind: "unreadable"; error: unknown };
 
 interface Kept {
 	text: string;

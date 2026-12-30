@@ -401,12 +401,7 @@ export interface InspectDataOptions extends Pick<ScientificOptions, "variable"> 
 }
 
 export type InspectDataResult =
-	| CsvInspectResult
-	| XlsxInspectResult
-	| JsonInspectResult
-	| JsonlInspectResult
-	| SqliteInspectResult
-	| ScientificResult;
+	CsvInspectResult | XlsxInspectResult | JsonInspectResult | JsonlInspectResult | SqliteInspectResult | ScientificResult;
 
 function sqliteUnavailable(path: string): DataRefusal {
 	return refusal(
@@ -500,12 +495,7 @@ export type TabularResult = Record<string, unknown> & {
 };
 
 export type SelectDataResult =
-	| CsvSelectResult
-	| TabularResult
-	| JsonSelectResult
-	| JsonlSelectResult
-	| SqliteSelectResult
-	| ScientificResult;
+	CsvSelectResult | TabularResult | JsonSelectResult | JsonlSelectResult | SqliteSelectResult | ScientificResult;
 
 async function selectData(
 	runtime: ScidataOptions,

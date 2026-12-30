@@ -109,13 +109,7 @@ function workerApprovalRequestView(
 }
 
 type WorkerWithdrawCause =
-	| "timeout"
-	| "terminal"
-	| "revoked"
-	| "answered"
-	| "answered-main"
-	| "answered-judge"
-	| "answered-other";
+	"timeout" | "terminal" | "revoked" | "answered" | "answered-main" | "answered-judge" | "answered-other";
 
 export interface WorkerEscalations {
 	maybeOpen(): void;

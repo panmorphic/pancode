@@ -78,9 +78,7 @@ export interface McpFileArgument {
 }
 
 type McpFileSchema =
-	| { kind: "none" }
-	| { kind: "files"; arguments: McpFileArgument[] }
-	| { kind: "unsupported"; reason: string };
+	{ kind: "none" } | { kind: "files"; arguments: McpFileArgument[] } | { kind: "unsupported"; reason: string };
 
 function containsFileKeyword(value: unknown, depth = 0): boolean {
 	if (depth > 64) return true;

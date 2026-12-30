@@ -117,8 +117,7 @@ export type ExecutionPlanStep = ExecutionPlanAgentStep | ExecutionPlanCodeStep;
 
 /** Agent steps may omit the discriminant; it normalizes to "agent". */
 export type ExecutionPlanStepInput =
-	| (Omit<ExecutionPlanAgentStep, "kind"> & { kind?: "agent" })
-	| ExecutionPlanCodeStep;
+	(Omit<ExecutionPlanAgentStep, "kind"> & { kind?: "agent" }) | ExecutionPlanCodeStep;
 
 export interface ExecutionPlan {
 	/**

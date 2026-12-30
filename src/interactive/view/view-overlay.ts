@@ -90,8 +90,7 @@ export interface RenderedViewRow {
 }
 
 export type ViewFilterQuery =
-	| { kind: "text"; text: string }
-	| { kind: "category"; category: ViewArtifactCategory; value: string };
+	{ kind: "text"; text: string } | { kind: "category"; category: ViewArtifactCategory; value: string };
 
 interface LoadedContent {
 	key: string;

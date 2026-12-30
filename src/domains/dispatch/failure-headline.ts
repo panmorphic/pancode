@@ -209,9 +209,7 @@ interface CompletedRunFacts {
  * without acting; `refused` means it finished but a call it tried was kept from running.
  */
 export type CompletedRunCaveat =
-	| { kind: "against"; words: string }
-	| { kind: "no-tools"; words: string }
-	| { kind: "refused"; words: string };
+	{ kind: "against"; words: string } | { kind: "no-tools"; words: string } | { kind: "refused"; words: string };
 
 /** The reason code the tool registry stamps on a call a before_tool guard blocked (`src/tools/registry.ts`). */
 export const TOOL_GUARD_REASON_CODE = "guard_block";

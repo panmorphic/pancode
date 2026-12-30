@@ -69,7 +69,7 @@ guardWorkingFolder();
 // imported dynamically through the command registry (see `dispatch`), so a bare `pancode`
 // (interactive) or `pancode --version` pays for its own module graph and nothing
 // else — this is the highest-value cut of the cold module-load tax. Code
-// splitting (scripts/build/tsup.config.ts) keeps each command's transitive heavy externals in
+// splitting (scripts/build/bundle.ts) keeps each command's transitive heavy externals in
 // its own chunk.
 import { existsSync } from "node:fs";
 import { registerHooks } from "node:module";
@@ -465,7 +465,7 @@ function enableCompileCache(command?: string, subArgs: ReadonlyArray<string> = [
 /**
  * The dispatcher is the single command registry: each row pairs a lazy handler with its lazy spec loader, and also
  * serves as the command-recognition source for top-level value flags and the order `--help --all` and `help --json`
- * list top-level commands. Every dynamic import stays a literal so tsup splits each command and spec into its own
+ * list top-level commands. Every dynamic import stays a literal so esbuild splits each command and spec into its own
  * chunk, while adding a command in one place keeps recognition, dispatch and help in sync.
  */
 const COMMAND_HANDLERS = new Map<string, CommandEntry>([

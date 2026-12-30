@@ -41,12 +41,7 @@ interface EntryBase {
 }
 
 export type SlashGroup =
-	| "PanCode commands"
-	| "Session"
-	| "Open beside"
-	| "Also works"
-	| "Prompt templates"
-	| "Extension commands";
+	"PanCode commands" | "Session" | "Open beside" | "Also works" | "Prompt templates" | "Extension commands";
 
 export type SlashEntry =
 	| (EntryBase & {

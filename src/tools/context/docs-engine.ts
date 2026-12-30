@@ -641,8 +641,7 @@ function resultPayload(index: DocsIndex, plan: QueryPlan, scored: ReadonlyArray<
 }
 
 type DocsCorpusOutcome =
-	| { ok: true; payload: Record<string, unknown>; fileCount: number }
-	| { ok: false; message: string };
+	{ ok: true; payload: Record<string, unknown>; fileCount: number } | { ok: false; message: string };
 
 /**
  * List the bundled-docs corpus without running a query: the file set plus the

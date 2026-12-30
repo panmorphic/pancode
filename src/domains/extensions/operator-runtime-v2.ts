@@ -59,9 +59,7 @@ type RuntimeContext = Omit<ExtensionRuntimeSnapshot, "generation">;
 
 /** How one awaited hook ended. The registration that asked decides what a miss or a failure costs. */
 export type ExtensionHookOutcome =
-	| { kind: "ok"; effects: ExtensionEffect[] }
-	| { kind: "timeout" }
-	| { kind: "error"; message: string };
+	{ kind: "ok"; effects: ExtensionEffect[] } | { kind: "timeout" } | { kind: "error"; message: string };
 type ReloadReason = "startup" | "reload" | "session-change";
 
 export interface OperatorRuntimeEntry {

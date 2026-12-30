@@ -165,8 +165,7 @@ function resolveProposal(cwd: string, ref: string | undefined): { path: string }
 }
 
 export type AcceptProposalResult =
-	| { ok: true; proposalPath: string; handbookPath: string }
-	| { ok: false; proposalPath?: string; reason: string };
+	{ ok: true; proposalPath: string; handbookPath: string } | { ok: false; proposalPath?: string; reason: string };
 
 /**
  * Drops the last `--verify` verdicts for the handbook file at `handbookPath`

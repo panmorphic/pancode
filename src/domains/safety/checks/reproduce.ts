@@ -378,12 +378,7 @@ export function parseReproducePayload(text: string, label: string): ReproducePay
 
 /** Why one metric failed, in report order. */
 export type ReproduceMetricFailure =
-	| "missing"
-	| "tolerance"
-	| "shape-mismatch"
-	| "units-missing"
-	| "units-mismatch"
-	| "shape-declared-mismatch";
+	"missing" | "tolerance" | "shape-mismatch" | "units-missing" | "units-mismatch" | "shape-declared-mismatch";
 
 interface ReproduceUnitsVerdict {
 	declared: string;

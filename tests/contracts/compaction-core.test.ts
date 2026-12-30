@@ -25,6 +25,7 @@ import {
 	createExtensionRuntimeHookBridge,
 	type ExtensionRuntimeHookExecutor,
 } from "../../src/domains/extensions/runtime-hook-bridge.js";
+import { COPILOT_SDK_VERSION } from "../../src/domains/install/copilot-sdk-install.js";
 import { compactionFailureOf } from "../../src/domains/memory/compaction/checkpoint-validation.js";
 import { compact } from "../../src/domains/memory/compaction/compact.js";
 import { runCompactionFlow } from "../../src/domains/memory/compaction/flow.js";
@@ -1173,7 +1174,7 @@ export class CopilotClient {
 			resolvePancodeDirs().data,
 			"components",
 			"copilot-sdk",
-			"2.0.8",
+			COPILOT_SDK_VERSION,
 			"node_modules",
 			"@microsoft",
 			"copilot-sdk",

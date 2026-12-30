@@ -2,9 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Panmorphic
 /** What PanCode directly observed about a provider response model id. */
 export type ResponseModelIdObservation =
-	| { state: "reported"; reportedModelId: string }
-	| { state: "not-reported" }
-	| { state: "not-observed" };
+	{ state: "reported"; reportedModelId: string } | { state: "not-reported" } | { state: "not-observed" };
 
 /** Call counts grouped by the exact response model-id observation state. */
 export interface ResponseModelIdObservationCounts {

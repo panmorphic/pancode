@@ -36,8 +36,7 @@ export interface FormedRequest {
 }
 
 export type Formation =
-	| FormedRequest
-	| { readonly kind: "refused"; readonly outcome: "unsupported" | "overflow"; readonly reason: string };
+	FormedRequest | { readonly kind: "refused"; readonly outcome: "unsupported" | "overflow"; readonly reason: string };
 
 /** The same chars/4 estimate the rest of the harness budgets with. */
 export function estimateTokens(value: unknown): number {

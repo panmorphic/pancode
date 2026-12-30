@@ -146,8 +146,7 @@ export function submitDisplay(input: {
 
 /** Server text as one origin-tagged turn part; the reader renders it, this module never reads it for syntax. */
 export type McpSubmitAnswer =
-	| { ok: true; text: string; images: ImageContent[]; note: string }
-	| { ok: false; error: string };
+	{ ok: true; text: string; images: ImageContent[]; note: string } | { ok: false; error: string };
 
 /** An MCP prompt as a slash command `/<serverId>:<name>`; its text is the server's, neutralized and bounded. */
 export interface McpPromptCommandRow {

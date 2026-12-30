@@ -87,14 +87,7 @@ export interface StoreBlobPut extends StoreBlobStat {
 }
 
 export type StoreRefusalReason =
-	| "invalid-name"
-	| "not-found"
-	| "exists"
-	| "not-a-file"
-	| "is-link"
-	| "no-space"
-	| "unavailable"
-	| "io";
+	"invalid-name" | "not-found" | "exists" | "not-a-file" | "is-link" | "no-space" | "unavailable" | "io";
 
 /** The one error a backend throws for an expected failure. */
 export class StoreRefusal extends Error {

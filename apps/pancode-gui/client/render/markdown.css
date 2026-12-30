@@ -370,14 +370,57 @@
 .token.italic {
 	font-style: italic;
 }
+/* Mermaid paints with these, so a drawing follows the theme without being drawn again. The names it derives from them
+   need no entry; the ones below the blank line would otherwise be fixed colours or shades made for a light page. */
 .diagram__canvas {
+	--mermaid-background: var(--code-paper);
+	--mermaid-primaryColor: var(--code-surface);
+	--mermaid-primaryTextColor: var(--code-ink);
+	--mermaid-primaryBorderColor: var(--code-signal);
+	--mermaid-secondaryColor: var(--code-paper);
+	--mermaid-secondaryTextColor: var(--code-ink);
+	--mermaid-secondaryBorderColor: var(--code-gutter);
+	--mermaid-tertiaryColor: var(--code-paper);
+	--mermaid-tertiaryTextColor: var(--code-ink);
+	--mermaid-tertiaryBorderColor: var(--code-gutter);
+	--mermaid-lineColor: var(--code-ink-muted);
+	--mermaid-textColor: var(--code-ink);
+	--mermaid-nodeTextColor: var(--code-ink);
+	--mermaid-titleColor: var(--code-ink);
+	--mermaid-edgeLabelBackground: var(--code-paper);
+	--mermaid-clusterBkg: var(--code-paper);
+	--mermaid-clusterBorder: var(--code-gutter);
+	--mermaid-signalColor: var(--code-ink);
+	--mermaid-signalTextColor: var(--code-ink);
+	--mermaid-noteBkgColor: var(--code-paper);
+	--mermaid-noteTextColor: var(--code-ink);
+	--mermaid-noteBorderColor: var(--code-gutter);
+
+	--mermaid-rowOdd: var(--code-paper);
+	--mermaid-rowEven: var(--code-surface);
+	--mermaid-erMarkerFill: var(--code-paper);
+	--mermaid-gridColor: var(--code-gutter);
+	--mermaid-sectionBkgColor: var(--code-surface);
+	--mermaid-doneTaskBkgColor: var(--code-surface);
+	--mermaid-doneTaskBorderColor: var(--code-gutter);
+	--mermaid-critBkgColor: var(--code-error-tint);
+	--mermaid-critBorderColor: var(--syntax-deleted);
+	--mermaid-critTextColor: var(--syntax-deleted);
+	--mermaid-activationBkgColor: var(--code-surface);
+	--mermaid-activationBorderColor: var(--code-gutter);
+	--mermaid-pieStrokeColor: var(--code-gutter);
+	--mermaid-pieOuterStrokeColor: var(--code-gutter);
+	--mermaid-pie1: color-mix(in srgb, var(--syntax-function) 32%, var(--code-paper));
+	--mermaid-pie2: color-mix(in srgb, var(--syntax-keyword) 32%, var(--code-paper));
+	--mermaid-pie3: color-mix(in srgb, var(--syntax-string) 32%, var(--code-paper));
+	--mermaid-pie4: color-mix(in srgb, var(--syntax-number) 32%, var(--code-paper));
+	--mermaid-pie5: color-mix(in srgb, var(--syntax-type) 32%, var(--code-paper));
+	--mermaid-pie6: color-mix(in srgb, var(--syntax-deleted) 32%, var(--code-paper));
 	overflow: auto;
 	padding: var(--space-2) var(--space-4) var(--space-4);
 }
 .diagram__canvas svg {
 	display: block;
-	/* Never wider than the column, and never scaled up past the size it was drawn at. */
-	max-width: min(100%, var(--diagram-width, 100%));
 	height: auto;
 	margin-inline: auto;
 }
@@ -388,7 +431,6 @@
 }
 .diagram[data-zoom] .diagram__canvas svg {
 	width: var(--diagram-width);
-	max-width: none;
 	margin-inline: 0;
 }
 .diagram__status {

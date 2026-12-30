@@ -4,7 +4,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { Worker } from "node:worker_threads";
-import ts from "typescript";
+import * as ts from "typescript/ast";
+import { parseTypeScript } from "../lib/parse-typescript.js";
 import { collectFiles, fail, root, typescriptSources } from "./context.js";
 
 // macOS and Windows default to case-insensitive filesystems. Two tracked paths
@@ -179,7 +180,7 @@ export function checkRecursiveMkdir(): void {
 		if (RECURSIVE_MKDIR_HOMES.has(path)) continue;
 		const text = readFileSync(file, "utf8");
 		if (!text.includes("mkdir") || !text.includes("recursive")) continue;
-		const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false);
+		const source = parseTypeScript(file, text);
 		const visit = (node: ts.Node): void => {
 			if (ts.isCallExpression(node)) {
 				const callee = node.expression;
@@ -191,7 +192,7 @@ export function checkRecursiveMkdir(): void {
 				if (name !== undefined && MKDIR_NAMES.has(name) && node.arguments.some(isRecursiveMkdirOption))
 					offenders.push(`${path}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}`);
 			}
-			ts.forEachChild(node, visit);
+			node.forEachChild(visit);
 		};
 		visit(source);
 	}
@@ -204,7 +205,7 @@ export function checkRecursiveMkdir(): void {
 
 export function checkGlyphDiscipline(): void {
 	const glyphPath = join(root, "src/core/glyphs.ts");
-	const source = ts.createSourceFile(glyphPath, readFileSync(glyphPath, "utf8"), ts.ScriptTarget.Latest, true);
+	const source = parseTypeScript(glyphPath, readFileSync(glyphPath, "utf8"));
 	let table: ts.ObjectLiteralExpression | undefined;
 	const find = (node: ts.Node): void => {
 		if (
@@ -215,7 +216,7 @@ export function checkGlyphDiscipline(): void {
 			ts.isObjectLiteralExpression(node.initializer)
 		)
 			table = node.initializer;
-		ts.forEachChild(node, find);
+		node.forEachChild(find);
 	};
 	find(source);
 	if (table === undefined) {
@@ -229,7 +230,7 @@ export function checkGlyphDiscipline(): void {
 			continue;
 		}
 		const value = property.initializer;
-		if (!ts.isStringLiteralLike(value)) {
+		if (!ts.isStringLiteralLikeNode(value)) {
 			fail("glyph-discipline", `ASCII_GLYPHS.${property.name.getText(source)} is not a string literal`);
 		} else if (nonAscii.test(value.text)) {
 			fail("glyph-discipline", `ASCII_GLYPHS.${property.name.getText(source)} is not ASCII: ${value.text}`);

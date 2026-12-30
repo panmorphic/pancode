@@ -17,15 +17,7 @@ import type { SubmissionRecord } from "./derivation.js";
 
 export type CollectiveStatus = "open" | "settling" | "closed" | "collected" | "told";
 export type TaskState =
-	| "pending"
-	| "ready"
-	| "assigned"
-	| "running"
-	| "done"
-	| "failed"
-	| "cancelled"
-	| "skipped"
-	| "superseded";
+	"pending" | "ready" | "assigned" | "running" | "done" | "failed" | "cancelled" | "skipped" | "superseded";
 
 export interface TaskView {
 	id: string;

@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Panmorphic
 type LocalModelFamily =
-	| "openai-gpt-oss"
-	| "qwen3"
-	| "nemotron-3-nano-omni"
-	| "nemotron-cascade-2"
-	| "gemma-4"
-	| "unknown";
+	"openai-gpt-oss" | "qwen3" | "nemotron-3-nano-omni" | "nemotron-cascade-2" | "gemma-4" | "unknown";
 
 function normalizeModelIdForFamily(modelId: string | null | undefined): string {
 	return (modelId ?? "").trim().toLowerCase().replace(/_/g, "-");

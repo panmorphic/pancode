@@ -303,8 +303,7 @@ export type AttachErrorCode =
  * and the action as it stood, so a steer already handed over stays `steered`.
  */
 export type AttachTalkOutcome =
-	| { text: string; action: "answered" }
-	| { text: string; action: "steered"; turnId: string };
+	{ text: string; action: "answered" } | { text: string; action: "steered"; turnId: string };
 
 /**
  * An event without its version; the host stamps `v: ATTACH_PROTOCOL_VERSION` on the

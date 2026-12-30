@@ -94,11 +94,7 @@ export interface ExecutionWriteBoundaryOutcome {
  * the bound is the number they get to change.
  */
 export type ExecutionLoopReason =
-	| "resolved"
-	| "loop_bound_exhausted"
-	| "loop_step_failed"
-	| "loop_not_reached"
-	| "loop_canceled";
+	"resolved" | "loop_bound_exhausted" | "loop_step_failed" | "loop_not_reached" | "loop_canceled";
 
 export interface ExecutionLoopOutcome {
 	loopId: string;

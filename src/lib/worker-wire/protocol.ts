@@ -249,8 +249,7 @@ export interface WorkerAttestation {
  */
 export type AgentLedgerPostRefusal = LedgerRefusalCode | "no-ledger" | "channel-closed" | "outcome-unknown";
 export type AgentLedgerPostOutcome =
-	| { ok: true; id: string }
-	| { ok: false; reason: AgentLedgerPostRefusal; detail?: string };
+	{ ok: true; id: string } | { ok: false; reason: AgentLedgerPostRefusal; detail?: string };
 
 /** One reader's board: wire entries in seq order and the flow sets they cite, by digest. */
 export interface AgentLedgerBoard {

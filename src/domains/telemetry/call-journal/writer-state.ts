@@ -20,12 +20,7 @@ import type { ScopeFileEntry, telemetryScopeOf } from "../seal.js";
 export const RESEARCH_SESSION_BYTES = 256 * 1024 * 1024;
 
 type GapReason =
-	| "torn-tail"
-	| "writer-drop"
-	| "invalid-record"
-	| "mode-filtered"
-	| "research-cap"
-	| "interior-corruption";
+	"torn-tail" | "writer-drop" | "invalid-record" | "mode-filtered" | "research-cap" | "interior-corruption";
 
 export interface CallJournalWriterState {
 	readonly directory: string;

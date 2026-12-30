@@ -180,11 +180,7 @@ export interface LivePrefixSummary {
 
 /** Why a pass returned without a summary and without calling the summarizer. */
 export type CompactEmptyReason =
-	| "protected-recent"
-	| "protected-skill"
-	| "repeat-no-gain"
-	| "nothing-to-summarize"
-	| "below-summary-room";
+	"protected-recent" | "protected-skill" | "repeat-no-gain" | "nothing-to-summarize" | "below-summary-room";
 
 /** Options supplied when committing a deferred background compaction checkpoint at a clean boundary. */
 export interface BackgroundCompactionCommitOptions {

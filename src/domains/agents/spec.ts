@@ -17,23 +17,10 @@ import type { AgentBudget, AgentRecipe, AgentToolRequirement } from "./recipe.js
 import type { ResultContract } from "./result-contract-types.js";
 
 export type AgentCategory =
-	| "explore"
-	| "plan"
-	| "research"
-	| "implement"
-	| "quality"
-	| "science"
-	| "evolution"
-	| "operations"
-	| "internal";
+	"explore" | "plan" | "research" | "implement" | "quality" | "science" | "evolution" | "operations" | "internal";
 
 export type AgentCapabilityClass =
-	| "read-only"
-	| "artifact-write"
-	| "workspace-edit"
-	| "verification"
-	| "orchestration"
-	| "internal";
+	"read-only" | "artifact-write" | "workspace-edit" | "verification" | "orchestration" | "internal";
 
 /** Authority classes a bounded coordinator plan may grant to agent automation. */
 export const AGENT_AUTOMATION_AUTHORITIES = ["read-only", "verification", "artifact-write", "workspace-edit"] as const;

@@ -226,7 +226,7 @@ jobs:
             ${{ runner.temp }}/release/assets/SHA256SUMS
       # Only the pancode-agent App may create v* tags and fast-forward main, and its gh-pages push starts the Pages
       # build; GITHUB_TOKEN can do none of the three.
-      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         id: app
         with:
           app-id: ${{ vars.RELEASE_APP_ID }}

@@ -158,14 +158,7 @@ export interface DeliveryRecoveryDeps {
 }
 
 export type RecoverOneDeliveryStatus =
-	| "confirmed"
-	| "receipt-pending"
-	| "busy"
-	| "reconnecting"
-	| "expired"
-	| "incomplete"
-	| "conflict"
-	| "missing";
+	"confirmed" | "receipt-pending" | "busy" | "reconnecting" | "expired" | "incomplete" | "conflict" | "missing";
 
 export interface RecoverOneDeliveryResult {
 	runId: string;

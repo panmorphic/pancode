@@ -33,8 +33,7 @@ export interface DispatchIntentCheckBound {
 }
 
 type DispatchIntentNormalizationResult =
-	| { ok: true; intent: DispatchIntent }
-	| { ok: false; reason: string; message: string };
+	{ ok: true; intent: DispatchIntent } | { ok: false; reason: string; message: string };
 
 /**
  * `version` is accepted on raw model-facing intent so a caller replaying a

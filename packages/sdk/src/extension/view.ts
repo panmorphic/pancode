@@ -50,9 +50,7 @@ export interface ViewKeyValue {
 
 /** A cell is plain text, toned text, or a meter drawn to the column's width. */
 export type ViewTableCell =
-	| string
-	| { text: string; tone?: ViewTone }
-	| { value: number; max: number; tone?: ViewTone };
+	string | { text: string; tone?: ViewTone } | { value: number; max: number; tone?: ViewTone };
 
 /** `keys` names each row for a press; without it a row answers with its index. */
 export interface ViewTable {

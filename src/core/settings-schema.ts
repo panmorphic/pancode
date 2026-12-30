@@ -101,14 +101,7 @@ export interface SettingsPlacement {
  * lists it. `noControl`: no control row on any surface.
  */
 export type SettingsFlag =
-	| "menu"
-	| "structured"
-	| "readOnly"
-	| "portable"
-	| "guiHidden"
-	| "guiReadOnly"
-	| "everyday"
-	| "noControl";
+	"menu" | "structured" | "readOnly" | "portable" | "guiHidden" | "guiReadOnly" | "everyday" | "noControl";
 
 /** Bespoke leaf checks, implemented in settings-validate.ts. */
 export type SettingsCustomCheckId =

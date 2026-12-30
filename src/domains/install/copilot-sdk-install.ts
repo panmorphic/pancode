@@ -15,7 +15,7 @@ import { componentInstallDir, runtimeComponentInstallCommand } from "./component
  * a separate per-user component installed on first use, never a runtime dependency of PanCode's own package.
  */
 export const COPILOT_SDK_PACKAGE = "@microsoft/copilot-sdk";
-export const COPILOT_SDK_VERSION = "2.0.8";
+export const COPILOT_SDK_VERSION = "2.0.16";
 const COPILOT_SDK_INSTALL_COMMAND = runtimeComponentInstallCommand("copilot-sdk");
 
 interface CopilotSdkInstallOptions {

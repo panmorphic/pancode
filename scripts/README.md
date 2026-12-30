@@ -47,11 +47,11 @@ use system `/tmp` or commit run output under `scripts/`.
 
 `build/` (build and bundling):
 
-- `build/build.ts`: `pnpm run build`. Regenerates the runtime registration module, runs tsup for the CLI and worker bundles beside the three asset steps below; `--clean` empties `dist/` first and `--watch` rebuilds the bundles on change.
-- `build/tsup.config.ts`: tsup bundle entries, chunk merging, declaration emit, and post-build GUI/grammar/notice asset assembly imported by `build/build.ts`.
+- `build/build.ts`: `pnpm run build`. Regenerates the runtime registration module, bundles the CLI and workers beside the three asset steps below; `--clean` empties `dist/` first and `--watch` rebuilds the bundles on change.
+- `build/bundle.ts`: esbuild options and entries of the Node bundles, the SDK's type declarations, and the GUI client, grammar and notice assets around them.
 - `build/build-runtime-registration.ts`: generates `src/domains/extensions/runtime-registration.mjs` from the SDK's registration rules; lint checks the committed module.
 - `build/build-output.ts`: shared stage timing, size and color output for the build steps.
-- `build/chunk-merge.ts`: tsup plugin that merges esbuild's split chunks into the few files each boot path loads.
+- `build/chunk-merge.ts`: esbuild plugin that merges esbuild's split chunks into the few files each boot path loads.
 - `build/build-source-pack.ts`: packs the TypeScript source PanCode never reads at runtime into `dist/assets/source.pack`.
 - `build/source-pack-plan.mjs` (+ `.d.mts`): decides which source files ship loose and which go into the source pack.
 - `build/build-codewiki-asset.ts`: writes the package's own code map, `dist/assets/codemap.json.gz`.

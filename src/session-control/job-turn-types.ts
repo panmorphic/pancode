@@ -34,8 +34,7 @@ export interface MachineTurnProjectionRequest
 }
 
 export type MachineTurnProjectionAdmission =
-	| { status: "ready"; release(): void }
-	| { status: "deferred"; reason: string };
+	{ status: "ready"; release(): void } | { status: "deferred"; reason: string };
 
 export interface MachineTurnProjectionHost {
 	acquire(request: MachineTurnProjectionRequest): MachineTurnProjectionAdmission;

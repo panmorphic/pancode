@@ -726,8 +726,8 @@ async function mergeChunks(options: MergeOptions): Promise<{ files: BuiltFile[];
 }
 
 /**
- * Runs the merge on esbuild's in-memory result, before tsup writes anything, so
- * dist/ only ever holds merged files and the metafile tsup saves describes them.
+ * Runs the merge on esbuild's in-memory result, before anything is written, so
+ * dist/ only ever holds merged files and the saved metafile describes them.
  */
 export function chunkMergePlugin(): Plugin {
 	return {

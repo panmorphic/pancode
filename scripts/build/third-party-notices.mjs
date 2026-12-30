@@ -6,9 +6,8 @@
  * third-party package whose code or assets the build copies into dist/.
  *
  * The package set is computed, not listed. The Node bundles are re-resolved
- * with esbuild from the entries, defines, shims and externals in
- * scripts/build/tsup.config.ts (a package counts when any of its modules is part of an
- * output, which matches the list Vite writes for the client),
+ * with esbuild from the options in scripts/build/bundle.ts (a package counts when any
+ * of its modules is part of an output, which matches the list Vite writes for the client),
  * the GUI client the same way from apps/pancode-gui/client/main.tsx, the
  * grammar wasm from GRAMMAR_ASSETS, and the vendored GUI fonts from their
  * license files. Versions come from the installed node_modules, which the
@@ -95,27 +94,6 @@ const rootRequire = createRequire(join(root, "package.json"));
 const { build } = await import(pathToFileURL(rootRequire.resolve("esbuild")).href);
 const { tsImport } = await import(pathToFileURL(rootRequire.resolve("tsx/esm/api")).href);
 
-/** tsup's rule: a string names a package and its subpaths, a RegExp tests the specifier. */
-function matches(specifier, patterns) {
-	return patterns.some((pattern) =>
-		pattern instanceof RegExp ? pattern.test(specifier) : specifier === pattern || specifier.startsWith(`${pattern}/`),
-	);
-}
-
-function externalsPlugin(external, noExternal) {
-	return {
-		name: "third-party-notices-externals",
-		setup(probe) {
-			probe.onResolve({ filter: /^[^./]/ }, (args) => {
-				if (/^[A-Za-z]:[\\/]/u.test(args.path)) return undefined;
-				if (matches(args.path, noExternal)) return undefined;
-				if (args.path.startsWith("node:") || matches(args.path, external)) return { path: args.path, external: true };
-				return undefined;
-			});
-		},
-	};
-}
-
 /** The package directory an esbuild input path sits in, or undefined for PanCode's own files. */
 function packageDirOf(base, input) {
 	const path = input.replaceAll("\\", "/");
@@ -139,34 +117,17 @@ function bundledPackageDirs(base, metafile) {
 }
 
 async function nodeBundlePackages() {
-	const [{ default: config }, { piAiBundlePlugin }] = await Promise.all(
-		["tsup.config.ts", "pi-ai-bundle.ts"].map((name) =>
+	const [{ bundleOptions }, { piAiBundlePlugin }] = await Promise.all(
+		["bundle.ts", "pi-ai-bundle.ts"].map((name) =>
 			tsImport(pathToFileURL(join(root, "scripts", "build", name)).href, import.meta.url),
 		),
 	);
-	const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-	const external = [
-		...Object.keys(pkg.dependencies ?? {}),
-		...Object.keys(pkg.peerDependencies ?? {}),
-		...(config.external ?? []),
-	];
-	const tsupDir = dirname(rootRequire.resolve("tsup/package.json"));
 	const result = await build({
+		...bundleOptions,
 		absWorkingDir: root,
-		entryPoints: config.entry,
-		bundle: true,
-		splitting: config.splitting,
-		format: "esm",
-		platform: "node",
-		target: config.target,
-		mainFields: ["module", "main"],
-		define: config.define,
-		inject: config.shims ? [join(tsupDir, "assets/esm_shims.js")] : [],
-		outdir: join(root, "dist"),
 		write: false,
-		metafile: true,
 		logLevel: "silent",
-		plugins: [externalsPlugin(external, config.noExternal ?? []), piAiBundlePlugin()],
+		plugins: [piAiBundlePlugin()],
 	});
 	return bundledPackageDirs(root, result.metafile);
 }

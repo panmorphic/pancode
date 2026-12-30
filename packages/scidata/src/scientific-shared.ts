@@ -297,8 +297,9 @@ export function chunkTiles(
 		if (segments.some((list) => list.length === 0)) return;
 		const index = new Array<number>(rank).fill(0);
 		for (;;) {
-			const start = index.map((at, dim) => (segments[dim]?.[at] as [number, number])[0]);
-			const count = index.map((at, dim) => (segments[dim]?.[at] as [number, number])[1]);
+			const segment = segments.map((list, dim) => list[index[dim] as number] as [number, number]);
+			const start = segment.map(([from]) => from);
+			const count = segment.map(([, length]) => length);
 			yield { start, count, stride: selection.stride };
 			let dim = rank - 1;
 			while (dim >= 0) {

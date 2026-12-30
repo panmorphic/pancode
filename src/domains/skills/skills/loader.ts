@@ -73,16 +73,7 @@ const SKILL_ACTIVATION_BODY_CAP_BYTES = 50 * 1024;
  * only encodes collision precedence tiers shared across resource kinds.
  */
 export type SkillSource =
-	| "pancode"
-	| "agents"
-	| "claude"
-	| "codex"
-	| "copilot"
-	| "opencode"
-	| "plugin"
-	| "path"
-	| "cli"
-	| "mcp";
+	"pancode" | "agents" | "claude" | "codex" | "copilot" | "opencode" | "plugin" | "path" | "cli" | "mcp";
 
 /**
  * Where a skill served over MCP comes from. Such a skill has no file on disk:

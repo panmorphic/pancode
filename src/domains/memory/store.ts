@@ -389,8 +389,7 @@ interface MemoryMutationContext {
 }
 
 export type MemoryMutationResult<T> =
-	| { records: ReadonlyArray<MemoryRecord>; beforeWrite?: () => void; result: T }
-	| { result: T };
+	{ records: ReadonlyArray<MemoryRecord>; beforeWrite?: () => void; result: T } | { result: T };
 
 /**
  * The one way to change the store. Several sessions and `pancode memory`

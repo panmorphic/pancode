@@ -5,15 +5,7 @@ import { type BuiltinToolName, isBuiltinToolName, type ToolName, ToolNames } fro
 type ToolPlane = "observe" | "mutate" | "execute" | "orchestrate" | "retrieve" | "interact" | "artifact" | "gateway";
 
 type ToolHost =
-	| "every"
-	| "network"
-	| "shell"
-	| "ledger"
-	| "dispatch"
-	| "interactive"
-	| "self-repo"
-	| "orchestrator"
-	| "attach";
+	"every" | "network" | "shell" | "ledger" | "dispatch" | "interactive" | "self-repo" | "orchestrator" | "attach";
 
 export interface BuiltinActionPolicy {
 	actionClass: BuiltinToolRow["actionClass"];

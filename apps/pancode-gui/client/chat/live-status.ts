@@ -13,16 +13,7 @@ import type { ChatTurn } from "./turns.js";
 import { endingSentence, isStoppedEarly, turnEnding } from "./turns.js";
 
 export type LiveState =
-	| "queued"
-	| "starting"
-	| "thinking"
-	| "writing"
-	| "acting"
-	| "waiting"
-	| "stopping"
-	| "done"
-	| "failed"
-	| "stopped";
+	"queued" | "starting" | "thinking" | "writing" | "acting" | "waiting" | "stopping" | "done" | "failed" | "stopped";
 
 export interface LiveStatus {
 	readonly state: LiveState;

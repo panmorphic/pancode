@@ -12,15 +12,7 @@ import type { LiveElsewhere, SessionSnapshot, SessionSummary } from "../../contr
 import { isAwaitingAnswer } from "../chat/permission-state.js";
 
 export type TaskState =
-	| "starting"
-	| "working"
-	| "waiting"
-	| "approval"
-	| "question"
-	| "failed"
-	| "paused"
-	| "unknown"
-	| "idle";
+	"starting" | "working" | "waiting" | "approval" | "question" | "failed" | "paused" | "unknown" | "idle";
 
 type TaskSession = SessionSnapshot | SessionOverviewItem;
 

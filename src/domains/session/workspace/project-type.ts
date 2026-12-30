@@ -6,16 +6,7 @@ import { classifyCHeaderLanguage } from "../../../core/c-header-language.js";
 import { enumerateWorkspaceFiles, enumerateWorkspaceFilesAsync } from "../../../core/workspace-files.js";
 
 export type SourceProjectType =
-	| "typescript"
-	| "javascript"
-	| "python"
-	| "rust"
-	| "go"
-	| "c"
-	| "c++"
-	| "java"
-	| "ruby"
-	| "c#";
+	"typescript" | "javascript" | "python" | "rust" | "go" | "c" | "c++" | "java" | "ruby" | "c#";
 
 export type ProjectType = SourceProjectType | "polyglot" | "dotfiles" | "unknown";
 

@@ -140,15 +140,7 @@ export interface InteropDetectInput {
 }
 
 export type InteropResourceKind =
-	| "skill"
-	| "agent"
-	| "prompt"
-	| "plugin"
-	| "output-style"
-	| "hook"
-	| "mcp"
-	| "executable"
-	| "instructions";
+	"skill" | "agent" | "prompt" | "plugin" | "output-style" | "hook" | "mcp" | "executable" | "instructions";
 export interface InteropInventoryItem {
 	kind: InteropResourceKind;
 	name: string;

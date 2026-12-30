@@ -57,20 +57,11 @@ export const SETTINGS_SECTION_DESCRIPTIONS = Object.fromEntries(
 
 /** Rows that are not one setting: a connection, a fleet host, an endpoint, their actions, and the safety net's fact. */
 export type EntryRowId =
-	| "connections"
-	| "safetyNet"
-	| `connections.${string}`
-	| `fleet.hosts.${string}`
-	| `fleet.endpoints.${string}`;
+	"connections" | "safetyNet" | `connections.${string}` | `fleet.hosts.${string}` | `fleet.endpoints.${string}`;
 export type GroupHeaderId = `settings.group.${string}`;
 /** A setting's row is keyed by its path. */
 export type SettingsCenterRowId =
-	| SettingsLeafPath
-	| EntryRowId
-	| GroupHeaderId
-	| "settings.more"
-	| "maintenance.diagnostics"
-	| "maintenance.editor";
+	SettingsLeafPath | EntryRowId | GroupHeaderId | "settings.more" | "maintenance.diagnostics" | "maintenance.editor";
 
 export type SettingSubmenuBuilder = NonNullable<SettingItem["submenu"]>;
 export type SettingsCenterLane = "sections" | "rows";
@@ -82,12 +73,7 @@ export type SettingsCenterLane = "sections" | "rows";
 export type SettingsNavigationDepth = "sections" | "rows" | "detail";
 
 export type SettingsPresentationKind =
-	| "setting"
-	| "status"
-	| "action"
-	| "group-header"
-	| "read-only-fact"
-	| "destructive-action";
+	"setting" | "status" | "action" | "group-header" | "read-only-fact" | "destructive-action";
 
 type SettingsValueTone = "neutral" | "healthy" | "degraded" | "unhealthy" | "unknown" | "activity";
 
