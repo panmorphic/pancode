@@ -1,22 +1,18 @@
 First task verified in the PanCode window
-Recorded with PanCode 0.9.19. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.21. Each section is the terminal screen at that moment.
 
 == tui-verify
 
  ▅▂ ▂▅  You  The absolute-zero test fails. Find the cause, fix it, and run the test check.      calibration-lab  main
+        throw new RangeError(`Kelvin temperature ${kelvin} is below absolute zero (0 K)`);
+    }
 
-✓ inspected 1 search, 2 files
-  │ ✓ searched for `absolute.zero|absZero|ABS_ZERO|absoluteZero|zeroPoint`                                  14 matches
-  │ ✓ read temperature.mjs                                                                    lines 1-41 of 41 · 1.3KB
-  │ ✓ read calibration.test.mjs                                                               lines 1-67 of 67 · 2.9KB
+  This rejects kelvinToCelsius(0), but 0 K is absolute zero and should convert to -273.15°C. The test expects:
 
-│ Thinking · … 3 rows
-│ Negative Kelvin is less than absolute zero.
-│ Fix: change "kelvin <= 0" to "kelvin < 0". After that, run the test check.
+  ╌╌ javascript
+    assert.equal(kelvinToCelsius(0), -273.15);
 
-■ Panos
-  The bug is in kelvinToCelsius: it rejects kelvin <= 0, but 0 K is absolute zero itself, not below it. The test's
-  first assertion, kelvinToCelsius(0), throws a RangeError. The fix is to make the boundary strict.
+  The fix: change <= to <.
 
 ✓ edited temperature.mjs                                                                                         +1 -1
   │ … 18 unchanged lines
@@ -28,32 +24,38 @@ Recorded with PanCode 0.9.19. Each section is the terminal screen at that moment
   │  23    }
   │ … 18 unchanged lines
 
-✓ checked test                                                                       exit 0 · 22 lines · 3.4s approval
-  │ › allowed by you · session test-runner consent
-  │ … 16 earlier lines · /views
+✓ checked test                                                                                       exit 0 · 21 lines
+  │ … 15 earlier lines · /views
   │ ℹ pass 7
   │ ℹ fail 0
   │ ℹ skipped 0
   │ ℹ todo 0
-  │ ℹ duration_ms 78.924534
+  │ ℹ duration_ms 58.061543
 
-━━╸ ↵ steer this run ╺━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+■ Fixed. The kelvinToCelsius guard in temperature.mjs:22 used <= 0, rejecting 0 K itself. Changed it to < 0 so 0 K
+  converts to -273.15°C as expected. All 7 tests pass.
+
+✓ Done · 8.6s work · 3.2s waiting on you · 6 calls · new in 15.2k · out 1.4k · cached 69.0k · 20:17
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ›  Ask Panos…
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  ▟                                                      ▖▜   ▛▗                                                  ▟   ▙
-   Waiting for Qwen4-35B                           7 s   ▖▜ ▛▗   Qwen4-35B thinks, asks first                   ▟  6%
- ▜ /context init                                          ▖▀▗                                                  ▟     ▛
+   Your turn                                             ▖▜ ▛▗   Qwen4-35B thinks, asks first                   ▟  6%
+ ▜ checks passed; coverage of the change not measured     ▖▀▗                                                  ▟     ▛
 
 == tui-verify-result
 
  ▅▂ ▂▅  You  The absolute-zero test fails. Find the cause, fix it, and run the test check.      calibration-lab  main
-│ Thinking · … 3 rows
-│ Negative Kelvin is less than absolute zero.
-│ Fix: change "kelvin <= 0" to "kelvin < 0". After that, run the test check.
+        throw new RangeError(`Kelvin temperature ${kelvin} is below absolute zero (0 K)`);
+    }
 
-■ Panos
-  The bug is in kelvinToCelsius: it rejects kelvin <= 0, but 0 K is absolute zero itself, not below it. The test's
-  first assertion, kelvinToCelsius(0), throws a RangeError. The fix is to make the boundary strict.
+  This rejects kelvinToCelsius(0), but 0 K is absolute zero and should convert to -273.15°C. The test expects:
+
+  ╌╌ javascript
+    assert.equal(kelvinToCelsius(0), -273.15);
+
+  The fix: change <= to <.
 
 ✓ edited temperature.mjs                                                                                         +1 -1
   │ … 18 unchanged lines
@@ -65,20 +67,18 @@ Recorded with PanCode 0.9.19. Each section is the terminal screen at that moment
   │  23    }
   │ … 18 unchanged lines
 
-✓ checked test                                                                       exit 0 · 22 lines · 3.4s approval
-  │ › allowed by you · session test-runner consent
-  │ … 16 earlier lines · /views
+✓ checked test                                                                                       exit 0 · 21 lines
+  │ … 15 earlier lines · /views
   │ ℹ pass 7
   │ ℹ fail 0
   │ ℹ skipped 0
   │ ℹ todo 0
-  │ ℹ duration_ms 78.924534
+  │ ℹ duration_ms 58.061543
 
-■ Fixed. kelvinToCelsius rejected kelvin <= 0, so 0 K itself threw a RangeError instead of returning -273.15°C.
-  Changed the guard to kelvin < 0 in temperature.mjs:22. All 7 tests pass under the declared test check
-  (operator-approved run).
+■ Fixed. The kelvinToCelsius guard in temperature.mjs:22 used <= 0, rejecting 0 K itself. Changed it to < 0 so 0 K
+  converts to -273.15°C as expected. All 7 tests pass.
 
-✓ Done · 4.1s work · 3.5s waiting on you · 5 calls · new in 5.2k · out 530 · cached 62.0k · 12:03
+✓ Done · 8.6s work · 3.2s waiting on you · 6 calls · new in 15.2k · out 1.4k · cached 69.0k · 20:17
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ›  Ask Panos…

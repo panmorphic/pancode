@@ -1,14 +1,14 @@
 A saved project lesson in /memory
-Recorded with PanCode 0.9.19. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.21. Each section is the terminal screen at that moment.
 
 == panterm-memory
 
  ▅▂ ▂▅                                      bookshelf-api  main
 
-▌ You
-▌ Remember for this repo: run the tests with npm test, never
-▌ with vitest.
-
+╭─ You #1 · 20:17 ────────────────────────── 13 words · copy ─╮
+│ Remember for this repo: run the tests with npm test, never  │
+│ with vitest.                                                │
+╰─────────────────────────────────────────────────────────────╯
 
 
 

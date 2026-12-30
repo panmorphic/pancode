@@ -1,12 +1,12 @@
 Attach lines in the PanCode window
-Recorded with PanCode 0.9.19. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.21. Each section is the terminal screen at that moment.
 
 == panterm-attach
 
  ▅▂ ▂▅                                                                                          calibration-lab  main
 
-! attach open, up to pair, at /home/researcher/.local/state/pancode/live/2dha938f6b79.attach.sock. Join from another
-  terminal on this host or over ssh: pancode session attach 2dha938f6b79 --role pair. /attach off closes it
+! attach open, up to pair, at /home/researcher/.local/state/pancode/live/1a7q2hg6vywu.attach.sock. Join from another
+  terminal on this host or over ssh: pancode session attach 1a7q2hg6vywu --role pair. /attach off closes it
 
 
 

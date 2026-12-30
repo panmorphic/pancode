@@ -1,5 +1,5 @@
 Steer a running coder
-Recorded with PanCode 0.9.19. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.21. Each section is the terminal screen at that moment.
 
 == tui-worker-list-home
 
@@ -8,10 +8,10 @@ Recorded with PanCode 0.9.19. Each section is the terminal screen at that moment
   Agents
     state      agent     time  now · task
   ╌╌ Running · 1 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
-  ❯ ● running  ◆ coder  2.34s  waiting on the model · Add sear…
-  coder · 3plph20u9uzh ───────────────────── ● running · 2.34s
+  ❯ ● running  ◆ coder  724ms  waiting on the model · Add sear…
+  coder · 2nidu7i1lmwh ───────────────────── ● running · 724ms
   doing     ◔ waiting on the model
-  task      Add search to the book list endpoint in this …
+  task      Add search to the book listing: GET …
   … 5 more rows · [Enter] detail
                                  [c] collectives · [p] pop out
 
@@ -25,7 +25,7 @@ Recorded with PanCode 0.9.19. Each section is the terminal screen at that moment
 
 
   [Space] steer · [x] cancel · [o] tab · [Esc] close
-   Workers: 1           12s   ▖▜ ▛▗   Qwen4-35B           ▟  6%
+   Workers: 1           21s   ▖▜ ▛▗   Qwen4-35B           ▟  7%
 
 == tui-worker-list
 
@@ -34,10 +34,10 @@ Recorded with PanCode 0.9.19. Each section is the terminal screen at that moment
   Agents
     state      agent     time  now · task
   ╌╌ Running · 1 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
-  ❯ ● running  ◆ coder  4.00s  ctx 4% · writing Now I'll add a…
-  coder · 3plph20u9uzh ───────────────────── ● running · 4.00s
-  doing     ◑ writing · last: read test/books.test.ts
-  task      Add search to the book list endpoint in this …
+  ❯ ● running  ◆ coder  3.72s  ctx 4% · waiting on the model ·…
+  coder · 2nidu7i1lmwh ───────────────────── ● running · 3.72s
+  doing     ◔ waiting on the model …
+  task      Add search to the book listing: GET …
   … 6 more rows · [Enter] detail
   ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
   Steer coder › Match the year too, so q=1818 works.
@@ -51,4 +51,4 @@ Recorded with PanCode 0.9.19. Each section is the terminal screen at that moment
 
 
   [Enter] send · [Esc] cancel reply
-   Workers: 1           13s   ▖▜ ▛▗   Qwen4-35B           ▟  6%
+   Workers: 1           24s   ▖▜ ▛▗   Qwen4-35B           ▟  7%

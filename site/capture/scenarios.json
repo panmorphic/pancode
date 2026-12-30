@@ -98,17 +98,17 @@
 				"tui-boot": {
 					"image": "assets/tui-boot.webp",
 					"label": "Home boot",
-					"alt": "PanCode 0.9.19 at the Ask Panos prompt in the native window, with the project sidebar open.",
+					"alt": "PanCode 0.9.21 at the Ask Panos prompt in the native window, with the project sidebar open.",
 					"caption": "Start at home or open a folder from the sidebar."
 				},
 				"panterm-home": {
 					"label": "Home window",
-					"alt": "PanCode 0.9.19 at home with the project sidebar open and a first request typed in Ask Panos, not sent yet.",
+					"alt": "PanCode 0.9.21 at home with the project sidebar open and a first request typed in Ask Panos, not sent yet.",
 					"caption": "Open a folder from the project sidebar or type a request in Ask Panos."
 				},
 				"panterm-tabs-panes": {
 					"label": "Tabs & panes",
-					"alt": "PanCode 0.9.19 with two panes in the calibration-lab tab and a separate home tab in the sidebar.",
+					"alt": "PanCode 0.9.21 with two panes in the calibration-lab tab and a separate home tab in the sidebar.",
 					"caption": "Split the active project into panes without closing the other tab."
 				}
 			}
@@ -169,7 +169,7 @@
 			"shots": {
 				"panterm-memory": {
 					"label": "/memory",
-					"alt": "PanCode 0.9.19 with the request to remember npm test instead of vitest and the saved project lesson in /memory.",
+					"alt": "PanCode 0.9.21 with the request to remember npm test instead of vitest and the saved project lesson in /memory.",
 					"caption": "Open /memory to inspect a saved lesson and its scope, or forget it."
 				}
 			}
@@ -220,7 +220,7 @@
 			"shots": {
 				"panterm-attach": {
 					"label": "/attach",
-					"alt": "PanCode 0.9.19 after /attach pair, with the command to join from a second terminal and the command to stop sharing.",
+					"alt": "PanCode 0.9.21 after /attach pair, with the command to join from a second terminal and the command to stop sharing.",
 					"caption": "Use the session ID and --role pair in the second terminal. Run /attach off to close access."
 				}
 			}
@@ -429,7 +429,7 @@
 				},
 				"tui-verify-result": {
 					"label": "Result",
-					"alt": "PanCode 0.9.19 after the absolute-zero fix, with the edited comparison, the passing test check and the reason the old guard rejected zero.",
+					"alt": "PanCode 0.9.21 after the absolute-zero fix, with the edited comparison, the passing test check and the reason the old guard rejected zero.",
 					"caption": "Panos changed the guard in temperature.mjs and reran the test that failed."
 				}
 			}
@@ -499,7 +499,7 @@
 				},
 				"tui-view-result": {
 					"label": "/views",
-					"alt": "PanCode 0.9.19 with the test check selected in /views and the command, approval and test output in the preview.",
+					"alt": "PanCode 0.9.21 with the test check selected in /views and the command, approval and test output in the preview.",
 					"caption": "Select a check in /views to see what ran and which tests passed."
 				}
 			},
@@ -1065,7 +1065,7 @@
 			"shots": {
 				"panterm-routes": {
 					"label": "/routes",
-					"alt": "PanCode 0.9.19 showing the main chat, agent groups and memory with their assigned models in Who does what.",
+					"alt": "PanCode 0.9.21 showing the main chat, agent groups and memory with their assigned models in Who does what.",
 					"caption": "Use /routes to compare model assignments for this session, this folder or all projects."
 				},
 				"tui-interop": {
@@ -1405,7 +1405,7 @@
 				},
 				"tui-worker-list": {
 					"label": "Workers",
-					"alt": "PanCode 0.9.19 with the running coder selected and the Steer coder field open below its task in bookshelf-api.",
+					"alt": "PanCode 0.9.21 with the running coder selected and the Steer coder field open below its task in bookshelf-api.",
 					"caption": "Select a running worker and press Space to send it a correction."
 				}
 			},

@@ -181,21 +181,21 @@
 			"path": "assets/social/tui-verify-result.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "497b122f634e21bf1e8856a4729da82f492722b78f73bbb8c93f390559e90188"
+			"sha256": "66912148c093cfaa7e88058a0885a7bb5a9d4033c1b2fe54a8cbb69ff714b33a"
 		},
 		"tui-view-result": {
 			"source": "assets/guides/tui-view-result.png",
 			"path": "assets/social/tui-view-result.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "574bd80408cccc68095bf0e57d1a7d63dc170a07943f9dab105a4f83b1b7f2a2"
+			"sha256": "f6cc2dc0963a49ca0062d13bb075798aff6037b683e32fed8b45a444e7a853f6"
 		},
 		"tui-worker-list": {
 			"source": "assets/guides/tui-worker-list.png",
 			"path": "assets/social/tui-worker-list.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "0b30b6b5874568297bab2bd740193ca4d7eca4d8a21dbe199e3def512a25be65"
+			"sha256": "bb354eed7ee14401eafec62bdc3acfc32f2feb647e6760b309535744ccd077b6"
 		}
 	}
 }

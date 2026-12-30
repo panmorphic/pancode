@@ -81,8 +81,8 @@
 		{
 			"id": "tui-boot-png",
 			"source": "assets/screenshots/tui-boot.png",
-			"sha256": "2fc99fe895bd39a52a32fa64b21946774a752c124abe1f4d82894e19d865b2b5",
-			"provenance": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"tui-boot\" step.",
+			"sha256": "6e1b70464fb6695badf2800bc01678a1da5aa2bbd458b9e44cf831d7799270b5",
+			"provenance": "PanCode 0.9.21 (commit 8823df0) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"tui-boot\" step.",
 			"dimensions": {
 				"width": 2040,
 				"height": 1260
@@ -97,13 +97,13 @@
 			"copies": [
 				"site/assets/tui-boot.png"
 			],
-			"capturedVersion": "0.9.19"
+			"capturedVersion": "0.9.21"
 		},
 		{
 			"id": "tui-boot-webp",
 			"source": "assets/screenshots/tui-boot.webp",
-			"sha256": "0de23c2f372bb8b05f184032ab46d7f709a0f0903101e21fccf272db21efba80",
-			"provenance": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"tui-boot\" step.",
+			"sha256": "8f59e8bd9049d0a777d22697d340d0fd61b38043feda3e0afd8d9cff74dc624b",
+			"provenance": "PanCode 0.9.21 (commit 8823df0) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"tui-boot\" step.",
 			"dimensions": {
 				"width": 2040,
 				"height": 1260
@@ -118,7 +118,7 @@
 			"copies": [
 				"site/assets/tui-boot.webp"
 			],
-			"capturedVersion": "0.9.19"
+			"capturedVersion": "0.9.21"
 		},
 		{
 			"id": "gui-pancode-mark",

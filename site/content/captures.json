@@ -8,12 +8,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "Home boot",
-			"alt": "PanCode 0.9.19 at the Ask Panos prompt in the native window, with the project sidebar open.",
+			"alt": "PanCode 0.9.21 at the Ask Panos prompt in the native window, with the project sidebar open.",
 			"caption": "Start at home or open a folder from the sidebar.",
 			"interface": "PanCode window",
-			"version": "0.9.19",
-			"capturedAt": "2026-12-29",
-			"source": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"tui-boot\" step."
+			"version": "0.9.21",
+			"capturedAt": "2026-12-30",
+			"source": "PanCode 0.9.21 (commit 8823df0) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"tui-boot\" step."
 		},
 		"tui-verify": {
 			"image": "assets/tui-verify.webp",
@@ -34,12 +34,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "Result",
-			"alt": "PanCode 0.9.19 after the absolute-zero fix, with the edited comparison, the passing test check and the reason the old guard rejected zero.",
+			"alt": "PanCode 0.9.21 after the absolute-zero fix, with the edited comparison, the passing test check and the reason the old guard rejected zero.",
 			"caption": "Panos changed the guard in temperature.mjs and reran the test that failed.",
 			"interface": "PanCode window",
-			"version": "0.9.19",
-			"capturedAt": "2026-12-29",
-			"source": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-verify) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-verify-result\" step."
+			"version": "0.9.21",
+			"capturedAt": "2026-12-30",
+			"source": "PanCode 0.9.21 (commit 8823df0) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-verify) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-verify-result\" step."
 		},
 		"tui-view-result": {
 			"image": "assets/guides/tui-view-result.webp",
@@ -47,12 +47,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "/views",
-			"alt": "PanCode 0.9.19 with the test check selected in /views and the command, approval and test output in the preview.",
+			"alt": "PanCode 0.9.21 with the test check selected in /views and the command, approval and test output in the preview.",
 			"caption": "Select a check in /views to see what ran and which tests passed.",
 			"interface": "PanCode window",
-			"version": "0.9.19",
-			"capturedAt": "2026-12-29",
-			"source": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-verify) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-view-result\" step."
+			"version": "0.9.21",
+			"capturedAt": "2026-12-30",
+			"source": "PanCode 0.9.21 (commit 8823df0) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-verify) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-view-result\" step."
 		},
 		"tui-context": {
 			"image": "assets/guides/tui-context.webp",
@@ -454,12 +454,12 @@
 			"width": 1680,
 			"height": 1000,
 			"label": "Workers",
-			"alt": "PanCode 0.9.19 with the running coder selected and the Steer coder field open below its task in bookshelf-api.",
+			"alt": "PanCode 0.9.21 with the running coder selected and the Steer coder field open below its task in bookshelf-api.",
 			"caption": "Select a running worker and press Space to send it a correction.",
 			"interface": "PanCode window",
-			"version": "0.9.19",
-			"capturedAt": "2026-12-29",
-			"source": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario home-delegate) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 840x500 at 2x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }; safety: { sandboxUnconfinedLocalWorkers: true }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-worker-list\" step."
+			"version": "0.9.21",
+			"capturedAt": "2026-12-30",
+			"source": "PanCode 0.9.21 (commit 8823df0) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario home-delegate) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 840x500 at 2x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }; safety: { sandboxUnconfinedLocalWorkers: true }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-worker-list\" step."
 		},
 		"cli-recorded-run": {
 			"image": "assets/guides/cli-recorded-run.webp",
@@ -532,12 +532,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "Home window",
-			"alt": "PanCode 0.9.19 at home with the project sidebar open and a first request typed in Ask Panos, not sent yet.",
+			"alt": "PanCode 0.9.21 at home with the project sidebar open and a first request typed in Ask Panos, not sent yet.",
 			"caption": "Open a folder from the project sidebar or type a request in Ask Panos.",
 			"interface": "PanCode window",
-			"version": "0.9.19",
-			"capturedAt": "2026-12-29",
-			"source": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"panterm-home\" step."
+			"version": "0.9.21",
+			"capturedAt": "2026-12-30",
+			"source": "PanCode 0.9.21 (commit 8823df0) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"panterm-home\" step."
 		},
 		"panterm-routes": {
 			"image": "assets/guides/panterm-routes.webp",
@@ -545,12 +545,12 @@
 			"width": 1680,
 			"height": 1000,
 			"label": "/routes",
-			"alt": "PanCode 0.9.19 showing the main chat, agent groups and memory with their assigned models in Who does what.",
+			"alt": "PanCode 0.9.21 showing the main chat, agent groups and memory with their assigned models in Who does what.",
 			"caption": "Use /routes to compare model assignments for this session, this folder or all projects.",
 			"interface": "PanCode window",
-			"version": "0.9.19",
-			"capturedAt": "2026-12-29",
-			"source": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario home-panels) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 840x500 at 2x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. No model. Peer agent CLIs (claude, codex, opencode, copilot) bound read-only, with no credentials. Window capture at the \"panterm-routes\" step."
+			"version": "0.9.21",
+			"capturedAt": "2026-12-30",
+			"source": "PanCode 0.9.21 (commit 8823df0) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario home-panels) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 840x500 at 2x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. No model. Peer agent CLIs (claude, codex, opencode, copilot) bound read-only, with no credentials. Window capture at the \"panterm-routes\" step."
 		},
 		"panterm-memory": {
 			"image": "assets/guides/panterm-memory.webp",
@@ -558,12 +558,12 @@
 			"width": 1680,
 			"height": 1000,
 			"label": "/memory",
-			"alt": "PanCode 0.9.19 with the request to remember npm test instead of vitest and the saved project lesson in /memory.",
+			"alt": "PanCode 0.9.21 with the request to remember npm test instead of vitest and the saved project lesson in /memory.",
 			"caption": "Open /memory to inspect a saved lesson and its scope, or forget it.",
 			"interface": "PanCode window",
-			"version": "0.9.19",
-			"capturedAt": "2026-12-29",
-			"source": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario still-tui-boot) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 840x500 at 2x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"panterm-memory\" step."
+			"version": "0.9.21",
+			"capturedAt": "2026-12-30",
+			"source": "PanCode 0.9.21 (commit 8823df0) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario still-tui-boot) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 840x500 at 2x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off, outputDetail: compact }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"panterm-memory\" step."
 		},
 		"panterm-tabs-panes": {
 			"image": "assets/guides/panterm-tabs-panes.webp",
@@ -571,12 +571,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "Tabs & panes",
-			"alt": "PanCode 0.9.19 with two panes in the calibration-lab tab and a separate home tab in the sidebar.",
+			"alt": "PanCode 0.9.21 with two panes in the calibration-lab tab and a separate home tab in the sidebar.",
 			"caption": "Split the active project into panes without closing the other tab.",
 			"interface": "PanCode window",
-			"version": "0.9.19",
-			"capturedAt": "2026-12-29",
-			"source": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"panterm-tabs-panes\" step."
+			"version": "0.9.21",
+			"capturedAt": "2026-12-30",
+			"source": "PanCode 0.9.21 (commit 8823df0) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"panterm-tabs-panes\" step."
 		},
 		"panterm-attach": {
 			"image": "assets/guides/panterm-attach.webp",
@@ -584,12 +584,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "/attach",
-			"alt": "PanCode 0.9.19 after /attach pair, with the command to join from a second terminal and the command to stop sharing.",
+			"alt": "PanCode 0.9.21 after /attach pair, with the command to join from a second terminal and the command to stop sharing.",
 			"caption": "Use the session ID and --role pair in the second terminal. Run /attach off to close access.",
 			"interface": "PanCode window",
-			"version": "0.9.19",
-			"capturedAt": "2026-12-29",
-			"source": "PanCode 0.9.19 (commit d5b68cf) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-attach) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. No model. Window capture at the \"panterm-attach\" step."
+			"version": "0.9.21",
+			"capturedAt": "2026-12-30",
+			"source": "PanCode 0.9.21 (commit 8823df0) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-attach) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. No model. Window capture at the \"panterm-attach\" step."
 		},
 		"cli-data-analytics-setup": {
 			"image": "assets/guides/cli-data-analytics-setup.webp",
