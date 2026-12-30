@@ -12,9 +12,10 @@
 // PANCODE_TYPECHECK=tsc forces the reference compiler, as the gate does. The exit code is the
 // checker's: 0 clean; tsrs exits 2 and tsc exits 1 on type errors.
 import { spawnSync } from "node:child_process";
-import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import fs from "node:fs";
+import module, { createRequire } from "node:module";
+import path, { dirname, join } from "node:path";
+import url, { fileURLToPath, pathToFileURL } from "node:url";
 
 export const root = fileURLToPath(new URL("../..", import.meta.url));
 const require = createRequire(join(root, "package.json"));
@@ -24,7 +25,7 @@ async function resolveTsrs() {
 	try {
 		const directory = dirname(require.resolve("tsrs/package.json"));
 		const { default: getExePath } = await import(pathToFileURL(join(directory, "lib", "getExePath.js")).href);
-		return { path: getExePath() };
+		return { path: getExePath({ fs, module, path, url }) };
 	} catch (error) {
 		return { reason: String(error?.message ?? error).split("\n")[0] };
 	}
@@ -49,8 +50,7 @@ async function main() {
 		} else reason = tsrs.reason;
 	}
 	process.stderr.write(`typecheck: using tsc, the slower reference compiler, because ${reason}.\n`);
-	// `@typescript/native` is the TypeScript 7 compiler, run through this Node.
-	const tsc = join(dirname(require.resolve("@typescript/native/package.json")), "bin", "tsc");
+	const tsc = join(dirname(require.resolve("typescript/package.json")), "bin", "tsc");
 	const result = spawnSync(process.execPath, [tsc, ...project, ...extra], { stdio: "inherit" });
 	if (result.error) throw result.error;
 	return result.status ?? 1;

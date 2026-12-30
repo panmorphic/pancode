@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** Injected by tsup (`define`) from `apps/panterm/upstream.lock`; source runs under tsx read the lock directly. */
+/** Injected by scripts/build/bundle.ts (`define`) from `apps/panterm/upstream.lock`; source runs under tsx read the lock directly. */
 declare const __PANCODE_PANTERM_VERSION__: string | undefined;
 
 /** The name PanCode is published under on npm. The command, and the package directory inside a bundle, are `pancode`. */

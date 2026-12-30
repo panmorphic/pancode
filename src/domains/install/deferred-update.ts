@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Panmorphic
 /**
  * Deferred package-manager update (#436). A package-manager install is
- * replaced in place, and tsup's code splitting loads chunks lazily, so an
+ * replaced in place, and code splitting loads chunks lazily, so an
  * overwrite while any PanCode process of that install runs breaks its next
  * dynamic import. The session therefore never updates itself: on quit it
  * starts one detached wrapper that waits until no process of the install is

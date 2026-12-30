@@ -21,8 +21,8 @@ import { dirname, join, posix } from "node:path";
 import { Writable } from "node:stream";
 import { afterEach, describe, it } from "node:test";
 import { crc32, deflateRawSync } from "node:zlib";
+import { buildIdPlugin, currentBuildId, filesToPrune } from "../../scripts/build/bundle.js";
 import { isPackagedPath } from "../../scripts/build/package-files.js";
-import { buildIdPlugin, currentBuildId, filesToPrune } from "../../scripts/build/tsup.config.js";
 import { shippedAdvisoryFindings } from "../../scripts/release/release-audit.mjs";
 import { readmeInstallVersion, releaseVersionErrors } from "../../scripts/release/release-version-policy.mjs";
 import {

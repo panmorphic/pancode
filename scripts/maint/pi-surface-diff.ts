@@ -6,7 +6,9 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
+import * as ts from "typescript/ast";
+import * as api from "typescript/sync";
+import { parseTypeScript } from "../lib/parse-typescript.js";
 
 const PI_PACKAGES = ["@earendil-works/pi-ai", "@earendil-works/pi-tui"] as const;
 
@@ -69,7 +71,7 @@ function entryPointForSpecifier(packageName: string, specifier: string): string 
 function collectPancodePiImports(root: string): Map<string, Set<string>> {
 	const imports = new Map<string, Set<string>>();
 	for (const absolute of filesUnder(join(root, "src"), ".ts")) {
-		const source = ts.createSourceFile(absolute, readFileSync(absolute, "utf8"), ts.ScriptTarget.Latest, true);
+		const source = parseTypeScript(absolute, readFileSync(absolute, "utf8"));
 		for (const statement of source.statements) {
 			if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier)) {
 				const specifier = statement.moduleSpecifier.text;
@@ -115,7 +117,7 @@ function collectPancodePiImports(root: string): Map<string, Set<string>> {
 					imports.set(specifier, names);
 				}
 			}
-			ts.forEachChild(node, visit);
+			node.forEachChild(visit);
 		};
 		visit(source);
 	}
@@ -164,28 +166,19 @@ function declarationTarget(packageName: string, pkg: PackageJson, entryPoint: st
 	throw new Error(`${packageName} does not expose a declaration entry point for ${entryPoint}`);
 }
 
-function normalizedDeclaration(printer: ts.Printer, declaration: ts.Declaration): string {
-	return printer
-		.printNode(ts.EmitHint.Unspecified, declaration, declaration.getSourceFile())
-		.replaceAll(/\s+/g, " ")
-		.trim();
-}
-
-function signatureHash(checker: ts.TypeChecker, exported: ts.Symbol, exportName: string): string {
-	let target = exported;
-	const seen = new Set<ts.Symbol>();
-	while ((target.flags & ts.SymbolFlags.Alias) !== 0 && !seen.has(target)) {
-		seen.add(target);
-		target = checker.getAliasedSymbol(target);
-	}
-	const declarations = target.getDeclarations() ?? exported.getDeclarations() ?? [];
-	const printer = ts.createPrinter({ removeComments: true, newLine: ts.NewLineKind.LineFeed });
-	const signature = declarations
-		.map((declaration) => normalizedDeclaration(printer, declaration))
+function signatureHash(printer: api.Printer, checker: api.Checker, exported: api.Symbol): string {
+	const target = (exported.flags & api.SymbolFlags.Alias) === 0 ? exported : checker.getAliasedSymbol(exported);
+	const emitContext = printer.createEmitContext();
+	const signature = target.declarations
+		.flatMap((handle) => handle.resolve() ?? [])
+		.map((declaration) => {
+			emitContext.setEmitFlags(declaration, api.EmitFlags.NoComments | api.EmitFlags.NoNestedComments);
+			return printer.printNode(declaration, { emitContext }).replaceAll(/\s+/g, " ").trim();
+		})
 		.sort()
 		.join("\n");
-	if (signature.length === 0) throw new Error(`cannot resolve a declaration for export ${exportName}`);
-	return createHash("sha256").update(`${exportName}\n${signature}`).digest("hex");
+	if (signature.length === 0) throw new Error(`cannot resolve a declaration for export ${exported.name}`);
+	return createHash("sha256").update(`${exported.name}\n${signature}`).digest("hex");
 }
 
 function sortedRecord<T>(entries: Iterable<readonly [string, T]>): Record<string, T> {
@@ -215,14 +208,22 @@ function buildPiSurfaceSnapshot(root: string): {
 		}
 	}
 
-	const program = ts.createProgram([...declarations.keys()], {
-		target: ts.ScriptTarget.ES2022,
-		module: ts.ModuleKind.NodeNext,
-		moduleResolution: ts.ModuleResolutionKind.NodeNext,
-		skipLibCheck: true,
-		types: ["node"],
+	const compiler = new api.API();
+	const snapshot = compiler.createSnapshot({
+		createPrograms: [
+			{
+				rootFiles: [...declarations.keys()],
+				compilerOptions: {
+					target: ts.ScriptTarget.ES2022,
+					module: api.ModuleKind.NodeNext,
+					moduleResolution: api.ModuleResolutionKind.NodeNext,
+					skipLibCheck: true,
+					types: ["node"],
+				},
+			},
+		],
 	});
-	const checker = program.getTypeChecker();
+	const [{ program, checker }] = snapshot.getProjects() as [api.Project];
 	const packages = new Map<string, PiSurfacePackage>();
 	for (const packageName of PI_PACKAGES) {
 		packages.set(packageName, { version: packageJson(root, packageName).version, entryPoints: {} });
@@ -234,8 +235,7 @@ function buildPiSurfaceSnapshot(root: string): {
 		const exported = checker.getExportsOfModule(moduleSymbol);
 		const hashes = new Map<string, string>();
 		for (const symbol of exported) {
-			const name = symbol.getName();
-			hashes.set(name, signatureHash(checker, symbol, name));
+			hashes.set(symbol.name, signatureHash(compiler.printer, checker, symbol));
 		}
 		const pkg = packages.get(declaration.packageName);
 		if (!pkg) throw new Error(`internal error: missing package ${declaration.packageName}`);
@@ -244,6 +244,7 @@ function buildPiSurfaceSnapshot(root: string): {
 			exports: sortedRecord(hashes),
 		};
 	}
+	compiler.close();
 	for (const pkg of packages.values()) pkg.entryPoints = sortedRecord(Object.entries(pkg.entryPoints));
 
 	return {

@@ -2,8 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Panmorphic
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import ts from "typescript";
+import * as ts from "typescript/ast";
 import { isPackagedPath } from "../build/package-files.js";
+import { parseTypeScript } from "../lib/parse-typescript.js";
 import { fail, gitIgnored, readRoot, root, typescriptSources } from "./context.js";
 
 interface ReleaseManifest {
@@ -45,7 +46,7 @@ function isPackageRootCall(node: ts.Node): node is ts.CallExpression {
 
 function packageRootUses(absolute: string): { joined: PackageRootUse[]; rootOnly: boolean } {
 	const text = readFileSync(absolute, "utf8");
-	const source = ts.createSourceFile(absolute, text, ts.ScriptTarget.ESNext, true);
+	const source = parseTypeScript(absolute, text);
 	const file = relative(root, absolute).replaceAll("\\", "/");
 
 	const stringConstants = new Map<string, string>();
@@ -71,7 +72,7 @@ function packageRootUses(absolute: string): { joined: PackageRootUse[]; rootOnly
 		) {
 			aliases.add(node.left.text);
 		}
-		ts.forEachChild(node, collectAliases);
+		node.forEachChild(collectAliases);
 	};
 	collectAliases(source);
 
@@ -108,7 +109,7 @@ function packageRootUses(absolute: string): { joined: PackageRootUse[]; rootOnly
 				path: segments.length > 0 ? segments.join("/").replaceAll(/\/+/g, "/") : null,
 			});
 		}
-		ts.forEachChild(node, collectUses);
+		node.forEachChild(collectUses);
 	};
 	collectUses(source);
 	return { joined, rootOnly };

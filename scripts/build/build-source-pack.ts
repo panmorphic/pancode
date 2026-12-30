@@ -7,7 +7,7 @@
  * .npmignore in each of those source roots so npm leaves those files out of the
  * tarball. `read` and `code_nav` open packed members on demand
  * through src/core/source-pack.ts, which owns the reader side of this layout.
- * Runs after tsup and before the code map, which indexes packed members as
+ * Runs beside the bundles and before the code map, which indexes packed members as
  * shipped files.
  */
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";

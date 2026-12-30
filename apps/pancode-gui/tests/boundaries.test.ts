@@ -5,7 +5,8 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
+import * as ts from "typescript/ast";
+import { isTypeOnlyClause, parseTypeScript } from "../../../scripts/lib/parse-typescript.js";
 
 const app = fileURLToPath(new URL("../", import.meta.url));
 const root = resolve(app, "../..");
@@ -261,7 +262,7 @@ function violations(file: string, source: string): string[] {
 	const name = relative(app, file),
 		errors: string[] = [];
 	const production = !name.startsWith("tests/") && !name.startsWith("scripts/");
-	const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+	const tree = parseTypeScript(file, source);
 	const check = (specifier: string, names: string[], typeOnly = false) => {
 		if (
 			production &&
@@ -365,7 +366,7 @@ function violations(file: string, source: string): string[] {
 			check(
 				node.moduleSpecifier.text,
 				names,
-				ts.isImportDeclaration(node) ? node.importClause?.isTypeOnly : node.isTypeOnly,
+				ts.isImportDeclaration(node) ? isTypeOnlyClause(node.importClause) : node.isTypeOnly,
 			);
 		}
 		if (
@@ -377,7 +378,7 @@ function violations(file: string, source: string): string[] {
 			if (argument && ts.isStringLiteral(argument)) check(argument.text, ["*"]);
 			else errors.push("nonliteral module import");
 		}
-		ts.forEachChild(node, walk);
+		node.forEachChild(walk);
 	};
 	walk(tree);
 	return errors;
@@ -396,11 +397,11 @@ test("the browser contract and the shared views reach no Node builtin through th
 	const visit = (file: string) => {
 		if (seen.has(file) || !existsSync(file)) return;
 		seen.add(file);
-		const tree = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
-		ts.forEachChild(tree, (node) => {
+		const tree = parseTypeScript(file, readFileSync(file, "utf8"));
+		tree.forEachChild((node) => {
 			if (!(ts.isImportDeclaration(node) || ts.isExportDeclaration(node))) return;
 			if (!node.moduleSpecifier || !ts.isStringLiteral(node.moduleSpecifier)) return;
-			if (ts.isImportDeclaration(node) ? node.importClause?.isTypeOnly : node.isTypeOnly) return;
+			if (ts.isImportDeclaration(node) ? isTypeOnlyClause(node.importClause) : node.isTypeOnly) return;
 			const specifier = node.moduleSpecifier.text;
 			if (/^node:|^(?:async_hooks|child_process|crypto|fs|http|https|net|os|path|tls|worker_threads)$/.test(specifier))
 				reached.push(`${relative(root, file)} -> ${specifier}`);
@@ -422,11 +423,11 @@ test("the initial shell's static value graph excludes route and wire validators"
 	const visit = (file: string) => {
 		if (seen.has(file) || !existsSync(file)) return;
 		seen.add(file);
-		const tree = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
+		const tree = parseTypeScript(file, readFileSync(file, "utf8"));
 		for (const node of tree.statements) {
 			if (!(ts.isImportDeclaration(node) || ts.isExportDeclaration(node))) continue;
 			if (!node.moduleSpecifier || !ts.isStringLiteral(node.moduleSpecifier)) continue;
-			if (ts.isImportDeclaration(node) ? node.importClause?.isTypeOnly : node.isTypeOnly) continue;
+			if (ts.isImportDeclaration(node) ? isTypeOnlyClause(node.importClause) : node.isTypeOnly) continue;
 			const bindings = ts.isImportDeclaration(node) ? node.importClause?.namedBindings : node.exportClause;
 			if (
 				bindings &&
@@ -455,7 +456,7 @@ test("the client and server sum no telemetry quantity: no accumulation over toke
 	const telemetry =
 		/\b(?:tokens|totalTokens|tokenCount|input|output|cacheRead|cacheWrite|reasoning|usd|costUsd|knownUsd|unmeteredCalls|apiCalls)\b/;
 	for (const file of [...files(resolve(app, "client")), ...files(resolve(app, "server"))]) {
-		const tree = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
+		const tree = parseTypeScript(file, readFileSync(file, "utf8"));
 		const walk = (node: ts.Node) => {
 			if (
 				ts.isBinaryExpression(node) &&
@@ -474,7 +475,7 @@ test("the client and server sum no telemetry quantity: no accumulation over toke
 				telemetry.test(node.arguments.map((argument) => argument.getText(tree)).join(" "))
 			)
 				sums.push(`${relative(app, file)}: ${node.expression.getText(tree)}(…)`);
-			ts.forEachChild(node, walk);
+			node.forEachChild(walk);
 		};
 		walk(tree);
 	}

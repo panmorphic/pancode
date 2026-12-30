@@ -73,7 +73,7 @@ test("production Stage 0 static closure stays within its measured bundle budget"
 	for (const name of closure) {
 		const output = metadata.outputs[name];
 		ok(output);
-		// tsup appends source-map comments after esbuild reports its byte count.
+		// The bytes on disk, not the count esbuild reports before the last plugins ran.
 		totalBytes += statSync(chunkPath(name)).size;
 		for (const [source, contribution] of Object.entries(output.inputs)) {
 			ok(!forbidden.test(source), `heavy runtime source entered Stage 0: ${source}`);

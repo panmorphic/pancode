@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Panmorphic-1.0
 // SPDX-FileCopyrightText: 2026 Panmorphic
 /**
- * Dedicated lazy `tsup` entry for the bounded read-only PanTerm worker view (#69).
+ * Dedicated lazy bundle entry for the bounded read-only PanTerm worker view (#69).
  *
  * Keeps top-level imports minimal so Stage 0 chunk folding stays unaffected,
  * parses raw argv, and dynamically imports `./run.js`.

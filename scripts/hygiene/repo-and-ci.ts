@@ -3,7 +3,8 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import ts from "typescript";
+import * as ts from "typescript/ast";
+import { parseTypeScript } from "../lib/parse-typescript.js";
 import { collectFiles, fail, gitIgnored, root, runProcess } from "./context.js";
 
 export async function checkHubPin(): Promise<void> {
@@ -52,7 +53,7 @@ function repoRootAnchors(source: ts.SourceFile): Set<string> {
 		) {
 			anchors.add(node.name.text);
 		}
-		ts.forEachChild(node, visit);
+		node.forEachChild(visit);
 	};
 	visit(source);
 	return anchors;
@@ -60,7 +61,7 @@ function repoRootAnchors(source: ts.SourceFile): Set<string> {
 
 function gitignoredReferenceHits(absolute: string, anchors: Set<string>): GitignoredReferenceHit[] {
 	const text = readFileSync(absolute, "utf8");
-	const source = ts.createSourceFile(absolute, text, ts.ScriptTarget.ESNext, true);
+	const source = parseTypeScript(absolute, text);
 	const hits: GitignoredReferenceHit[] = [];
 	const visit = (node: ts.Node): void => {
 		if (
@@ -85,7 +86,7 @@ function gitignoredReferenceHits(absolute: string, anchors: Set<string>): Gitign
 				}
 			}
 		}
-		ts.forEachChild(node, visit);
+		node.forEachChild(visit);
 	};
 	visit(source);
 	return hits;
@@ -98,7 +99,7 @@ export function checkGitignoredReference(): void {
 		for (const absolute of collectFiles([join(root, area)], extensions)) {
 			const text = readFileSync(absolute, "utf8");
 			if (!text.includes("import.meta.url")) continue;
-			const source = ts.createSourceFile(absolute, text, ts.ScriptTarget.ESNext, true);
+			const source = parseTypeScript(absolute, text);
 			const anchors = repoRootAnchors(source);
 			if (anchors.size === 0) continue;
 			candidates.push(...gitignoredReferenceHits(absolute, anchors));
