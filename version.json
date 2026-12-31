@@ -1,7 +1,7 @@
 {
-  "site": "0.9.21",
-  "publishedVersion": "0.9.21",
+  "site": "0.9.22",
+  "publishedVersion": "0.9.22",
   "releaseCandidate": false,
-  "docsCommit": "e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc",
-  "revision": "e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc"
+  "docsCommit": "9c1acd6eb9f66756f6187ccaa6111b3bb0faf8d9",
+  "revision": "9c1acd6eb9f66756f6187ccaa6111b3bb0faf8d9"
 }

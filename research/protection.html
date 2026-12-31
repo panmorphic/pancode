@@ -91,61 +91,61 @@
 </thead>
 <tbody><tr>
 <td>The order of decisions</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/safety/admission.ts">admission.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/9c1acd6eb9f66756f6187ccaa6111b3bb0faf8d9/src/domains/safety/admission.ts">admission.ts</a></td>
 <td>Yes</td>
 <td><code>safety.autonomy</code></td>
 </tr>
 <tr>
 <td>Fixed blocks</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/safety/yolo-floor.ts">yolo-floor.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/9c1acd6eb9f66756f6187ccaa6111b3bb0faf8d9/src/domains/safety/yolo-floor.ts">yolo-floor.ts</a></td>
 <td>Yes</td>
 <td>None</td>
 </tr>
 <tr>
 <td>Sandbox for the main session</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/core/sandbox/main-session.ts">main-session.ts</a>, <a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/safety/containment.ts">containment.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/9c1acd6eb9f66756f6187ccaa6111b3bb0faf8d9/src/core/sandbox/main-session.ts">main-session.ts</a>, <a href="https://github.com/panmorphic/pancode/blob/9c1acd6eb9f66756f6187ccaa6111b3bb0faf8d9/src/domains/safety/containment.ts">containment.ts</a></td>
 <td>Yes, where one exists</td>
 <td><code>safety.sandbox</code></td>
 </tr>
 <tr>
 <td>Network from inside it</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/core/sandbox/egress/proxy.ts">proxy.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/9c1acd6eb9f66756f6187ccaa6111b3bb0faf8d9/src/core/sandbox/egress/proxy.ts">proxy.ts</a></td>
 <td>Through the proxy; off for workers</td>
 <td><code>safety.egress</code></td>
 </tr>
 <tr>
 <td>Safety judge</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/safety/safety-judge.ts">safety-judge.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/9c1acd6eb9f66756f6187ccaa6111b3bb0faf8d9/src/domains/safety/safety-judge.ts">safety-judge.ts</a></td>
 <td>Yes</td>
 <td><code>safety.judge.enabled</code></td>
 </tr>
 <tr>
 <td>Text handed to a program</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/safety/heredoc-scan.ts">heredoc-scan.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/9c1acd6eb9f66756f6187ccaa6111b3bb0faf8d9/src/domains/safety/heredoc-scan.ts">heredoc-scan.ts</a></td>
 <td>Yes</td>
 <td>None</td>
 </tr>
 <tr>
 <td>Snapshots</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/session/workspace-snapshots/trigger.ts">trigger.ts</a>, <a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/session/workspace-snapshots/rewind.ts">rewind.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/9c1acd6eb9f66756f6187ccaa6111b3bb0faf8d9/src/domains/session/workspace-snapshots/trigger.ts">trigger.ts</a>, <a href="https://github.com/panmorphic/pancode/blob/9c1acd6eb9f66756f6187ccaa6111b3bb0faf8d9/src/domains/session/workspace-snapshots/rewind.ts">rewind.ts</a></td>
 <td>Yes</td>
 <td><code>safety.snapshots</code></td>
 </tr>
 <tr>
 <td>Models you pay for by the token</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/scheduling/metered-approval.ts">metered-approval.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/9c1acd6eb9f66756f6187ccaa6111b3bb0faf8d9/src/domains/scheduling/metered-approval.ts">metered-approval.ts</a></td>
 <td>Asks first</td>
 <td><code>safety.meteredCalls</code></td>
 </tr>
 <tr>
 <td>Where project content may go</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/safety/information-flow.ts">information-flow.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/9c1acd6eb9f66756f6187ccaa6111b3bb0faf8d9/src/domains/safety/information-flow.ts">information-flow.ts</a></td>
 <td>No, needs a project policy</td>
 <td><a href="/docs/guide/information-flow.html">The guide</a></td>
 </tr>
 <tr>
 <td>Signed package index</td>
-<td><a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/hub/hub-trust.ts">hub-trust.ts</a></td>
+<td><a href="https://github.com/panmorphic/pancode/blob/9c1acd6eb9f66756f6187ccaa6111b3bb0faf8d9/src/domains/hub/hub-trust.ts">hub-trust.ts</a></td>
 <td>Yes</td>
 <td>None</td>
 </tr>
@@ -172,7 +172,7 @@
 <div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode config set safety.judge.enabled false</code></pre></div>
 <p>Fewer prompts alone do not tell you that PanCode made the right calls. <a href="/tutorials/let-it-work-with-containment-and-rewind.html">Let it work with containment and rewind</a> is the worked example.</p>
 <h2 id="take-part">Take part</h2>
-<p><a href="https://github.com/panmorphic/pancode/issues">Report a mismatch</a> with a harmless example, or <a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/CONTRIBUTING.md">contribute a test</a> for the decision you expected. Commands that hide what they do are the most useful ones.</p>
+<p><a href="https://github.com/panmorphic/pancode/issues">Report a mismatch</a> with a harmless example, or <a href="https://github.com/panmorphic/pancode/blob/9c1acd6eb9f66756f6187ccaa6111b3bb0faf8d9/CONTRIBUTING.md">contribute a test</a> for the decision you expected. Commands that hide what they do are the most useful ones.</p>
 
         <h2 id="related-guides">Related guides</h2><nav class="guide-next" aria-label="Related guides"><ul><li><a href="/docs/guide/sandbox-and-safety.html">Sandbox and safety</a></li></ul></nav>
       </div>

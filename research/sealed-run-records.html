@@ -70,7 +70,7 @@
 <a href="#related-guides">Related guides</a></details><p>A colleague sends you the record of an agent&#39;s run. Did it happen as it says? A seal can tell you that nothing in the record changed since it was closed. It cannot tell you who made it.</p>
 <h2 id="how-the-seal-works">How the seal works</h2>
 <p>This page describes PanCode 0.9.20, read from its source.</p>
-<p>A run writes its journal line by line, and each line carries a hash of the one before. When the run ends, PanCode closes the journal with a seal and writes a list of every file with its size and hash. <a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/src/domains/telemetry/seal.ts">seal.ts</a> does both. The folder then holds all that is needed to check it, on any machine, without PanCode&#39;s other files.</p>
+<p>A run writes its journal line by line, and each line carries a hash of the one before. When the run ends, PanCode closes the journal with a seal and writes a list of every file with its size and hash. <a href="https://github.com/panmorphic/pancode/blob/9c1acd6eb9f66756f6187ccaa6111b3bb0faf8d9/src/domains/telemetry/seal.ts">seal.ts</a> does both. The folder then holds all that is needed to check it, on any machine, without PanCode&#39;s other files.</p>
 <p>This is on for every run and has no switch. A run that was interrupted before the end has no seal, and says so.</p>
 <h2 id="verify-a-run-offline">Verify a run offline</h2>
 <p>Set <code>RUN_ID</code> to a finished run&#39;s ID from <code>pancode evidence list</code>:</p>
@@ -91,7 +91,7 @@ pancode telemetry verify run.tar.gz</code></pre></div>
 <h2 id="planned-evaluation">Planned evaluation</h2>
 <p><strong>Planned, not yet run.</strong> We&#39;ll repeat the same task in clean checkouts with the commit, PanCode build, model and route fixed. We&#39;ll compare calls, token use, cost, duration and test outcomes, then check which differences another reader can explain from the archives alone.</p>
 <h2 id="take-part">Take part</h2>
-<p><a href="https://github.com/panmorphic/pancode/issues">Report a gap</a> in what you could verify, or <a href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/CONTRIBUTING.md">contribute an archive test</a>. Keep private run data out of the report. How a signature could be added without an account or a server is a question we would like to discuss.</p>
+<p><a href="https://github.com/panmorphic/pancode/issues">Report a gap</a> in what you could verify, or <a href="https://github.com/panmorphic/pancode/blob/9c1acd6eb9f66756f6187ccaa6111b3bb0faf8d9/CONTRIBUTING.md">contribute an archive test</a>. Keep private run data out of the report. How a signature could be added without an account or a server is a question we would like to discuss.</p>
 
         <h2 id="related-guides">Related guides</h2><nav class="guide-next" aria-label="Related guides"><ul><li><a href="/docs/guide/fleet-dispatch.html">Workers and fleets</a></li></ul></nav>
       </div>

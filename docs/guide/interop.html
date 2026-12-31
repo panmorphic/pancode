@@ -124,7 +124,8 @@ pancode configure --interop</code></pre></div>
 <div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode interop adopt claude-code --dry-run
 pancode interop adopt claude-code</code></pre></div>
 <p>Hooks, MCP servers and handbooks are never taken along silently; each needs its own yes. Add <code>--project</code> to put the result into the current project.</p>
-<div id="connect-an-acp-frontend"></div><h2 id="use-pancode-in-an-editor">Use PanCode in an editor</h2>
+<div id="connect-an-acp-frontend"></div>
+<h2 id="use-pancode-in-an-editor">Use PanCode in an editor</h2>
 <p>An editor with ACP support starts PanCode by itself and talks to it. In the editor&#39;s settings for external agents, enter the command <code>pancode</code> with the argument <code>acp</code>. Connect a model first with <code>pancode configure</code> in a terminal; the editor uses the same settings and sessions.</p>
 <p>You can narrow what the editor&#39;s sessions may do. The editor cannot widen it:</p>
 <div class="doc-table" role="region" aria-label="Reference table 1" tabindex="0"><table>
@@ -173,7 +174,8 @@ pancode mcp trust notes --surface</code></pre></div>
 <li>A server says itself whether a tool only reads. In a read-only session PanCode does not take its word for it.</li>
 </ul>
 <p><a href="/tutorials/coordinate-your-coding-agents.html">Delegate to the coding agents you already use</a> gives one task to such an agent and checks the answer.</p>
-<div id="pi-libraries-and-the-optional-cli"></div><p>PanCode is built on the libraries <code>@earendil-works/pi-ai</code> and <code>@earendil-works/pi-tui</code>. They do not bring the separate <code>pi</code> program. To use <code>pi</code> as a worker, install it, sign in, and add a <code>pi-cli</code> connection.</p>
+<div id="pi-libraries-and-the-optional-cli"></div>
+<p>PanCode is built on the libraries <code>@earendil-works/pi-ai</code> and <code>@earendil-works/pi-tui</code>. They do not bring the separate <code>pi</code> program. To use <code>pi</code> as a worker, install it, sign in, and add a <code>pi-cli</code> connection.</p>
 <h2 id="related-tutorials">Related tutorials</h2>
 <nav class="guide-next" aria-label="Related tutorials"><ul>
 <li><a href="/tutorials/coordinate-your-coding-agents.html">Delegate to the coding agents you already use</a></li>
@@ -184,8 +186,8 @@ pancode mcp trust notes --surface</code></pre></div>
     </div>
     <nav class="article-next" aria-label="Next guide"><span>Next guide</span><a rel="next" href="/docs/guide/built-in-agents.html">Built-in and custom agents</a></nav>
     <footer class="doc-end">
-      <a id="doc-github" href="https://github.com/panmorphic/pancode/blob/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc/docs/guide/interop.md">Full guide on GitHub</a>
-      <a id="doc-snapshot-source" href="https://github.com/panmorphic/pancode/tree/e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc" data-source-version="0.9.21" data-source-ref="e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc" data-source-commit="e9729fee03313f173d2bf8fc26fc2ce8b2ca67fc">Guide to v0.9.21</a>
+      <a id="doc-github" href="https://github.com/panmorphic/pancode/blob/9c1acd6eb9f66756f6187ccaa6111b3bb0faf8d9/docs/guide/interop.md">Full guide on GitHub</a>
+      <a id="doc-snapshot-source" href="https://github.com/panmorphic/pancode/tree/9c1acd6eb9f66756f6187ccaa6111b3bb0faf8d9" data-source-version="0.9.22" data-source-ref="9c1acd6eb9f66756f6187ccaa6111b3bb0faf8d9" data-source-commit="9c1acd6eb9f66756f6187ccaa6111b3bb0faf8d9">Guide to v0.9.22</a>
       <span>Updated <time datetime="2026-12-27T07:44:02-06:00">December 27, 2026</time></span><a href="https://github.com/panmorphic/pancode/issues">Report a docs issue</a>
     </footer>
   </article>
